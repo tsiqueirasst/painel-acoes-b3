@@ -42,9 +42,11 @@ HEADERS = {
 }
 
 
+_CACHE_MISS = object()
+
+
 class _BoundedTTLCache:
-    def __init__(self, maxsize: int, ttl: float, miss: object):
-        self.miss = miss
+    def __init__(self, maxsize: int, ttl: float):
         self.maxsize = max(1, int(maxsize))
         self.ttl = float(ttl)
         self._data: OrderedDict[object, tuple[float, object]] = OrderedDict()
@@ -55,17 +57,17 @@ class _BoundedTTLCache:
         with self._lock:
             item = self._data.get(key)
             if item is None:
-                return self.miss
+                return _CACHE_MISS
             exp, val = item
             if now >= exp:
                 self._data.pop(key, None)
-                return self.miss
+                return _CACHE_MISS
             self._data.move_to_end(key)
             return val
 
-    def set(self, key, val, ttl: float | None = None):
+    def set(self, key, val):
         now = time.monotonic()
-        exp = now + (self.ttl if ttl is None else float(ttl))
+        exp = now + self.ttl
         with self._lock:
             if key in self._data:
                 self._data.move_to_end(key)
@@ -89,53 +91,19 @@ class _BoundedTTLCache:
                 self._data.pop(k, None)
 
 
-TTL_FALHA_YAHOO = 300
-
-
-@st.cache_resource(show_spinner=False)
-def _criar_estado_persistente() -> dict:
-    """Criado uma única vez por processo.
-
-    O Streamlit executa o app.py em um módulo novo a cada rerun: variáveis globais comuns
-    são zeradas. Tudo que precisa sobreviver entre reruns (e ser visto pelas threads) fica aqui.
-    """
-    miss = object()
-    limites = {
-        "yf": (1200, 900), "yf_leve": (1200, 900), "i10": (1200, 900), "news": (1200, 1800),
-        "fund_det": (120, 3600), "divs_cart": (60, 1800), "divs_at": (80, 1800),
-        "cambio": (8, 86400), "setores_id": (60, 86400), "i10_chart": (50, 300),
-        "ohlcv": (35, 180), "hist_fund": (25, 900), "selic": (2, 43200),
-    }
-    return {
-        "miss": miss,
-        "caches": {k: _BoundedTTLCache(mx, ttl, miss) for k, (mx, ttl) in limites.items()},
-        "setores": {
-            "lock": threading.Lock(),
-            "thread": None,
-            "proxima_tentativa": 0.0,
-            "disco_lido": False,
-            "por_sid": {},
-            "por_ticker": {},
-            "falhas": {},
-        },
-    }
-
-
-_ESTADO = _criar_estado_persistente()
-_CACHE_MISS = _ESTADO["miss"]
-_CACHE_YF = _ESTADO["caches"]["yf"]
-_CACHE_YF_LEVE = _ESTADO["caches"]["yf_leve"]
-_CACHE_I10 = _ESTADO["caches"]["i10"]
-_CACHE_NEWS = _ESTADO["caches"]["news"]
-_CACHE_FUND_DET = _ESTADO["caches"]["fund_det"]
-_CACHE_DIVS_CART = _ESTADO["caches"]["divs_cart"]
-_CACHE_DIVS_AT = _ESTADO["caches"]["divs_at"]
-_CACHE_CAMBIO = _ESTADO["caches"]["cambio"]
-_CACHE_SETORES_ID = _ESTADO["caches"]["setores_id"]
-_CACHE_I10_CHART = _ESTADO["caches"]["i10_chart"]
-_CACHE_OHLCV = _ESTADO["caches"]["ohlcv"]
-_CACHE_HIST_FUND = _ESTADO["caches"]["hist_fund"]
-_CACHE_SELIC = _ESTADO["caches"]["selic"]
+_CACHE_YF = _BoundedTTLCache(maxsize=1200, ttl=900)
+_CACHE_YF_LEVE = _BoundedTTLCache(maxsize=1200, ttl=900)
+_CACHE_I10 = _BoundedTTLCache(maxsize=1200, ttl=900)
+_CACHE_NEWS = _BoundedTTLCache(maxsize=1200, ttl=1800)
+_CACHE_FUND_DET = _BoundedTTLCache(maxsize=120, ttl=3600)
+_CACHE_DIVS_CART = _BoundedTTLCache(maxsize=60, ttl=1800)
+_CACHE_DIVS_AT = _BoundedTTLCache(maxsize=80, ttl=1800)
+_CACHE_CAMBIO = _BoundedTTLCache(maxsize=8, ttl=86400)
+_CACHE_SETORES_ID = _BoundedTTLCache(maxsize=60, ttl=86400)
+_CACHE_I10_CHART = _BoundedTTLCache(maxsize=50, ttl=300)
+_CACHE_OHLCV = _BoundedTTLCache(maxsize=35, ttl=180)
+_CACHE_HIST_FUND = _BoundedTTLCache(maxsize=25, ttl=900)
+_CACHE_SELIC = _BoundedTTLCache(maxsize=2, ttl=43200)
 
 _TODAS_CACHES_MEMORIA = (
     _CACHE_YF,
@@ -177,15 +145,6 @@ class _ProgressoLote:
         self._lbl = None
         self._bar = None
         self._render(forcar=True)
-
-    @staticmethod
-    def _fmt_decorrido(segs: float) -> str:
-        s = max(0, int(segs))
-        h, resto = divmod(s, 3600)
-        m, r = divmod(resto, 60)
-        if h:
-            return f"{h}h {m:02d}m {r:02d}s"
-        return f"{m}m {r:02d}s" if m else f"{r}s"
 
     @staticmethod
     def _fmt_eta(segs: float) -> str:
@@ -313,45 +272,40 @@ class _BackgroundLoader:
         tks_yf: list[str],
         tks_news: list[str],
         tks_i10: list[str],
-        tks_leve: list[str],
     ):
         self.job_id = secrets.token_hex(4)
         self.sig = sig
         self.tks_yf = list(dict.fromkeys(tks_yf))
         self.tks_news = list(dict.fromkeys(tks_news))
         self.tks_i10 = list(dict.fromkeys(tks_i10))
-        self.tks_leve = list(dict.fromkeys(tks_leve))
         self.cancel_ev = threading.Event()
         self._lock = threading.Lock()
         self.inicio = time.monotonic()
         self.done = False
         self.cancelled = False
 
-        self.falt_leve = [
-            t for t in self.tks_leve
-            if _CACHE_YF_LEVE.get(t) is _CACHE_MISS and _CACHE_YF.get(t) is _CACHE_MISS
-        ]
         self.falt_yf = [t for t in self.tks_yf if _CACHE_YF.get(t) is _CACHE_MISS]
         self.falt_nw = [t for t in self.tks_news if _CACHE_NEWS.get(t) is _CACHE_MISS]
         self.falt_i10 = [t for t in self.tks_i10 if _CACHE_I10.get(t) is _CACHE_MISS]
 
-        self.n_leve = len(self.falt_leve)
         self.n_yf = len(self.falt_yf)
         self.n_nw = len(self.falt_nw)
         self.n_i10 = len(self.falt_i10)
-        self.total_peso = max(1.0, self.n_leve + (self.n_yf * 2.0) + (self.n_nw * 1.5) + (self.n_i10 * 2.0))
+        self.total_peso = max(1.0, (self.n_yf * 2.0) + (self.n_nw * 1.5) + (self.n_i10 * 2.0))
         self.peso_feito = 0.0
         self.feitos_itens = 0
         self.etapa = ""
         self.etapa_num = 0
-        self.etapa_total_etapas = sum(1 for q in (self.n_leve, self.n_yf, self.n_nw, self.n_i10) if q > 0)
+        self.etapa_total_etapas = sum(1 for q in (self.n_yf, self.n_nw, self.n_i10) if q > 0)
         self.etapa_feitos = 0
         self.etapa_total = 0
 
-        if self.n_yf > 0 or self.n_nw > 0 or self.n_i10 > 0:
-            self.titulo = f"Calculando Ranking (técnicos e notícias) para {len(set(self.tks_yf + self.tks_news + self.tks_i10))} ativo(s)"
+        if self.n_nw > 0 and (self.n_yf > 0 or self.n_i10 > 0):
+            self.titulo = f"Carregando dados de 6 anos, técnicos e notícias para {len(self.tks_yf)} ativo(s)"
+        elif self.n_nw > 0:
+            self.titulo = f"Carregando notícias (Rankear) para {len(self.tks_news)} ativo(s)"
         else:
-            self.titulo = f"Carregando cotações e dividendos para {self.n_leve} ativo(s)"
+            self.titulo = f"Carregando dados de 6 anos e técnicos para {len(self.tks_yf)} ativo(s)"
 
         self._thread = threading.Thread(target=self._run, daemon=True)
 
@@ -394,22 +348,6 @@ class _BackgroundLoader:
 
     def _run(self):
         try:
-            if self.falt_leve and not self.cancel_ev.is_set():
-                self._set_etapa("Cotações e dividendos", self.n_leve)
-
-                def _w_leve(tk_f: str, ev: threading.Event):
-                    if ev.is_set():
-                        return None
-                    res = _fetch_yf_leve(tk_f)
-                    return None if ev.is_set() else res
-
-                def _on_leve(res):
-                    tk_r, dados_r = res
-                    _CACHE_YF_LEVE.set(tk_r, dados_r, ttl=None if dados_r else TTL_FALHA_YAHOO)
-                    self._avancar(1.0)
-
-                _executar_lote_cancelavel_bg(self.falt_leve, _w_leve, 6, _on_leve, self.cancel_ev)
-
             if self.falt_yf and not self.cancel_ev.is_set():
                 self._set_etapa("Yahoo Finance", self.n_yf)
 
@@ -421,10 +359,23 @@ class _BackgroundLoader:
 
                 def _on_yf(res):
                     tk_r, dados_r = res
-                    _CACHE_YF.set(tk_r, dados_r, ttl=None if dados_r else TTL_FALHA_YAHOO)
+                    _CACHE_YF.set(tk_r, dados_r)
                     self._avancar(2.0)
 
                 _executar_lote_cancelavel_bg(self.falt_yf, _w_yf, 4, _on_yf, self.cancel_ev)
+
+            if self.falt_nw and not self.cancel_ev.is_set():
+                self._set_etapa("Notícias", self.n_nw)
+
+                def _w_nw(tk_f: str, ev: threading.Event):
+                    return _fetch_noticias_worker(tk_f, ev)
+
+                def _on_nw(res):
+                    tk_r, itens_r = res
+                    _CACHE_NEWS.set(tk_r, itens_r)
+                    self._avancar(1.5)
+
+                _executar_lote_cancelavel_bg(self.falt_nw, _w_nw, 8, _on_nw, self.cancel_ev)
 
             if self.falt_i10 and not self.cancel_ev.is_set():
                 self._set_etapa("Investidor10", self.n_i10)
@@ -437,23 +388,10 @@ class _BackgroundLoader:
 
                 def _on_i10(res):
                     tk_r, dados_r = res
-                    _CACHE_I10.set(tk_r, dados_r, ttl=None if dados_r else TTL_FALHA_YAHOO)
+                    _CACHE_I10.set(tk_r, dados_r)
                     self._avancar(2.0)
 
                 _executar_lote_cancelavel_bg(self.falt_i10, _w_i10, 4, _on_i10, self.cancel_ev)
-
-            if self.falt_nw and not self.cancel_ev.is_set():
-                self._set_etapa("Notícias", self.n_nw)
-
-                def _w_nw(tk_f: str, ev: threading.Event):
-                    return _fetch_noticias_worker(tk_f, ev)
-
-                def _on_nw(res):
-                    tk_r, itens_r = res
-                    _guardar_noticias(tk_r, itens_r)
-                    self._avancar(1.5)
-
-                _executar_lote_cancelavel_bg(self.falt_nw, _w_nw, 4, _on_nw, self.cancel_ev)
         finally:
             with self._lock:
                 self.done = True
@@ -494,8 +432,7 @@ def _frag_progresso_bg():
 
     with st.container(border=True):
         st.markdown(
-            f"⏳ **{snap['titulo']}** — **{fmt_num(pct, 1)}%** "
-            f"(⏱️ decorrido: {_ProgressoLote._fmt_decorrido(elapsed)} · {eta_txt}{etapa_txt}) "
+            f"⏳ **{snap['titulo']}** — **{fmt_num(pct, 1)}%** ({eta_txt}{etapa_txt}) "
             "· _Você já pode clicar e mexer nos ativos abaixo enquanto carrega_"
         )
         st.progress(frac)
@@ -1351,21 +1288,7 @@ def analisar_sentimento_noticias(itens: list[dict], agora_ts: float | None = Non
         "top_noticia_pos": top_pos,
     }
 
-TTL_FALHA_NOTICIAS = 900
-
-
-class _NoticiasIndisponiveis(list):
-    """Lista vazia que indica falha na consulta (diferente de 'não há notícias')."""
-
-    falhou = True
-
-
-def _guardar_noticias(ticker: str, itens: list):
-    _CACHE_NEWS.set(ticker, itens, ttl=TTL_FALHA_NOTICIAS if getattr(itens, "falhou", False) else None)
-
-
 def _fetch_noticias_worker(ticker: str, cancel_ev: threading.Event | None = None, agora_ts: float | None = None):
-    houve_resposta = False
     agora = agora_ts if agora_ts is not None else time.time()
     for q_str in (f'"{ticker}"', f"{ticker} ações"):
         if cancel_ev is not None and cancel_ev.is_set():
@@ -1373,22 +1296,9 @@ def _fetch_noticias_worker(ticker: str, cancel_ev: threading.Event | None = None
         try:
             url = "https://news.google.com/rss/search"
             params = {"q": q_str, "hl": "pt-BR", "gl": "BR", "ceid": "BR:pt-419"}
-            conteudo = None
-            for tentativa in range(3):
-                with requests.get(url, params=params, headers=HEADERS, timeout=6) as resp:
-                    if resp.status_code in (429, 503) and tentativa < 2:
-                        espera = 2.0 * (tentativa + 1)
-                    else:
-                        resp.raise_for_status()
-                        conteudo = resp.content
-                        break
-                if cancel_ev is not None:
-                    if cancel_ev.wait(espera):
-                        return None
-                else:
-                    time.sleep(espera)
-            root = ET.fromstring(conteudo)
-            houve_resposta = True
+            with requests.get(url, params=params, headers=HEADERS, timeout=6) as resp:
+                resp.raise_for_status()
+                root = ET.fromstring(resp.content)
             if cancel_ev is not None and cancel_ev.is_set():
                 root.clear()
                 return None
@@ -1431,7 +1341,7 @@ def _fetch_noticias_worker(ticker: str, cancel_ev: threading.Event | None = None
             continue
     if cancel_ev is not None and cancel_ev.is_set():
         return None
-    return ticker, [] if houve_resposta else _NoticiasIndisponiveis()
+    return ticker, []
 
 
 def buscar_noticias_lote(tickers_tuple: tuple[str, ...], _v: int = 3, on_step=None) -> dict[str, list[dict]]:
@@ -1458,12 +1368,12 @@ def buscar_noticias_lote(tickers_tuple: tuple[str, ...], _v: int = 3, on_step=No
 
         def _on_item_nw(res):
             t, itens_r = res
-            _guardar_noticias(t, itens_r)
+            _CACHE_NEWS.set(t, itens_r)
             out[t] = itens_r
             if on_step:
                 on_step()
 
-        _executar_lote_cancelavel(faltantes, _one, max_workers=4, on_item=_on_item_nw)
+        _executar_lote_cancelavel(faltantes, _one, max_workers=8, on_item=_on_item_nw)
         gc.collect()
     return out
 
@@ -1483,8 +1393,6 @@ def _ler_sentimento_noticias_cache_lote(tickers_tuple: tuple[str, ...]) -> dict[
     out: dict[str, dict] = {}
     for tk, itens in noticias_lote.items():
         analise = analisar_sentimento_noticias(itens, agora_ts=agora_ts)
-        if getattr(itens, "falhou", False):
-            analise = {**analise, "news_resumo": "⚠️ Notícias indisponíveis", "indisponivel": True}
         out[tk] = {**analise, "noticias": itens}
     return out
 
@@ -1523,11 +1431,11 @@ def carregar_setores_fundamentus() -> dict[str, str]:
             soup.decompose()
 
 
-def _ler_tabela_fundamentus(url: str, session: requests.Session | None = None, timeout: float = 20) -> list[dict]:
+def _ler_tabela_fundamentus(url: str, session: requests.Session | None = None) -> list[dict]:
     cliente = session or requests
     soup = None
     try:
-        with cliente.get(url, headers=HEADERS, timeout=timeout) as resp:
+        with cliente.get(url, headers=HEADERS, timeout=20) as resp:
             resp.raise_for_status()
             if not resp.encoding or resp.encoding.lower() in ("ascii", "utf-8"):
                 resp.encoding = "ISO-8859-1"
@@ -2995,142 +2903,73 @@ def carregar_todos_ativos_b3() -> list[dict]:
     return _carregar_todos_ativos_b3_cached()
 
 
-_ARQ_SETORES = os.path.join(tempfile.gettempdir(), "painel_b3_setores.json")
-_PAUSA_FALHA_SETORES = 180
-
-
-def _ler_setores_disco():
-    """Recupera a última lista de setores obtida com sucesso (sobrevive a reinícios do app)."""
-    est = _ESTADO["setores"]
-    with est["lock"]:
-        if est["disco_lido"]:
-            return
-        est["disco_lido"] = True
-        try:
-            with open(_ARQ_SETORES, encoding="utf-8") as f_set:
-                salvo = json.load(f_set)
-            est["por_sid"].update(salvo.get("por_sid") or {})
-            est["por_ticker"].update(salvo.get("por_ticker") or {})
-        except (OSError, ValueError):
-            pass
-
-
-def _salvar_setores_disco():
-    est = _ESTADO["setores"]
-    with est["lock"]:
-        try:
-            tmp_set = f"{_ARQ_SETORES}.tmp"
-            with open(tmp_set, "w", encoding="utf-8") as f_set:
-                json.dump({"por_sid": dict(est["por_sid"]), "por_ticker": dict(est["por_ticker"])}, f_set)
-            os.replace(tmp_set, _ARQ_SETORES)
-        except OSError:
-            pass
-
-
-def _baixar_setores_fundamentus(setor_ids: list[str]):
-    """Baixa os setores um a um, com intervalo. Após 3 falhas seguidas, aguarda antes de tentar de novo."""
-    est = _ESTADO["setores"]
-    if not setor_ids or time.monotonic() < est["proxima_tentativa"]:
-        return
-    houve_sucesso = False
-    with requests.Session() as sess_s:
-        sess_s.headers.update(HEADERS)
-        try:
-            sess_s.get("https://www.fundamentus.com.br/buscaavancada.php", timeout=8)
-        except Exception:
-            pass
-        falhas_seg = 0
-        # Quem já falhou vai para o fim da fila, para não travar os demais setores
-        for sid in sorted(setor_ids, key=lambda x: est["falhas"].get(x, 0)):
-            if _CACHE_SETORES_ID.get(sid) is not _CACHE_MISS:
-                continue
-            papeis_ok = None
-            for tentativa in range(2):
-                try:
-                    linhas = _ler_tabela_fundamentus(
-                        f"https://www.fundamentus.com.br/resultado.php?setor={sid}", session=sess_s, timeout=8
-                    )
-                    papeis_ok = [row.get("Papel", "").strip().upper() for row in linhas if row.get("Papel", "").strip()]
-                    if papeis_ok:
-                        break
-                except Exception:
-                    pass
-                time.sleep(1.0 * (tentativa + 1))
-            if papeis_ok:
-                falhas_seg = 0
-                houve_sucesso = True
-                _CACHE_SETORES_ID.set(sid, papeis_ok)
-                est["por_sid"][sid] = papeis_ok
-            else:
-                falhas_seg += 1
-                est["falhas"][sid] = est["falhas"].get(sid, 0) + 1
-                if falhas_seg >= 3:
-                    est["proxima_tentativa"] = time.monotonic() + _PAUSA_FALHA_SETORES
-                    break
-            time.sleep(0.35)
-    if houve_sucesso:
-        _salvar_setores_disco()
-    gc.collect()
-
-
-def _mapa_dos_setores(setor_ids, setores_dict: dict[str, str]) -> dict[str, str]:
-    """Monta {ticker: setor} com o que já foi baixado (cache atual ou último sucesso)."""
-    id_para_nome = {v: k for k, v in setores_dict.items()}
-    mapa: dict[str, str] = {}
-    for sid in dict.fromkeys(setor_ids):
-        papeis = _CACHE_SETORES_ID.get(sid)
-        if papeis is _CACHE_MISS:
-            papeis = _ESTADO["setores"]["por_sid"].get(sid, [])
-        for papel in papeis:
-            mapa[papel] = id_para_nome.get(sid, f"Setor {sid}")
-    return mapa
-
-
-def carregar_tickers_por_setor(setor_ids: tuple[str, ...]) -> dict[str, str]:
-    """Carga imediata, usada só para os poucos setores necessários agora."""
+def carregar_tickers_por_setor(setor_ids: tuple[str, ...], _v: int = 5) -> dict[str, str]:
     if not setor_ids:
         return {}
-    _ler_setores_disco()
+    mapa_setor: dict[str, str] = {}
     setores_dict = carregar_setores_fundamentus()
-    _baixar_setores_fundamentus([sid for sid in setor_ids if _CACHE_SETORES_ID.get(sid) is _CACHE_MISS])
-    return _mapa_dos_setores(setor_ids, setores_dict)
+    id_para_nome = {v: k for k, v in setores_dict.items()}
+
+    faltantes: list[str] = []
+    por_sid: dict[str, list[str]] = {}
+    for sid in dict.fromkeys(setor_ids):
+        cached = _CACHE_SETORES_ID.get(sid)
+        if cached is not _CACHE_MISS:
+            por_sid[sid] = cached
+        else:
+            faltantes.append(sid)
+
+    if faltantes:
+        with requests.Session() as sess_s:
+            sess_s.headers.update(HEADERS)
+            try:
+                sess_s.get("https://www.fundamentus.com.br/buscaavancada.php", timeout=8)
+            except Exception:
+                pass
+            falhas_seg = 0
+            for sid in faltantes:
+                url_s = f"https://www.fundamentus.com.br/resultado.php?setor={sid}"
+                papeis_ok = None
+                for tentativa in range(2):
+                    try:
+                        linhas = _ler_tabela_fundamentus(url_s, session=sess_s)
+                        cand = [row.get("Papel", "").strip().upper() for row in linhas if row.get("Papel", "").strip()]
+                        if cand:
+                            papeis_ok = cand
+                            break
+                    except Exception:
+                        pass
+                    time.sleep(0.5 * (tentativa + 1))
+                if papeis_ok:
+                    falhas_seg = 0
+                    _CACHE_SETORES_ID.set(sid, papeis_ok)
+                    por_sid[sid] = papeis_ok
+                else:
+                    falhas_seg += 1
+                    if falhas_seg >= 4:
+                        break
+                time.sleep(0.08)
+        gc.collect()
+
+    for sid, papeis in por_sid.items():
+        nome_setor = id_para_nome.get(sid, f"Setor {sid}")
+        for papel in papeis:
+            mapa_setor[papel] = nome_setor
+    return mapa_setor
 
 
-def setores_em_carregamento() -> bool:
-    thread_set = _ESTADO["setores"]["thread"]
-    return thread_set is not None and thread_set.is_alive()
-
-
-def carregar_mapa_todos_setores() -> dict[str, str]:
-    """Responde na hora (CVM + setores já baixados) e completa o Fundamentus em segundo plano."""
-    _ler_setores_disco()
-    est = _ESTADO["setores"]
+def carregar_mapa_todos_setores(_v: int = 5) -> dict[str, str]:
     mapa: dict[str, str] = {}
     try:
         mapa.update(carregar_setores_cvm_tickers())
     except Exception:
         pass
-    mapa.update(est["por_ticker"])
     try:
         setores_dict = carregar_setores_fundamentus()
-        ids_todos = list(setores_dict.values())
-        faltam = [sid for sid in ids_todos if _CACHE_SETORES_ID.get(sid) is _CACHE_MISS]
-        with est["lock"]:
-            if faltam and not setores_em_carregamento() and time.monotonic() >= est["proxima_tentativa"]:
-                est["thread"] = threading.Thread(target=_baixar_setores_fundamentus, args=(faltam,), daemon=True)
-                est["thread"].start()
-        mapa.update(_mapa_dos_setores(ids_todos, setores_dict))
+        mapa.update(carregar_tickers_por_setor(tuple(setores_dict.values()), _v=_v))
     except Exception:
         pass
     return mapa
-
-
-def completar_setores_por_empresa(mapa: dict[str, str], tickers: list[str]):
-    """Classes da mesma empresa (ON, PN, Unit) compartilham o setor: BBDC3 -> BBDC4."""
-    por_raiz = {tk[:4]: setor for tk, setor in mapa.items() if setor}
-    for tk in tickers:
-        if not mapa.get(tk) and tk[:4] in por_raiz:
-            mapa[tk] = por_raiz[tk[:4]]
 
 
 def _fetch_yf(ticker: str) -> tuple[str, dict]:
@@ -3521,7 +3360,7 @@ def buscar_yahoo_leve_lote(tickers_tuple: tuple[str, ...], on_step=None) -> dict
 
         def _on_item_yf_leve(res):
             ticker, dados = res
-            _CACHE_YF_LEVE.set(ticker, dados, ttl=None if dados else TTL_FALHA_YAHOO)
+            _CACHE_YF_LEVE.set(ticker, dados)
             resultados[ticker] = dados
             if on_step:
                 on_step()
@@ -4859,7 +4698,7 @@ DICIONARIO_TERMOS = {
     "Faixa de Preço do Modelo": {
         "categoria": "💵 Dividendos & Preços-Teto",
         "nome_completo": "Teto com Margem de Segurança vs Zona de Sobrepreço",
-        "o_que_e": "Duas faixas calculadas sobre o Preço Justo Consolidado, o mesmo da Margem de Segurança: Teto com Margem = 85% do justo e Sobrepreço = 115% do justo. Em empresas cíclicas: 75% e 100%.",
+        "o_que_e": "Define duas faixas: o Teto com Margem (menor valor entre Graham Ajustado e o teto ponderado 60% Bazin Atual/Proj + 40% Mediana 6a com trava 1,25x Bazin Atual, descontado em 15%) e a Zona de Sobrepreço (para Bancos/Seguradoras: menor valor entre Graham e VPA × clamp(ROE/14%, 0,65, 1,50); para demais: menor valor entre 1,25× Graham e DY 4%).",
         "como_interpretar": "Abaixo do Teto com Margem o ativo oferece ótimo desconto; entre o Teto e o Sobrepreço está em faixa intermediária; acima da Zona de Sobrepreço dispara alerta de esticamento.",
     },
     "ROE": {
@@ -4920,7 +4759,7 @@ DICIONARIO_TERMOS = {
         "categoria": "🎯 Conceitos do Painel",
         "nome_completo": "Selos Quantitativos de Classificação (Excelente, Bom, Regular, Indeciso, Esticado, Crítico)",
         "o_que_e": "Resumo visual automático que cruza fundamentos, descontos patrimoniais (P/VP ≤ 1,05), faixa de preço, divergência LP/CP, técnica e notícias.",
-        "como_interpretar": "🟢 Excelente: Geral ≥ 72, LP ≥ 70, cotação até o Teto com Margem, os 3 métodos de preço justo sem divergência acima de 5x, ROE ≥ 10% e nenhum alerta. 🔵 Bom: Geral e LP ≥ 60. 🟠 Indeciso: dados atípicos a verificar, técnica fraca, rali sem fundamento ou notícias negativas. 🟣 Esticado: IFR ≥ 70 ou cotação acima do sobrepreço perto da máxima. 🔴 Crítico: prejuízo, alavancagem crítica ou RJ.",
+        "como_interpretar": "🟢 Excelente: Geral ≥ 72, LP ≥ 70, MS > +10% e abaixo do sobrepreço. 🔵 Bom: Desconto Patrimonial (P/VP ≤ 1,05), Qualidade (ROE ≥ 15% e MS ≥ -10%) ou Acúmulo LP. 🟠 Indeciso: |LP - CP| ≥ 20 ou notícia negativa/queda de ROE. 🟣 Esticado: IFR ≥ 70 ou Cotação > Sobrepreço. 🔴 Crítico: prejuízo, alavancagem crítica ou RJ.",
     },
 }
 
@@ -5092,8 +4931,7 @@ def _dados_faixa_preco(r: dict) -> dict:
     eh_banco_seg_fp = bool(r.get("eh_banco_seg", False)) or any(
         k in setor_norm_fp for k in ("banco", "intermediarios financeiros", "seguro", "previdencia")
     )
-    eh_ciclica_fp = bool(r.get("eh_ciclica", False))
-    regra_sp_lbl = "Preço Justo Consolidado: teto 75% / sobrepreço 100% (cíclica)" if eh_ciclica_fp else "Preço Justo Consolidado: teto 85% / sobrepreço 115%"
+    regra_sp_lbl = "P/VP(ROE/Ke) / Graham Adj · Setor Financeiro" if eh_banco_seg_fp else "DY 4% / Graham Adj 1,25x / Justo 1,30x"
 
     return {
         "tem_dados": (teto_f is not None or sobre_f is not None),
@@ -5321,11 +5159,7 @@ def gerar_justificativa_detalhada(r: dict, modo: str = "score_geral") -> str:
             frase_val += " (cobertura de 2 métodos independentes)"
         partes.append(frase_val + ".")
 
-        if r.get("alertas"):
-            partes.append(f"⚠️ Antes de decidir, confirme: {'; '.join(r['alertas'])}.")
-        elif eh_value_trap:
-            partes.append(f"DY de {fmt_num(dy_12m, 1)}% em 12 meses, que não compensa o risco apontado pela trava.")
-        elif float(detalhes.get("dy_recorrente") or 0.0) >= 6.0:
+        if dy_12m >= 6.0:
             partes.append(f"Excelente perfil para acúmulo e renda passiva com dividendos de {fmt_num(dy_12m, 1)}% em 12 meses.")
         elif dy_12m >= 3.5:
             partes.append(f"Entrega retorno intermediário em proventos (DY de {fmt_num(dy_12m, 1)}%), equilibrando renda e crescimento.")
@@ -5345,10 +5179,6 @@ def gerar_justificativa_detalhada(r: dict, modo: str = "score_geral") -> str:
                 partes.append(
                     f"IFR em {fmt_num(ifr_14, 1)}, porém com trava de tendência acionada (preço >10% abaixo da MM200), "
                     "evitando sinal falso de compra em queda."
-                )
-            elif 35.0 <= ifr_14 <= 48.0 and eh_value_trap:
-                partes.append(
-                    f"IFR em {fmt_num(ifr_14, 1)}: o sinal técnico não anula o risco apontado pela trava anti-armadilha."
                 )
             elif 35.0 <= ifr_14 <= 48.0:
                 partes.append(
@@ -5435,10 +5265,6 @@ def gerar_justificativa_detalhada(r: dict, modo: str = "score_geral") -> str:
             base_lp += f", embora negocie {abs(avg_ms):.1f}% acima do valor justo consolidado"
 
     sinais_alerta_cp = []
-    if r.get("news_indisponivel"):
-        news_resumo = "não verificado (falha ao consultar notícias)"
-    if r.get("alertas"):
-        base_lp += f" (⚠️ verificar: {'; '.join(r['alertas'])})"
     if ifr_14 is not None and ifr_14 >= 70.0:
         sinais_alerta_cp.append(f"IFR esticado em {fmt_num(ifr_14, 1)} (sobrecompra)")
     elif ifr_14 is not None and ifr_14 < 30.0:
@@ -5485,36 +5311,6 @@ def gerar_relatorio_auditoria_ia(
             return "N/D"
         return f"R$ {fmt_num(float(v))}"
 
-    def _vfmt(v):
-        if v is None:
-            return "N/D"
-        if isinstance(v, bool):
-            return "True" if v else "False"
-        if isinstance(v, (int, float)):
-            try:
-                if isinstance(v, float) and (math.isnan(v) or math.isinf(v)):
-                    return "N/D"
-            except Exception:
-                pass
-            return f"{v:.6g}"
-        if isinstance(v, (list, tuple)):
-            return "[" + ", ".join(_vfmt(x) for x in v) + "]"
-        return str(v)
-
-    def _fmt_trace(tr):
-        if not tr:
-            return "N/D"
-        return " | ".join(f"{k}={_vfmt(v)}" for k, v in sorted(tr.items()))
-
-    def _fmt_raw(it):
-        partes = []
-        for k, v in sorted(it.items()):
-            if str(k).startswith("_"):
-                continue
-            if v is None or isinstance(v, (bool, int, float)) or (isinstance(v, str) and len(v) <= 160 and "<" not in v):
-                partes.append(f"{k}={_vfmt(v)}")
-        return " | ".join(partes) or "N/D"
-
     agora_s = datetime.now(BRT).strftime("%d/%m/%Y %H:%M:%S BRT")
     linhas: list[str] = [
         "# AUDITORIA COMPLETA DO MOTOR QUANTITATIVO — PAINEL VALUATION B3",
@@ -5529,7 +5325,7 @@ def gerar_relatorio_auditoria_ia(
         f"- Filtro de vereditos: {', '.join(filtros_ctx.get('vereditos') or []) or 'Todos'}",
         f"- Busca código/tabela: {filtros_ctx.get('busca') or 'Nenhuma'}",
         "",
-        "## 2. METODOLOGIA, FÓRMULAS E PESOS DO SCORE (resumo; o código-fonte exato está na seção 5 e o rastro numérico de cada ativo na seção 4)",
+        "## 2. METODOLOGIA, FÓRMULAS E PESOS DO SCORE",
         "- Score Geral (0–100) = 0,85 × Score_LP + 0,15 × Score_CP (com trava: se LP < 55, Geral ≤ LP + 8; se ValueTrap, Geral ≤ LP).",
         "- Score Longo Prazo (LP, 0–100) por 5 trilhas setoriais:",
         "  • Valuation (até 55 pts): MS Consolidada = mediana do tripé {Bazin Dinâmico, Graham Ajustado por ROE/Ke=14%, Múltiplo Justo setorial}, limitada a [-100%, +150%] (Cíclicas: máx +35%); pontos de MS (-40% a +60% → 0–32) × Fator de Confiança (1 método 0,65; 2 métodos 0,85; 3 métodos 1,0; dispersão > 3x → 0,70) + Múltiplos [15 pts] + Dividendos/FCF [8 pts, teto 3,2 pts se DY > 14%].",
@@ -5539,9 +5335,8 @@ def gerar_relatorio_auditoria_ia(
         "  • Trava Anti-Armadilha: limita LP a 50 pts (e Geral <= LP) se Marg. Líq < 0 (não-bancos), ROE < 0, Dív.Líq/EBITDA > 4,5x (ou Dív/PL > 3,0x não-utilities) ou RJ/falência.",
         "- Score Curto Prazo (CP, 0–100):",
         "  • IFR 14d (45 pts; trava máx 18 pts se Cotação < 0,90×MM200) + Médias Móveis anti-esticamento (20 pts: MM200 até 8 + MM50 até 6 + MM20 até 6) + Volume Direcional 5d/60d (15 pts) + News Score 30d (15 pts) + Força Relativa vs IBOV 30d (5 pts).",
-        "- Faixa de Preço do Modelo: deriva do mesmo Preço Justo Consolidado da MS. Teto com Margem = 0,85 × Justo; Sobrepreço = 1,15 × Justo (Cíclicas: 0,75 e 1,00). Em Cíclicas, a MS pontua no máximo até +35%.",
-        "- Qualidade: Bazin só entra no preço justo com 3+ anos de dividendos; pontos de renda usam o DY recorrente (12m limitado a 1,25 × média aparada; com histórico curto, 60% do DY limitado a 12%). Dispersão > 3x: confiança 0,70; > 5x: 0,55. Alertas graves (DY > 25%; Marg. Líq > 1,5 × Marg. EBIT e 10 p.p. acima, exceto financeiras; Real Estate com Dív.Líq/EBITDA > 6x): LP × 0,92 (um) ou × 0,85 (dois ou mais).",
-        "- Vereditos: Crítico (prejuízo, PL negativo, ROE<=0, alavancagem>4,5x em Utilities/Geral, RJ) -> Esticado (IFR>=70 ou Cotação > Sobrepreço com queda < 20% da máxima 52s) -> Regular 'Acima do Valor Justo' (Cotação > Sobrepreço com queda >= 20% da máxima 52s) -> Indeciso (LP>=70 e CP<40, LP<50 e CP>=70, ou News<=-4) -> Indeciso 'Dados Atípicos' (alerta grave com Geral e LP>=60) -> Excelente (Geral>=72, LP>=70, os 3 métodos com dispersão<=5x, ROE>=10% e Cotação<=Teto) -> Bom (Geral>=60 e LP>=60: Desc. Patrimonial se P/VP<=0,95, ROE>=10% e P/VP<=ROE/14 / DY>=7,5% / ROE>=16% e ROIC>=12% / Equilibrado) -> Regular. Alerta de divergência LP/CP só quando |LP-CP|>=20 e o menor dos dois é < 55.",
+        "- Faixa de Preço do Modelo: Teto com Margem = min(Graham Adj, 0,85 × [Bazin Dinâmico | Preço Justo Consolidado p/ Bancos | Múltiplo Justo p/ Utilities em capex]); Sobrepreço: Bancos = VPA × clamp((ROE-5%)/9%, 0,40, 1,60) × 1,15 (mesmo P/VP justo do Múltiplo Justo); demais = min(1,25×Graham Adj, DPA ref/0,04, 1,30×Preço Justo Consolidado), sempre >= 1,15×Teto. Em Cíclicas o Preço Justo Consolidado é limitado a MS +35% (lucro de pico de ciclo). Manchetes de resumo de mercado e de movimento de preço puro têm peso mínimo no News Score.",
+        "- Vereditos: Crítico (prejuízo, PL negativo, ROE<=0, alavancagem>4,5x em Utilities/Geral, RJ) -> Esticado (IFR>=70 ou Cotação > Sobrepreço com queda < 20% da máxima 52s) -> Regular 'Acima do Valor Justo' (Cotação > Sobrepreço com queda >= 20% da máxima 52s) -> Indeciso (LP>=70 e CP<40, LP<50 e CP>=70, ou News<=-4) -> Excelente (Geral>=72, LP>=70, MS>10% e Cotação<=Teto) -> Bom (Geral>=60 e LP>=60: Desc. Patrimonial se P/VP<=0,95, ROE>=10% e P/VP<=ROE/14 / DY>=7,5% / ROE>=16% e ROIC>=12% / Equilibrado) -> Regular. Alerta de divergência LP/CP só quando |LP-CP|>=20 e o menor dos dois é < 55.",
         "",
     ]
 
@@ -5556,15 +5351,6 @@ def gerar_relatorio_auditoria_ia(
     pos_lp_map = {r["ticker"]: i for i, r in enumerate(rank_lp, 1)}
     pos_cp_map = {r["ticker"]: i for i, r in enumerate(rank_cp, 1)}
 
-    sem_news = [r["ticker"] for r in itens if r.get("news_indisponivel")]
-    nao_rk = sum(1 for r in itens if not r.get("_rankeado"))
-    linhas.extend([
-        "## COBERTURA DOS DADOS",
-        f"- Ativos com notícias não verificadas (falha na consulta): {len(sem_news)}" + (f" ({', '.join(sem_news)})" if sem_news else ""),
-        f"- Ativos ainda não rankeados (dados incompletos): {nao_rk}",
-        "- O modelo não passou por backtest: a nota ordena critérios quantitativos e não prevê retorno.",
-        "",
-    ])
     linhas.append("## 3. COMPARATIVO DOS 3 MÓDULOS DE RANKING")
     linhas.append("### 3.1 Ranking Geral (85% LP + 15% CP)")
     for i, r in enumerate(rank_geral, 1):
@@ -5607,28 +5393,11 @@ def gerar_relatorio_auditoria_ia(
             f"- Diagnóstico Módulo Geral: {j_g}",
             f"- Diagnóstico Módulo Longo Prazo: {j_lp}",
             f"- Diagnóstico Módulo Curto Prazo: {j_cp}",
-            f"- Rastro de cálculo (valores intermediários do motor): {_fmt_trace(det.get('trace'))}",
-            f"- Dados brutos completos do ativo (todos os campos escalares): {_fmt_raw(r)}",
             "",
         ])
 
-    linhas.append("## 5. CÓDIGO-FONTE EXATO DO MOTOR (versão em execução; em caso de divergência com o resumo da seção 2, ESTE código é a verdade)")
-    linhas.append(f"- Parâmetros globais: yield_exigido_bazin={_vfmt(globals().get('yield_bazin_din'))} | retorno_IBOV_30d={_vfmt(globals().get('ibov_ret_30d_global'))} | Ke_Graham=14% | transmissoras={_vfmt(len(globals().get('TRANSMISSORAS_B3') or []))} tickers")
-    linhas.append("")
-    for _nome_fn in ("mapear_trilha", "calcular_score", "montar_item_completo", "_dados_faixa_preco", "analisar_sentimento_noticias", "_classificar_sentimento_noticia", "gerar_justificativa_detalhada"):
-        _fn_obj = globals().get(_nome_fn)
-        try:
-            _src_fn = inspect.getsource(_fn_obj) if _fn_obj is not None else ""
-        except Exception:
-            _src_fn = ""
-        linhas.append(f"### Função {_nome_fn}()")
-        linhas.append("```python")
-        linhas.append(_src_fn.rstrip() if _src_fn else "# (código-fonte indisponível nesta execução)")
-        linhas.append("```")
-        linhas.append("")
-
     linhas.extend([
-        "## 6. PEDIDO DE AUDITORIA PARA A IA",
+        "## 5. PEDIDO DE AUDITORIA PARA A IA",
         "Com base nos dados, sub-scores, fórmulas, pesos e rankings acima:",
         "1. A pontuação de Score Geral, Longo Prazo e Curto Prazo e o ordenamento dos ativos estão coerentes com os fundamentos e momento técnico?",
         "2. Há algum viés, distorção por setor (ex.: bancos, elétricas, commodities), dado faltante penalizando injustamente ou regra de veredito que deveria ser calibrada?",
@@ -6978,9 +6747,6 @@ def mapear_trilha(setor: str, subsetor: str = "", segmento: str = "") -> str:
     return "GERAL_VAREJO_TECH_IND"
 
 
-MIN_ANOS_DIVIDENDOS = 3
-
-
 def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazin: float | None, graham: float | None) -> dict:
     cot = float(d.get("cotacao") or 0.0)
     setor_str = str(d.get("setor_oficial") or d.get("setor_nome") or d.get("setor") or "")
@@ -7043,58 +6809,59 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         # EBITDA contábil de transmissoras é subestimado (ativo de contrato da receita regulada): desconta 1,5x
         div_liq_efetiva = max(0.0, float(div_liq_efetiva) - 1.5)
 
-    # === 0.1) DIVIDENDO RECORRENTE ===
-    historico_div_ok = anos_hist >= MIN_ANOS_DIVIDENDOS
-    if historico_div_ok and dpa_med_5a > 0 and cot > 0:
-        dy_rec = min(dy_12m, (dpa_base / cot) * 100.0)
-    else:
-        # Sem 3 anos de histórico não há como saber se o provento se repete
-        dy_rec = min(dy_12m, 12.0) * 0.6
-
     # === 1) VALUATION ROBUSTO: TRIPÉ DE MÉTODOS INDEPENDENTES + MS ===
-    bazin_no_tripe = pt_bazin if historico_div_ok else None
-    pts_tripe = [float(x) for x in (bazin_no_tripe, graham, pt_mult_justo) if x is not None and float(x) > 0]
+    pts_tripe = [float(x) for x in (pt_bazin, graham, pt_mult_justo) if x is not None and float(x) > 0]
     n_metodos = len(pts_tripe)
     fator_confianca = 0.65 if n_metodos == 1 else (0.85 if n_metodos == 2 else 1.0)
-    # Métodos muito divergentes indicam dado inconsistente (split, unidade, lucro ou provento atípico): reduz a confiança
-    dispersao = (max(pts_tripe) / min(pts_tripe)) if n_metodos >= 2 else 1.0
-    if dispersao > 5.0:
-        fator_confianca = min(fator_confianca, 0.55)
-    elif dispersao > 3.0:
+    # Métodos muito divergentes (ex.: 8x entre o menor e o maior) indicam dado inconsistente (split/unidade): reduz a confiança
+    if n_metodos >= 2 and min(pts_tripe) > 0 and (max(pts_tripe) / min(pts_tripe)) > 3.0:
         fator_confianca = min(fator_confianca, 0.70)
 
     if pts_tripe and cot > 0:
         pts_ord = sorted(pts_tripe)
         mid_m = len(pts_ord) // 2
         pt_justo_consolidado = pts_ord[mid_m] if (len(pts_ord) % 2 == 1) else ((pts_ord[mid_m - 1] + pts_ord[mid_m]) / 2.0)
+        if eh_ciclica:
+            # Lucro de pico de ciclo infla Graham/Múltiplo Justo: limita o preço justo a +35% de margem de segurança
+            pt_justo_consolidado = min(pt_justo_consolidado, cot / 0.65)
         ms_bruta = ((pt_justo_consolidado - cot) / pt_justo_consolidado) * 100.0 if pt_justo_consolidado > 0 else -100.0
         ms_consolidada = max(-100.0, min(150.0, ms_bruta))
-        # Cíclicas: lucro de pico de ciclo infla o preço justo, então a margem só pontua até +35%
-        ms_para_pts = max(-40.0, min(35.0 if eh_ciclica else 60.0, ms_consolidada))
+        ms_para_pts = max(-40.0, min(60.0, ms_consolidada))
         pts_ms = max(0.0, min(32.0, ((ms_para_pts + 40.0) / 100.0) * 32.0)) * fator_confianca
     else:
         pt_justo_consolidado = None
         ms_consolidada = None
         pts_ms = 0.0
 
-    # === 2) FAIXA DE PREÇO DO MODELO: derivada do MESMO preço justo usado na margem de segurança ===
-    # Assim a faixa, a MS e o veredito nunca se contradizem. Cíclicas exigem margem maior.
-    mult_teto, mult_sobre = (0.75, 1.00) if eh_ciclica else (0.85, 1.15)
-    if pt_justo_consolidado and pt_justo_consolidado > 0:
-        preco_teto_modelo = pt_justo_consolidado * mult_teto
-        preco_sobrepreco = pt_justo_consolidado * mult_sobre
-    else:
-        preco_teto_modelo = None
-        preco_sobrepreco = None
+    # === 2) FAIXA DE PREÇO DO MODELO (CONSISTENTE E UNIVERSAL) ===
+    cands_teto = []
+    if graham and graham > 0:
+        cands_teto.append(float(graham))
+    em_capex_utilities = eh_utilities and dy_12m < 4.5 and (div_liq_efetiva is None or div_liq_efetiva < 3.0) and pt_mult_justo and float(pt_mult_justo) > 0
+    if em_capex_utilities:
+        cands_teto.append(float(pt_mult_justo) * 0.85)
+    elif eh_banco_seg and pt_justo_consolidado and pt_justo_consolidado > 0:
+        cands_teto.append(float(pt_justo_consolidado) * 0.85)
+    elif pt_bazin and pt_bazin > 0:
+        cands_teto.append(float(pt_bazin) * 0.85)
+    preco_teto_modelo = min(cands_teto) if cands_teto else None
 
-    # === 2.1) ALERTAS DE QUALIDADE DOS DADOS (impedem veredito de compra e reduzem o Score LP) ===
-    alertas_graves = []
-    if dy_12m > 25.0:
-        alertas_graves.append(f"DY de {fmt_num(dy_12m, 1)}% é extraordinário ou dado distorcido")
-    if (not eh_banco_seg) and marg_liq is not None and marg_ebit is not None and marg_liq > 10.0 and marg_liq > max(marg_ebit, 0.0) * 1.5 and (marg_liq - marg_ebit) > 10.0:
-        alertas_graves.append("lucro muito acima do resultado operacional (possível ganho não recorrente)")
-    if eh_real_estate and div_liq_efetiva is not None and div_liq_efetiva > 6.0:
-        alertas_graves.append(f"Dív.Líq/EBITDA de {fmt_num(div_liq_efetiva)}x muito alta")
+    if eh_banco_seg:
+        fator_roe_sp = max(0.40, min(1.60, (float(roe) - 5.0) / 9.0)) if roe is not None else 1.0
+        preco_sobrepreco = (float(vpa) * fator_roe_sp * 1.15) if (vpa is not None and float(vpa) > 0) else (float(graham) * 1.15 if graham else None)
+    else:
+        dpa_ref_sp = max(dpa_12m_v, dpa_med_5a * 0.85) if (dpa_12m_v > 0 or dpa_med_5a > 0) else 0.0
+        p_yield_4pct = (dpa_ref_sp / 0.04) if dpa_ref_sp > 0 else None
+        p_graham_125 = (float(graham) * 1.25) if (graham and graham > 0) else None
+        p_justo_130 = (float(pt_justo_consolidado) * 1.30) if (pt_justo_consolidado and pt_justo_consolidado > 0) else None
+        if em_capex_utilities and pt_mult_justo:
+            cands_sp = [x for x in (p_graham_125, float(pt_mult_justo) * 1.15, p_justo_130) if x is not None]
+        else:
+            cands_sp = [x for x in (p_graham_125, p_yield_4pct, p_justo_130) if x is not None]
+        preco_sobrepreco = min(cands_sp) if cands_sp else None
+
+    if preco_sobrepreco is not None and preco_teto_modelo is not None and preco_teto_modelo > 0:
+        preco_sobrepreco = max(preco_teto_modelo * 1.15, preco_sobrepreco)
 
     # === 3) SCORE LONGO PRAZO: Val(55) + Rent(30) + Saúde(30) + News(5) = 120 brutos, comprimidos acima de 85 para caber em 0-100 ===
     if eh_banco_seg:
@@ -7114,13 +6881,13 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         pts_mult = min(15.0, pts_pvp_m + pts_pl_m + pts_ev)
 
     if eh_ciclica and fcf_yield is not None:
-        pts_div = min(8.0, min(4.8, (max(0.0, dy_rec) / 8.0) * 4.8) + max(0.0, min(3.2, (fcf_yield / 10.0) * 3.2)))
+        pts_div = min(8.0, min(4.8, (max(0.0, dy_12m) / 8.0) * 4.8) + max(0.0, min(3.2, (fcf_yield / 10.0) * 3.2)))
     elif trilha == "GERAL_VAREJO_TECH_IND" and dy_12m < 3.0 and roe is not None and roe >= 16.0:
-        pts_div = min(8.0, (max(0.0, dy_rec) / 6.0) * 4.0 + (min(anos_hist, 5) / 5.0) * 2.4 + 2.4)
+        pts_div = min(8.0, (max(0.0, dy_12m) / 6.0) * 4.0 + (min(anos_hist, 5) / 5.0) * 2.4 + 2.4)
     elif dy_12m <= 0.0 and dpa_med_5a <= 0.0 and anos_hist <= 0:
         pts_div = 0.0
     else:
-        pts_div = min(8.0, min(5.6, (max(0.0, dy_rec) / 8.0) * 5.6) + (min(2.4, (min(anos_hist, 5) / 5.0) * 2.4) if anos_hist > 0 else 0.0))
+        pts_div = min(8.0, min(5.6, (max(0.0, dy_12m) / 8.0) * 5.6) + (min(2.4, (min(anos_hist, 5) / 5.0) * 2.4) if anos_hist > 0 else 0.0))
     if dy_12m > 14.0:
         # DY extremo costuma refletir lucro não recorrente ou preço em colapso: não é premiado como renda sustentável
         pts_div = min(pts_div, 3.2)
@@ -7246,8 +7013,6 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
     if div_liq_efetiva is not None and div_liq_efetiva > 4.5 and trilha in ("CONCESSOES_UTILITIES", "GERAL_VAREJO_TECH_IND", "COMMODITIES_CICLICAS"):
         if not (eh_transmissora and div_liq_fco is not None and div_liq_fco <= 4.5):
             armadilha_motivos.append(f"alavancagem perigosa (Dív.Líq/EBITDA {fmt_num(div_liq_efetiva)}x > 4,5x)")
-    if (not eh_banco_seg) and (not eh_utilities) and div_brut_patrim is not None and div_brut_patrim > 3.0:
-        armadilha_motivos.append(f"alavancagem perigosa (Dív/PL {fmt_num(div_brut_patrim)}x > 3,0x)")
     if news_tem_rj:
         armadilha_motivos.append("risco de falência / recuperação judicial")
 
@@ -7255,8 +7020,7 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
     # Compressão suave acima de 85 (120 bruto -> 100): evita empates/saturação no topo sem alterar quem pontua até 85
     if score_lp_bruto > 85.0:
         score_lp_bruto = 85.0 + (score_lp_bruto - 85.0) * (15.0 / 35.0)
-    fator_alerta = 1.0 if not alertas_graves else (0.92 if len(alertas_graves) == 1 else 0.85)
-    score_lp = round((min(score_lp_bruto, 50.0) if eh_value_trap else min(100.0, score_lp_bruto)) * fator_alerta, 1)
+    score_lp = round(min(score_lp_bruto, 50.0) if eh_value_trap else min(100.0, score_lp_bruto), 1)
 
     # === 5) SCORE CURTO PRAZO (0 a 100): IFR(45) + Médias(20) + Vol(15) + News(15) + IBOV(5) ===
     if mm20 is None and mm50 is None and mm200 is None:
@@ -7386,8 +7150,6 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         veredito = "🔴 Crítico (Destruição de Capital)"
     elif div_liq_efetiva is not None and div_liq_efetiva > 4.5 and trilha in ("CONCESSOES_UTILITIES", "GERAL_VAREJO_TECH_IND", "COMMODITIES_CICLICAS") and not (eh_transmissora and div_liq_fco is not None and div_liq_fco <= 4.5):
         veredito = "🔴 Crítico (Alavancagem Perigosa)"
-    elif (not eh_banco_seg) and (not eh_utilities) and div_brut_patrim is not None and div_brut_patrim > 3.0:
-        veredito = "🔴 Crítico (Alavancagem Perigosa)"
     elif news_tem_rj:
         veredito = "🔴 Crítico (Risco de Falência/RJ)"
     elif (ifr_14 is not None and ifr_14 >= 70.0) or (
@@ -7403,21 +7165,17 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         veredito = "🟠 Indeciso (Rali Sem Fundamento)"
     elif news_score <= -4.0:
         veredito = "🟠 Indeciso (Pressão de Notícias Negativas)"
-    elif alertas_graves and score_geral >= 60.0 and score_lp >= 60.0:
-        veredito = "🟠 Indeciso (Dados Atípicos: Verificar)"
     elif (
         score_geral >= 72.0
         and score_lp >= 70.0
-        and n_metodos == 3
-        and dispersao <= 5.0
-        and roe is not None and roe >= 10.0
-        and preco_teto_modelo is not None and cot <= float(preco_teto_modelo)
+        and (ms_consolidada is not None and ms_consolidada > 10.0)
+        and (preco_teto_modelo is None or cot <= float(preco_teto_modelo))
     ):
         veredito = "🟢 Excelente (Forte Atratividade)"
     elif score_geral >= 60.0 and score_lp >= 60.0:
         if pvp is not None and 0.0 < pvp <= 0.95 and roe is not None and roe >= 10.0 and pvp <= (roe / 14.0):
             veredito = "🔵 Bom (Desconto Patrimonial Real)"
-        elif dy_rec >= 7.5:
+        elif dy_12m >= 7.5:
             veredito = "🔵 Bom (Foco em Renda Passiva)"
         elif roe is not None and roe >= 16.0 and roic is not None and roic >= 12.0:
             veredito = "🔵 Bom (Empresa de Alta Eficiência)"
@@ -7439,12 +7197,6 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
             motivos.append(f"margem de segurança consolidada positiva ({ms_consolidada:+.1f}%)")
         else:
             motivos.append(f"negociada acima do preço justo consolidado ({ms_consolidada:+.1f}%)")
-    if alertas_graves:
-        motivos.append(f"⚠️ verificar antes de decidir: {'; '.join(alertas_graves)}")
-    if dispersao > 5.0:
-        motivos.append(f"métodos de preço justo divergem {fmt_num(dispersao, 1)}x entre si (baixa confiança)")
-    if not historico_div_ok and dy_12m > 0.0:
-        motivos.append(f"menos de {MIN_ANOS_DIVIDENDOS} anos de dividendos: Bazin fora do preço justo")
     if n_metodos == 1:
         motivos.append("cobertura limitada (apenas 1 método independente)")
     elif n_metodos == 2:
@@ -7470,9 +7222,7 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
             motivos.append(f"IFR em ponto técnico atrativo ({fmt_num(ifr_14, 1)})")
         elif ifr_14 >= 70.0:
             motivos.append(f"IFR sobrecomprado ({fmt_num(ifr_14, 1)})")
-    if d.get("news_indisponivel"):
-        motivos.append("⚠️ notícias não verificadas (falha na consulta): risco de RJ e fatos recentes não avaliados")
-    elif news_resumo != "⚪ Neutro":
+    if news_resumo != "⚪ Neutro":
         motivos.append(f"notícias 30d: {news_resumo}")
 
     return {
@@ -7489,9 +7239,7 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         "trilha": trilha,
         "preco_teto_modelo": preco_teto_modelo,
         "preco_sobrepreco": preco_sobrepreco,
-        "alertas": alertas_graves,
         "detalhes": {
-            "trace": {k: v for k, v in locals().items() if k.startswith(("pts_", "fator_", "score_", "ms_", "pt_", "preco_", "div_liq_efetiva", "n_", "cobertura", "trava_", "eh_")) and (v is None or isinstance(v, (bool, int, float)))},
             "trilha": trilha,
             "pts_val_lp": round(pts_val_lp, 1),
             "pts_rent_lp": round(pts_rent_lp, 1),
@@ -7508,9 +7256,6 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
             "fator_cobertura": round(fator_cobertura, 3),
             "fator_liquidez": round(fator_liquidez, 3),
             "n_metodos": n_metodos,
-            "dispersao": round(dispersao, 1),
-            "dy_recorrente": round(dy_rec, 2),
-            "fator_alerta": fator_alerta,
         },
     }
 
@@ -7518,7 +7263,7 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
 def sort_resultados(lista: list[dict], chave: str, reverso: bool) -> list[dict]:
     validos = [x for x in lista if x.get(chave) is not None]
     nulos = [x for x in lista if x.get(chave) is None]
-    validos.sort(key=lambda x: x.get(f"_ord_{chave}", x[chave]), reverse=reverso)
+    validos.sort(key=lambda x: x[chave], reverse=reverso)
     return validos + nulos
 
 
@@ -8021,7 +7766,7 @@ with st.sidebar:
         if prev_job_upd is not None:
             prev_job_upd.stop()
         try:
-            _carregar_todos_ativos_b3_cached.clear()
+            carregar_todos_ativos_b3.clear()
         except Exception:
             pass
         try:
@@ -8042,7 +7787,10 @@ with st.sidebar:
             for c_mem in (_CACHE_YF, _CACHE_YF_LEVE, _CACHE_I10, _CACHE_FUND_DET, _CACHE_OHLCV, _CACHE_I10_CHART, _CACHE_DIVS_AT, _CACHE_DIVS_CART):
                 c_mem.clear()
         if st.session_state.get("_cob_setor_baixa"):
-            _ESTADO["setores"]["proxima_tentativa"] = 0.0
+            try:
+                carregar_tickers_por_setor.clear()
+            except Exception:
+                pass
         st.session_state["rankear_tickers"] = set()
         st.session_state["bg_estado"] = "running"
         st.session_state.pop("bg_paused_sig", None)
@@ -8174,7 +7922,13 @@ try:
 except Exception:
     pass
 
-completar_setores_por_empresa(mapa_setores_ativos, [a["ticker"] for a in todos_ativos])
+_cob_setor_n = sum(1 for _a in todos_ativos if mapa_setores_ativos.get(_a["ticker"]))
+st.session_state["_cob_setor_baixa"] = bool(todos_ativos and _cob_setor_n < 0.9 * len(todos_ativos))
+if st.session_state["_cob_setor_baixa"]:
+    st.warning(
+        f"⚠️ Setor identificado para apenas {_cob_setor_n} de {len(todos_ativos)} ativos (Fundamentus indisponível ou limitando acessos). "
+        "Bancos, elétricas e commodities podem ser pontuados na trilha geral e o ranking fica menos confiável. Recarregue a página em alguns minutos."
+    )
 
 ativos_filtrados = todos_ativos
 
@@ -8224,7 +7978,6 @@ yield_bazin_din = buscar_yield_exigido_bazin()
 TRANSMISSORAS_B3 = {"TAEE11", "TAEE3", "TAEE4", "ISAE4", "ISAE3", "TRPL4", "TRPL3", "ALUP11", "ALUP3", "ALUP4"}
 
 preliminares = []
-scores_preliminares: dict[str, dict] = {}
 for a in ativos_filtrados:
     setor_of_pre = mapa_setores_ativos.get(a["ticker"], "") or mapa_fin_seg.get(a["ticker"], "")
     trilha_pre = mapear_trilha(setor_of_pre)
@@ -8252,7 +8005,6 @@ for a in ativos_filtrados:
         graham = None
     res_pre = calcular_score(a_pre, None, None, pt_bazin, graham)
     preliminares.append((res_pre["score_geral"], a))
-    scores_preliminares[a["ticker"]] = res_pre
 preliminares.sort(key=lambda x: x[0], reverse=True)
 
 rankear_tickers = set(st.session_state.get("rankear_tickers", set()))
@@ -8266,13 +8018,8 @@ tks_cache_ler = list(dict.fromkeys(
     + list(st.session_state.get("comp_selecionados", []))
     + list(posicoes_carteira.keys())
 ))
-def _ler_cache_lote(cache: _BoundedTTLCache, chaves: list[str]) -> dict:
-    lidos = ((k, cache.get(k)) for k in chaves)
-    return {k: v for k, v in lidos if v is not _CACHE_MISS}
-
-
-dados_yf = _ler_cache_lote(_CACHE_YF, tks_cache_ler)
-dados_i10 = _ler_cache_lote(_CACHE_I10, tks_cache_ler)
+dados_yf = {tk_p: _CACHE_YF.get(tk_p) for tk_p in tks_cache_ler if _CACHE_YF.get(tk_p) is not _CACHE_MISS}
+dados_i10 = {tk_p: _CACHE_I10.get(tk_p) for tk_p in tks_cache_ler if _CACHE_I10.get(tk_p) is not _CACHE_MISS}
 dados_news = _ler_sentimento_noticias_cache_lote(tuple(tks_cache_ler))
 
 for tk_rx_dir in (raiox_tk_ativo, ativo_url):
@@ -8283,10 +8030,10 @@ for tk_rx_dir in (raiox_tk_ativo, ativo_url):
             dados_i10.update(buscar_investidor10_lote((tk_rx_dir,)))
 
 ibov_ret_30d_global = buscar_ret_ibov_30d() if dados_yf else None
-dados_yf_leve: dict[str, dict] = _ler_cache_lote(_CACHE_YF_LEVE, tks_cache_ler)
+dados_yf_leve: dict[str, dict] = {}
 
 nomes_cvm_mapa = carregar_nomes_cvm_tickers()
-tks_meta_alvo = [tk_m for tk_m in tks_cache_ler if tk_m in dados_yf or tk_m in dados_yf_leve or tk_m in (raiox_tk_ativo, ativo_url)]
+tks_meta_alvo = [tk_m for tk_m in tks_cache_ler if tk_m in dados_yf or tk_m in (raiox_tk_ativo, ativo_url)]
 falt_meta_fund = [
     tk_m for tk_m in tks_meta_alvo
     if not mapa_setores_ativos.get(tk_m) or (not nomes_cvm_mapa.get(tk_m) and (not dados_yf.get(tk_m, {}).get("nome") or dados_yf.get(tk_m, {}).get("nome") == tk_m))
@@ -8305,20 +8052,6 @@ if 0 < len(falt_meta_fund) <= 40:
                 mapa_nomes_fund_extra[tk_m] = emp_m
             if set_m and not mapa_setores_ativos.get(tk_m):
                 mapa_setores_ativos[tk_m] = set_m
-                _ESTADO["setores"]["por_ticker"][tk_m] = set_m
-    if any(t in _ESTADO["setores"]["por_ticker"] for t in falt_meta_fund):
-        _salvar_setores_disco()
-
-_n_sem_setor = sum(
-    1 for _, a_s in preliminares
-    if not (mapa_setores_ativos.get(a_s["ticker"]) or mapa_fin_seg.get(a_s["ticker"]))
-)
-st.session_state["_cob_setor_baixa"] = _n_sem_setor > max(3, 0.1 * len(preliminares))
-if st.session_state["_cob_setor_baixa"] and not setores_em_carregamento():
-    st.warning(
-        f"⚠️ {_n_sem_setor} de {len(preliminares)} ativos deste filtro estão sem setor identificado "
-        "e serão pontuados na trilha geral. Clique em **🔄 Atualizar Dados** daqui a alguns minutos para tentar novamente."
-    )
 
 def montar_item_completo(a: dict) -> dict:
     t = a["ticker"]
@@ -8523,7 +8256,6 @@ def montar_item_completo(a: dict) -> dict:
         "news_qtd_30d": news_info.get("qtd_30d", 0),
         "news_qtd_7d": news_info.get("qtd_7d", 0),
         "news_tem_rj": news_info.get("tem_rj", False),
-        "news_indisponivel": news_info.get("indisponivel", False),
         "top_noticia_neg": news_info.get("top_noticia_neg"),
         "top_noticia_pos": news_info.get("top_noticia_pos"),
     }
@@ -8539,22 +8271,13 @@ def montar_item_completo(a: dict) -> dict:
     item["eh_value_trap"] = res_score["eh_value_trap"]
     item["preco_teto_modelo"] = res_score["preco_teto_modelo"]
     item["preco_sobrepreco"] = res_score["preco_sobrepreco"]
-    item["alertas"] = res_score["alertas"]
     item["detalhes_score"] = res_score["detalhes"]
     item["_rankeado"] = (t in rankear_tickers) and (t in dados_yf) and (_CACHE_NEWS.get(t) is not _CACHE_MISS)
-    pre = scores_preliminares.get(t)
-    if pre and not item["_rankeado"]:
-        for k_sc in ("score_geral", "score_lp", "score_cp"):
-            item[f"_ord_{k_sc}"] = pre[k_sc]
     return item
 
 
-def _score_ordem(x: dict, chave: str):
-    return x.get(f"_ord_{chave}", x.get(chave))
-
-
 resultados = [montar_item_completo(a) for _, a in preliminares]
-resultados.sort(key=lambda x: (1 if x.get("_rankeado") else 0, _score_ordem(x, "score_geral"), _score_ordem(x, "score_lp")), reverse=True)
+resultados.sort(key=lambda x: (1 if x.get("_rankeado") else 0, x["score_geral"], x["score_lp"]), reverse=True)
 idx_pos_r = 0
 for r in resultados:
     if r.get("_rankeado"):
@@ -8624,13 +8347,10 @@ if resultados:
     _ch_sc_pre = MODO_SCORE_OPCOES.get(st.session_state["tab1_modo_score_val"], "score_geral")
     _res_pre_ord = sorted(
         resultados,
-        key=lambda x: (1 if x.get("_rankeado") else 0, _score_ordem(x, _ch_sc_pre), _score_ordem(x, "score_lp"), _score_ordem(x, "score_geral")),
+        key=lambda x: (1 if x.get("_rankeado") else 0, x[_ch_sc_pre], x["score_lp"], x["score_geral"]),
         reverse=True,
     )
-    _lista_pre = [
-        {**r, "score_ativo": r[_ch_sc_pre], **({"_ord_score_ativo": _score_ordem(r, _ch_sc_pre)} if not r.get("_rankeado") else {})}
-        for r in _res_pre_ord
-    ]
+    _lista_pre = [{**r, "score_ativo": r[_ch_sc_pre]} for r in _res_pre_ord]
     _ver_pre = st.session_state["tab1_filtro_veredito_val"]
     if _ver_pre:
         _ver_pref = tuple(" ".join(v.split()[:2]) for v in _ver_pre)
@@ -8652,20 +8372,15 @@ if resultados:
     _exibir_pre = _ord_pre if _maxl_pre == 0 else _ord_pre[:_maxl_pre]
 
     exibir_tks_bg = list(dict.fromkeys(r["ticker"] for r in _exibir_pre))
-    # Sem Rankear: só a carga leve (1 requisição por ativo). Com Rankear: completa + notícias + Investidor10.
-    tks_rk_bg = [t for t in exibir_tks_bg if t in rankear_tickers]
-    tks_leve_bg = [t for t in exibir_tks_bg if t not in rankear_tickers]
+    tks_nw_bg = [t for t in exibir_tks_bg if t in rankear_tickers]
+    tks_i10_bg = list(exibir_tks_bg)
 
-    n_miss_leve = sum(
-        1 for t in tks_leve_bg
-        if _CACHE_YF_LEVE.get(t) is _CACHE_MISS and _CACHE_YF.get(t) is _CACHE_MISS
-    )
-    n_miss_yf = sum(1 for t in tks_rk_bg if _CACHE_YF.get(t) is _CACHE_MISS)
-    n_miss_nw = sum(1 for t in tks_rk_bg if _CACHE_NEWS.get(t) is _CACHE_MISS)
-    n_miss_i10 = sum(1 for t in tks_rk_bg if _CACHE_I10.get(t) is _CACHE_MISS)
-    n_miss_total = n_miss_leve + n_miss_yf + n_miss_nw + n_miss_i10
+    n_miss_yf = sum(1 for t in exibir_tks_bg if _CACHE_YF.get(t) is _CACHE_MISS)
+    n_miss_nw = sum(1 for t in tks_nw_bg if _CACHE_NEWS.get(t) is _CACHE_MISS)
+    n_miss_i10 = sum(1 for t in tks_i10_bg if _CACHE_I10.get(t) is _CACHE_MISS)
+    n_miss_total = n_miss_yf + n_miss_nw + n_miss_i10
 
-    req_sig_bg = (tuple(tks_leve_bg), tuple(tks_rk_bg))
+    req_sig_bg = (tuple(exibir_tks_bg), tuple(tks_nw_bg), tuple(tks_i10_bg))
     bg_estado = st.session_state.get("bg_estado", "idle")
     bg_paused_sig = st.session_state.get("bg_paused_sig")
     cur_job_bg = st.session_state.get("_bg_job")
@@ -8680,12 +8395,17 @@ if resultados:
         if cur_job_bg is not None and not cur_job_bg.done:
             cur_job_bg.stop()
         if bg_estado == "pausado":
-            total_etp_p = len(tks_leve_bg) + (len(tks_rk_bg) * 3)
-            feitos_etp_p = total_etp_p - n_miss_total
+            total_etp_p = (len(exibir_tks_bg) * 2) + len(tks_nw_bg)
+            feitos_etp_p = (len(exibir_tks_bg) - n_miss_yf) + (len(tks_nw_bg) - n_miss_nw) + (len(tks_i10_bg) - n_miss_i10)
             with st.container(border=True):
                 c_ps1, c_ps2, c_ps3 = st.columns([3.0, 1.0, 1.0], vertical_alignment="center")
                 with c_ps1:
-                    st.markdown(f"⏸️ **Pesquisa pausada** — **{feitos_etp_p}/{total_etp_p}** etapas em cache.")
+                    st.markdown(
+                        f"⏸️ **Pesquisa pausada** — **{feitos_etp_p}/{total_etp_p}** etapas em cache "
+                        f"(Yahoo: {len(exibir_tks_bg) - n_miss_yf}/{len(exibir_tks_bg)}"
+                        + (f" · Notícias: {len(tks_nw_bg) - n_miss_nw}/{len(tks_nw_bg)}" if tks_nw_bg else "")
+                        + f" · Investidor10: {len(tks_i10_bg) - n_miss_i10}/{len(tks_i10_bg)})."
+                    )
                 with c_ps2:
                     if st.button("▶️ Retomar", key="bg_btn_resume", type="primary", use_container_width=True):
                         st.session_state["bg_estado"] = "running"
@@ -8728,7 +8448,7 @@ if resultados:
         if precisa_novo:
             if cur_job_bg is not None:
                 cur_job_bg.stop()
-            cur_job_bg = _BackgroundLoader(req_sig_bg, tks_rk_bg, tks_rk_bg, tks_rk_bg, tks_leve_bg)
+            cur_job_bg = _BackgroundLoader(req_sig_bg, exibir_tks_bg, tks_nw_bg, tks_i10_bg)
             cur_job_bg.start()
             st.session_state["_bg_job"] = cur_job_bg
             st.session_state["_bg_rendered_itens"] = 0
@@ -8795,7 +8515,7 @@ with tab1:
 
         resultados_tab_ord = sorted(
             resultados,
-            key=lambda x: (1 if x.get("_rankeado") else 0, _score_ordem(x, chave_score_ativo), _score_ordem(x, "score_lp"), _score_ordem(x, "score_geral")),
+            key=lambda x: (1 if x.get("_rankeado") else 0, x[chave_score_ativo], x["score_lp"], x["score_geral"]),
             reverse=True,
         )
         idx_rk_tab = 0
@@ -8806,10 +8526,7 @@ with tab1:
                 pos_rk_tab = idx_rk_tab
             else:
                 pos_rk_tab = None
-            item_tab = {**r, "pos_ranking": pos_rk_tab, "score_ativo": r[chave_score_ativo]}
-            if not r.get("_rankeado"):
-                item_tab["_ord_score_ativo"] = _score_ordem(r, chave_score_ativo)
-            resultados_tab.append(item_tab)
+            resultados_tab.append({**r, "pos_ranking": pos_rk_tab, "score_ativo": r[chave_score_ativo]})
         if filtro_vereditos:
             ver_prefixos = tuple(" ".join(v.split()[:2]) for v in filtro_vereditos)
             resultados_tab = [r for r in resultados_tab if str(r.get("veredito", "")).startswith(ver_prefixos)]
@@ -8839,7 +8556,7 @@ with tab1:
         <body style="margin:0;padding:0;background:transparent;overflow:hidden;font-family:system-ui,-apple-system,sans-serif;">
         <div style="display:flex; flex-direction:column; align-items:center; justify-content:center; gap:4px; margin-top:2px;">
           <button id="btn-copiar-ia-b3" type="button"
-            title="Copiar o relatório TOTAL da análise de atratividade dos {len(itens_ia_aud)} ativos (rastro de cálculo, dados brutos e código-fonte do motor) para auditar em IA"
+            title="Copiar análise completa dos {len(itens_ia_aud)} ativos (Geral, LP e CP) para auditar em IA"
             style="width:36px; height:36px; border-radius:50%; border:1.5px solid rgba(255,255,255,0.18);
                    background:#27272a;
                    color:#f4f4f5; font-size:16px; cursor:pointer; display:inline-flex;
@@ -8960,21 +8677,14 @@ with tab1:
             st.session_state["news_pausado"] = False
             st.session_state["news_parado"] = False
             st.session_state["news_aviso_parado_oculto"] = False
-            news_falhas = [t for t in exibir_tks if getattr(_CACHE_NEWS.get(t), "falhou", False)]
-            if news_falhas and all(t in atuais_rk for t in exibir_tks):
-                # Já rankeado, mas com falhas: tenta de novo só as notícias que falharam
+            if not estava_interrompido and exibir_tks and all(t in atuais_rk for t in exibir_tks):
                 prev_job_rk = st.session_state.pop("_bg_job", None)
                 if prev_job_rk is not None:
                     prev_job_rk.stop()
-                _CACHE_NEWS.delete_keys(news_falhas)
-            elif not estava_interrompido and exibir_tks and all(t in atuais_rk for t in exibir_tks):
-                prev_job_rk = st.session_state.pop("_bg_job", None)
-                if prev_job_rk is not None:
-                    prev_job_rk.stop()
-                for c_mem in (_CACHE_YF, _CACHE_I10, _CACHE_NEWS):
+                for c_mem in (_CACHE_YF, _CACHE_YF_LEVE, _CACHE_I10, _CACHE_NEWS):
                     c_mem.delete_keys(exibir_tks)
                 try:
-                    _carregar_todos_ativos_b3_cached.clear()
+                    carregar_todos_ativos_b3.clear()
                 except Exception:
                     pass
                 try:
@@ -9581,9 +9291,7 @@ with tab1:
                             ifr_ic = f"📊 {fmt_num(ifr_val, 0)}"
                         news_res_r = r.get("news_resumo", "⚪ Neutro")
                         news_sc_r = float(r.get("news_score") or 0.0)
-                        if r.get("news_indisponivel"):
-                            news_ic = "📰⚠️ s/ dados"
-                        elif "🚨" in news_res_r:
+                        if "🚨" in news_res_r:
                             news_ic = f"🚨 {news_sc_r:+.0f}"
                         elif "🔴" in news_res_r:
                             news_ic = f"📰🔴 {news_sc_r:+.0f}"
@@ -10412,10 +10120,7 @@ with tab1:
                         nome_n = mapa_nomes_tab.get(t_n, t_n)
                         st.markdown(f"**🗞️ {t_n}** — _{nome_n}_")
                         if not lista_n:
-                            if getattr(lista_n, "falhou", False):
-                                st.caption("⚠️ Não foi possível consultar o Google News para este código. Isso não significa que não há notícias.")
-                            else:
-                                st.caption("Nenhuma notícia recente encontrada no Google News para este código.")
+                            st.caption("Nenhuma notícia recente encontrada no Google News para este código.")
                         else:
                             for n_it in lista_n:
                                 fonte_txt = f" · **{n_it['fonte']}**" if n_it["fonte"] else ""

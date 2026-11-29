@@ -3896,11 +3896,11 @@ def _buscar_historico_fundamentalista_base(ticker: str) -> tuple[list[dict], boo
         elif info.get("ebitda"):
             ebitda_12 = info.get("ebitda") * fx_atual
 
-    vpa_12 = parse_br_num(det_fund.get("VPA")) or vpa_live
+    vpa_12 = parse_br_num(det_fund.get("VPA"))
     val_merc_12 = val_merc_fund or ((cot_atual * acoes_info) if (cot_atual and acoes_info) else info.get("marketCap"))
     patr_12 = parse_br_num(det_fund.get("Patrim. Líq")) or ((vpa_12 * acoes_info) if (vpa_12 and acoes_info) else None)
-    pl_12 = (val_merc_12 / lliq_12) if (val_merc_12 and lliq_12 and lliq_12 != 0) else (parse_br_num(det_fund.get("P/L")) or pl_live)
-    pvp_12 = (val_merc_12 / patr_12) if (val_merc_12 and patr_12 and patr_12 != 0) else (parse_br_num(det_fund.get("P/VP")) or pvp_live)
+    pl_12 = (val_merc_12 / lliq_12) if (val_merc_12 and lliq_12 and lliq_12 != 0) else parse_br_num(det_fund.get("P/L"))
+    pvp_12 = (val_merc_12 / patr_12) if (val_merc_12 and patr_12 and patr_12 != 0) else parse_br_num(det_fund.get("P/VP"))
     pebitda_12 = (val_merc_12 / ebitda_12) if (not eh_banco_seg and val_merc_12 and ebitda_12 and ebitda_12 != 0) else None
 
     linhas.append({
@@ -6369,6 +6369,9 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         pts_div = 0.0
     else:
         pts_div = min(5.0, min(3.5, (max(0.0, dy_12m) / 8.0) * 3.5) + (min(1.5, (min(anos_hist, 5) / 5.0) * 1.5) if anos_hist > 0 else 0.0))
+    if dy_12m > 14.0:
+        # DY extremo costuma refletir lucro não recorrente ou preço em colapso: não é premiado como renda sustentável
+        pts_div = min(pts_div, 2.0)
     pts_val_lp = min(35.0, pts_ms + pts_mult + pts_div)
 
     # 3.2 Rentabilidade (30 pts) pelas 5 Trilhas
@@ -6567,6 +6570,29 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
     pts_news_cp = max(0.0, min(10.0, ((news_score + 10.0) / 20.0) * 10.0))
 
     score_cp = round(min(100.0, pts_medias + pts_ifr + pts_vol + pts_ibov + pts_news_cp), 1)
+    # === 5.1) AJUSTE DE CONFIANÇA: cobertura de dados e liquidez (evita topo do ranking com ativo ilíquido ou com dados faltantes) ===
+    campos_cobertura = [pl, pvp, roe, lpa, vpa, ifr_14, mm200, razao_volume, pt_justo_consolidado]
+    n_cob = sum(1 for v in campos_cobertura if v is not None)
+    tem_alavancagem = eh_banco_seg or any(v is not None for v in (div_liq_ebitda, div_brut_patrim, liq_corr))
+    n_cob += 1 if tem_alavancagem else 0
+    cobertura_dados = n_cob / 10.0
+    fator_cobertura = 0.80 + 0.20 * min(1.0, cobertura_dados / 0.80)
+    liq_raw = d.get("liq_2m")
+    if liq_raw is None:
+        fator_liquidez = 1.0
+    else:
+        liq_v = float(liq_raw or 0.0)
+        if liq_v >= 1_000_000.0:
+            fator_liquidez = 1.0
+        elif liq_v >= 100_000.0:
+            fator_liquidez = 0.95 + 0.05 * ((liq_v - 100_000.0) / 900_000.0)
+        elif liq_v >= 10_000.0:
+            fator_liquidez = 0.85 + 0.10 * ((liq_v - 10_000.0) / 90_000.0)
+        else:
+            fator_liquidez = 0.75
+    fator_ajuste = fator_cobertura * fator_liquidez
+    score_lp = round(score_lp * fator_ajuste, 1)
+    score_cp = round(score_cp * fator_ajuste, 1)
     score_geral_bruto = (0.70 * score_lp) + (0.30 * score_cp)
     score_geral = round(min(score_geral_bruto, score_lp + 8.0) if score_lp < 55.0 else min(100.0, score_geral_bruto), 1)
     if eh_value_trap:
@@ -6619,6 +6645,8 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
 
     # === 7) MOTIVOS EXPLICATIVOS ===
     motivos = []
+    if fator_ajuste < 0.97:
+        motivos.append(f"ajuste de confiança ×{fmt_num(fator_ajuste, 2)} (cobertura de dados {fmt_num(cobertura_dados * 100.0, 0)}% / liquidez)")
     if eh_value_trap:
         motivos.append(f"⚠️ Trava Anti-Armadilha (teto LP 50): {', '.join(armadilha_motivos)}")
     if ms_consolidada is not None:
@@ -6684,6 +6712,8 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
             "trava_ifr_mm200": trava_ifr_mm200,
             "trava_vol_dist": trava_vol_dist,
             "fator_confianca": fator_confianca,
+            "fator_cobertura": round(fator_cobertura, 3),
+            "fator_liquidez": round(fator_liquidez, 3),
             "n_metodos": n_metodos,
         },
     }
@@ -7537,7 +7567,7 @@ def montar_item_completo(a: dict) -> dict:
 
 
 resultados = [montar_item_completo(a) for _, a in preliminares]
-resultados.sort(key=lambda x: (1 if x.get("_rankeado") else 0, x["score_geral"]), reverse=True)
+resultados.sort(key=lambda x: (1 if x.get("_rankeado") else 0, x["score_geral"], x["score_lp"]), reverse=True)
 idx_pos_r = 0
 for r in resultados:
     if r.get("_rankeado"):
@@ -7627,7 +7657,7 @@ with tab1:
 
         resultados_tab_ord = sorted(
             resultados,
-            key=lambda x: (1 if x.get("_rankeado") else 0, x[chave_score_ativo]),
+            key=lambda x: (1 if x.get("_rankeado") else 0, x[chave_score_ativo], x["score_lp"], x["score_geral"]),
             reverse=True,
         )
         idx_rk_tab = 0

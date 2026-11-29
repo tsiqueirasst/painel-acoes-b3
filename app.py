@@ -234,6 +234,169 @@ def _executar_lote_cancelavel(itens: list[str], worker_fn, max_workers: int, on_
         cancel_ev.set()
         ex.shutdown(wait=False, cancel_futures=True)
 
+
+def _executar_lote_cancelavel_bg(
+    itens: list[str],
+    worker_fn,
+    max_workers: int,
+    on_item,
+    cancel_ev: threading.Event,
+):
+    if not itens or cancel_ev.is_set():
+        return
+    ex = ThreadPoolExecutor(max_workers=max_workers)
+    try:
+        def _run(it: str):
+            if cancel_ev.is_set():
+                return None
+            return worker_fn(it, cancel_ev)
+
+        futs = [ex.submit(_run, it) for it in itens]
+        for fut in as_completed(futs):
+            if cancel_ev.is_set():
+                break
+            try:
+                res = fut.result()
+            except Exception:
+                res = None
+            if res is not None and not cancel_ev.is_set():
+                on_item(res)
+    finally:
+        ex.shutdown(wait=False, cancel_futures=True)
+
+
+class _BackgroundLoader:
+    def __init__(
+        self,
+        sig: tuple,
+        tks_yf: list[str],
+        tks_news: list[str],
+        tks_i10: list[str],
+    ):
+        self.job_id = secrets.token_hex(4)
+        self.sig = sig
+        self.tks_yf = list(dict.fromkeys(tks_yf))
+        self.tks_news = list(dict.fromkeys(tks_news))
+        self.tks_i10 = list(dict.fromkeys(tks_i10))
+        self.cancel_ev = threading.Event()
+        self._lock = threading.Lock()
+        self.inicio = time.monotonic()
+        self.done = False
+        self.cancelled = False
+
+        self.falt_yf = [t for t in self.tks_yf if _CACHE_YF.get(t) is _CACHE_MISS]
+        self.falt_nw = [t for t in self.tks_news if _CACHE_NEWS.get(t) is _CACHE_MISS]
+        self.falt_i10 = [t for t in self.tks_i10 if _CACHE_I10.get(t) is _CACHE_MISS]
+
+        self.n_yf = len(self.falt_yf)
+        self.n_nw = len(self.falt_nw)
+        self.n_i10 = len(self.falt_i10)
+        self.total_peso = max(1.0, (self.n_yf * 2.0) + (self.n_nw * 1.5) + (self.n_i10 * 2.0))
+        self.peso_feito = 0.0
+        self.feitos_itens = 0
+        self.etapa = ""
+        self.etapa_num = 0
+        self.etapa_total_etapas = sum(1 for q in (self.n_yf, self.n_nw, self.n_i10) if q > 0)
+        self.etapa_feitos = 0
+        self.etapa_total = 0
+
+        if self.n_nw > 0 and (self.n_yf > 0 or self.n_i10 > 0):
+            self.titulo = f"Carregando dados de 6 anos, técnicos e notícias para {len(self.tks_yf)} ativo(s)"
+        elif self.n_nw > 0:
+            self.titulo = f"Carregando notícias (Rankear) para {len(self.tks_news)} ativo(s)"
+        else:
+            self.titulo = f"Carregando dados de 6 anos e técnicos para {len(self.tks_yf)} ativo(s)"
+
+        self._thread = threading.Thread(target=self._run, daemon=True)
+
+    def start(self):
+        self._thread.start()
+
+    def stop(self):
+        self.cancelled = True
+        self.cancel_ev.set()
+
+    def _set_etapa(self, nome: str, total: int):
+        with self._lock:
+            self.etapa_num += 1
+            self.etapa = nome
+            self.etapa_feitos = 0
+            self.etapa_total = total
+
+    def _avancar(self, peso: float):
+        with self._lock:
+            self.etapa_feitos += 1
+            self.feitos_itens += 1
+            self.peso_feito = min(self.total_peso, self.peso_feito + peso)
+
+    def snapshot(self) -> dict:
+        with self._lock:
+            return {
+                "titulo": self.titulo,
+                "total_peso": self.total_peso,
+                "peso_feito": self.peso_feito,
+                "feitos_itens": self.feitos_itens,
+                "etapa": self.etapa,
+                "etapa_num": self.etapa_num,
+                "etapa_total_etapas": self.etapa_total_etapas,
+                "etapa_feitos": self.etapa_feitos,
+                "etapa_total": self.etapa_total,
+                "inicio": self.inicio,
+                "done": self.done,
+                "cancelled": self.cancelled,
+            }
+
+    def _run(self):
+        try:
+            if self.falt_yf and not self.cancel_ev.is_set():
+                self._set_etapa("Yahoo Finance", self.n_yf)
+
+                def _w_yf(tk_f: str, ev: threading.Event):
+                    if ev.is_set():
+                        return None
+                    res = _fetch_yf(tk_f)
+                    return None if ev.is_set() else res
+
+                def _on_yf(res):
+                    tk_r, dados_r = res
+                    _CACHE_YF.set(tk_r, dados_r)
+                    self._avancar(2.0)
+
+                _executar_lote_cancelavel_bg(self.falt_yf, _w_yf, 4, _on_yf, self.cancel_ev)
+
+            if self.falt_nw and not self.cancel_ev.is_set():
+                self._set_etapa("Notícias", self.n_nw)
+
+                def _w_nw(tk_f: str, ev: threading.Event):
+                    return _fetch_noticias_worker(tk_f, ev)
+
+                def _on_nw(res):
+                    tk_r, itens_r = res
+                    _CACHE_NEWS.set(tk_r, itens_r)
+                    self._avancar(1.5)
+
+                _executar_lote_cancelavel_bg(self.falt_nw, _w_nw, 8, _on_nw, self.cancel_ev)
+
+            if self.falt_i10 and not self.cancel_ev.is_set():
+                self._set_etapa("Investidor10", self.n_i10)
+
+                def _w_i10(tk_f: str, ev: threading.Event):
+                    if ev.is_set():
+                        return None
+                    res = _fetch_investidor10(tk_f)
+                    return None if ev.is_set() else res
+
+                def _on_i10(res):
+                    tk_r, dados_r = res
+                    _CACHE_I10.set(tk_r, dados_r)
+                    self._avancar(2.0)
+
+                _executar_lote_cancelavel_bg(self.falt_i10, _w_i10, 4, _on_i10, self.cancel_ev)
+        finally:
+            with self._lock:
+                self.done = True
+            gc.collect()
+
 BESST_SETORES = {
     "Intermediários Financeiros",
     "Energia Elétrica",
@@ -1058,64 +1221,66 @@ def analisar_sentimento_noticias(itens: list[dict], agora_ts: float | None = Non
         "top_noticia_pos": top_pos,
     }
 
+def _fetch_noticias_worker(ticker: str, cancel_ev: threading.Event | None = None, agora_ts: float | None = None):
+    agora = agora_ts if agora_ts is not None else time.time()
+    for q_str in (f'"{ticker}"', f"{ticker} ações"):
+        if cancel_ev is not None and cancel_ev.is_set():
+            return None
+        try:
+            url = "https://news.google.com/rss/search"
+            params = {"q": q_str, "hl": "pt-BR", "gl": "BR", "ceid": "BR:pt-419"}
+            with requests.get(url, params=params, headers=HEADERS, timeout=6) as resp:
+                resp.raise_for_status()
+                root = ET.fromstring(resp.content)
+            if cancel_ev is not None and cancel_ev.is_set():
+                root.clear()
+                return None
+            itens = []
+            for item in root.findall("./channel/item"):
+                titulo = (item.findtext("title") or "").strip()
+                link = (item.findtext("link") or "").strip()
+                pub = (item.findtext("pubDate") or "").strip()
+                fonte_el = item.find("source")
+                fonte = (fonte_el.text or "").strip() if fonte_el is not None else ""
+                if fonte and titulo.endswith(f" - {fonte}"):
+                    titulo = titulo[: -len(f" - {fonte}")].strip()
+                if not titulo or not link or _eh_pagina_seo_ou_irrelevante(titulo, fonte=fonte, link=link):
+                    continue
+                dt_obj = None
+                dt_str = ""
+                if pub:
+                    try:
+                        dt_obj = parsedate_to_datetime(pub)
+                        dt_str = dt_obj.astimezone(BRT).strftime("%d/%m/%Y %H:%M")
+                    except Exception:
+                        dt_str = pub
+                tag, cat, pts_s = _classificar_sentimento_noticia(titulo, fonte=fonte, link=link)
+                fator_trim = _fator_idade_trimestre_noticia(titulo, agora_ts=agora)
+                if fator_trim <= 0.0:
+                    tag = "⏳ Trimestre Antigo"
+                    pts_s = 0.0
+                itens.append({
+                    "titulo": titulo, "link": link, "fonte": fonte,
+                    "data_str": dt_str, "tag": tag,
+                    "sentimento_cat": cat, "sentimento_pts": pts_s,
+                    "saldo_manchete": pts_s,
+                    "ts": dt_obj.timestamp() if dt_obj else 0.0,
+                })
+            root.clear()
+            if itens:
+                itens.sort(key=lambda x: x["ts"], reverse=True)
+                return ticker, itens[:12]
+        except Exception:
+            continue
+    if cancel_ev is not None and cancel_ev.is_set():
+        return None
+    return ticker, []
+
+
 def buscar_noticias_lote(tickers_tuple: tuple[str, ...], _v: int = 3, on_step=None) -> dict[str, list[dict]]:
     if not tickers_tuple:
         return {}
     agora_ts = time.time()
-
-    def _one(ticker: str, cancel_ev: threading.Event | None = None):
-        for q_str in (f'"{ticker}"', f"{ticker} ações"):
-            if cancel_ev is not None and cancel_ev.is_set():
-                return None
-            try:
-                url = "https://news.google.com/rss/search"
-                params = {"q": q_str, "hl": "pt-BR", "gl": "BR", "ceid": "BR:pt-419"}
-                with requests.get(url, params=params, headers=HEADERS, timeout=6) as resp:
-                    resp.raise_for_status()
-                    root = ET.fromstring(resp.content)
-                if cancel_ev is not None and cancel_ev.is_set():
-                    root.clear()
-                    return None
-                itens = []
-                for item in root.findall("./channel/item"):
-                    titulo = (item.findtext("title") or "").strip()
-                    link = (item.findtext("link") or "").strip()
-                    pub = (item.findtext("pubDate") or "").strip()
-                    fonte_el = item.find("source")
-                    fonte = (fonte_el.text or "").strip() if fonte_el is not None else ""
-                    if fonte and titulo.endswith(f" - {fonte}"):
-                        titulo = titulo[: -len(f" - {fonte}")].strip()
-                    if not titulo or not link or _eh_pagina_seo_ou_irrelevante(titulo, fonte=fonte, link=link):
-                        continue
-                    dt_obj = None
-                    dt_str = ""
-                    if pub:
-                        try:
-                            dt_obj = parsedate_to_datetime(pub)
-                            dt_str = dt_obj.astimezone(BRT).strftime("%d/%m/%Y %H:%M")
-                        except Exception:
-                            dt_str = pub
-                    tag, cat, pts_s = _classificar_sentimento_noticia(titulo, fonte=fonte, link=link)
-                    fator_trim = _fator_idade_trimestre_noticia(titulo, agora_ts=agora_ts)
-                    if fator_trim <= 0.0:
-                        tag = "⏳ Trimestre Antigo"
-                        pts_s = 0.0
-                    itens.append({
-                        "titulo": titulo, "link": link, "fonte": fonte,
-                        "data_str": dt_str, "tag": tag,
-                        "sentimento_cat": cat, "sentimento_pts": pts_s,
-                        "saldo_manchete": pts_s,
-                        "ts": dt_obj.timestamp() if dt_obj else 0.0,
-                    })
-                root.clear()
-                if itens:
-                    itens.sort(key=lambda x: x["ts"], reverse=True)
-                    return ticker, itens[:12]
-            except Exception:
-                continue
-        if cancel_ev is not None and cancel_ev.is_set():
-            return None
-        return ticker, []
 
     out: dict[str, list[dict]] = {}
     faltantes: list[str] = []
@@ -1131,6 +1296,9 @@ def buscar_noticias_lote(tickers_tuple: tuple[str, ...], _v: int = 3, on_step=No
             faltantes.append(tk)
 
     if faltantes:
+        def _one(ticker: str, cancel_ev: threading.Event | None = None):
+            return _fetch_noticias_worker(ticker, cancel_ev=cancel_ev, agora_ts=agora_ts)
+
         def _on_item_nw(res):
             t, itens_r = res
             _CACHE_NEWS.set(t, itens_r)
@@ -7498,9 +7666,16 @@ with st.sidebar:
             components.html(_js_favs_paste, height=0)
 
     if st.button("🔄 Atualizar Dados", type="primary", use_container_width=True):
+        prev_job_upd = st.session_state.pop("_bg_job", None)
+        if prev_job_upd is not None:
+            prev_job_upd.stop()
         st.cache_data.clear()
         _limpar_caches_memoria()
         st.session_state["rankear_tickers"] = set()
+        st.session_state["bg_estado"] = "idle"
+        st.session_state.pop("bg_paused_sig", None)
+        st.session_state.pop("_bg_applied_job_id", None)
+        st.session_state["bg_aviso_parado_oculto"] = False
         for _k_rst in (
             "lote_pausado", "lote_parado", "lote_aviso_parado_oculto",
             "leve_pausado", "leve_parado", "leve_aviso_parado_oculto",
@@ -7631,142 +7806,31 @@ for a in ativos_filtrados:
     preliminares.append((res_pre["score_geral"], a))
 preliminares.sort(key=lambda x: x[0], reverse=True)
 
-if st.session_state.pop("lote_main_btn_pause", False):
-    st.session_state["lote_pausado"] = True
-    st.session_state["lote_parado"] = False
-if st.session_state.pop("lote_main_btn_stop", False) or st.session_state.pop("lote_main_paused_stop", False):
-    st.session_state["lote_parado"] = True
-    st.session_state["lote_pausado"] = False
-    st.session_state["lote_aviso_parado_oculto"] = False
-if st.session_state.pop("lote_main_btn_resume", False) or st.session_state.pop("lote_main_stopped_resume", False):
-    st.session_state["lote_pausado"] = False
-    st.session_state["lote_parado"] = False
-    st.session_state["lote_aviso_parado_oculto"] = False
-if st.session_state.pop("lote_main_stopped_clear", False):
-    st.session_state["rankear_tickers"] = set()
-    st.session_state["lote_pausado"] = False
-    st.session_state["lote_parado"] = False
-    st.session_state["lote_aviso_parado_oculto"] = False
-if st.session_state.pop("lote_main_stopped_dismiss", False):
-    st.session_state["lote_aviso_parado_oculto"] = True
-
 rankear_tickers = set(st.session_state.get("rankear_tickers", set()))
-if st.session_state.get("lote_parado") and rankear_tickers:
-    rankear_tickers = {t for t in rankear_tickers if _CACHE_YF.get(t) is not _CACHE_MISS}
-    st.session_state["rankear_tickers"] = rankear_tickers
-
 ativo_url = st.query_params.get("ativo", "").strip().upper()
 raiox_tk_ativo = st.session_state.get("raiox_ativo_sel", "").strip().upper() if st.session_state.get("raiox_visivel") else ""
 
-if rankear_tickers:
-    tickers_para_yf = [item[1]["ticker"] for item in preliminares if item[1]["ticker"] in rankear_tickers]
-else:
-    tickers_para_yf = []
+tks_cache_ler = list(dict.fromkeys(
+    [item[1]["ticker"] for item in preliminares]
+    + ([raiox_tk_ativo] if raiox_tk_ativo else [])
+    + ([ativo_url] if ativo_url else [])
+    + list(st.session_state.get("comp_selecionados", []))
+    + list(posicoes_carteira.keys())
+))
+dados_yf = {tk_p: _CACHE_YF.get(tk_p) for tk_p in tks_cache_ler if _CACHE_YF.get(tk_p) is not _CACHE_MISS}
+dados_i10 = {tk_p: _CACHE_I10.get(tk_p) for tk_p in tks_cache_ler if _CACHE_I10.get(tk_p) is not _CACHE_MISS}
+dados_news = _ler_sentimento_noticias_cache_lote(tuple(tks_cache_ler))
 
-for ex in (raiox_tk_ativo, ativo_url):
-    if ex and ex not in tickers_para_yf:
-        tickers_para_yf.append(ex)
+for tk_rx_dir in (raiox_tk_ativo, ativo_url):
+    if tk_rx_dir:
+        if tk_rx_dir not in dados_yf:
+            dados_yf.update(buscar_yahoo_lote((tk_rx_dir,)))
+        if tk_rx_dir not in dados_i10:
+            dados_i10.update(buscar_investidor10_lote((tk_rx_dir,)))
 
-# Notícias são carregadas SOMENTE para ativos explicitamente rankeados pelo botão Rankear
-tickers_news_alvo = [tk for tk in tickers_para_yf if tk in rankear_tickers]
-
-if tickers_para_yf:
-    tks_yf_uniq = list(dict.fromkeys(tickers_para_yf))
-    tks_nw_uniq = list(dict.fromkeys(tickers_news_alvo))
-    n_yf_f = sum(1 for tk_p in tks_yf_uniq if _CACHE_YF.get(tk_p) is _CACHE_MISS)
-    n_nw_f = sum(1 for tk_p in tks_nw_uniq if _CACHE_NEWS.get(tk_p) is _CACHE_MISS)
-    n_i10_f = sum(1 for tk_p in tks_yf_uniq if _CACHE_I10.get(tk_p) is _CACHE_MISS)
-    total_peso_p = (n_yf_f * 2.0) + (n_nw_f * 1.0) + (n_i10_f * 2.0)
-    lote_pausado_on = bool(st.session_state.get("lote_pausado"))
-    lote_parado_on = bool(st.session_state.get("lote_parado"))
-
-    if total_peso_p > 0 and lote_pausado_on:
-        dados_yf = {tk_p: _CACHE_YF.get(tk_p) for tk_p in tks_yf_uniq if _CACHE_YF.get(tk_p) is not _CACHE_MISS}
-        dados_news = _ler_sentimento_noticias_cache_lote(tuple(tks_yf_uniq))
-        dados_i10 = {tk_p: _CACHE_I10.get(tk_p) for tk_p in tks_yf_uniq if _CACHE_I10.get(tk_p) is not _CACHE_MISS}
-        ibov_ret_30d_global = buscar_ret_ibov_30d()
-        total_req_p = (len(tks_yf_uniq) * 2) + len(tks_nw_uniq)
-        feitos_req_p = (len(tks_yf_uniq) - n_yf_f) + len(tks_nw_uniq) - n_nw_f + (len(tks_yf_uniq) - n_i10_f)
-        with st.container(border=True):
-            c_ps_txt, c_ps_b1, c_ps_b2 = st.columns([3.0, 1.0, 1.0], vertical_alignment="center")
-            with c_ps_txt:
-                st.markdown(
-                    f"⏸️ **Pesquisa pausada** — **{feitos_req_p}/{total_req_p}** etapas em cache "
-                    f"(Yahoo: {len(tks_yf_uniq) - n_yf_f}/{len(tks_yf_uniq)} · "
-                    f"Notícias: {len(tks_nw_uniq) - n_nw_f}/{len(tks_nw_uniq)} · "
-                    f"Investidor10: {len(tks_yf_uniq) - n_i10_f}/{len(tks_yf_uniq)})."
-                )
-            with c_ps_b1:
-                st.button("▶️ Retomar", key="lote_main_btn_resume", type="primary", use_container_width=True)
-            with c_ps_b2:
-                st.button("⏹️ Parar", key="lote_main_paused_stop", use_container_width=True)
-    elif total_peso_p > 0 and lote_parado_on:
-        dados_yf = {tk_p: _CACHE_YF.get(tk_p) for tk_p in tks_yf_uniq if _CACHE_YF.get(tk_p) is not _CACHE_MISS}
-        dados_news = _ler_sentimento_noticias_cache_lote(tuple(tks_yf_uniq))
-        dados_i10 = {tk_p: _CACHE_I10.get(tk_p) for tk_p in tks_yf_uniq if _CACHE_I10.get(tk_p) is not _CACHE_MISS}
-        ibov_ret_30d_global = buscar_ret_ibov_30d()
-        if not st.session_state.get("lote_aviso_parado_oculto"):
-            with st.container(border=True):
-                c_sp_txt, c_sp_b1, c_sp_b2, c_sp_b3 = st.columns([2.7, 1.1, 1.1, 0.8], vertical_alignment="center")
-                with c_sp_txt:
-                    st.markdown(
-                        f"⏹️ **Pesquisa interrompida.** Exibindo os dados já carregados em cache "
-                        f"({len(rankear_tickers)} ativo(s) no ranking parcial)."
-                    )
-                with c_sp_b1:
-                    st.button("▶️ Retomar restantes", key="lote_main_stopped_resume", use_container_width=True)
-                with c_sp_b2:
-                    st.button("🧹 Limpar ranking", key="lote_main_stopped_clear", use_container_width=True)
-                with c_sp_b3:
-                    st.button("✖️ Ocultar", key="lote_main_stopped_dismiss", use_container_width=True)
-    elif total_peso_p > 0:
-        tit_prog_main = (
-            f"Carregando dados de 6 anos, técnicos e notícias para {len(tks_yf_uniq)} ativo(s)"
-            if n_nw_f > 0
-            else f"Carregando dados de 6 anos e técnicos para {len(tks_yf_uniq)} ativo(s)"
-        )
-        prog_main = _ProgressoLote(tit_prog_main, total_peso_p, key_prefix="lote_main")
-        total_etapas_calc = sum(1 for q in (n_yf_f, n_nw_f, n_i10_f) if q > 0)
-        curr_etapa_idx = 0
-        try:
-            if n_yf_f > 0:
-                curr_etapa_idx += 1
-                prog_main.definir_etapa("Yahoo Finance", n_yf_f, curr_etapa_idx, total_etapas_calc)
-            dados_yf = buscar_yahoo_lote(tuple(tks_yf_uniq), on_step=lambda: prog_main.avancar(2.0))
-            if n_nw_f > 0:
-                curr_etapa_idx += 1
-                prog_main.definir_etapa("Notícias", n_nw_f, curr_etapa_idx, total_etapas_calc)
-            dados_news = (
-                buscar_sentimento_noticias_lote(tuple(tks_nw_uniq), on_step=lambda: prog_main.avancar(1.0))
-                if tks_nw_uniq
-                else {}
-            )
-            if len(tks_nw_uniq) < len(tks_yf_uniq):
-                dados_news.update(_ler_sentimento_noticias_cache_lote(tuple(tks_yf_uniq)))
-            if n_i10_f > 0:
-                curr_etapa_idx += 1
-                prog_main.definir_etapa("Investidor10", n_i10_f, curr_etapa_idx, total_etapas_calc)
-            dados_i10 = buscar_investidor10_lote(tuple(tks_yf_uniq), on_step=lambda: prog_main.avancar(2.0))
-            ibov_ret_30d_global = buscar_ret_ibov_30d()
-        finally:
-            prog_main.fechar()
-    else:
-        dados_yf = buscar_yahoo_lote(tuple(tks_yf_uniq))
-        dados_news = (
-            buscar_sentimento_noticias_lote(tuple(tks_nw_uniq))
-            if tks_nw_uniq
-            else {}
-        )
-        if len(tks_nw_uniq) < len(tks_yf_uniq):
-            dados_news.update(_ler_sentimento_noticias_cache_lote(tuple(tks_yf_uniq)))
-        dados_i10 = buscar_investidor10_lote(tuple(tks_yf_uniq))
-        ibov_ret_30d_global = buscar_ret_ibov_30d()
-else:
-    dados_yf = {}
-    dados_news = {}
-    dados_i10 = {}
-    ibov_ret_30d_global = None
+ibov_ret_30d_global = buscar_ret_ibov_30d() if dados_yf else None
 dados_yf_leve: dict[str, dict] = {}
+slot_progresso_bg = st.container()
 
 nomes_cvm_mapa = carregar_nomes_cvm_tickers()
 falt_meta_fund = [
@@ -8007,7 +8071,7 @@ def montar_item_completo(a: dict) -> dict:
     item["preco_teto_modelo"] = res_score["preco_teto_modelo"]
     item["preco_sobrepreco"] = res_score["preco_sobrepreco"]
     item["detalhes_score"] = res_score["detalhes"]
-    item["_rankeado"] = (t in rankear_tickers)
+    item["_rankeado"] = (t in rankear_tickers) and (t in dados_yf) and (_CACHE_NEWS.get(t) is not _CACHE_MISS)
     return item
 
 
@@ -8257,14 +8321,17 @@ with tab1:
                 return
             exibir_tks = list(st.session_state.get("_tab1_exibir_tickers", []))
             atuais_rk = set(st.session_state.get("rankear_tickers", set()))
-            estava_interrompido = bool(st.session_state.get("lote_pausado") or st.session_state.get("lote_parado"))
-            st.session_state["lote_pausado"] = False
-            st.session_state["lote_parado"] = False
-            st.session_state["lote_aviso_parado_oculto"] = False
+            estava_interrompido = st.session_state.get("bg_estado") in ("pausado", "parado")
+            st.session_state["bg_estado"] = "running"
+            st.session_state.pop("bg_paused_sig", None)
+            st.session_state["bg_aviso_parado_oculto"] = False
             st.session_state["news_pausado"] = False
             st.session_state["news_parado"] = False
             st.session_state["news_aviso_parado_oculto"] = False
             if not estava_interrompido and exibir_tks and all(t in atuais_rk for t in exibir_tks):
+                prev_job_rk = st.session_state.pop("_bg_job", None)
+                if prev_job_rk is not None:
+                    prev_job_rk.stop()
                 for c_mem in (_CACHE_YF, _CACHE_YF_LEVE, _CACHE_I10, _CACHE_NEWS):
                     c_mem.delete_keys(exibir_tks)
                 try:
@@ -8773,130 +8840,154 @@ with tab1:
                         st.rerun()
 
             mapa_res_tab = {r["ticker"]: r for r in resultados_tab}
-            alvos_leve = tuple(
-                r["ticker"] for r in (lista_tab if len(lista_tab) <= 60 else exibir[:60])
-                if r["ticker"] not in dados_yf and r["ticker"] not in dados_yf_leve
-            )
-            if st.session_state.pop("leve_btn_pause", False):
-                st.session_state["leve_pausado"] = True
-                st.session_state["leve_parado"] = False
-            if st.session_state.pop("leve_btn_stop", False) or st.session_state.pop("leve_paused_stop", False):
-                st.session_state["leve_parado"] = True
-                st.session_state["leve_pausado"] = False
-                st.session_state["leve_aviso_parado_oculto"] = False
-            if st.session_state.pop("leve_btn_resume", False) or st.session_state.pop("leve_stopped_resume", False):
-                st.session_state["leve_pausado"] = False
-                st.session_state["leve_parado"] = False
-                st.session_state["leve_aviso_parado_oculto"] = False
-            if st.session_state.pop("leve_stopped_dismiss", False):
-                st.session_state["leve_aviso_parado_oculto"] = True
+            exibir_tks_bg = list(dict.fromkeys(r["ticker"] for r in exibir))
+            tks_nw_bg = [t for t in exibir_tks_bg if t in rankear_tickers]
+            tks_i10_bg = list(exibir_tks_bg)
 
-            if alvos_leve:
-                n_leve_f = sum(
-                    1 for tk_p in dict.fromkeys(alvos_leve)
-                    if (_CACHE_YF.get(tk_p) is _CACHE_MISS or not _CACHE_YF.get(tk_p))
-                    and _CACHE_YF_LEVE.get(tk_p) is _CACHE_MISS
+            n_miss_yf = sum(1 for t in exibir_tks_bg if _CACHE_YF.get(t) is _CACHE_MISS)
+            n_miss_nw = sum(1 for t in tks_nw_bg if _CACHE_NEWS.get(t) is _CACHE_MISS)
+            n_miss_i10 = sum(1 for t in tks_i10_bg if _CACHE_I10.get(t) is _CACHE_MISS)
+            n_miss_total = n_miss_yf + n_miss_nw + n_miss_i10
+
+            req_sig_bg = (tuple(exibir_tks_bg), tuple(tks_nw_bg), tuple(tks_i10_bg))
+            bg_estado = st.session_state.get("bg_estado", "idle")
+            bg_paused_sig = st.session_state.get("bg_paused_sig")
+            cur_job_bg = st.session_state.get("_bg_job")
+
+            if n_miss_total == 0:
+                if cur_job_bg is not None and not cur_job_bg.done:
+                    cur_job_bg.stop()
+                st.session_state["bg_estado"] = "idle"
+                st.session_state.pop("bg_paused_sig", None)
+                st.session_state.pop("_bg_job", None)
+            elif bg_estado in ("pausado", "parado") and bg_paused_sig == req_sig_bg:
+                if cur_job_bg is not None and not cur_job_bg.done:
+                    cur_job_bg.stop()
+                with slot_progresso_bg:
+                    if bg_estado == "pausado":
+                        total_etp_p = (len(exibir_tks_bg) * 2) + len(tks_nw_bg)
+                        feitos_etp_p = (len(exibir_tks_bg) - n_miss_yf) + (len(tks_nw_bg) - n_miss_nw) + (len(tks_i10_bg) - n_miss_i10)
+                        with st.container(border=True):
+                            c_ps1, c_ps2, c_ps3 = st.columns([3.0, 1.0, 1.0], vertical_alignment="center")
+                            with c_ps1:
+                                st.markdown(
+                                    f"⏸️ **Pesquisa pausada** — **{feitos_etp_p}/{total_etp_p}** etapas em cache "
+                                    f"(Yahoo: {len(exibir_tks_bg) - n_miss_yf}/{len(exibir_tks_bg)}"
+                                    + (f" · Notícias: {len(tks_nw_bg) - n_miss_nw}/{len(tks_nw_bg)}" if tks_nw_bg else "")
+                                    + f" · Investidor10: {len(tks_i10_bg) - n_miss_i10}/{len(tks_i10_bg)})."
+                                )
+                            with c_ps2:
+                                if st.button("▶️ Retomar", key="bg_btn_resume", type="primary", use_container_width=True):
+                                    st.session_state["bg_estado"] = "running"
+                                    st.session_state.pop("bg_paused_sig", None)
+                                    st.rerun()
+                            with c_ps3:
+                                if st.button("⏹️ Parar", key="bg_btn_paused_stop", use_container_width=True):
+                                    st.session_state["bg_estado"] = "parado"
+                                    st.session_state["bg_aviso_parado_oculto"] = False
+                                    if st.session_state.get("rankear_tickers"):
+                                        st.session_state["rankear_tickers"] = {
+                                            t for t in st.session_state["rankear_tickers"]
+                                            if _CACHE_YF.get(t) is not _CACHE_MISS and _CACHE_NEWS.get(t) is not _CACHE_MISS
+                                        }
+                                    st.rerun()
+                    elif not st.session_state.get("bg_aviso_parado_oculto"):
+                        with st.container(border=True):
+                            c_sp1, c_sp2, c_sp3 = st.columns([3.0, 1.1, 0.8], vertical_alignment="center")
+                            with c_sp1:
+                                st.markdown("⏹️ **Pesquisa interrompida.** Você pode navegar normalmente pelos ativos já carregados.")
+                            with c_sp2:
+                                if st.button("▶️ Retomar restantes", key="bg_btn_stopped_resume", use_container_width=True):
+                                    st.session_state["bg_estado"] = "running"
+                                    st.session_state.pop("bg_paused_sig", None)
+                                    st.session_state["bg_aviso_parado_oculto"] = False
+                                    st.rerun()
+                            with c_sp3:
+                                if st.button("✖️ Ocultar", key="bg_btn_stopped_dismiss", use_container_width=True):
+                                    st.session_state["bg_aviso_parado_oculto"] = True
+                                    st.rerun()
+            else:
+                st.session_state["bg_estado"] = "running"
+                st.session_state.pop("bg_paused_sig", None)
+                precisa_novo = (
+                    cur_job_bg is None
+                    or cur_job_bg.sig != req_sig_bg
+                    or cur_job_bg.cancelled
+                    or (cur_job_bg.done and st.session_state.get("_bg_applied_job_id") == cur_job_bg.job_id)
                 )
-                leve_pausado_on = bool(st.session_state.get("leve_pausado"))
-                leve_parado_on = bool(st.session_state.get("leve_parado"))
-                if n_leve_f > 0 and (leve_pausado_on or leve_parado_on):
-                    for tk_lv in alvos_leve:
-                        c_lv = _CACHE_YF_LEVE.get(tk_lv)
-                        if c_lv is not _CACHE_MISS:
-                            dados_yf_leve[tk_lv] = c_lv
-                    if leve_pausado_on:
-                        with st.container(border=True):
-                            c_lv1, c_lv2, c_lv3 = st.columns([3.0, 1.0, 1.0], vertical_alignment="center")
-                            with c_lv1:
-                                st.markdown(f"⏸️ **Carregamento rápido pausado** ({n_leve_f} ativo(s) restante(s)).")
-                            with c_lv2:
-                                st.button("▶️ Retomar", key="leve_btn_resume", type="primary", use_container_width=True)
-                            with c_lv3:
-                                st.button("⏹️ Parar", key="leve_paused_stop", use_container_width=True)
-                    elif not st.session_state.get("leve_aviso_parado_oculto"):
-                        with st.container(border=True):
-                            c_lvs1, c_lvs2, c_lvs3 = st.columns([3.0, 1.1, 0.8], vertical_alignment="center")
-                            with c_lvs1:
-                                st.markdown("⏹️ **Carregamento rápido interrompido.** Exibindo dados já carregados.")
-                            with c_lvs2:
-                                st.button("▶️ Retomar", key="leve_stopped_resume", use_container_width=True)
-                            with c_lvs3:
-                                st.button("✖️ Ocultar", key="leve_stopped_dismiss", use_container_width=True)
-                elif n_leve_f >= 4:
-                    prog_leve = _ProgressoLote(
-                        f"Carregando variação do dia e Preço Teto 6a ({n_leve_f} ativo(s))",
-                        float(n_leve_f),
-                        key_prefix="leve",
-                    )
-                    try:
-                        prog_leve.definir_etapa("Yahoo Finance (leve)", n_leve_f, 1, 1)
-                        dados_yf_leve.update(buscar_yahoo_leve_lote(alvos_leve, on_step=lambda: prog_leve.avancar(1.0)))
-                    finally:
-                        prog_leve.fechar()
-                else:
-                    dados_yf_leve.update(buscar_yahoo_leve_lote(alvos_leve))
-                mapa_base_todos_l = {a["ticker"]: a for a in todos_ativos}
-                set_alvos_l = set(alvos_leve)
-                if len(lista_tab) <= 60:
-                    lista_tab_upd = []
-                    for r_lt in lista_tab:
-                        tk_lt = r_lt["ticker"]
-                        if tk_lt in set_alvos_l and tk_lt in mapa_base_todos_l:
-                            it_lt = montar_item_completo(mapa_base_todos_l[tk_lt])
-                            it_lt["pos_ranking"] = r_lt["pos_ranking"]
-                            it_lt["score_ativo"] = it_lt[chave_score_ativo]
-                            lista_tab_upd.append(it_lt)
-                            mapa_res_tab[tk_lt] = it_lt
-                        else:
-                            lista_tab_upd.append(r_lt)
-                    lista_tab = lista_tab_upd
-                    if chave_ord in ("score_ativo", "score_geral", "score_lp", "score_cp") and resultados_rankeados_tab:
-                        rk_part = sort_resultados([r for r in lista_tab if r.get("_rankeado")], chave_ord, reverso)
-                        un_part = sort_resultados([r for r in lista_tab if not r.get("_rankeado")], chave_ord, reverso)
-                        resultados_ordenados = rk_part + un_part
-                    else:
-                        resultados_ordenados = sort_resultados(lista_tab, chave_ord, reverso)
-                    exibir = resultados_ordenados if max_linhas == 0 else resultados_ordenados[:int(max_linhas)]
-                else:
-                    exibir_upd_l = []
-                    for r_ex in exibir:
-                        tk_ex = r_ex["ticker"]
-                        if tk_ex in set_alvos_l and tk_ex in mapa_base_todos_l:
-                            it_l = montar_item_completo(mapa_base_todos_l[tk_ex])
-                            it_l["pos_ranking"] = r_ex["pos_ranking"]
-                            it_l["score_ativo"] = it_l[chave_score_ativo]
-                            exibir_upd_l.append(it_l)
-                            mapa_res_tab[tk_ex] = it_l
-                        else:
-                            exibir_upd_l.append(r_ex)
-                    exibir = exibir_upd_l
-                st.session_state["_tab1_exibir_tickers"] = [r["ticker"] for r in exibir]
+                if precisa_novo:
+                    if cur_job_bg is not None:
+                        cur_job_bg.stop()
+                    cur_job_bg = _BackgroundLoader(req_sig_bg, exibir_tks_bg, tks_nw_bg, tks_i10_bg)
+                    cur_job_bg.start()
+                    st.session_state["_bg_job"] = cur_job_bg
+                    st.session_state["_bg_rendered_itens"] = 0
 
-            falt_i10_tab = tuple(
-                r["ticker"] for r in exibir
-                if r["ticker"] in rankear_tickers and r["ticker"] not in dados_i10
-            )
-            if falt_i10_tab and not st.session_state.get("lote_pausado") and not st.session_state.get("lote_parado"):
-                falt_yf_t = tuple(tk for tk in falt_i10_tab if tk not in dados_yf)
-                if falt_yf_t:
-                    dados_yf.update(buscar_yahoo_lote(falt_yf_t))
-                falt_nw_t = tuple(tk for tk in falt_i10_tab if tk not in dados_news)
-                if falt_nw_t:
-                    dados_news.update(buscar_sentimento_noticias_lote(falt_nw_t))
-                dados_i10.update(buscar_investidor10_lote(falt_i10_tab))
-                mapa_base_todos = {a["ticker"]: a for a in todos_ativos}
-                exibir_upd = []
-                for r_ex in exibir:
-                    tk_ex = r_ex["ticker"]
-                    if tk_ex in falt_i10_tab and tk_ex in mapa_base_todos:
-                        it_upd = montar_item_completo(mapa_base_todos[tk_ex])
-                        it_upd["pos_ranking"] = r_ex["pos_ranking"]
-                        it_upd["score_ativo"] = it_upd[chave_score_ativo]
-                        exibir_upd.append(it_upd)
-                        mapa_res_tab[tk_ex] = it_upd
+                @st.fragment(run_every=1.2)
+                def _frag_progresso_bg():
+                    job_f = st.session_state.get("_bg_job")
+                    if job_f is None or job_f.cancelled:
+                        return
+                    snap = job_f.snapshot()
+                    if snap["done"]:
+                        if st.session_state.get("_bg_applied_job_id") != job_f.job_id:
+                            st.session_state["_bg_applied_job_id"] = job_f.job_id
+                            st.rerun(scope="app")
+                        return
+
+                    frac = min(1.0, max(0.0, snap["peso_feito"] / snap["total_peso"]))
+                    pct = frac * 100.0
+                    elapsed = time.monotonic() - snap["inicio"]
+                    if snap["peso_feito"] >= 2.0 and elapsed >= 0.8:
+                        rate = snap["peso_feito"] / elapsed
+                        eta_seg = (snap["total_peso"] - snap["peso_feito"]) / rate if rate > 0 else 0.0
+                        eta_txt = _ProgressoLote._fmt_eta(eta_seg)
                     else:
-                        exibir_upd.append(r_ex)
-                exibir = exibir_upd
+                        eta_txt = "calculando tempo restante..."
+                    etapa_txt = ""
+                    if snap["etapa"]:
+                        cnt_txt = f" ({snap['etapa_feitos']}/{snap['etapa_total']})" if snap["etapa_total"] > 0 else ""
+                        if snap["etapa_num"] > 0 and snap["etapa_total_etapas"] > 0:
+                            etapa_lbl = f"Etapa {snap['etapa_num']}/{snap['etapa_total_etapas']}: {snap['etapa']}"
+                        else:
+                            etapa_lbl = f"Etapa: {snap['etapa']}"
+                        etapa_txt = f" · {etapa_lbl}{cnt_txt}"
+
+                    with st.container(border=True):
+                        st.markdown(
+                            f"⏳ **{snap['titulo']}** — **{fmt_num(pct, 1)}%** ({eta_txt}{etapa_txt}) "
+                            "· _Você já pode clicar e mexer nos ativos abaixo enquanto carrega_"
+                        )
+                        st.progress(frac)
+                        feitos_novos = snap["feitos_itens"]
+                        c_b1, c_b2, c_b3, _ = st.columns([1.0, 1.0, 1.8, 2.2])
+                        with c_b1:
+                            if st.button("⏸️ Pausar", key=f"bg_pause_{job_f.job_id}", use_container_width=True):
+                                job_f.stop()
+                                st.session_state["bg_estado"] = "pausado"
+                                st.session_state["bg_paused_sig"] = job_f.sig
+                                st.rerun(scope="app")
+                        with c_b2:
+                            if st.button("⏹️ Parar", key=f"bg_stop_{job_f.job_id}", use_container_width=True):
+                                job_f.stop()
+                                st.session_state["bg_estado"] = "parado"
+                                st.session_state["bg_paused_sig"] = job_f.sig
+                                st.session_state["bg_aviso_parado_oculto"] = False
+                                if st.session_state.get("rankear_tickers"):
+                                    st.session_state["rankear_tickers"] = {
+                                        t for t in st.session_state["rankear_tickers"]
+                                        if _CACHE_YF.get(t) is not _CACHE_MISS and _CACHE_NEWS.get(t) is not _CACHE_MISS
+                                    }
+                                st.rerun(scope="app")
+                        with c_b3:
+                            delta_novos = feitos_novos - st.session_state.get("_bg_rendered_itens", 0)
+                            if delta_novos > 0:
+                                if st.button(f"🔄 Aplicar já carregados (+{delta_novos})", key=f"bg_sync_{job_f.job_id}", use_container_width=True):
+                                    st.session_state["_bg_rendered_itens"] = feitos_novos
+                                    st.rerun(scope="app")
+
+                with slot_progresso_bg:
+                    _frag_progresso_bg()
 
 
             if not exibir:
@@ -9781,10 +9872,11 @@ with tab1:
                     st.info("Para economizar memória, a busca em lote de notícias é executada somente após clicar em **🏆 Rankear** na coluna Rank / Score da tabela ou ao selecionar ativos específicos acima.")
                 else:
                     n_nw_tab = sum(1 for tk_p in dict.fromkeys(alvo_news) if _CACHE_NEWS.get(tk_p) is _CACHE_MISS)
-                    nw_bloqueado_lote = (not tks_news_sel) and bool(st.session_state.get("lote_pausado") or st.session_state.get("lote_parado"))
+                    nw_gerido_bg = (not tks_news_sel)
                     nw_pausado_on = bool(st.session_state.get("news_pausado"))
                     nw_parado_on = bool(st.session_state.get("news_parado"))
-                    if nw_bloqueado_lote or (n_nw_tab > 0 and (nw_pausado_on or nw_parado_on)):
+                    if nw_gerido_bg or (n_nw_tab > 0 and (nw_pausado_on or nw_parado_on)):
+                        nw_bloqueado_lote = nw_gerido_bg
                         noticias_dict = _ler_noticias_cache_lote(tuple(alvo_news))
                         if not nw_bloqueado_lote:
                             if nw_pausado_on:

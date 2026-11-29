@@ -5571,7 +5571,8 @@ def render_grafico_e_tabela_ativo(
 
     # --- BLOCO 3: SCORE, FAIXA DE PREÇO & DIAGNÓSTICO ---
     if base_ativo and "veredito" in base_ativo:
-        pos_r = base_ativo.get("pos_ranking", "-")
+        pos_r = base_ativo.get("pos_ranking")
+        pos_lbl_r = f"{pos_r}º Lugar — " if pos_r else ""
         cot_r = float(base_ativo.get("cotacao") or 0.0)
         score_at_r = base_ativo.get("score_ativo", base_ativo.get(modo_score_chave, base_ativo.get("score_geral", 0.0)))
         score_lp_r = base_ativo.get("score_lp", 0.0)
@@ -5603,7 +5604,7 @@ def render_grafico_e_tabela_ativo(
 
         with st.expander(f"📊 :blue-background[**{ticker}**] — Score, Faixa de Preço & Diagnóstico · clique para minimizar/maximizar", expanded=expandir_padrao):
             st.markdown(
-                f"**{pos_r}º Lugar — {ticker}** ({nome or ticker}) | "
+                f"**{pos_lbl_r}{ticker}** ({nome or ticker}) | "
                 f"Cotação: **R$ {fmt_num(cot_r)}** | "
                 f"Score Ativo: **{score_at_r}/100** "
                 f"(LP: **{score_lp_r}** | CP: **{score_cp_r}** | News: **{news_sc_r:+.1f}**) | {veredito_r}"
@@ -6569,6 +6570,8 @@ if "comp_selecionados" not in st.session_state:
     st.session_state["comp_selecionados"] = []
 if "raiox_visivel" not in st.session_state:
     st.session_state["raiox_visivel"] = False
+if "rankear_tickers" not in st.session_state:
+    st.session_state["rankear_tickers"] = set()
 
 try:
     if getattr(st.user, "is_logged_in", False) and getattr(st.user, "email", None):
@@ -6954,26 +6957,26 @@ for a in ativos_filtrados:
     preliminares.append((res_pre["score_geral"], a))
 preliminares.sort(key=lambda x: x[0], reverse=True)
 
-carregar_todos_yf = False
-if len(ativos_filtrados) > 55:
-    carregar_todos_yf = st.checkbox(
-        f"📥 Carregar histórico de 6 anos e Projetivo (Yahoo Finance) para TODOS os {len(ativos_filtrados)} ativos (padrão: Top 30 mais atrativos)",
-        value=False,
-    )
-
-limite_yf = len(preliminares) if (len(preliminares) <= 55 or carregar_todos_yf) else 30
-tickers_para_yf = [item[1]["ticker"] for item in preliminares[:limite_yf]]
+rankear_tickers = set(st.session_state.get("rankear_tickers", set()))
 ativo_url = st.query_params.get("ativo", "").strip().upper()
-extras_obrigatorios = list(posicoes_carteira.keys()) + st.session_state["favoritos"] + ([ativo_url] if ativo_url else [])
-for ex in extras_obrigatorios:
+raiox_tk_ativo = st.session_state.get("raiox_ativo_sel", "").strip().upper() if st.session_state.get("raiox_visivel") else ""
+
+tickers_para_yf = [item[1]["ticker"] for item in preliminares if item[1]["ticker"] in rankear_tickers]
+for ex in (raiox_tk_ativo, ativo_url):
     if ex and ex not in tickers_para_yf:
         tickers_para_yf.append(ex)
 
-with st.spinner(f"Buscando dados de 6 anos, indicadores fundamentalistas, técnicos e notícias para {len(tickers_para_yf)} ativos..."):
-    dados_yf = buscar_yahoo_lote(tuple(tickers_para_yf))
-    dados_news = buscar_sentimento_noticias_lote(tuple(tickers_para_yf))
-    dados_i10 = buscar_investidor10_lote(tuple(tickers_para_yf))
-    ibov_ret_30d_global = buscar_ret_ibov_30d()
+if tickers_para_yf:
+    with st.spinner(f"Buscando dados de 6 anos, indicadores fundamentalistas, técnicos e notícias para {len(tickers_para_yf)} ativo(s)..."):
+        dados_yf = buscar_yahoo_lote(tuple(tickers_para_yf))
+        dados_news = buscar_sentimento_noticias_lote(tuple(tickers_para_yf))
+        dados_i10 = buscar_investidor10_lote(tuple(tickers_para_yf))
+        ibov_ret_30d_global = buscar_ret_ibov_30d()
+else:
+    dados_yf = {}
+    dados_news = {}
+    dados_i10 = {}
+    ibov_ret_30d_global = None
 
 nomes_cvm_mapa = carregar_nomes_cvm_tickers()
 falt_meta_fund = [
@@ -7210,13 +7213,19 @@ def montar_item_completo(a: dict) -> dict:
     item["preco_teto_modelo"] = res_score["preco_teto_modelo"]
     item["preco_sobrepreco"] = res_score["preco_sobrepreco"]
     item["detalhes_score"] = res_score["detalhes"]
+    item["_rankeado"] = (t in rankear_tickers)
     return item
 
 
 resultados = [montar_item_completo(a) for _, a in preliminares]
-resultados.sort(key=lambda x: x["score_geral"], reverse=True)
-for idx, r in enumerate(resultados, start=1):
-    r["pos_ranking"] = idx
+resultados.sort(key=lambda x: (1 if x.get("_rankeado") else 0, x["score_geral"]), reverse=True)
+idx_pos_r = 0
+for r in resultados:
+    if r.get("_rankeado"):
+        idx_pos_r += 1
+        r["pos_ranking"] = idx_pos_r
+    else:
+        r["pos_ranking"] = None
 
 tab1, tab2, tab3 = st.tabs([
     f"📊 Tabela & Raio-X ({len(resultados)} ativos)",
@@ -7297,19 +7306,28 @@ with tab1:
             del st.query_params["ver"]
         chave_score_ativo = MODO_SCORE_OPCOES.get(modo_score_lbl, "score_geral")
 
-        resultados_tab = [
-            {**r, "pos_ranking": idx_m, "score_ativo": r[chave_score_ativo]}
-            for idx_m, r in enumerate(
-                sorted(resultados, key=lambda x: x[chave_score_ativo], reverse=True),
-                start=1,
-            )
-        ]
+        resultados_tab_ord = sorted(
+            resultados,
+            key=lambda x: (1 if x.get("_rankeado") else 0, x[chave_score_ativo]),
+            reverse=True,
+        )
+        idx_rk_tab = 0
+        resultados_tab = []
+        for r in resultados_tab_ord:
+            if r.get("_rankeado"):
+                idx_rk_tab += 1
+                pos_rk_tab = idx_rk_tab
+            else:
+                pos_rk_tab = None
+            resultados_tab.append({**r, "pos_ranking": pos_rk_tab, "score_ativo": r[chave_score_ativo]})
         if filtro_vereditos:
             ver_prefixos = tuple(" ".join(v.split()[:2]) for v in filtro_vereditos)
             resultados_tab = [r for r in resultados_tab if str(r.get("veredito", "")).startswith(ver_prefixos)]
 
+        resultados_rankeados_tab = [r for r in resultados_tab if r.get("_rankeado")]
+        itens_ia_aud = resultados_rankeados_tab if resultados_rankeados_tab else resultados_tab[:30]
         relatorio_ia_txt = gerar_relatorio_auditoria_ia(
-            resultados_tab,
+            itens_ia_aud,
             {
                 "modo_ativo": modo_score_lbl,
                 "listas": filtro_listas,
@@ -7331,7 +7349,7 @@ with tab1:
         <body style="margin:0;padding:0;background:transparent;overflow:hidden;font-family:system-ui,-apple-system,sans-serif;">
         <div style="display:flex; flex-direction:column; align-items:center; justify-content:center; gap:4px; margin-top:2px;">
           <button id="btn-copiar-ia-b3" type="button"
-            title="Copiar análise completa dos {len(resultados_tab)} ativos filtrados (Geral, LP e CP) para auditar em IA"
+            title="Copiar análise completa dos {len(itens_ia_aud)} ativos (Geral, LP e CP) para auditar em IA"
             style="width:36px; height:36px; border-radius:50%; border:1.5px solid rgba(96,165,250,0.65);
                    background:linear-gradient(135deg, rgba(59,130,246,0.28), rgba(37,99,235,0.45));
                    color:#ffffff; font-size:16px; cursor:pointer; display:inline-flex;
@@ -7401,7 +7419,7 @@ with tab1:
               btn.style.borderColor = "#4ade80";
               if (lbl) {{
                 lbl.style.color = "#4ade80";
-                lbl.textContent = "Copiado ({len(resultados_tab)} ativos)!";
+                lbl.textContent = "Copiado ({len(itens_ia_aud)} ativos)!";
               }}
               setTimeout(function() {{
                 btn.textContent = "🤖";
@@ -7438,11 +7456,30 @@ with tab1:
             st.session_state["comp_selecionados"] = sel_c
             st.session_state["ms_comp"] = sel_c
 
+        def _ao_clicar_rankear_tabela():
+            raw_rk = st.session_state.get("rank_bridge", "").strip()
+            st.session_state["rank_bridge"] = ""
+            if not raw_rk:
+                return
+            exibir_tks = list(st.session_state.get("_tab1_exibir_tickers", []))
+            atuais_rk = set(st.session_state.get("rankear_tickers", set()))
+            if exibir_tks and all(t in atuais_rk for t in exibir_tks):
+                st.session_state["rankear_tickers"] = set()
+                gc.collect()
+            else:
+                st.session_state["rankear_tickers"] = set(exibir_tks)
+
         st.text_input(
             "comp_bridge_input",
             key="comp_bridge",
             label_visibility="collapsed",
             on_change=_ao_clicar_comparar_tabela,
+        )
+        st.text_input(
+            "rank_bridge_input",
+            key="rank_bridge",
+            label_visibility="collapsed",
+            on_change=_ao_clicar_rankear_tabela,
         )
         st.markdown(
             "<style>"
@@ -7450,6 +7487,8 @@ with tab1:
             "div.element-container:has(input[aria-label='raiox_bridge_input']),"
             "div[data-testid='stElementContainer']:has(input[aria-label='comp_bridge_input']),"
             "div.element-container:has(input[aria-label='comp_bridge_input']),"
+            "div[data-testid='stElementContainer']:has(input[aria-label='rank_bridge_input']),"
+            "div.element-container:has(input[aria-label='rank_bridge_input']),"
             "div[data-testid='stElementContainer']:has(iframe[height='0']),"
             "div.element-container:has(iframe[height='0']){"
             "position:fixed!important;left:-9999px!important;top:0!important;"
@@ -7492,16 +7531,21 @@ with tab1:
             ".comp-chk-btn:hover{border-color:#60a5fa;}"
             ".comp-chk-btn.checked{background:#3b82f6!important;border-color:#3b82f6!important;}"
             ".comp-chk-btn.checked::after{content:'';display:block;width:5px;height:9px;border:solid #ffffff;border-width:0 2.2px 2.2px 0;transform:rotate(45deg);margin-bottom:2px;}"
+            ".rank-table-btn{display:inline-flex;align-items:center;gap:4px;padding:3px 9px;border-radius:6px;font-size:11px;font-weight:700;line-height:1.2;cursor:pointer;white-space:nowrap;flex-shrink:0;border:1px solid rgba(59,130,246,0.55);background:rgba(59,130,246,0.18);color:#93c5fd;transition:all 0.15s ease;}"
+            ".rank-table-btn:hover{background:rgba(59,130,246,0.32);border-color:#60a5fa;color:#ffffff;}"
+            ".rank-table-btn.active{border-color:rgba(34,197,94,0.55);background:rgba(34,197,94,0.18);color:#4ade80;}"
+            ".rank-table-btn.active:hover{background:rgba(34,197,94,0.28);border-color:#4ade80;color:#ffffff;}"
+            ".rank-table-btn:disabled{opacity:0.75;cursor:wait;}"
             "</style>",
             unsafe_allow_html=True,
         )
 
-        if len(resultados_tab) >= 2:
+        if len(resultados_rankeados_tab) >= 2:
             with st.expander("📡 Radar de Destaques Rápidos — clique para minimizar/maximizar", expanded=True):
                 rc1, rc2, rc3, rc4 = st.columns(4)
 
                 # Card 1: Líder de Atratividade
-                lider_atr = resultados_tab[0]
+                lider_atr = resultados_rankeados_tab[0]
                 with rc1:
                     logo_c1 = html_logo_ativo(lider_atr["ticker"], lider_atr.get("logo_i10", ""), size=46, radius=9, bg_monogram="rgba(16,185,129,0.22)")
                     st.markdown(
@@ -7540,7 +7584,7 @@ with tab1:
 
                 # Card 2: Maior DY Sustentável
                 cands_dy = [
-                    r for r in resultados_tab
+                    r for r in resultados_rankeados_tab
                     if float(r.get("dy_12m") or 0.0) > 0.0
                     and not r.get("eh_value_trap")
                     and (r.get("roe") is not None and float(r["roe"]) > 10.0)
@@ -7604,7 +7648,7 @@ with tab1:
 
                 # Card 3: Oportunidade Técnica (Sobrevendida)
                 cands_ifr = [
-                    r for r in resultados_tab
+                    r for r in resultados_rankeados_tab
                     if r.get("ifr_14") is not None
                     and not r.get("eh_value_trap")
                     and (r.get("roe") is not None and float(r["roe"]) > 0.0)
@@ -7613,7 +7657,7 @@ with tab1:
                 ]
                 if not cands_ifr:
                     cands_ifr = [
-                        r for r in resultados_tab
+                        r for r in resultados_rankeados_tab
                         if r.get("ifr_14") is not None
                         and not r.get("eh_value_trap")
                         and (r.get("roe") is None or float(r["roe"]) > 0.0)
@@ -7674,7 +7718,7 @@ with tab1:
 
                 # Card 4: Maior Desconto Graham
                 cands_gr = []
-                for r_g in resultados_tab:
+                for r_g in resultados_rankeados_tab:
                     if r_g.get("eh_value_trap"):
                         continue
                     ms_g = calc_ms(r_g.get("graham"), r_g["cotacao"])
@@ -7889,8 +7933,14 @@ with tab1:
 
                 chave_ord = opcoes_ordenacao[col_escolhida]
                 reverso = direcao.startswith("Decrescente")
-                resultados_ordenados = sort_resultados(lista_tab, chave_ord, reverso)
+                if chave_ord in ("score_ativo", "score_geral", "score_lp", "score_cp") and resultados_rankeados_tab:
+                    rk_part = sort_resultados([r for r in lista_tab if r.get("_rankeado")], chave_ord, reverso)
+                    un_part = sort_resultados([r for r in lista_tab if not r.get("_rankeado")], chave_ord, reverso)
+                    resultados_ordenados = rk_part + un_part
+                else:
+                    resultados_ordenados = sort_resultados(lista_tab, chave_ord, reverso)
                 exibir = resultados_ordenados if max_linhas == 0 else resultados_ordenados[:int(max_linhas)]
+                st.session_state["_tab1_exibir_tickers"] = [r["ticker"] for r in exibir]
 
                 c_ft_cnt, c_ft_limp = st.columns([3.0, 1.2], vertical_alignment="center")
                 with c_ft_cnt:
@@ -7913,17 +7963,18 @@ with tab1:
                                 del st.query_params[qp_clr]
                         st.rerun()
 
-            falt_i10_tab = tuple(r["ticker"] for r in exibir if r["ticker"] not in dados_i10)
             mapa_res_tab = {r["ticker"]: r for r in resultados_tab}
-            if falt_i10_tab and len(falt_i10_tab) <= 60:
-                if len(falt_i10_tab) <= 30:
-                    falt_yf_t = tuple(tk for tk in falt_i10_tab if tk not in dados_yf)
-                    if falt_yf_t:
-                        dados_yf.update(buscar_yahoo_lote(falt_yf_t))
-                if len(falt_i10_tab) <= 15:
-                    falt_nw_t = tuple(tk for tk in falt_i10_tab if tk not in dados_news)
-                    if falt_nw_t:
-                        dados_news.update(buscar_sentimento_noticias_lote(falt_nw_t))
+            falt_i10_tab = tuple(
+                r["ticker"] for r in exibir
+                if r["ticker"] in rankear_tickers and r["ticker"] not in dados_i10
+            )
+            if falt_i10_tab:
+                falt_yf_t = tuple(tk for tk in falt_i10_tab if tk not in dados_yf)
+                if falt_yf_t:
+                    dados_yf.update(buscar_yahoo_lote(falt_yf_t))
+                falt_nw_t = tuple(tk for tk in falt_i10_tab if tk not in dados_news)
+                if falt_nw_t:
+                    dados_news.update(buscar_sentimento_noticias_lote(falt_nw_t))
                 dados_i10.update(buscar_investidor10_lote(falt_i10_tab))
                 mapa_base_todos = {a["ticker"]: a for a in todos_ativos}
                 exibir_upd = []
@@ -8058,11 +8109,28 @@ with tab1:
                                 cor_vd, sinal_vd = "#94a3b8", ""
                             var_dia_html = (
                                 f"<div title='Variação no dia em relação ao fechamento anterior' "
-                                f"style='flex-shrink:0; font-size:12.5px; font-weight:700; color:{cor_vd}; white-space:nowrap; text-align:right;'>"
+                                f"style='flex-shrink:0; font-size:12.5px; font-weight:700; color:{cor_vd}; white-space:nowrap; text-align:left;'>"
                                 f"{sinal_vd}{fmt_num(var_d, 2)}%</div>"
                             )
                         else:
                             var_dia_html = ""
+
+                        if r.get("_rankeado", False):
+                            pos_rk_ex = f"{r['pos_ranking']}º · " if r.get("pos_ranking") else ""
+                            rank_cell_html = (
+                                f"<td style='text-align:center; line-height:1.35;'>"
+                                f"<span style='font-weight:700;' title='Posição no Ranking e Score Ativo (0 a 100)'>{pos_rk_ex}<strong>{fmt_num(score_at, 1)}</strong></span>"
+                                f"<br>{badge_v}"
+                                f"<br><small style='opacity:0.85; white-space:nowrap;' title='IFR 14 dias (RSI): {ifr_ic} | Notícias 30d: {html.escape(news_res_r)}'>{ifr_ic} | {news_ic}</small>"
+                                f"</td>"
+                            )
+                        else:
+                            rank_cell_html = (
+                                "<td style='text-align:center; line-height:1.35;'>"
+                                "<span style='opacity:0.72; font-size:12px; font-weight:600;' title='Clique em 🏆 Rankear na coluna Ticker / Empresa para calcular o Ranking'>⏳ —</span>"
+                                "<br><small style='opacity:0.65; white-space:nowrap;'>Não rankeado</small>"
+                                "</td>"
+                            )
 
                         logo_td = html_logo_ativo(r["ticker"], r.get("logo_i10", ""), size=36, radius=7)
                         linha = (
@@ -8074,13 +8142,9 @@ with tab1:
                             f"<div style='min-width:0;'><span style='color:#60a5fa; font-weight:700;'>{r['ticker']}</span>{estrela}<br><small style='opacity:0.88;'>{nome_esc}</small>{setor_badge}</div>"
                             f"</div>"
                             f"</td>"
-                            f"<td style='text-align:center; line-height:1.35;'>"
-                            f"<span style='font-weight:700;' title='Posição no Ranking e Score Ativo (0 a 100)'>{r['pos_ranking']}º · <strong>{fmt_num(score_at, 1)}</strong></span>"
-                            f"<br>{badge_v}"
-                            f"<br><small style='opacity:0.85; white-space:nowrap;' title='IFR 14 dias (RSI): {ifr_ic} | Notícias 30d: {html.escape(news_res_r)}'>{ifr_ic} | {news_ic}</small>"
-                            f"</td>"
+                            f"{rank_cell_html}"
                             f"<td>"
-                            f"<div style='display:flex; justify-content:space-between; align-items:center; gap:10px;'>"
+                            f"<div style='display:flex; justify-content:flex-start; align-items:center; gap:10px;'>"
                             f"<div style='min-width:0;'><strong>R$ {fmt_num(cot)}</strong><br><small title='Dividend Yield (12 meses): percentual pago em dividendos/JCP sobre a cotação atual'>DY: {fmt_num(r['dy_12m'])}%</small></div>"
                             f"{var_dia_html}"
                             f"</div>"
@@ -8095,10 +8159,24 @@ with tab1:
                         )
                         linhas_html.append(linha)
 
+                    exibir_todos_rankeados = bool(exibir_rows) and all(r.get("_rankeado", False) for r in exibir_rows)
+                    rank_btn_cls = "rank-table-btn active" if exibir_todos_rankeados else "rank-table-btn"
+                    rank_btn_lbl = "✅ Rankeado" if exibir_todos_rankeados else "🏆 Rankear"
+                    rank_btn_title = (
+                        "Ações desta tabela já rankeadas (clique para limpar o ranking e reduzir o uso de memória)"
+                        if exibir_todos_rankeados
+                        else "Calcular Score, IFR, Notícias e Ranking apenas para as ações desta tabela (economiza memória)"
+                    )
+
                     thead_html = (
                         "<thead><tr>"
                         "<th class='col-sticky-0' style='text-align:center;' title='Marque os ativos para comparar lado a lado na aba Comparar Ativos'>⚖️</th>"
-                        "<th class='col-sticky-1' title='Código na B3, nome da empresa e setor de atuação'>Ticker / Empresa</th>"
+                        "<th class='col-sticky-1' title='Código na B3, nome da empresa e setor de atuação'>"
+                        "<div style='display:flex; align-items:center; justify-content:space-between; gap:8px; padding-right:4px;'>"
+                        "<span>Ticker / Empresa</span>"
+                        f"<button type='button' class='{rank_btn_cls}' title='{html.escape(rank_btn_title, quote=True)}'>{rank_btn_lbl}</button>"
+                        "</div>"
+                        "</th>"
                         "<th style='text-align:center;' title='Posição no Ranking, Score Ativo (0 a 100), Veredito do Modelo, IFR 14 dias e Sentimento de Notícias (30d)'>Rank / Score<br><small>Veredito | IFR | News</small></th>"
                         f"<th title='Cotação atual da ação, variação diária (%) e DY (Dividend Yield 12 meses)'>Cotação ({datetime.now(BRT).strftime('%d/%m/%Y %H:%M')}) & DY</th>"
                         "<th title='P/L: Preço/Lucro | P/VP: Preço/Valor Patrimonial | ROE: Retorno sobre Patrimônio Líquido'>Indicadores<br><small>(P/L | P/VP | ROE)</small></th>"
@@ -8231,6 +8309,56 @@ with tab1:
                 sendBridgeInput("comp_bridge_input", ticker + "|" + Date.now());
             };
 
+            pWin.__rankSyncBridge = function() {
+                sendBridgeInput("rank_bridge_input", "RANKEAR|" + Date.now());
+            };
+
+            function calcAutoFitColWidth(topTbl, botTbl, colIdx) {
+                const wrap = pDoc.createElement("div");
+                wrap.style.cssText = "position:fixed;left:-99999px;top:0;visibility:hidden;pointer-events:none;width:max-content;";
+                const tmp = pDoc.createElement("table");
+                tmp.className = "val-table";
+                tmp.style.tableLayout = "auto";
+                tmp.style.width = "auto";
+                tmp.style.minWidth = "0";
+
+                const thead = pDoc.createElement("thead");
+                const trH = pDoc.createElement("tr");
+                const origTh = topTbl.querySelectorAll("thead tr th")[colIdx];
+                if (origTh) {
+                    const clTh = origTh.cloneNode(true);
+                    clTh.style.width = "";
+                    clTh.style.left = "";
+                    const rz = clTh.querySelector(".col-resizer");
+                    if (rz) rz.remove();
+                    trH.appendChild(clTh);
+                }
+                thead.appendChild(trH);
+                tmp.appendChild(thead);
+
+                const tbody = pDoc.createElement("tbody");
+                [topTbl, botTbl].forEach(function(srcTbl) {
+                    if (!srcTbl) return;
+                    srcTbl.querySelectorAll("tbody tr").forEach(function(srcTr) {
+                        const origTd = srcTr.children[colIdx];
+                        if (!origTd) return;
+                        const trC = pDoc.createElement("tr");
+                        const clTd = origTd.cloneNode(true);
+                        clTd.style.width = "";
+                        clTd.style.left = "";
+                        trC.appendChild(clTd);
+                        tbody.appendChild(trC);
+                    });
+                });
+                tmp.appendChild(tbody);
+                wrap.appendChild(tmp);
+                pDoc.body.appendChild(wrap);
+                const measured = Math.ceil(tmp.getBoundingClientRect().width);
+                wrap.remove();
+                const minW = colIdx === 0 ? 42 : 54;
+                return Math.max(minW, measured + 2);
+            }
+
             function applyColgroupToTable(tbl, widthsArr, totW) {
                 if (!tbl) return;
                 let cg = tbl.querySelector("colgroup");
@@ -8332,24 +8460,34 @@ with tab1:
                     if (th.querySelector(".col-resizer")) return;
                     const resizer = pDoc.createElement("div");
                     resizer.className = "col-resizer";
-                    resizer.title = "Arraste para redimensionar (duplo clique para resetar)";
+                    resizer.title = "Arraste para redimensionar (duplo clique para ajustar esta coluna)";
 
                     resizer.addEventListener("dblclick", function(ev) {
                         ev.preventDefault();
                         ev.stopPropagation();
-                        try { pWin.localStorage.removeItem(STORAGE_KEY); } catch (e) {}
                         const bTbl = pDoc.querySelector("table.val-table-bot");
-                        [topTable, bTbl].forEach(function(tbl) {
-                            if (!tbl) return;
-                            tbl.style.tableLayout = "auto";
-                            tbl.style.width = "100%";
-                            tbl.style.minWidth = "";
-                            const cg = tbl.querySelector("colgroup");
-                            if (cg) cg.remove();
-                            delete tbl.dataset.resizeReady;
+                        const cgCols = Array.from(topTable.querySelectorAll("colgroup col"));
+                        const widthsNow = ths.map(function(t, i) {
+                            return Math.max(40, Math.round((cgCols[i] ? parseFloat(cgCols[i].style.width) : 0) || t.getBoundingClientRect().width));
                         });
-                        ths.forEach(function(t) { t.style.width = ""; });
-                        setTimeout(pWin.__initValTableResize, 30);
+                        const fitW = calcAutoFitColWidth(topTable, bTbl, idx);
+                        widthsNow[idx] = fitW;
+                        const newTotal = widthsNow.reduce(function(a, b) { return a + b; }, 0);
+                        applyColgroupToTable(topTable, widthsNow, newTotal);
+                        widthsNow.forEach(function(w, i) { ths[i].style.width = w + "px"; });
+                        if (bTbl) {
+                            applyColgroupToTable(bTbl, widthsNow, newTotal);
+                            bTbl.dataset.resizeReady = "1";
+                        }
+                        if (idx === 0) {
+                            syncStickyCols(topTable, fitW);
+                            if (bTbl) syncStickyCols(bTbl, fitW);
+                        }
+                        const obj = {};
+                        widthsNow.forEach(function(w, i) { obj[i] = w; });
+                        try {
+                            pWin.localStorage.setItem(STORAGE_KEY, JSON.stringify(obj));
+                        } catch (e) {}
                     });
 
                     resizer.addEventListener("mousedown", function(ev) {
@@ -8476,7 +8614,19 @@ with tab1:
                         return;
                     }
 
-                    if (e.target && e.target.closest && e.target.closest("a, button, input, select, textarea, .raiox-blocks-host, .raiox-indent-host")) return;
+                    const rankBtn = e.target && e.target.closest ? e.target.closest(".rank-table-btn") : null;
+                    if (rankBtn) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        rankBtn.disabled = true;
+                        rankBtn.textContent = rankBtn.classList.contains("active") ? "⏳ Limpando..." : "⏳ Rankeando...";
+                        if (pWin.__rankSyncBridge) {
+                            pWin.__rankSyncBridge();
+                        }
+                        return;
+                    }
+
+                    if (e.target && e.target.closest && e.target.closest("a, button, input, select, textarea, .col-resizer, .rank-table-btn, .raiox-blocks-host, .raiox-indent-host")) return;
                     const rowRx = e.target && e.target.closest ? e.target.closest("table.val-table tbody tr[data-raiox-ticker]") : null;
                     if (rowRx) {
                         const selTxt = pWin.getSelection ? pWin.getSelection().toString() : "";
@@ -8500,9 +8650,17 @@ with tab1:
             components.html(_js_tabela, height=0)
 
         # --- RANKING DE ATRATIVIDADE (EXPANDER + QUANTIDADE ESCOLHÍVEL) ---
-        lista_rank_base = lista_tab if (busca_tabela and busca_tabela.strip() and lista_tab) else resultados_tab
+        lista_rank_base = [
+            r for r in (lista_tab if (busca_tabela and busca_tabela.strip() and lista_tab) else resultados_tab)
+            if r.get("_rankeado")
+        ]
         total_rank = len(lista_rank_base)
-        with st.expander(f"🏆 Ranking de Atratividade (Filtro Atual — até {total_rank} ativos) — clique para minimizar/maximizar", expanded=True):
+        tit_rank_exp = (
+            f"🏆 Ranking de Atratividade (Tabela Rankeada — até {total_rank} ativos) — clique para minimizar/maximizar"
+            if total_rank > 0
+            else "🏆 Ranking de Atratividade (sob demanda) — clique para minimizar/maximizar"
+        )
+        with st.expander(tit_rank_exp, expanded=(total_rank > 0)):
             with st.container(border=True):
                 if total_rank > 1:
                     c_r_modo, c_r_ver, c_r_qtd = st.columns([2.1, 1.5, 1.1])
@@ -8560,7 +8718,10 @@ with tab1:
                 )
 
             if total_rank == 0:
-                st.info("Nenhum ativo corresponde aos filtros de Veredito ou busca selecionados.")
+                if not rankear_tickers:
+                    st.info("Para economizar memória, o Ranking completo é gerado sob demanda. Clique em **🏆 Rankear** no cabeçalho da coluna **Ticker / Empresa** da tabela acima.")
+                else:
+                    st.info("Nenhum ativo rankeado corresponde aos filtros de Veredito ou busca selecionados.")
             else:
                 if sel_rank_esp:
                     tks_sel_rk = {mapa_lbl_para_tk_rank[lbl] for lbl in sel_rank_esp if lbl in mapa_lbl_para_tk_rank}
@@ -8649,27 +8810,30 @@ with tab1:
                     alvo_news = (
                         [mapa_news_lbl_para_tk[x] for x in tks_news_sel if x in mapa_news_lbl_para_tk]
                         if tks_news_sel
-                        else [r["ticker"] for r in ativos_para_news[:int(qtd_news)]]
+                        else ([r["ticker"] for r in ativos_para_news[:int(qtd_news)] if r.get("_rankeado")] if rankear_tickers else [])
                     )
                 else:
-                    alvo_news = [r["ticker"] for r in ativos_para_news]
+                    alvo_news = [r["ticker"] for r in ativos_para_news] if (rankear_tickers or len(ativos_para_news) == 1) else []
 
-                with st.spinner(f"Buscando últimas notícias no Google News para {len(alvo_news)} ativo(s)..."):
-                    noticias_dict = buscar_noticias_lote(tuple(alvo_news))
+                if not alvo_news:
+                    st.info("Para economizar memória, a busca em lote de notícias é executada após clicar em **🏆 Rankear** na tabela ou ao selecionar ativos específicos acima.")
+                else:
+                    with st.spinner(f"Buscando últimas notícias no Google News para {len(alvo_news)} ativo(s)..."):
+                        noticias_dict = buscar_noticias_lote(tuple(alvo_news))
 
-                mapa_nomes_tab = {r["ticker"]: r["nome"] for r in resultados}
-                for t_n in alvo_news:
-                    lista_n = noticias_dict.get(t_n, [])
-                    nome_n = mapa_nomes_tab.get(t_n, t_n)
-                    st.markdown(f"**🗞️ {t_n}** — _{nome_n}_")
-                    if not lista_n:
-                        st.caption("Nenhuma notícia recente encontrada no Google News para este código.")
-                    else:
-                        for n_it in lista_n:
-                            fonte_txt = f" · **{n_it['fonte']}**" if n_it["fonte"] else ""
-                            dt_txt = f" ({n_it['data_str']})" if n_it["data_str"] else ""
-                            st.markdown(f"- `{n_it['tag']}` [{n_it['titulo']}]({n_it['link']}){fonte_txt}{dt_txt}")
-                    st.markdown("---")
+                    mapa_nomes_tab = {r["ticker"]: r["nome"] for r in resultados}
+                    for t_n in alvo_news:
+                        lista_n = noticias_dict.get(t_n, [])
+                        nome_n = mapa_nomes_tab.get(t_n, t_n)
+                        st.markdown(f"**🗞️ {t_n}** — _{nome_n}_")
+                        if not lista_n:
+                            st.caption("Nenhuma notícia recente encontrada no Google News para este código.")
+                        else:
+                            for n_it in lista_n:
+                                fonte_txt = f" · **{n_it['fonte']}**" if n_it["fonte"] else ""
+                                dt_txt = f" ({n_it['data_str']})" if n_it["data_str"] else ""
+                                st.markdown(f"- `{n_it['tag']}` [{n_it['titulo']}]({n_it['link']}){fonte_txt}{dt_txt}")
+                        st.markdown("---")
 
 # ==================== ABA 2: COMPARAR ATIVOS ====================
 with tab2:
@@ -8707,15 +8871,16 @@ with tab2:
             else:
                 dados_yf[t] = dados_yf.get(t) or extra_yf.get(t, {})
                 it = montar_item_completo(mapa_todos[t])
-                it["pos_ranking"] = mapa_res.get(t, {}).get("pos_ranking", "-")
+                it["pos_ranking"] = mapa_res.get(t, {}).get("pos_ranking")
                 itens_comp.append(it)
 
         cols = st.columns(min(4, len(itens_comp)))
         for idx, r in enumerate(itens_comp):
             with cols[idx % len(cols)]:
                 with st.container(border=True):
+                    pos_c_lbl = f" ({r['pos_ranking']}º)" if r.get("pos_ranking") else ""
                     st.markdown(
-                        f"<h3 style='margin:0 0 2px 0;'>{r['ticker']} ({r['pos_ranking']}º)</h3>"
+                        f"<h3 style='margin:0 0 2px 0;'>{r['ticker']}{pos_c_lbl}</h3>"
                         f"<div style='font-size:12.5px; opacity:0.75; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-bottom:8px;' "
                         f"title='{html.escape(r['nome'])}'>{html.escape(r['nome'])}</div>",
                         unsafe_allow_html=True,

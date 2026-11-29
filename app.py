@@ -7652,11 +7652,11 @@ with tab1:
             ".comp-chk-btn:hover{border-color:#60a5fa;}"
             ".comp-chk-btn.checked{background:#3b82f6!important;border-color:#3b82f6!important;}"
             ".comp-chk-btn.checked::after{content:'';display:block;width:5px;height:9px;border:solid #ffffff;border-width:0 2.2px 2.2px 0;transform:rotate(45deg);margin-bottom:2px;}"
-            ".rank-table-btn{display:inline-flex;align-items:center;gap:4px;padding:3px 9px;border-radius:6px;font-size:11px;font-weight:700;line-height:1.2;cursor:pointer;white-space:nowrap;flex-shrink:0;border:1px solid rgba(59,130,246,0.55);background:rgba(59,130,246,0.18);color:#93c5fd;transition:all 0.15s ease;}"
-            ".rank-table-btn:hover{background:rgba(59,130,246,0.32);border-color:#60a5fa;color:#ffffff;}"
-            ".rank-table-btn.active{border-color:rgba(34,197,94,0.55);background:rgba(34,197,94,0.18);color:#4ade80;}"
-            ".rank-table-btn.active:hover{background:rgba(34,197,94,0.28);border-color:#4ade80;color:#ffffff;}"
-            ".rank-table-btn:disabled{opacity:0.75;cursor:wait;}"
+            ".rank-action-btn{display:inline-flex;align-items:center;gap:4px;padding:3px 9px;border-radius:6px;font-size:11px;font-weight:700;line-height:1.2;cursor:pointer;white-space:nowrap;flex-shrink:0;border:1px solid rgba(59,130,246,0.55);background:rgba(59,130,246,0.18);color:#93c5fd;transition:all 0.15s ease;}"
+            ".rank-action-btn:hover{background:rgba(59,130,246,0.32);border-color:#60a5fa;color:#ffffff;}"
+            ".rank-action-btn.active{border-color:rgba(34,197,94,0.55);background:rgba(34,197,94,0.18);color:#4ade80;}"
+            ".rank-action-btn.active:hover{background:rgba(34,197,94,0.28);border-color:#4ade80;color:#ffffff;}"
+            ".rank-action-btn:disabled{opacity:0.75;cursor:wait;}"
             "</style>",
             unsafe_allow_html=True,
         )
@@ -8324,7 +8324,7 @@ with tab1:
                         linhas_html.append(linha)
 
                     exibir_todos_rankeados = bool(exibir_rows) and all(r.get("_rankeado", False) for r in exibir_rows)
-                    rank_btn_cls = "rank-table-btn active" if exibir_todos_rankeados else "rank-table-btn"
+                    rank_btn_cls = "rank-action-btn active" if exibir_todos_rankeados else "rank-action-btn"
                     rank_btn_lbl = "✅ Rankeado" if exibir_todos_rankeados else "🏆 Rankear"
                     rank_btn_title = (
                         "Ações desta tabela rankeadas (clique para atualizar cotações, indicadores e notícias do ranking)"
@@ -8749,7 +8749,7 @@ with tab1:
                 pWin.__valTableObserver.observe(pDoc.body, { childList: true, subtree: true });
             }
 
-            pDoc.querySelectorAll(".rank-table-btn").forEach(function(b) {
+            pDoc.querySelectorAll(".rank-action-btn").forEach(function(b) {
                 b.disabled = false;
             });
 
@@ -8769,11 +8769,10 @@ with tab1:
                 }
             };
 
-            if (!pWin.__rankWinClickAttached) {
-                pWin.__rankWinClickAttached = true;
-                pWin.__rankClickHandlerAttached = true;
+            if (!pWin.__rankActionClickAttached) {
+                pWin.__rankActionClickAttached = true;
                 pWin.addEventListener("click", function(e) {
-                    const rankBtn = e.target && e.target.closest ? e.target.closest(".rank-table-btn") : null;
+                    const rankBtn = e.target && e.target.closest ? e.target.closest(".rank-action-btn") : null;
                     if (!rankBtn) return;
                     e.preventDefault();
                     e.stopPropagation();
@@ -8818,7 +8817,7 @@ with tab1:
                         return;
                     }
 
-                    if (e.target && e.target.closest && e.target.closest("a, button, input, select, textarea, .col-resizer, .rank-table-btn, .raiox-blocks-host, .raiox-indent-host")) return;
+                    if (e.target && e.target.closest && e.target.closest("a, button, input, select, textarea, .col-resizer, .rank-action-btn, .raiox-blocks-host, .raiox-indent-host")) return;
                     const rowRx = e.target && e.target.closest ? e.target.closest("table.val-table tbody tr[data-raiox-ticker]") : null;
                     if (rowRx) {
                         const selTxt = pWin.getSelection ? pWin.getSelection().toString() : "";

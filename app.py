@@ -1189,8 +1189,8 @@ def _classificar_sentimento_noticia(titulo: str, fonte: str = "", link: str = ""
     t_work = f" {' '.join(re.sub(r'[^a-z0-9%$]+', ' ', t).split())} "
 
     critico_kw = (
-        "recuperacao judicial", "pedido de falencia", "falencia", "fraude",
-        "calote", "default", "cvm investiga", "investigada pela cvm",
+        "recuperacao judicial", "recuperacao extrajudicial", "pedido de falencia", "falencia",
+        "fraude", "calote", "default", "cvm investiga", "investigada pela cvm",
         "investigacao da cvm", "pf investiga", "mpf investiga",
         "rombo", "intervencao", "liquidacao extrajudicial",
     )
@@ -1215,19 +1215,32 @@ def _classificar_sentimento_noticia(titulo: str, fonte: str = "", link: str = ""
         score += 1.2
         t_work = re.sub(r"\breducao\s+(?:de|do)\s+capital\b", " ", t_work)
 
+    # 1.2) Lembrete de data de pagamento (ex.: "paga hoje", "paga nesta sexta") sem anúncio/aprovação nova é neutro
+    eh_lembrete_pagto = bool(
+        re.search(r"\b(?:paga|pagam|serao pagos|pagos)\b(?:\s+\w+){0,6}?\s+(?:hoje|nesta|amanha|semana)\b", t_work)
+        and not re.search(r"\b(?:aprova|aprovam|anuncia|anunciam|declara|declaram|extraordinari\w*)\b", t_work)
+    )
+
     # 2) Frases/eventos com peso próprio
     for frase, pts in _NEWS_FRASES:
         if frase in t_work:
+            if eh_lembrete_pagto and frase in ("paga dividendos", "paga proventos", "paga jcp", "pagam dividendos", "pagam proventos", "pagam jcp"):
+                t_work = t_work.replace(frase, " ")
+                continue
             score += pts
             t_work = t_work.replace(frase, " ")
 
     # 2.1) Evento de provento com verbo no meio da frase ou pagamento em R$ por ação
     tem_fato_provento = False
-    if re.search(r"\b(?:aprova|aprovam|anuncia|anunciam|declara|declaram|distribui|distribuem|paga|pagam|vai pagar|vao pagar|pagara)\b(?:\s+\w+){0,6}?\s+(?:dividendos?|jcp|proventos|juros sobre capital)\b", t_work):
+    if re.search(r"\b(?:aprova|aprovam|anuncia|anunciam|declara|declaram|distribui|distribuem|vai pagar|vao pagar|pagara)\b(?:\s+\w+){0,9}?\s+(?:dividendos?|jcp|proventos|juros sobre capital)\b", t_work):
         score += 1.0
         tem_fato_provento = True
         t_work = re.sub(r"\b(?:dividendos?|jcp|proventos)\b", " ", t_work, count=1)
-    elif re.search(r"\b(?:vai pagar|vao pagar|pagara|paga|pagam|distribui|distribuira)\b(?:\s+\w+){0,5}?\s+(?:r\$\s*)?\d+(?:\s+\d+)?(?:\s*(?:bi|mi|mil))?\s+por acao\b", t_work):
+    elif (not eh_lembrete_pagto) and re.search(r"\b(?:paga|pagam)\b(?:\s+\w+){0,9}?\s+(?:dividendos?|jcp|proventos|juros sobre capital)\b", t_work):
+        score += 1.0
+        tem_fato_provento = True
+        t_work = re.sub(r"\b(?:dividendos?|jcp|proventos)\b", " ", t_work, count=1)
+    elif (not eh_lembrete_pagto) and re.search(r"\b(?:vai pagar|vao pagar|pagara|paga|pagam|distribui|distribuira)\b(?:\s+\w+){0,5}?\s+(?:r\$\s*)?\d+(?:\s+\d+)?(?:\s*(?:bi|mi|mil))?\s+por acao\b", t_work):
         score += 1.0
         tem_fato_provento = True
 
@@ -1439,8 +1452,10 @@ def analisar_sentimento_noticias(itens: list[dict], agora_ts: float | None = Non
                         break
             if not mesmo_ev and abs(pts) > 0.0:
                 eventos_vistos.append([ts, toks_ev, nums_ev, pts, fator_trim, eh_ressalva_it])
-        if "recuperacao judicial" in t_norm or "pedido de falencia" in t_norm or "falencia" in t_norm:
+        if "recuperacao judicial" in t_norm or "recuperacao extrajudicial" in t_norm or "pedido de falencia" in t_norm or "falencia" in t_norm:
             tem_rj = True
+        if re.search(r"suspensao de (?:acoes|cobrancas|execucoes)|protecao contra (?:acoes|execucoes|credores)|acordo com credores", t_norm):
+            cnt_critico += 1
         if cat in ("critico", "negativo") and saldo_manchete < 0.0:
             cand_n = (impacto, ts)
             if cand_n > best_neg_key:
@@ -1473,6 +1488,9 @@ def analisar_sentimento_noticias(itens: list[dict], agora_ts: float | None = Non
             if any(k in t_norm for k in ("lucro", "resultado", "supera", "recorde", "reverte prejuizo")):
                 tem_balanco_pos = True
 
+    if cnt_critico >= 2:
+        tem_rj = True
+
     contribs_news = [
         (ev_pts * (0.5 if (ev_ress and ev_pts > 0) else 1.0)) * (2.0 if ev_ts >= limite_7d else 1.0) * ev_ft
         for ev_ts, _, _, ev_pts, ev_ft, ev_ress in eventos_vistos
@@ -1483,6 +1501,8 @@ def analisar_sentimento_noticias(itens: list[dict], agora_ts: float | None = Non
     n_ev = len(contribs_news)
     soma_shrunk = soma_pts * (n_ev / (n_ev + 1.5)) if n_ev > 0 else 0.0
     news_score = round(10.0 * math.tanh(soma_shrunk / 10.0), 1)
+    if tem_rj and news_score > -5.5:
+        news_score = min(news_score, -5.5)
 
     if tem_rj:
         news_resumo = "🚨 Risco Crítico / RJ"
@@ -1925,25 +1945,39 @@ def _fetch_investidor10(ticker: str) -> tuple[str, dict]:
             "cagr lucro 5 anos": "cresc_lucro_5a_i10",
         }
 
-        container_ind = soup.find(id="table-indicators") or soup
-        for cell in container_ind.find_all("div", class_=re.compile(r"\bcell\b")):
+        container_ind = soup.find(id="table-indicators") or soup.find(id=re.compile(r"indicators", re.IGNORECASE)) or soup
+        celulas_ind = container_ind.find_all("div", class_=re.compile(r"\bcell\b"))
+        if not celulas_ind:
+            celulas_ind = container_ind.find_all(["div", "tr"], class_=re.compile(r"indicator|item|row|cell", re.IGNORECASE))
+        for cell in celulas_ind:
             val_div = cell.find("div", class_=re.compile(r"\bvalue\b"))
             lbl_raw = ""
-            for child in cell.find_all(["span", "h3", "h4", "div"], recursive=False):
+            for child in cell.find_all(["span", "h3", "h4", "div", "td", "th"], recursive=False):
                 cls_ch = " ".join(child.get("class", []))
                 if "value" in cls_ch or "compare" in cls_ch:
                     continue
-                t_ch = " ".join(child.get_text(" ", strip=True).split()).rstrip("?").strip()
-                if t_ch:
+                t_ch = " ".join(child.get_text(" ", strip=True).split()).rstrip("?:").strip()
+                t_ch = re.sub(r"\s+(?:saiba mais|ver historico|historico).*$", "", t_ch, flags=re.IGNORECASE).strip()
+                if t_ch and len(t_ch) <= 45:
                     lbl_raw = t_ch
                     break
-            if not lbl_raw:
-                sp_first = cell.find("span")
-                if sp_first and (not val_div or sp_first not in val_div.descendants):
-                    lbl_raw = " ".join(sp_first.get_text(" ", strip=True).split()).rstrip("?").strip()
+            if not lbl_raw or _norm_txt(lbl_raw) not in mapa_campos:
+                for cand_sp in cell.find_all(["span", "h3", "h4", "p", "strong", "th"]):
+                    if val_div and cand_sp in val_div.descendants:
+                        continue
+                    t_sp = " ".join(cand_sp.get_text(" ", strip=True).split()).rstrip("?:").strip()
+                    t_sp = re.sub(r"\s+(?:saiba mais|ver historico|historico).*$", "", t_sp, flags=re.IGNORECASE).strip()
+                    if t_sp and len(t_sp) <= 45 and _norm_txt(t_sp) in mapa_campos:
+                        lbl_raw = t_sp
+                        break
 
             lbl_norm = _norm_txt(lbl_raw)
             chave_dst = mapa_campos.get(lbl_norm)
+            if not chave_dst:
+                for k_mc, v_mc in mapa_campos.items():
+                    if lbl_norm == k_mc or lbl_norm.startswith(k_mc + " ") or lbl_norm.startswith(k_mc + "("):
+                        chave_dst = v_mc
+                        break
             if not chave_dst:
                 continue
 
@@ -1962,7 +1996,7 @@ def _fetch_investidor10(ticker: str) -> tuple[str, dict]:
                 txt_val = re.split(r"\bSetor\b|\bSubsetor\b|\bSegmento\b", txt_sem_lbl, flags=re.IGNORECASE)[0]
 
             val_num = _parse_i10_num(txt_val)
-            if val_num is not None:
+            if val_num is not None and chave_dst not in dados:
                 dados[chave_dst] = val_num
 
         for img_el in soup.find_all("img", src=True):
@@ -5910,6 +5944,11 @@ def gerar_relatorio_auditoria_ia_v2(itens: list[dict], ctx: dict) -> str:
         dbp = r.get("div_brut_patrim")
         if dbp is not None and _num(dbp) < 0.0:
             out.append(("DIV_BRUT_NEG", "Dív.Brut/PL negativa (" + _f(dbp) + "x)"))
+        pvp_a = r.get("pvp")
+        if pvp_a is not None and (_num(pvp_a) < 0.1 or _num(pvp_a) > 30.0):
+            out.append(("PVP_EXTREMO", "P/VP extremo de " + _f(pvp_a, 2)))
+        if r.get("roe_conflito_sinal"):
+            out.append(("ROE_CONFLITO_SINAL", "ROE com sinais opostos entre fontes (Fund vs Yahoo)"))
         vd = r.get("var_dia_pct")
         if vd is not None and abs(_num(vd)) >= 9.0:
             out.append(("VAR_DIA>=9%", "variação do dia de " + _f(vd, 2, "%") + " (evento, split ou dado atrasado?)"))
@@ -5917,7 +5956,9 @@ def gerar_relatorio_auditoria_ia_v2(itens: list[dict], ctx: dict) -> str:
         if pp is not None and cot > 0.0 and _num(pp) > cot * 3.0:
             out.append(("PTPROJ>3x", "PT Projetivo " + _rs(pp) + " > 3x a cotação"))
         d52 = r.get("dist_max_52s_pct")
-        if d52 is not None and _num(d52) <= -60.0:
+        if d52 is not None and _num(d52) <= -98.0:
+            out.append(("SERIE_NAO_AJUSTADA", "distância de " + _f(d52, 1, "%") + " da máxima 52s"))
+        elif d52 is not None and _num(d52) <= -60.0:
             out.append(("QUEDA52>=60%", "a " + _f(d52, 1, "%") + " da máxima de 52s (queda por provento/evento?)"))
         if abs(_num(r.get("score_lp")) - _num(r.get("score_cp"))) >= 30.0:
             out.append(("GAP_LP_CP>=30", "LP " + _f(r.get("score_lp"), 1) + " vs CP " + _f(r.get("score_cp"), 1)))
@@ -5955,6 +5996,7 @@ def gerar_relatorio_auditoria_ia_v2(itens: list[dict], ctx: dict) -> str:
     cov_leve = sum(1 for r in itens if r.get("fonte_yf") == "leve")
     cov_aus = sum(1 for r in itens if r.get("fonte_yf") == "ausente")
     cov_i10 = sum(1 for r in itens if r.get("tem_i10"))
+    cov_i10_roe = sum(1 for r in itens if r.get("roe_i10") is not None)
     news_fail = sum(1 for r in itens if r.get("news_indisponivel"))
     cov_news = sum(1 for r in itens if r.get("tem_news") and not r.get("news_indisponivel"))
     n_rank = sum(1 for r in itens if r.get("_rankeado"))
@@ -5971,7 +6013,7 @@ def gerar_relatorio_auditoria_ia_v2(itens: list[dict], ctx: dict) -> str:
         "7) calcular_score → LP / CP / Geral, travas (anti-armadilha, alertas, dispersão, cobertura × liquidez) → veredito (árvore de decisão) → ordenação (rankeados primeiro).",
         f"- Yield exigido Bazin dinâmico: {_f(ctx.get('yield_bazin'), 2, '%')} | Retorno IBOV 30d: {_f(ctx.get('ibov_30d'), 2, '%')}",
         f"- Estado do processamento em segundo plano: {estado_job}",
-        f"- Cobertura nos {n} ativos deste relatório: Yahoo completo={cov_full} | Yahoo leve={cov_leve} | Yahoo ausente={cov_aus} | Investidor10={cov_i10} | Notícias OK={cov_news} | Notícias com falha={news_fail} | Rankeados={n_rank}",
+        f"- Cobertura nos {n} ativos deste relatório: Yahoo completo={cov_full} | Yahoo leve={cov_leve} | Yahoo ausente={cov_aus} | Investidor10={cov_i10} (ROE I10={cov_i10_roe}) | Notícias OK={cov_news} | Notícias com falha={news_fail} | Rankeados={n_rank}",
         f"- Sem setor identificado ({len(sem_setor)}): " + (", ".join(sem_setor[:30]) + (" ..." if len(sem_setor) > 30 else "") if sem_setor else "nenhum"),
         "",
         "## 2. FILTROS ATIVOS E CONTEXTO",
@@ -6070,6 +6112,20 @@ def gerar_relatorio_auditoria_ia_v2(itens: list[dict], ctx: dict) -> str:
     L.append(f"### 6.3 Curto Prazo — top {min(lim, 20)}")
     for i, r in enumerate(rank_cp[:min(lim, 20)], 1):
         L.append(f"{i}º {r['ticker']} | CP {r['score_cp']} (Geral {r['score_geral']} | LP {r['score_lp']}) | IFR {_f(r.get('ifr_14'), 1)} | News {_num(r.get('news_score')):+.1f}")
+    try:
+        mapa_cnpj_emp, _ = carregar_mapa_cvm_tickers()
+    except Exception:
+        mapa_cnpj_emp = {}
+    por_emp_r: dict[str, dict] = {}
+    for r in rank_geral:
+        ek = mapa_cnpj_emp.get(r["ticker"]) or r["ticker"][:4]
+        prev_e = por_emp_r.get(ek)
+        if prev_e is None or _num(r.get("liq_2m")) > _num(prev_e.get("liq_2m")):
+            por_emp_r[ek] = r
+    rank_emp_u = sorted(por_emp_r.values(), key=lambda x: _num(x.get("score_geral")), reverse=True)[:25]
+    L.append("### 6.4 Geral por Empresa Única (classe mais líquida) — top 25")
+    for i, r in enumerate(rank_emp_u, 1):
+        L.append(f"{i}º {r['ticker']} ({r.get('nome', '')}) | Geral {r['score_geral']} (LP {r['score_lp']} | CP {r['score_cp']}) | {r.get('veredito', '')}")
     L.append("")
 
     # --- 7. Detalhe por ativo ---
@@ -7679,6 +7735,8 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         alertas_graves.append(
             f"DPA 12m (R$ {fmt_num(dpa_12m_v)}) acima do LPA (R$ {fmt_num(float(lpa))}): provento extraordinário ou dado distorcido"
         )
+    if d.get("roe_conflito_sinal"):
+        alertas_graves.append("ROE com sinais opostos entre fontes (Fundamentus vs Yahoo)")
 
     # === 3) SCORE LONGO PRAZO: Val(55) + Rent(30) + Saúde(30) + News(5) = 120 brutos, comprimidos acima de 85 para caber em 0-100 ===
     if eh_banco_seg:
@@ -7851,10 +7909,12 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         armadilha_motivos.append("risco de falência / recuperação judicial")
 
     eh_value_trap = len(armadilha_motivos) > 0
-    # Valuation instável (métodos divergindo > 5x) ou 2+ alertas graves: o LP não pode ocupar o topo do ranking
+    # Valuation instável (métodos divergindo > 5x) ou alertas graves/conflito de ROE: limita o LP
     teto_lp_instavel = None
     if dispersao > 5.0:
         teto_lp_instavel = 80.0
+    if d.get("roe_conflito_sinal"):
+        teto_lp_instavel = 65.0 if teto_lp_instavel is None else min(teto_lp_instavel, 65.0)
     if len(alertas_graves) >= 2:
         teto_lp_instavel = 70.0 if teto_lp_instavel is None else min(teto_lp_instavel, 70.0)
     if teto_lp_instavel is not None and score_lp_bruto > teto_lp_instavel:
@@ -7982,13 +8042,13 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         if liq_v >= 5_000_000.0:
             fator_liquidez = 1.0
         elif liq_v >= 1_000_000.0:
-            fator_liquidez = 0.95 + 0.05 * (math.log10(liq_v / 1_000_000.0) / math.log10(5.0))
+            fator_liquidez = 0.90 + 0.10 * (math.log10(liq_v / 1_000_000.0) / math.log10(5.0))
         elif liq_v >= 100_000.0:
-            fator_liquidez = 0.88 + 0.07 * math.log10(liq_v / 100_000.0)
+            fator_liquidez = 0.80 + 0.10 * math.log10(liq_v / 100_000.0)
         elif liq_v >= 10_000.0:
-            fator_liquidez = 0.78 + 0.10 * math.log10(liq_v / 10_000.0)
+            fator_liquidez = 0.72 + 0.08 * math.log10(liq_v / 10_000.0)
         else:
-            fator_liquidez = 0.72
+            fator_liquidez = 0.68
     fator_ajuste = fator_cobertura * fator_liquidez
     score_lp = round(score_lp * fator_ajuste, 1)
     score_cp = round(score_cp * fator_ajuste, 1)
@@ -7998,7 +8058,9 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         score_geral = round(min(score_geral, score_lp), 1)
 
     # === 6) ÁRVORE DE DECISÃO DOS VEREDITOS (SEQUÊNCIA EXATA) ===
-    if (marg_liq is not None and marg_liq < 0) and trilha != "FINANCEIRO":
+    if d.get("roe_conflito_sinal") and (vpa is None or float(vpa) > 0.0) and not news_tem_rj:
+        veredito = "🟠 Indeciso (Dados Atípicos: Verificar)"
+    elif (marg_liq is not None and marg_liq < 0) and trilha != "FINANCEIRO":
         veredito = "🔴 Crítico (Prejuízo Operacional)"
     elif (lpa is not None and lpa <= 0) and trilha != "FINANCEIRO":
         veredito = "🔴 Crítico (Prejuízo Operacional)"
@@ -8037,19 +8099,22 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         and not trava_ifr_mm200
         and n_metodos == 3
         and dispersao <= 5.0
+        and (liq_raw is None or float(liq_raw or 0.0) >= 2_000_000.0)
         and roe is not None and roe >= 10.0
         and preco_teto_modelo is not None and cot <= float(preco_teto_modelo)
     ):
         veredito = "🟢 Excelente (Forte Atratividade)"
-    elif score_geral >= 60.0 and score_lp >= 60.0 and (ms_consolidada is None or ms_consolidada >= -5.0):
-        if pvp is not None and 0.0 < pvp <= 0.95 and roe is not None and roe >= 10.0 and pvp <= (roe / 14.0):
+    elif score_geral >= 60.0 and score_lp >= 60.0 and (roe is not None and roe >= 8.0) and (ms_consolidada is None or ms_consolidada >= -5.0):
+        if pvp is not None and 0.0 < pvp <= 0.95 and roe >= 10.0 and pvp <= (roe / 14.0):
             veredito = "🔵 Bom (Desconto Patrimonial Real)"
         elif dy_rec >= 7.5:
             veredito = "🔵 Bom (Foco em Renda Passiva)"
-        elif roe is not None and roe >= 16.0 and roic is not None and roic >= 12.0:
+        elif roe >= 16.0 and roic is not None and roic >= 12.0:
             veredito = "🔵 Bom (Empresa de Alta Eficiência)"
         else:
             veredito = "🔵 Bom (Retorno Equilibrado)"
+    elif alertas_graves:
+        veredito = "🟡 Regular (Dados Atípicos: Verificar)"
     elif ms_consolidada is not None and ms_consolidada < -5.0:
         veredito = "🟡 Regular (Acima do Valor Justo do Modelo)"
     else:
@@ -9016,7 +9081,24 @@ def montar_item_completo(a: dict) -> dict:
     lpa = lpa_i10 if lpa_i10 is not None else (a.get("lpa") if a.get("lpa") is not None else yf_info.get("lpa_yf"))
     vpa = vpa_i10 if vpa_i10 is not None else (a.get("vpa") if a.get("vpa") is not None else yf_info.get("vpa_yf"))
     roe_yf_val = yf_info.get("roe_yf")
-    roe = roe_i10 if roe_i10 is not None else (a.get("roe") if a.get("roe") is not None else roe_yf_val)
+    roe_fund_val = a.get("roe")
+    roe_conflito_sinal = False
+    if roe_i10 is not None:
+        roe = roe_i10
+    elif (
+        roe_fund_val is not None
+        and roe_yf_val is not None
+        and ((float(roe_fund_val) > 0.0) != (float(roe_yf_val) > 0.0))
+        and abs(float(roe_fund_val) - float(roe_yf_val)) >= 10.0
+        and (vpa is None or float(vpa) > 0.0)
+    ):
+        # Sinais opostos entre Fundamentus e Yahoo (ex.: TIMS3 -0,8% vs +16,3%): evita falso Crítico
+        roe = None
+        roe_conflito_sinal = True
+        if lpa is not None and float(lpa) <= 0.0 and yf_info.get("lpa_yf") is not None and float(yf_info["lpa_yf"]) > 0.0 and float(roe_yf_val) > 5.0:
+            lpa = None
+    else:
+        roe = roe_fund_val if roe_fund_val is not None else roe_yf_val
     # Guarda contra duplo negativo (-Lucro / -PL > 0) e ROE explosivo com patrimônio mínimo
     if (vpa is not None and float(vpa) <= 0.0) or (lpa is not None and float(lpa) <= 0.0):
         if roe is not None and float(roe) > 0.0:
@@ -9191,12 +9273,12 @@ def montar_item_completo(a: dict) -> dict:
             pt_mult_justo = float(lpa) * pl_alvo_uc
     else:
         if lpa is not None and float(lpa) > 0:
-            cresc_peg = cresc_lucro_5a if cresc_lucro_5a is not None else (a_merged.get("cresc_rec_5a") if a_merged.get("cresc_rec_5a") is not None else 5.0)
-            # Crescimento extremo de lucro (base deprimida) não pode inflar o P/L justo
-            cresc_peg = max(-10.0, min(15.0, float(cresc_peg)))
-            f_roe_pl = max(0.50, min(1.0, float(roe) / 14.0)) if roe is not None else 1.0
-            teto_pl_justo = 12.0 if trilha_t == "REAL_ESTATE" else 15.0
-            pl_justo_peg = max(5.0, min(teto_pl_justo, (8.0 + (0.5 * cresc_peg)) * f_roe_pl))
+            cresc_5a_i10 = i10_info.get("cresc_lucro_5a_i10")
+            cresc_peg = cresc_5a_i10 if cresc_5a_i10 is not None else (a_merged.get("cresc_rec_5a") if a_merged.get("cresc_rec_5a") is not None else 5.0)
+            cresc_peg = max(-5.0, min(12.0, float(cresc_peg)))
+            f_roe_pl = max(0.50, min(1.25, float(roe) / 14.0)) if roe is not None else 1.0
+            teto_pl_justo = 12.0 if trilha_t == "REAL_ESTATE" else 14.5
+            pl_justo_peg = max(5.5, min(teto_pl_justo, (7.5 + (0.4 * cresc_peg)) * f_roe_pl))
             pt_mult_justo = float(lpa) * pl_justo_peg
 
     ret_30d_a = yf_info.get("ret_30d_pct")
@@ -9255,6 +9337,7 @@ def montar_item_completo(a: dict) -> dict:
         "dy_fund": dy_fund,
         "dy_i10": dy_i10,
         "dpa_12m_yf": yf_info.get("dpa_12m_yf"),
+        "roe_conflito_sinal": roe_conflito_sinal,
         "fonte_yf": "completo" if dados_yf.get(t) else ("leve" if dados_yf_leve.get(t) else "ausente"),
         "tem_i10": bool(i10_info),
         "tem_news": t in dados_news,

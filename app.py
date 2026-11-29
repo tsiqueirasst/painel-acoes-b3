@@ -6118,6 +6118,9 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
     div_liq_efetiva = div_liq_ebitda
     if eh_transmissora and div_liq_fco is not None and div_liq_fco >= 0:
         div_liq_efetiva = min(div_liq_ebitda, div_liq_fco) if div_liq_ebitda is not None else div_liq_fco
+    if eh_transmissora and div_liq_efetiva is not None:
+        # EBITDA contábil de transmissoras é subestimado (ativo de contrato da receita regulada): desconta 1,5x
+        div_liq_efetiva = max(0.0, float(div_liq_efetiva) - 1.5)
 
     # === 1) VALUATION ROBUSTO: TRIPÉ DE MÉTODOS INDEPENDENTES + MS ===
     pts_tripe = [float(x) for x in (pt_bazin, graham, pt_mult_justo) if x is not None and float(x) > 0]
@@ -6144,6 +6147,8 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
     em_capex_utilities = eh_utilities and dy_12m < 4.5 and (div_liq_efetiva is None or div_liq_efetiva < 3.0) and pt_mult_justo and float(pt_mult_justo) > 0
     if em_capex_utilities:
         cands_teto.append(float(pt_mult_justo) * 0.85)
+    elif eh_banco_seg and pt_justo_consolidado and pt_justo_consolidado > 0:
+        cands_teto.append(float(pt_justo_consolidado) * 0.85)
     elif pt_bazin and pt_bazin > 0:
         cands_teto.append(float(pt_bazin) * 0.85)
     preco_teto_modelo = min(cands_teto) if cands_teto else None
@@ -6380,6 +6385,8 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
     score_cp = round(min(100.0, pts_medias + pts_ifr + pts_vol + pts_ibov + pts_news_cp), 1)
     score_geral_bruto = (0.70 * score_lp) + (0.30 * score_cp)
     score_geral = round(min(score_geral_bruto, score_lp + 8.0) if score_lp < 55.0 else min(100.0, score_geral_bruto), 1)
+    if eh_value_trap:
+        score_geral = round(min(score_geral, score_lp), 1)
 
     # === 6) ÁRVORE DE DECISÃO DOS VEREDITOS (SEQUÊNCIA EXATA) ===
     if (marg_liq is not None and marg_liq < 0) and trilha != "FINANCEIRO":
@@ -7236,6 +7243,10 @@ def montar_item_completo(a: dict) -> dict:
     ):
         if i10_info.get(k_i10) is not None:
             a_merged[k_base] = i10_info[k_i10]
+    if eh_banco_seg:
+        for k_nd in ("roic", "marg_bruta", "marg_liq", "marg_ebit", "ev_ebitda", "ev_ebit", "liq_corr", "div_brut_patrim"):
+            if a_merged.get(k_nd) in (0, 0.0):
+                a_merged[k_nd] = None
 
     div_liq_ebitda = a_merged.get("div_liq_ebitda") if a_merged.get("div_liq_ebitda") is not None else yf_info.get("div_liq_ebitda_yf")
     div_liq_fco = yf_info.get("div_liq_fco_yf")

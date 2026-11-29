@@ -106,6 +106,18 @@ def _criar_estado_persistente() -> dict:
         "cambio": (8, 86400), "setores_id": (60, 86400), "i10_chart": (50, 300),
         "ohlcv": (35, 180), "hist_fund": (25, 900), "selic": (2, 43200),
     }
+    # Rastro de auditoria: todos os valores intermediários numéricos/booleanos/textuais do cálculo (sub-scores, fatores, travas, preços justos)
+    _trace_calc = {}
+    _pref_trace = ("pts_", "fator_", "score_", "ms_", "pt_", "preco_", "div_liq_efetiva", "n_", "cobertura", "trava_", "em_capex", "eh_", "armadilha", "d50_", "mid_")
+    for _k_tr, _v_tr in list(locals().items()):
+        if not _k_tr.startswith(_pref_trace):
+            continue
+        if _v_tr is None or isinstance(_v_tr, (bool, int, float)):
+            _trace_calc[_k_tr] = _v_tr
+        elif isinstance(_v_tr, str) and len(_v_tr) <= 200:
+            _trace_calc[_k_tr] = _v_tr
+        elif isinstance(_v_tr, (list, tuple)) and len(_v_tr) <= 12 and all(isinstance(_x, (bool, int, float, str)) for _x in _v_tr):
+            _trace_calc[_k_tr] = list(_v_tr)
     return {
         "miss": miss,
         "caches": {k: _BoundedTTLCache(mx, ttl, miss) for k, (mx, ttl) in limites.items()},
@@ -5485,6 +5497,36 @@ def gerar_relatorio_auditoria_ia(
             return "N/D"
         return f"R$ {fmt_num(float(v))}"
 
+    def _vfmt(v):
+        if v is None:
+            return "N/D"
+        if isinstance(v, bool):
+            return "True" if v else "False"
+        if isinstance(v, (int, float)):
+            try:
+                if isinstance(v, float) and (math.isnan(v) or math.isinf(v)):
+                    return "N/D"
+            except Exception:
+                pass
+            return f"{v:.6g}"
+        if isinstance(v, (list, tuple)):
+            return "[" + ", ".join(_vfmt(x) for x in v) + "]"
+        return str(v)
+
+    def _fmt_trace(tr):
+        if not tr:
+            return "N/D"
+        return " | ".join(f"{k}={_vfmt(v)}" for k, v in sorted(tr.items()))
+
+    def _fmt_raw(it):
+        partes = []
+        for k, v in sorted(it.items()):
+            if str(k).startswith("_"):
+                continue
+            if v is None or isinstance(v, (bool, int, float)) or (isinstance(v, str) and len(v) <= 160 and "<" not in v):
+                partes.append(f"{k}={_vfmt(v)}")
+        return " | ".join(partes) or "N/D"
+
     agora_s = datetime.now(BRT).strftime("%d/%m/%Y %H:%M:%S BRT")
     linhas: list[str] = [
         "# AUDITORIA COMPLETA DO MOTOR QUANTITATIVO — PAINEL VALUATION B3",
@@ -5499,7 +5541,7 @@ def gerar_relatorio_auditoria_ia(
         f"- Filtro de vereditos: {', '.join(filtros_ctx.get('vereditos') or []) or 'Todos'}",
         f"- Busca código/tabela: {filtros_ctx.get('busca') or 'Nenhuma'}",
         "",
-        "## 2. METODOLOGIA, FÓRMULAS E PESOS DO SCORE",
+        "## 2. METODOLOGIA, FÓRMULAS E PESOS DO SCORE (resumo; o código-fonte exato está na seção 5 e o rastro numérico de cada ativo na seção 4)",
         "- Score Geral (0–100) = 0,85 × Score_LP + 0,15 × Score_CP (com trava: se LP < 55, Geral ≤ LP + 8; se ValueTrap, Geral ≤ LP).",
         "- Score Longo Prazo (LP, 0–100) por 5 trilhas setoriais:",
         "  • Valuation (até 55 pts): MS Consolidada = mediana do tripé {Bazin Dinâmico, Graham Ajustado por ROE/Ke=14%, Múltiplo Justo setorial}, limitada a [-100%, +150%] (Cíclicas: máx +35%); pontos de MS (-40% a +60% → 0–32) × Fator de Confiança (1 método 0,65; 2 métodos 0,85; 3 métodos 1,0; dispersão > 3x → 0,70) + Múltiplos [15 pts] + Dividendos/FCF [8 pts, teto 3,2 pts se DY > 14%].",
@@ -5577,11 +5619,28 @@ def gerar_relatorio_auditoria_ia(
             f"- Diagnóstico Módulo Geral: {j_g}",
             f"- Diagnóstico Módulo Longo Prazo: {j_lp}",
             f"- Diagnóstico Módulo Curto Prazo: {j_cp}",
+            f"- Rastro de cálculo (valores intermediários do motor): {_fmt_trace(det.get('trace'))}",
+            f"- Dados brutos completos do ativo (todos os campos escalares): {_fmt_raw(r)}",
             "",
         ])
 
+    linhas.append("## 5. CÓDIGO-FONTE EXATO DO MOTOR (versão em execução; em caso de divergência com o resumo da seção 2, ESTE código é a verdade)")
+    linhas.append(f"- Parâmetros globais: yield_exigido_bazin={_vfmt(globals().get('yield_bazin_din'))} | retorno_IBOV_30d={_vfmt(globals().get('ibov_ret_30d_global'))} | Ke_Graham=14% | transmissoras={_vfmt(len(globals().get('TRANSMISSORAS_B3') or []))} tickers")
+    linhas.append("")
+    for _nome_fn in ("mapear_trilha", "calcular_score", "montar_item_completo", "_dados_faixa_preco", "analisar_sentimento_noticias", "_classificar_sentimento_noticia", "gerar_justificativa_detalhada"):
+        _fn_obj = globals().get(_nome_fn)
+        try:
+            _src_fn = inspect.getsource(_fn_obj) if _fn_obj is not None else ""
+        except Exception:
+            _src_fn = ""
+        linhas.append(f"### Função {_nome_fn}()")
+        linhas.append("```python")
+        linhas.append(_src_fn.rstrip() if _src_fn else "# (código-fonte indisponível nesta execução)")
+        linhas.append("```")
+        linhas.append("")
+
     linhas.extend([
-        "## 5. PEDIDO DE AUDITORIA PARA A IA",
+        "## 6. PEDIDO DE AUDITORIA PARA A IA",
         "Com base nos dados, sub-scores, fórmulas, pesos e rankings acima:",
         "1. A pontuação de Score Geral, Longo Prazo e Curto Prazo e o ordenamento dos ativos estão coerentes com os fundamentos e momento técnico?",
         "2. Há algum viés, distorção por setor (ex.: bancos, elétricas, commodities), dado faltante penalizando injustamente ou regra de veredito que deveria ser calibrada?",
@@ -7444,6 +7503,7 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         "preco_sobrepreco": preco_sobrepreco,
         "alertas": alertas_graves,
         "detalhes": {
+            "trace": _trace_calc,
             "trilha": trilha,
             "pts_val_lp": round(pts_val_lp, 1),
             "pts_rent_lp": round(pts_rent_lp, 1),
@@ -8791,7 +8851,7 @@ with tab1:
         <body style="margin:0;padding:0;background:transparent;overflow:hidden;font-family:system-ui,-apple-system,sans-serif;">
         <div style="display:flex; flex-direction:column; align-items:center; justify-content:center; gap:4px; margin-top:2px;">
           <button id="btn-copiar-ia-b3" type="button"
-            title="Copiar análise completa dos {len(itens_ia_aud)} ativos (Geral, LP e CP) para auditar em IA"
+            title="Copiar o relatório TOTAL da análise de atratividade dos {len(itens_ia_aud)} ativos (rastro de cálculo, dados brutos e código-fonte do motor) para auditar em IA"
             style="width:36px; height:36px; border-radius:50%; border:1.5px solid rgba(255,255,255,0.18);
                    background:#27272a;
                    color:#f4f4f5; font-size:16px; cursor:pointer; display:inline-flex;

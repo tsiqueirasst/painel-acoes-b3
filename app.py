@@ -101,7 +101,7 @@ def _criar_estado_persistente() -> dict:
     """
     miss = object()
     limites = {
-        "yf": (1200, 900), "yf_leve": (1200, 900), "i10": (1200, 900), "news": (1200, 1800),
+        "yf": (1200, 900), "yf_leve": (1200, 900), "i10": (1200, 900), "news": (1200, 86400),
         "fund_det": (120, 3600), "divs_cart": (60, 1800), "divs_at": (80, 1800),
         "cambio": (8, 86400), "setores_id": (60, 86400), "i10_chart": (50, 300),
         "ohlcv": (35, 180), "hist_fund": (25, 900), "selic": (2, 43200),
@@ -109,6 +109,7 @@ def _criar_estado_persistente() -> dict:
     return {
         "miss": miss,
         "caches": {k: _BoundedTTLCache(mx, ttl, miss) for k, (mx, ttl) in limites.items()},
+        "news_fetch_ts": {},
         "setores": {
             "lock": threading.Lock(),
             "thread": None,
@@ -127,6 +128,8 @@ _CACHE_YF = _ESTADO["caches"]["yf"]
 _CACHE_YF_LEVE = _ESTADO["caches"]["yf_leve"]
 _CACHE_I10 = _ESTADO["caches"]["i10"]
 _CACHE_NEWS = _ESTADO["caches"]["news"]
+_NEWS_FETCH_TS = _ESTADO.setdefault("news_fetch_ts", {})
+TTL_RECARGA_NOTICIAS_RANK = 3 * 3600
 _CACHE_FUND_DET = _ESTADO["caches"]["fund_det"]
 _CACHE_DIVS_CART = _ESTADO["caches"]["divs_cart"]
 _CACHE_DIVS_AT = _ESTADO["caches"]["divs_at"]
@@ -762,6 +765,7 @@ def _eh_pagina_seo_ou_irrelevante(titulo: str, fonte: str = "", link: str = "") 
         "cotacao hoje, dividendos", "cotacao de hoje", "graficos e noticias",
         "acoes - cotacao", "ficha tecnica", "raiox completo", "raio-x completo",
         "veja o calendario", "historico de cotacoes",
+        "universitas islam", "happy mother", "analise de fechamento!",
     )
     if any(p in t for p in padroes_seo_exatos):
         return True
@@ -1153,6 +1157,8 @@ _NEWS_FRASES = (
     ("investigacao", -2.0), ("investigada", -2.0), ("greve", -1.5), ("acidente", -2.0),
     ("vazamento", -2.0), ("rompimento", -2.0), ("duvidas", -1.8), ("incerteza", -1.5),
     ("pressao", -1.5), ("crise", -2.0),
+    ("inaugura expansao", 1.2), ("abre nova", 0.9), ("novas lojas", 0.9), ("nova fabrica", 1.0),
+    ("amplia capacidade", 1.2), ("o que sobra sem ganho extraordinario", -0.8),
     ("reforca compra", 1.2), ("recomendacao de compra", 1.0), ("potencial de alta", 0.8),
     ("rebaixa preco alvo", -1.8), ("corta previsao", -1.5),
 )
@@ -1164,6 +1170,9 @@ def _classificar_sentimento_noticia(titulo: str, fonte: str = "", link: str = ""
 
     tit_orig = (titulo or "").strip()
     tem_interrogacao = "?" in tit_orig
+    t_orig_norm = _norm_txt(tit_orig)
+    if "o que sobra sem" in t_orig_norm and "ganho extraordinario" in t_orig_norm:
+        return "🟠 Levemente Negativo", "negativo", -0.8
 
     # 1) Descarta sentenças em forma de pergunta/opinião, mantendo os fatos da manchete
     partes = re.split(r"(?<=\?)\s+|;\s+|\s+[-–|]\s+", tit_orig)
@@ -1213,15 +1222,20 @@ def _classificar_sentimento_noticia(titulo: str, fonte: str = "", link: str = ""
             t_work = t_work.replace(frase, " ")
 
     # 2.1) Evento de provento com verbo no meio da frase ou pagamento em R$ por ação
+    tem_fato_provento = False
     if re.search(r"\b(?:aprova|aprovam|anuncia|anunciam|declara|declaram|distribui|distribuem|paga|pagam|vai pagar|vao pagar|pagara)\b(?:\s+\w+){0,6}?\s+(?:dividendos?|jcp|proventos|juros sobre capital)\b", t_work):
         score += 1.0
+        tem_fato_provento = True
         t_work = re.sub(r"\b(?:dividendos?|jcp|proventos)\b", " ", t_work, count=1)
     elif re.search(r"\b(?:vai pagar|vao pagar|pagara|paga|pagam|distribui|distribuira)\b(?:\s+\w+){0,5}?\s+(?:r\$\s*)?\d+(?:\s+\d+)?(?:\s*(?:bi|mi|mil))?\s+por acao\b", t_work):
         score += 1.0
+        tem_fato_provento = True
 
     # 2.2) Prejuízo declarado sem verbo de variação explícito
+    tem_prej_novo = False
     if re.search(r"\b(?:registra|registrou|teve|apresenta|apresentou|fecha|fechou|tem|reporta|reportou)\s+(?:\w+\s+){0,3}prejuizo\b", t_work) and not re.search(r"\b(?:encolh|diminu|reduz|menor|recu|sem prejuizo)\b", t_work):
         score -= 2.2
+        tem_prej_novo = True
         t_work = re.sub(r"\bprejuizo\b", " ", t_work, count=1)
 
     prej_encolhendo = bool(re.search(r"\bprejuizo\b(?:\s+\w+){0,5}\s+(?:encolh|diminu|reduz|recu)|\b(?:menor|reduz\w*|encolh\w*)\s+prejuizo\b", t_work))
@@ -1229,6 +1243,7 @@ def _classificar_sentimento_noticia(titulo: str, fonte: str = "", link: str = ""
     # 3) Direção (subiu/caiu) aplicada ao assunto mais próximo (invertido p/ despesa, dívida, prejuízo...)
     toks = t_work.split()
     usados: set[int] = set()
+    tem_queda_forte_acoes = False
     for i, w in enumerate(toks):
         if w not in _NEWS_DIR:
             continue
@@ -1251,11 +1266,17 @@ def _classificar_sentimento_noticia(titulo: str, fonte: str = "", link: str = ""
             peso, inv = _NEWS_SUBJ[toks[alvo]]
             usados.add(alvo)
         else:
-            peso, inv, fator_prox = 0.25, False, 1.0
+            if direcao <= -3.0 and any(p in toks[max(0, i - 3):min(len(toks), i + 4)] for p in ("acoes", "acao", "papel", "papeis")):
+                peso, inv, fator_prox = 0.8, False, 1.0
+                tem_queda_forte_acoes = True
+            else:
+                peso, inv, fator_prox = 0.25, False, 1.0
         score += direcao * peso * fator_prox * (-1.0 if inv else 1.0)
 
     if abs(score) < 0.05 and re.search(r"\b(?:registra|registrou|teve|apresenta|apresentou|fecha|fechou|tem|reporta|reportou|lucra|lucrou)\s+(?:\w+\s+){0,3}lucro\b", t_work) and not re.search(r"\b(?:abaixo|frustra|decepciona|queda|cai|caiu|recua|recuou|menor|prejuizo)\b", t_work):
         score += 1.0
+    if abs(score) < 0.05 and re.search(r"\b(?:inaugura\w*|expansao|amplia)\b", t_work):
+        score += 0.9
 
     if prej_encolhendo and score > 0.8:
         score = 0.8
@@ -1279,7 +1300,7 @@ def _classificar_sentimento_noticia(titulo: str, fonte: str = "", link: str = ""
     pct_max = max(pcts) if pcts else 0.0
     score *= 1.5 if pct_max >= 30.0 else (1.25 if pct_max >= 15.0 else (1.1 if pct_max >= 8.0 else 1.0))
 
-    # 5) Ajustes de contexto: múltiplas empresas, especulação, efeito contábil/ajustado e perguntas
+    # 5) Ajustes de contexto: múltiplas empresas, especulação, opinião de analista e magnitude de queda
     if len(empresas) == 2:
         score *= 0.8
     if tem_interrogacao:
@@ -1292,6 +1313,13 @@ def _classificar_sentimento_noticia(titulo: str, fonte: str = "", link: str = ""
         score *= 0.45
     if re.search(r"\b(?:ligeiramente|levemente)\b", t_work):
         score *= 0.5
+    # Queda moderada (<= 20%) em lucro/receita sem prejuízo novo ou crash de preço não deve soar como crise grave
+    if score < -1.2 and 0.0 < pct_max <= 20.0 and not tem_prej_novo and not tem_queda_forte_acoes:
+        score = max(-1.3, score)
+    # Opinião de analista / preço-alvo sem balanço/provento vale no máximo +1.5
+    eh_opiniao_alvo = bool(re.search(r"preco alvo|potencial de alta|ve alta|ve potencial|reitera compra|eleva recomendacao|eleva alvo", t_work))
+    if eh_opiniao_alvo and not tem_fato_provento and not re.search(r"\b(?:lucro|ebitda|receita)\b", t_work):
+        score = min(score, 1.55)
 
     s_final = round(6.0 * math.tanh(score / 6.0), 1)
     a = abs(s_final)
@@ -1325,7 +1353,7 @@ def analisar_sentimento_noticias(itens: list[dict], agora_ts: float | None = Non
     limite_30d = agora - (30 * 86400)
     limite_7d = agora - (7 * 86400)
 
-    # Lista de eventos: [ts_mais_antigo, set_tokens, set_nums, best_pts_abs_signed, fator_trim_usado]
+    # Lista de eventos: [ts_mais_antigo, set_tokens, set_nums, best_pts, fator_trim, tem_ressalva]
     eventos_vistos: list[list] = []
     _stop_ev = {
         "para", "como", "sobre", "apos", "mais", "acao", "acoes", "trimestre",
@@ -1333,6 +1361,7 @@ def analisar_sentimento_noticias(itens: list[dict], agora_ts: float | None = Non
         "dividendos", "dividendo", "proventos", "empresa", "companhia", "mercado",
         "hoje", "veja", "confira", "detalhes", "terceiro", "segundo", "primeiro", "quarto",
     }
+    _pat_ressalva_cl = re.compile(r"poluido|ganho extraordinario|sem o ganho|efeito contabil|nao recorrente|sem efeito caixa")
     qtd_30d = 0
     qtd_7d = 0
     cnt_critico = 0
@@ -1377,9 +1406,10 @@ def analisar_sentimento_noticias(itens: list[dict], agora_ts: float | None = Non
         t_norm = _norm_txt(titulo)
         _, cat, saldo_manchete = _classificar_sentimento_noticia(titulo, fonte=fonte, link=link)
         pts = float(saldo_manchete)
+        eh_ressalva_it = bool(_pat_ressalva_cl.search(t_norm))
 
         impacto = abs(pts) * peso_tempo
-        if abs(pts) > 0.0:
+        if abs(pts) > 0.0 or eh_ressalva_it:
             toks_ev = {
                 w for w in re.findall(r"[a-z]{4,}|[1-4]t2\d", t_norm)
                 if w not in _stop_ev and not re.match(r"^[a-z]{4}\d", w)
@@ -1387,8 +1417,9 @@ def analisar_sentimento_noticias(itens: list[dict], agora_ts: float | None = Non
             nums_ev = {n for n in re.findall(r"\d+(?:[.,]\d+)?%?", t_norm) if len(n) >= 3 or "%" in n}
             mesmo_ev = False
             for ev in eventos_vistos:
-                ts_ev, set_ev, set_nm, best_pts_ev, f_tr_ev = ev
-                if abs(ts - ts_ev) <= 1814400.0 and ((pts > 0) == (best_pts_ev > 0)):
+                ts_ev, set_ev, set_nm, best_pts_ev, f_tr_ev, ress_ev = ev
+                mesma_pol = (abs(pts) < 0.05) or (abs(best_pts_ev) < 0.05) or ((pts > 0) == (best_pts_ev > 0))
+                if abs(ts - ts_ev) <= 1814400.0 and (mesma_pol or eh_ressalva_it):
                     uniao_t = len(toks_ev | set_ev)
                     jacc_t = (len(toks_ev & set_ev) / uniao_t) if uniao_t > 0 else 0.0
                     if (
@@ -1400,12 +1431,14 @@ def analisar_sentimento_noticias(itens: list[dict], agora_ts: float | None = Non
                         ev[0] = min(ts_ev, ts)
                         ev[1] = set_ev | toks_ev
                         ev[2] = set_nm | nums_ev
-                        if abs(pts) > abs(best_pts_ev):
+                        if eh_ressalva_it:
+                            ev[5] = True
+                        if abs(pts) > abs(best_pts_ev) and not (eh_ressalva_it and pts < 0 and best_pts_ev > 0):
                             ev[3] = pts
                             ev[4] = max(f_tr_ev, fator_trim)
                         break
-            if not mesmo_ev:
-                eventos_vistos.append([ts, toks_ev, nums_ev, pts, fator_trim])
+            if not mesmo_ev and abs(pts) > 0.0:
+                eventos_vistos.append([ts, toks_ev, nums_ev, pts, fator_trim, eh_ressalva_it])
         if "recuperacao judicial" in t_norm or "pedido de falencia" in t_norm or "falencia" in t_norm:
             tem_rj = True
         if cat in ("critico", "negativo") and saldo_manchete < 0.0:
@@ -1441,8 +1474,8 @@ def analisar_sentimento_noticias(itens: list[dict], agora_ts: float | None = Non
                 tem_balanco_pos = True
 
     contribs_news = [
-        ev_pts * (2.0 if ev_ts >= limite_7d else 1.0) * ev_ft
-        for ev_ts, _, _, ev_pts, ev_ft in eventos_vistos
+        (ev_pts * (0.5 if (ev_ress and ev_pts > 0) else 1.0)) * (2.0 if ev_ts >= limite_7d else 1.0) * ev_ft
+        for ev_ts, _, _, ev_pts, ev_ft, ev_ress in eventos_vistos
     ]
     pos_c = sorted([c for c in contribs_news if c > 0.0], reverse=True)
     neg_c = sorted([-c for c in contribs_news if c < 0.0], reverse=True)
@@ -1482,7 +1515,10 @@ class _NoticiasIndisponiveis(list):
 
 
 def _guardar_noticias(ticker: str, itens: list):
-    _CACHE_NEWS.set(ticker, itens, ttl=TTL_FALHA_NOTICIAS if getattr(itens, "falhou", False) else None)
+    falhou = getattr(itens, "falhou", False)
+    _CACHE_NEWS.set(ticker, itens, ttl=TTL_FALHA_NOTICIAS if falhou else None)
+    if not falhou:
+        _NEWS_FETCH_TS[ticker] = time.time()
 
 
 def _fetch_noticias_worker(ticker: str, cancel_ev: threading.Event | None = None, agora_ts: float | None = None):
@@ -5946,16 +5982,16 @@ def gerar_relatorio_auditoria_ia_v2(itens: list[dict], ctx: dict) -> str:
         f"- Filtro de vereditos: {', '.join(ctx.get('vereditos') or []) or 'Todos'}",
         f"- Busca código/tabela: {ctx.get('busca') or 'Nenhuma'}",
         "",
-        "## 3. METODOLOGIA, FÓRMULAS E REGRAS (modelo v4.1)",
-        "- Score Geral = 0,80 × LP + 0,20 × CP (×0,95 se trava MM200 ativa; se LP < 55: Geral ≤ LP + 8; se ValueTrap: Geral ≤ LP).",
+        "## 3. METODOLOGIA, FÓRMULAS E REGRAS (modelo v4.2)",
+        "- Score Geral = 0,80 × LP + 0,20 × CP (se LP < 55: Geral ≤ LP + 8; se ValueTrap: Geral ≤ LP).",
         "- LP (0–100): Valuation até 55 [MS pontuada 0–32 (MS -40%..+60%; cíclicas até +35%) × fator ROE × confiança (1 método 0,65; 2 métodos 0,85; 3 métodos 1,0; dispersão > 3x → 0,70; > 5x → 0,55; > 8x → 0,40) + Múltiplos 15 × fator ROE + Dividendos/FCF 8 (teto 3,2 se DY > 14%)] + Rentabilidade 30 + Saúde 30 + Notícias 5; soma bruta máx. 120, comprimida acima de 85.",
         "- Rentabilidade por trilha: Financeiro (ROE 20 + estabilidade/crescimento 10); Utilities (ROIC 12, ROE 10, Marg.EBIT 8); Commodities (ROIC 16, Marg.EBIT 8, ROE 6); Real Estate (ROE 14, Marg.Bruta 8, ROIC/Marg.Líq 8); Geral (ROE 12, ROIC 10, Marg.Líq 8).",
         "- Saúde por trilha: Financeiro (proventos 0,7×10 + cresc. 1,15×10 + payout 0,85×10, ponderados por ROE/18); Utilities (Dív.Líq/EBITDA 14 [transmissoras -1,5x], Liq.Corr 4, Marg.EBIT/ROIC 7, crescimento 5); Commodities (Dív.Líq/EBITDA 16, FCF Yield 10, Liq.Corr 4); Real Estate (Dív/PL 15 com desconto se Dív.Líq/EBITDA > 2,5x, Liq.Corr 8, crescimento 7); Geral (Dív.Líq/EBITDA ou Dív/PL 12, Liq.Corr 8, crescimento 10).",
-        "- Higiene e robustez v4.1: anula ROE positivo se VPA ≤ 0 ou LPA ≤ 0; Dív.Brut/PL negativa sanitizada; Dív.Líq/EBITDA incompatível com EV/EBITDA usa teto estimado por estrutura de capital na trava; herança de histórico de dividendos entre classes da mesma empresa; concessões de transporte vs logística separadas na trilha; Múltiplo Justo EV/EBITDA com fallback para P/L justo; 2 métodos divergentes (>1,5x) usam média conservadora; notícias filtradas por atribuição ao ticker/empresa, clustering 21d com números e shrinkage.",
-        "- Trava anti-armadilha: LP ≤ 50 se Marg.Líq < 0 (não-bancos), ROE ≤ 0, VPA ≤ 0, Dív.Líq/EBITDA > 4,5x (ou Real Estate crítico, ou Dív/PL > 3x não-utilities) ou RJ/falência. Alertas graves: LP × 0,92 (um) ou × 0,85 (dois ou mais).",
+        "- Higiene e robustez v4.2: cache de notícias de 3h sob demanda no Rankear; anula ROE positivo se VPA ≤ 0 ou LPA ≤ 0; Dív.Brut/PL negativa sanitizada; Dív.Líq/EBITDA incompatível com EV/EBITDA usa teto estimado por estrutura de capital na trava; herança de histórico de dividendos entre classes; Múltiplo Justo winsorizado se >2× preço e >1,5× Graham (teto P/L justo 15x em Geral); 2 métodos divergentes (>1,5x) usam média conservadora; desempate no teto ValueTrap (44–50 pts); notícias com clustering 21d, ressalva de cluster não recorrente e escala de queda de lucro ≤20%.",
+        "- Trava anti-armadilha: teto LP 44–50 (proporcional ao LP bruto) se Marg.Líq < 0 (não-bancos), ROE ≤ 0, VPA ≤ 0, Dív.Líq/EBITDA > 4,5x (ou Real Estate crítico, ou Dív/PL > 3x não-utilities) ou RJ/falência. Alertas graves: LP × 0,92 (um) ou × 0,85 (dois ou mais).",
         "- CP (0–100): IFR 14d 45 (trava contínua entre 0,95× e 0,85×MM200 até máx. 18) + Médias 20 (MM200 8, MM50 6, MM20 6) + Volume direcional 15 (limitado a 7,5 em follow-on) + News 15 + Força relativa vs IBOV 5. Cobertura (0,78 + 0,22 × cob.) × liquidez (log 100k..5M) multiplicam LP e CP.",
         "- Faixa de preço: Teto = 0,85 × Justo; Sobrepreço = 1,15 × Justo (cíclicas: 0,75 e 1,05).",
-        "- Vereditos (ordem): Crítico → Esticado (IFR ≥ 70 ou sobrepreço com IFR ≥ 58 próximo da máxima 52s) → Regular 'Acima do Valor Justo' → Indeciso (LP≥70 e [CP<40 ou trava MM200 com CP<50] | LP<50 e CP≥70 | News ≤ -4) → Indeciso 'Dados Atípicos' → Excelente (Geral≥72, LP≥70, CP≥50, sem trava MM200, 3 métodos com dispersão ≤ 5x, ROE≥10%, cotação ≤ Teto) → Bom → Regular.",
+        "- Vereditos (ordem): Crítico → Esticado (IFR ≥ 70 ou sobrepreço com IFR ≥ 58 próximo da máxima 52s) → Regular 'Acima do Valor Justo' → Indeciso (LP≥70 e [CP<40 ou trava MM200 com CP<50] | LP<50 e CP≥70 | News ≤ -4) → Indeciso 'Dados Atípicos' → Excelente (Geral≥72, LP≥70, CP≥50, sem trava MM200, 3 métodos com dispersão ≤ 5x, ROE≥10%, cotação ≤ Teto) → Bom (exige MS ≥ -5%) → Regular.",
         "- LIMITAÇÃO: o modelo NÃO passou por backtest; a nota ordena critérios quantitativos e não prevê retorno.",
         "",
     ])
@@ -6077,9 +6113,13 @@ def gerar_relatorio_auditoria_ia_v2(itens: list[dict], ctx: dict) -> str:
             + (f" | Top+: '{top_p.get('titulo', '')}'" if top_p else "")
             + (f" | Top-: '{top_n.get('titulo', '')}'" if top_n else ""),
         ])
-        for nt in (r.get("noticias_itens") or [])[:8]:
+        lim_30d_rel = time.time() - (30 * 86400)
+        nts_30d_rel = [nt for nt in (r.get("noticias_itens") or []) if float(nt.get("ts") or 0.0) >= lim_30d_rel]
+        nts_exib_rel = nts_30d_rel[:8] if nts_30d_rel else (r.get("noticias_itens") or [])[:4]
+        for nt in nts_exib_rel:
+            fora_30_s = " [fora 30d]" if float(nt.get("ts") or 0.0) < lim_30d_rel else ""
             L.append(
-                f"    · [{nt.get('tag', '')}] {_num(nt.get('sentimento_pts')):+.1f} | {nt.get('data_str', '')} | "
+                f"    · [{nt.get('tag', '')}] {_num(nt.get('sentimento_pts')):+.1f}{fora_30_s} | {nt.get('data_str', '')} | "
                 f"{str(nt.get('titulo', ''))[:130]} ({nt.get('fonte', '')})"
             )
         L.append("- Anomalias: " + ("; ".join(f"[{c}] {m}" for c, m in anom[tk]) if anom[tk] else "nenhuma"))
@@ -7447,7 +7487,7 @@ def html_preco_ms(preco_calc: float | None, cotacao: float, sufixo: str = "") ->
     )
 
 
-_CONCESSOES_TRANSP_RAIZ = {"ECOR", "RAIL", "MOTV", "CCRO", "STBP", "TPIS", "HBSA"}
+_CONCESSOES_TRANSP_RAIZ = {"ECOR", "RAIL", "MOTV", "CCRO", "STBP", "TPIS"}
 
 
 def mapear_trilha(setor: str, subsetor: str = "", segmento: str = "", ticker: str = "") -> str:
@@ -7567,8 +7607,14 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
     )
     # Graham com lucro deprimido (ROE < 4%) gera preço justo irreal: fica fora do tripé
     graham_no_tripe = None if (roe is not None and roe < 4.0) else graham
+    # Winsoriza Múltiplo Justo extremo (ex.: EV/EBITDA de holding) para não distorcer a mediana e a dispersão
+    pt_mult_tripe = float(pt_mult_justo) if (pt_mult_justo is not None and float(pt_mult_justo) > 0) else None
+    if pt_mult_tripe is not None and cot > 0.0 and graham_no_tripe is not None and float(graham_no_tripe) > 0.0:
+        lim_mj = max(cot * 2.0, float(graham_no_tripe) * 1.5)
+        if pt_mult_tripe > max(cot * 2.2, float(graham_no_tripe) * 1.5):
+            pt_mult_tripe = float(graham_no_tripe) * 1.5 if (pl is not None and float(pl) > 10.0) else lim_mj
     ms_bruta = None
-    pts_tripe = [float(x) for x in (bazin_no_tripe, graham_no_tripe, pt_mult_justo) if x is not None and float(x) > 0]
+    pts_tripe = [float(x) for x in (bazin_no_tripe, graham_no_tripe, pt_mult_tripe) if x is not None and float(x) > 0]
     n_metodos = len(pts_tripe)
     fator_confianca = 0.65 if n_metodos == 1 else (0.85 if n_metodos == 2 else 1.0)
     # Métodos muito divergentes indicam dado inconsistente (split, unidade, lucro ou provento atípico): reduz a confiança
@@ -7817,7 +7863,11 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
     if score_lp_bruto > 85.0:
         score_lp_bruto = 85.0 + (score_lp_bruto - 85.0) * (15.0 / 35.0)
     fator_alerta = 1.0 if not alertas_graves else (0.92 if len(alertas_graves) == 1 else 0.85)
-    score_lp = round((min(score_lp_bruto, 50.0) if eh_value_trap else min(100.0, score_lp_bruto)) * fator_alerta, 1)
+    if eh_value_trap:
+        score_vt = (44.0 + 6.0 * (min(score_lp_bruto, 100.0) / 100.0)) if score_lp_bruto > 44.0 else score_lp_bruto
+        score_lp = round(score_vt * fator_alerta, 1)
+    else:
+        score_lp = round(min(100.0, score_lp_bruto) * fator_alerta, 1)
 
     # === 5) SCORE CURTO PRAZO (0 a 100): IFR(45) + Médias(20) + Vol(15) + News(15) + IBOV(5) ===
     if mm20 is None and mm50 is None and mm200 is None:
@@ -7943,8 +7993,6 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
     score_lp = round(score_lp * fator_ajuste, 1)
     score_cp = round(score_cp * fator_ajuste, 1)
     score_geral_bruto = (0.80 * score_lp) + (0.20 * score_cp)
-    if trava_ifr_mm200:
-        score_geral_bruto *= 0.95
     score_geral = round(min(score_geral_bruto, score_lp + 8.0) if score_lp < 55.0 else min(100.0, score_geral_bruto), 1)
     if eh_value_trap:
         score_geral = round(min(score_geral, score_lp), 1)
@@ -7993,7 +8041,7 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         and preco_teto_modelo is not None and cot <= float(preco_teto_modelo)
     ):
         veredito = "🟢 Excelente (Forte Atratividade)"
-    elif score_geral >= 60.0 and score_lp >= 60.0:
+    elif score_geral >= 60.0 and score_lp >= 60.0 and (ms_consolidada is None or ms_consolidada >= -5.0):
         if pvp is not None and 0.0 < pvp <= 0.95 and roe is not None and roe >= 10.0 and pvp <= (roe / 14.0):
             veredito = "🔵 Bom (Desconto Patrimonial Real)"
         elif dy_rec >= 7.5:
@@ -8002,6 +8050,8 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
             veredito = "🔵 Bom (Empresa de Alta Eficiência)"
         else:
             veredito = "🔵 Bom (Retorno Equilibrado)"
+    elif ms_consolidada is not None and ms_consolidada < -5.0:
+        veredito = "🟡 Regular (Acima do Valor Justo do Modelo)"
     else:
         veredito = "🟡 Regular (Aguardar Melhor Ponto)"
 
@@ -9145,7 +9195,7 @@ def montar_item_completo(a: dict) -> dict:
             # Crescimento extremo de lucro (base deprimida) não pode inflar o P/L justo
             cresc_peg = max(-10.0, min(15.0, float(cresc_peg)))
             f_roe_pl = max(0.50, min(1.0, float(roe) / 14.0)) if roe is not None else 1.0
-            teto_pl_justo = 12.0 if trilha_t == "REAL_ESTATE" else 18.0
+            teto_pl_justo = 12.0 if trilha_t == "REAL_ESTATE" else 15.0
             pl_justo_peg = max(5.0, min(teto_pl_justo, (8.0 + (0.5 * cresc_peg)) * f_roe_pl))
             pt_mult_justo = float(lpa) * pl_justo_peg
 
@@ -9651,19 +9701,23 @@ with tab1:
             st.session_state["news_pausado"] = False
             st.session_state["news_parado"] = False
             st.session_state["news_aviso_parado_oculto"] = False
-            news_falhas = [t for t in exibir_tks if getattr(_CACHE_NEWS.get(t), "falhou", False)]
-            if news_falhas and all(t in atuais_rk for t in exibir_tks):
-                # Já rankeado, mas com falhas: tenta de novo só as notícias que falharam
+            agora_rk = time.time()
+            news_para_recarregar = [
+                t for t in exibir_tks
+                if _CACHE_NEWS.get(t) is not _CACHE_MISS
+                and (
+                    getattr(_CACHE_NEWS.get(t), "falhou", False)
+                    or (agora_rk - float(_NEWS_FETCH_TS.get(t, 0.0))) >= TTL_RECARGA_NOTICIAS_RANK
+                )
+            ]
+            if not estava_interrompido and exibir_tks and all(t in atuais_rk for t in exibir_tks):
                 prev_job_rk = st.session_state.pop("_bg_job", None)
                 if prev_job_rk is not None:
                     prev_job_rk.stop()
-                _CACHE_NEWS.delete_keys(news_falhas)
-            elif not estava_interrompido and exibir_tks and all(t in atuais_rk for t in exibir_tks):
-                prev_job_rk = st.session_state.pop("_bg_job", None)
-                if prev_job_rk is not None:
-                    prev_job_rk.stop()
-                for c_mem in (_CACHE_YF, _CACHE_I10, _CACHE_NEWS):
+                for c_mem in (_CACHE_YF, _CACHE_I10):
                     c_mem.delete_keys(exibir_tks)
+                if news_para_recarregar:
+                    _CACHE_NEWS.delete_keys(news_para_recarregar)
                 try:
                     _carregar_todos_ativos_b3_cached.clear()
                 except Exception:
@@ -9673,6 +9727,8 @@ with tab1:
                 except Exception:
                     pass
                 gc.collect()
+            elif news_para_recarregar:
+                _CACHE_NEWS.delete_keys(news_para_recarregar)
             st.session_state["rankear_tickers"] = set(exibir_tks)
 
         st.text_input(
@@ -10353,9 +10409,9 @@ with tab1:
                     rank_btn_cls = "rank-action-btn active" if exibir_todos_rankeados else "rank-action-btn"
                     rank_btn_lbl = "✅ Rankeado" if exibir_todos_rankeados else "🏆 Rankear"
                     rank_btn_title = (
-                        "Ações desta tabela rankeadas (clique para atualizar cotações, indicadores e notícias do ranking)"
+                        "Ações desta tabela rankeadas (clique para atualizar cotações e indicadores; notícias só recarregam após 3h da última coleta)"
                         if exibir_todos_rankeados
-                        else "Calcular Score, IFR, Notícias e Ranking apenas para as ações desta tabela (economiza memória)"
+                        else "Calcular Score, IFR, Notícias e Ranking apenas para as ações desta tabela (notícias ficam em cache por 3h)"
                     )
 
                     thead_html = (

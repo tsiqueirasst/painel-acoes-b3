@@ -1109,6 +1109,8 @@ _NEWS_DIR = {
     "queda": -2.0, "recua": -2.0, "recuou": -2.0, "recuo": -2.0, "reduz": -2.0,
     "reduziu": -2.0, "reducao": -2.0, "diminui": -2.0, "diminuiu": -2.0, "encolhe": -2.0,
     "encolheu": -2.0, "piora": -2.0, "piorou": -2.0, "deteriora": -2.0, "baixa": -1.5,
+    "diminuir": -2.0, "cair": -2.0, "reduzir": -2.0, "encolher": -2.0, "despencar": -3.0, "cortar": -2.5,
+    "subir": 2.0, "crescer": 2.0, "aumentar": 2.0, "disparar": 3.0, "saltar": 3.0,
 }
 _NEWS_FRASES = (
     ("acima do esperado", 2.5), ("acima das estimativas", 2.5), ("acima das expectativas", 2.5),
@@ -1125,6 +1127,8 @@ _NEWS_FRASES = (
     ("investigacao", -2.0), ("investigada", -2.0), ("greve", -1.5), ("acidente", -2.0),
     ("vazamento", -2.0), ("rompimento", -2.0), ("duvidas", -1.8), ("incerteza", -1.5),
     ("pressao", -1.5), ("crise", -2.0),
+    ("reforca compra", 1.2), ("recomendacao de compra", 1.0), ("potencial de alta", 0.8),
+    ("pagam dividendos", 0.8), ("rebaixa preco alvo", -1.8), ("corta previsao", -1.5),
 )
 
 
@@ -1164,6 +1168,11 @@ def _classificar_sentimento_noticia(titulo: str, fonte: str = "", link: str = ""
         if frase in t_work:
             score += pts
             t_work = t_work.replace(frase, " ")
+
+    # 2.1) Evento de provento com verbo no meio da frase (ex.: "aprova R$ 12 mi em dividendos intermediários")
+    if re.search(r"\b(?:aprova|aprovam|anuncia|anunciam|declara|distribui|paga|pagam)\b(?:\s+\w+){0,6}?\s+(?:dividendos?|jcp|proventos|juros sobre capital)\b", t_work):
+        score += 1.0
+        t_work = re.sub(r"\b(?:dividendos?|jcp|proventos)\b", " ", t_work, count=1)
 
     # 3) Direção (subiu/caiu) aplicada ao assunto mais próximo (invertido p/ despesa, dívida, prejuízo...)
     toks = t_work.split()
@@ -1215,6 +1224,9 @@ def _classificar_sentimento_noticia(titulo: str, fonte: str = "", link: str = ""
     # 5) Manchete que cita várias empresas pesa menos (notícia não é só deste ativo)
     empresas = {tk[:4] for tk in re.findall(r"\b[A-Z]{4}\d{1,2}\b", texto)}
     if len(empresas) >= 2:
+        score *= 0.6
+    # Manchete especulativa ("pode", "podem") vale menos que fato consumado
+    if re.search(r"\b(?:pode|podem|poderia|poderiam|devera|deverao)\b", t_work):
         score *= 0.6
 
     s_final = round(6.0 * math.tanh(score / 6.0), 1)
@@ -7378,7 +7390,10 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         alertas_graves.append("lucro muito acima do resultado operacional (possível ganho não recorrente)")
     if eh_real_estate and div_liq_efetiva is not None and div_liq_efetiva > 6.0:
         alertas_graves.append(f"Dív.Líq/EBITDA de {fmt_num(div_liq_efetiva)}x muito alta")
-    if lpa is not None and float(lpa) > 0.0 and dpa_12m_v > float(lpa) * 1.10 and dy_12m > 3.0:
+    if (
+        lpa is not None and float(lpa) > 0.0 and dpa_12m_v > float(lpa) * 1.10 and dy_12m > 3.0
+        and not (eh_ciclica and dpa_med_5a > 0.0 and dpa_12m_v <= dpa_med_5a * 1.10)
+    ):
         alertas_graves.append(
             f"DPA 12m (R$ {fmt_num(dpa_12m_v)}) acima do LPA (R$ {fmt_num(float(lpa))}): provento extraordinário ou dado distorcido"
         )
@@ -7411,7 +7426,12 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
     if dy_12m > 14.0:
         # DY extremo costuma refletir lucro não recorrente ou preço em colapso: não é premiado como renda sustentável
         pts_div = min(pts_div, 3.2)
-    pts_val_lp = min(55.0, pts_ms + pts_mult + pts_div)
+    # Retorno abaixo do custo de capital: P/VP baixo e margem de segurança alta são menos confiáveis
+    roe_ref_val = roe
+    if roic is not None and not eh_banco_seg and (roe_ref_val is None or roic > roe_ref_val):
+        roe_ref_val = roic
+    fator_roe_val = 1.0 if (roe_ref_val is None or roe_ref_val >= 12.0) else max(0.50, roe_ref_val / 12.0)
+    pts_val_lp = min(55.0, (pts_ms + pts_mult) * fator_roe_val + pts_div)
 
     # 3.2 Rentabilidade (30 pts) pelas 5 Trilhas
     if eh_banco_seg:
@@ -7820,6 +7840,7 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
             "metodos_precos": {"bazin": bazin_no_tripe, "graham": graham_no_tripe, "mult_justo": pt_mult_justo},
             "payout_12m": (dpa_12m_v / float(lpa)) if (lpa is not None and float(lpa) > 0.0) else None,
             "n_alertas": len(alertas_graves),
+            "fator_roe_val": round(fator_roe_val, 2),
         },
     }
 
@@ -8682,6 +8703,10 @@ def montar_item_completo(a: dict) -> dict:
     if dy_i10 is not None and dy_i10 > 0 and cot > 0 and cot_i10 and cot_i10 > 0:
         dpa_12m = float(cot_i10) * (float(dy_i10) / 100.0)
         dy_12m = (dpa_12m / cot) * 100.0
+        # Fontes divergentes: prefere o Fundamentus quando o Investidor10 mostra DY muito maior (evento extraordinário ou dado distorcido)
+        if dy_fund > 0.0 and dy_12m > dy_fund * 1.40:
+            dpa_12m = dpa_confiavel
+            dy_12m = dy_fund
     else:
         dpa_12m_yf = yf_info.get("dpa_12m_yf")
         if dpa_12m_yf is not None and cot > 0:
@@ -8697,6 +8722,12 @@ def montar_item_completo(a: dict) -> dict:
     dpa_med_6a = yf_info.get("dpa_med_6a")
     anos_hist = yf_info.get("anos_hist", 0)
     dpa_base = min(float(dpa_12m), float(dpa_med_6a) * 1.25) if (dpa_12m and dpa_12m > 0 and dpa_med_6a and dpa_med_6a > 0) else float(dpa_12m or 0.0)
+    # Dividendo sustentável não passa do lucro por ação (cíclicas ficam de fora: LPA pode estar deprimido no ciclo)
+    if (
+        lpa is not None and float(lpa) > 0.0 and dpa_base > float(lpa)
+        and mapear_trilha(mapa_setores_ativos.get(t, "") or mapa_fin_seg.get(t, "")) != "COMMODITIES_CICLICAS"
+    ):
+        dpa_base = float(lpa)
 
     dy_ref_proj = dy_12m if dy_12m > 0 else dy_fund
     dpa_ref_proj = dpa_12m if dpa_12m > 0 else dpa_confiavel
@@ -8786,8 +8817,11 @@ def montar_item_completo(a: dict) -> dict:
     else:
         if lpa is not None and float(lpa) > 0:
             cresc_peg = cresc_lucro_5a if cresc_lucro_5a is not None else (a_merged.get("cresc_rec_5a") if a_merged.get("cresc_rec_5a") is not None else 5.0)
+            # Crescimento extremo de lucro (base deprimida) não pode inflar o P/L justo
+            cresc_peg = max(-10.0, min(15.0, float(cresc_peg)))
             f_roe_pl = max(0.50, min(1.0, float(roe) / 14.0)) if roe is not None else 1.0
-            pl_justo_peg = max(5.0, min(18.0, (8.0 + (0.5 * float(cresc_peg))) * f_roe_pl))
+            teto_pl_justo = 12.0 if trilha_t == "REAL_ESTATE" else 18.0
+            pl_justo_peg = max(5.0, min(teto_pl_justo, (8.0 + (0.5 * cresc_peg)) * f_roe_pl))
             pt_mult_justo = float(lpa) * pl_justo_peg
 
     ret_30d_a = yf_info.get("ret_30d_pct")
@@ -8836,7 +8870,7 @@ def montar_item_completo(a: dict) -> dict:
         "news_indisponivel": news_info.get("indisponivel", False),
         "top_noticia_neg": news_info.get("top_noticia_neg"),
         "top_noticia_pos": news_info.get("top_noticia_pos"),
-        "noticias_itens": news_info.get("noticias") or [],
+        "noticias_itens": sorted(news_info.get("noticias") or [], key=lambda n_: (-abs(float(n_.get("sentimento_pts") or 0.0)), -float(n_.get("ts") or 0.0))),
         "cot_fund": a.get("cotacao"),
         "cot_yf": yf_info.get("cotacao_yf"),
         "roe_fund": a.get("roe"),
@@ -9157,6 +9191,15 @@ with tab1:
                 "yield_bazin": yield_bazin_din * 100.0,
                 "ibov_30d": ibov_ret_30d_global,
             },
+        )
+        relatorio_ia_txt = relatorio_ia_txt.replace(
+            "- LIMITAÇÃO:",
+            "- NOVO v3: pontos de MS + Múltiplos do valuation × fator ROE (ROE_ref = maior entre ROE e ROIC; se ROE_ref < 12% o fator é ROE_ref/12, mín. 0,5); "
+            "P/L justo com crescimento limitado a 15% e teto de 12x em Real Estate; DPA base do Bazin limitado ao LPA (exceto cíclicas); "
+            "DY: se Investidor10 > 1,4× Fundamentus usa-se o Fundamentus; alerta de payout ignorado em cíclicas quando DPA 12m <= 1,1× média aparada 5a; "
+            "léxico de notícias: verbos de provento no meio da frase (+1,0), infinitivos (cair/diminuir/subir...), 'pode/podem' reduz a nota em 40%; "
+            "manchetes do relatório ordenadas por |nota|.\n- LIMITAÇÃO:",
+            1,
         )
         _payload_ia_js = (
             json.dumps(relatorio_ia_txt, ensure_ascii=False)

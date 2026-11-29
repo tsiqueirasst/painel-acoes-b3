@@ -2440,14 +2440,16 @@ def carregar_tickers_por_setor(setor_ids: tuple[str, ...], _v: int = 4) -> dict[
 
     def _one_setor(sid: str):
         url_s = f"https://www.fundamentus.com.br/resultado.php?setor={sid}"
-        for tentativa in range(2):
+        for tentativa in range(4):
             try:
                 linhas = _ler_tabela_fundamentus(url_s)
-                return sid, [row.get("Papel", "").strip().upper() for row in linhas if row.get("Papel", "").strip()]
+                papeis_ok = [row.get("Papel", "").strip().upper() for row in linhas if row.get("Papel", "").strip()]
+                if papeis_ok:
+                    return sid, papeis_ok
             except Exception:
-                if tentativa == 0:
-                    time.sleep(0.25)
-        return sid, []
+                pass
+            time.sleep(0.4 * (tentativa + 1))
+        return sid, None
 
     faltantes: list[str] = []
     por_sid: dict[str, list[str]] = {}
@@ -2459,8 +2461,10 @@ def carregar_tickers_por_setor(setor_ids: tuple[str, ...], _v: int = 4) -> dict[
             faltantes.append(sid)
 
     if faltantes:
-        with ThreadPoolExecutor(max_workers=4) as ex:
+        with ThreadPoolExecutor(max_workers=2) as ex:
             for sid, papeis in ex.map(_one_setor, faltantes):
+                if papeis is None:
+                    continue  # falha: não cacheia, tenta de novo na próxima execução
                 _CACHE_SETORES_ID.set(sid, papeis)
                 por_sid[sid] = papeis
         gc.collect()
@@ -2472,7 +2476,6 @@ def carregar_tickers_por_setor(setor_ids: tuple[str, ...], _v: int = 4) -> dict[
     return mapa_setor
 
 
-@st.cache_data(ttl=86400, show_spinner=False, max_entries=2)
 def carregar_mapa_todos_setores(_v: int = 4) -> dict[str, str]:
     setores_dict = carregar_setores_fundamentus()
     return carregar_tickers_por_setor(tuple(setores_dict.values()), _v=_v)
@@ -4811,8 +4814,8 @@ def gerar_relatorio_auditoria_ia(
         "- Score Geral (0–100) = 0,85 × Score_LP + 0,15 × Score_CP (com trava: se LP < 55, Geral ≤ LP + 8; se ValueTrap, Geral ≤ LP).",
         "- Score Longo Prazo (LP, 0–100) por 5 trilhas setoriais:",
         "  • Valuation (até 55 pts): MS Consolidada = mediana do tripé {Bazin Dinâmico, Graham Ajustado por ROE/Ke=14%, Múltiplo Justo setorial}, limitada a [-100%, +150%] (Cíclicas: máx +35%); pontos de MS (-40% a +60% → 0–32) × Fator de Confiança (1 método 0,65; 2 métodos 0,85; 3 métodos 1,0; dispersão > 3x → 0,70) + Múltiplos [15 pts] + Dividendos/FCF [8 pts, teto 3,2 pts se DY > 14%].",
-        "  • Rentabilidade (até 20 pts, escala proporcional): Bancos (ROE até 20, com 13 pts em ROE 14% + Cresc/Estab. Lucro 10); Utilities (ROIC 12, ROE 10, Marg. EBIT 8); Commodities (ROIC 16, Marg. EBIT 8, ROE 6); Real Estate (ROE 15, Marg. Bruta 15); Geral (ROE 12, ROIC 10, Marg. Líq 8).",
-        "  • Saúde & Crescimento (até 20 pts, escala proporcional): Bancos (Proventos Consecutivos 10, Cresc. 10, Sustentabilidade do Payout DPA/LPA 10); Utilities (Dív.Líq/EBITDA 14 [transmissoras descontam 1,5x e usam múltiplo justo 9x], Liq. Corr 4, Marg. EBIT/ROIC 7, Cresc. 5); Commodities (Dív.Líq/EBITDA 16, FCF Yield 10, Liq. Corr 4; trava se > 4,5x); Real Estate (Dív/PL 15, Liq. Corr 8, Cresc. 7); Geral (Dív.Líq/EBITDA ou Dív/PL 12, Liq. Corr 8, Cresc. 10).",
+        "  • Rentabilidade (até 30 pts): Bancos (ROE até 20, com 13 pts em ROE 14% + Cresc/Estab. Lucro 10); Utilities (ROIC 12, ROE 10, Marg. EBIT 8); Commodities (ROIC 16, Marg. EBIT 8, ROE 6); Real Estate (ROE 15, Marg. Bruta 15); Geral (ROE 12, ROIC 10, Marg. Líq 8).",
+        "  • Saúde & Crescimento (até 30 pts): Bancos (Proventos Consecutivos 10, Cresc. 10, Sustentabilidade do Payout DPA/LPA 10); Utilities (Dív.Líq/EBITDA 14 [transmissoras descontam 1,5x e usam múltiplo justo 9x], Liq. Corr 4, Marg. EBIT/ROIC 7, Cresc. 5); Commodities (Dív.Líq/EBITDA 16, FCF Yield 10, Liq. Corr 4; trava se > 4,5x); Real Estate (Dív/PL 15, Liq. Corr 8, Cresc. 7); Geral (Dív.Líq/EBITDA ou Dív/PL 12, Liq. Corr 8, Cresc. 10). Soma bruta LP = 120, comprimida acima de 85 para 0-100.",
         "  • Notícias LP (até 5 pts): News Score (-10 a +10) normalizado para 0–5 (com blacklist SEO e filtro de trimestre defasado); manchetes da mesma polaridade têm peso decrescente (×0,7 a cada nova) para não superpontuar o mesmo fato repetido.",
         "  • Trava Anti-Armadilha: limita LP a 50 pts (e Geral <= LP) se Marg. Líq < 0 (não-bancos), ROE < 0, Dív.Líq/EBITDA > 4,5x (ou Dív/PL > 3,0x não-utilities) ou RJ/falência.",
         "- Score Curto Prazo (CP, 0–100):",
@@ -4862,7 +4865,7 @@ def gerar_relatorio_auditoria_ia(
             f"### {tk} — {r.get('nome', tk)} | Setor: {r.get('setor_nome') or 'N/D'} | Trilha: {trilha_lbl}",
             f"- Posições: Geral {pos_g_map[tk]}º | Longo Prazo {pos_lp_map[tk]}º | Curto Prazo {pos_cp_map[tk]}º",
             f"- Cotação: R$ {fmt_num(float(r.get('cotacao') or 0.0))} | Var. Dia: {_f(r.get('var_dia_pct'), 2, '%')} | Liquidez 2m: R$ {fmt_bi_mi(r.get('liq_2m'))}",
-            f"- Scores: Geral={r['score_geral']}/100 | LP={r['score_lp']}/100 [Val={det.get('pts_val_lp', 0)}/55 (conf={det.get('fator_confianca', 1)}, métodos={det.get('n_metodos', 0)}), Rent={det.get('pts_rent_lp', 0)}/20, Saúde={det.get('pts_saude_lp', 0)}/20, NewsLP={det.get('pts_news_lp', 0)}/5, ValueTrap={r.get('eh_value_trap', False)}] | CP={r['score_cp']}/100 [Médias={det.get('pts_medias_cp', 0)}/20, IFR={det.get('pts_ifr_cp', 0)}/45, Vol={det.get('pts_vol_cp', 0)}/15, IBOV={det.get('pts_ibov_cp', 0)}/5, NewsCP={det.get('pts_news_cp', 0)}/15]",
+            f"- Scores: Geral={r['score_geral']}/100 | LP={r['score_lp']}/100 [Val={det.get('pts_val_lp', 0)}/55 (conf={det.get('fator_confianca', 1)}, métodos={det.get('n_metodos', 0)}), Rent={det.get('pts_rent_lp', 0)}/30, Saúde={det.get('pts_saude_lp', 0)}/30, NewsLP={det.get('pts_news_lp', 0)}/5, ValueTrap={r.get('eh_value_trap', False)}] | CP={r['score_cp']}/100 [Médias={det.get('pts_medias_cp', 0)}/20, IFR={det.get('pts_ifr_cp', 0)}/45, Vol={det.get('pts_vol_cp', 0)}/15, IBOV={det.get('pts_ibov_cp', 0)}/5, NewsCP={det.get('pts_news_cp', 0)}/15] | Trilha={det.get('trilha', '?')} | Cobertura×Liq={det.get('fator_cobertura', 1)}×{det.get('fator_liquidez', 1)}]",
             f"- Veredito Quantitativo: {r.get('veredito', '')}",
             f"- Motivos do Score: {'; '.join(r.get('motivos') or []) or 'Nenhum'}",
             f"- Fundamentalistas: P/L={_f(r.get('pl'))} | P/VP={_f(r.get('pvp'))} | ROE={_f(r.get('roe'), 1, '%')} | ROIC={_f(r.get('roic'), 1, '%')} | Marg.Líq={_f(r.get('marg_liq'), 1, '%')} | Marg.EBIT={_f(r.get('marg_ebit'), 1, '%')} | EV/EBITDA={_f(r.get('ev_ebitda'))} | Liq.Corr={_f(r.get('liq_corr'))} | Dív.Líq/EBITDA={_f(r.get('div_liq_ebitda'))} | Dív.Brut/PL={_f(r.get('div_brut_patrim'))} | Cresc.Rec.5a={_f(r.get('cresc_rec_5a'), 1, '%')} | LPA={_f_rs(r.get('lpa'))} | VPA={_f_rs(r.get('vpa'))}",
@@ -7246,6 +7249,13 @@ try:
     mapa_setores_ativos.update(carregar_mapa_todos_setores())
 except Exception:
     pass
+
+_cob_setor_n = sum(1 for _a in todos_ativos if mapa_setores_ativos.get(_a["ticker"]))
+if todos_ativos and _cob_setor_n < 0.9 * len(todos_ativos):
+    st.warning(
+        f"⚠️ Setor identificado para apenas {_cob_setor_n} de {len(todos_ativos)} ativos (Fundamentus indisponível ou limitando acessos). "
+        "Bancos, elétricas e commodities podem ser pontuados na trilha geral e o ranking fica menos confiável. Recarregue a página em alguns minutos."
+    )
 
 ativos_filtrados = todos_ativos
 

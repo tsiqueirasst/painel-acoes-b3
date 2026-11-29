@@ -4866,6 +4866,7 @@ def render_grafico_e_tabela_ativo(
             p_ini, p_fim = float(serie.iloc[0]), float(serie.iloc[-1])
             p_ref_var = p_ini
             var_pct_forcado = None
+            var_pct_forcado = None
             if not usar_custom_range and periodo == "1 D" and moeda_graf == "Real":
                 prev_i10_1d = buscar_prev_close_investidor10(
                     ticker,
@@ -4875,6 +4876,10 @@ def render_grafico_e_tabela_ativo(
                     n_pts_1d=len(serie),
                 ) if usou_i10_graf else None
                 var_i10_ref = (base_ativo or {}).get("var_dia_i10")
+                if var_i10_ref is None:
+                    var_i10_ref = dados_i10.get(ticker, {}).get("var_dia_i10")
+                if var_i10_ref is not None:
+                    var_pct_forcado = float(var_i10_ref)
                 if var_i10_ref is None:
                     var_i10_ref = dados_i10.get(ticker, {}).get("var_dia_i10")
                 if var_i10_ref is not None:

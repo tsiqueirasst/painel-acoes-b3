@@ -7341,6 +7341,8 @@ with st.sidebar:
         "padding:0.45rem 0.75rem 0.05rem 0.75rem!important;min-height:0!important;height:auto!important;margin-bottom:0!important;}"
         "section[data-testid='stSidebar'] [data-testid='stSidebarUserContent']{"
         "padding:0.15rem 0.6rem 1.25rem 0.6rem!important;}"
+        "section[data-testid='stSidebar'] [data-testid='stVerticalBlock']{"
+        "gap:0.55rem!important;}"
         "section[data-testid='stSidebar'] [data-stale='true']{display:none!important;}"
         "section[data-testid='stSidebar'] [data-testid='stVerticalBlockBorderWrapper']{"
         "background:#18181b!important;border:1px solid rgba(255,255,255,0.09)!important;"
@@ -7586,6 +7588,66 @@ with st.sidebar:
                 else:
                     st.warning(txt_msg)
 
+    if st.button("🔄 Atualizar Dados", type="primary", use_container_width=True):
+        prev_job_upd = st.session_state.pop("_bg_job", None)
+        if prev_job_upd is not None:
+            prev_job_upd.stop()
+        try:
+            carregar_todos_ativos_b3.clear()
+        except Exception:
+            pass
+        try:
+            buscar_ret_ibov_30d.clear()
+        except Exception:
+            pass
+        try:
+            buscar_dados_ibov_google.clear()
+        except Exception:
+            pass
+        tks_atu_filt = list(st.session_state.get("_tab1_exibir_tickers") or [])
+        if tks_atu_filt:
+            for c_mem in (_CACHE_YF, _CACHE_YF_LEVE, _CACHE_I10, _CACHE_FUND_DET, _CACHE_DIVS_AT, _CACHE_DIVS_CART):
+                c_mem.delete_keys(tks_atu_filt)
+            for c_p in (_CACHE_OHLCV, _CACHE_I10_CHART):
+                c_p.clear()
+        else:
+            for c_mem in (_CACHE_YF, _CACHE_YF_LEVE, _CACHE_I10, _CACHE_FUND_DET, _CACHE_OHLCV, _CACHE_I10_CHART, _CACHE_DIVS_AT, _CACHE_DIVS_CART):
+                c_mem.clear()
+        if st.session_state.get("_cob_setor_baixa"):
+            try:
+                carregar_tickers_por_setor.clear()
+            except Exception:
+                pass
+        st.session_state["rankear_tickers"] = set()
+        st.session_state["bg_estado"] = "running"
+        st.session_state.pop("bg_paused_sig", None)
+        st.session_state.pop("_bg_applied_job_id", None)
+        st.session_state["bg_aviso_parado_oculto"] = False
+        for _k_rst in (
+            "lote_pausado", "lote_parado", "lote_aviso_parado_oculto",
+            "leve_pausado", "leve_parado", "leve_aviso_parado_oculto",
+            "news_pausado", "news_parado", "news_aviso_parado_oculto",
+        ):
+            st.session_state[_k_rst] = False
+        gc.collect()
+        st.rerun()
+
+    slot_copiar_ia = st.empty()
+
+    with st.container(border=True):
+        st.markdown(
+            "<div class='sb-sec-label'>Recursos</div>"
+            "<div class='sb-card-head'>"
+            "<svg width='15' height='15' viewBox='0 0 24 24' fill='none' stroke='#a1a1aa' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'>"
+            "<path d='M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z'/><path d='M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z'/></svg>"
+            "<span class='sb-card-title'>Dicionário de Termos</span>"
+            "</div>"
+            "<div class='sb-card-sub'>Consulte o significado das siglas e indicadores.</div>",
+            unsafe_allow_html=True,
+        )
+        if st.button("📖 Dicionário de Termos", key="btn_dic_sidebar", type="primary", use_container_width=True):
+            modal_dicionario()
+
     if tickers_b3:
         st.text_input(
             "favs_paste_bridge_input",
@@ -7665,41 +7727,6 @@ with st.sidebar:
         else:
             components.html(_js_favs_paste, height=0)
 
-    if st.button("🔄 Atualizar Dados", type="primary", use_container_width=True):
-        prev_job_upd = st.session_state.pop("_bg_job", None)
-        if prev_job_upd is not None:
-            prev_job_upd.stop()
-        st.cache_data.clear()
-        _limpar_caches_memoria()
-        st.session_state["rankear_tickers"] = set()
-        st.session_state["bg_estado"] = "idle"
-        st.session_state.pop("bg_paused_sig", None)
-        st.session_state.pop("_bg_applied_job_id", None)
-        st.session_state["bg_aviso_parado_oculto"] = False
-        for _k_rst in (
-            "lote_pausado", "lote_parado", "lote_aviso_parado_oculto",
-            "leve_pausado", "leve_parado", "leve_aviso_parado_oculto",
-            "news_pausado", "news_parado", "news_aviso_parado_oculto",
-        ):
-            st.session_state[_k_rst] = False
-        st.rerun()
-
-    with st.container(border=True):
-        st.markdown(
-            "<div class='sb-sec-label'>Recursos</div>"
-            "<div class='sb-card-head'>"
-            "<svg width='15' height='15' viewBox='0 0 24 24' fill='none' stroke='#a1a1aa' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'>"
-            "<path d='M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z'/><path d='M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z'/></svg>"
-            "<span class='sb-card-title'>Dicionário de Termos</span>"
-            "</div>"
-            "<div class='sb-card-sub'>Consulte o significado das siglas e indicadores.</div>",
-            unsafe_allow_html=True,
-        )
-        if st.button("📖 Dicionário de Termos", key="btn_dic_sidebar", type="primary", use_container_width=True):
-            modal_dicionario()
-
-    slot_copiar_ia = st.empty()
-
 st.query_params["liq"] = liq_label
 if filtro_listas:
     st.query_params["listas"] = filtro_listas
@@ -7723,7 +7750,8 @@ except Exception:
     pass
 
 _cob_setor_n = sum(1 for _a in todos_ativos if mapa_setores_ativos.get(_a["ticker"]))
-if todos_ativos and _cob_setor_n < 0.9 * len(todos_ativos):
+st.session_state["_cob_setor_baixa"] = bool(todos_ativos and _cob_setor_n < 0.9 * len(todos_ativos))
+if st.session_state["_cob_setor_baixa"]:
     st.warning(
         f"⚠️ Setor identificado para apenas {_cob_setor_n} de {len(todos_ativos)} ativos (Fundamentus indisponível ou limitando acessos). "
         "Bancos, elétricas e commodities podem ser pontuados na trilha geral e o ranking fica menos confiável. Recarregue a página em alguns minutos."
@@ -7833,8 +7861,9 @@ dados_yf_leve: dict[str, dict] = {}
 slot_progresso_bg = st.container()
 
 nomes_cvm_mapa = carregar_nomes_cvm_tickers()
+tks_meta_alvo = [tk_m for tk_m in tks_cache_ler if tk_m in dados_yf or tk_m in (raiox_tk_ativo, ativo_url)]
 falt_meta_fund = [
-    tk_m for tk_m in tickers_para_yf
+    tk_m for tk_m in tks_meta_alvo
     if not mapa_setores_ativos.get(tk_m) or (not nomes_cvm_mapa.get(tk_m) and (not dados_yf.get(tk_m, {}).get("nome") or dados_yf.get(tk_m, {}).get("nome") == tk_m))
 ]
 mapa_nomes_fund_extra: dict[str, str] = {}
@@ -8296,7 +8325,7 @@ with tab1:
         </html>
         """
         with slot_copiar_ia:
-            components.html(_html_bolinha_ia, height=64)
+            components.html(_html_bolinha_ia, height=54)
 
         def _ao_clicar_comparar_tabela():
             raw_c = st.session_state.get("comp_bridge", "").strip().upper()

@@ -1876,6 +1876,32 @@ def _parse_i10_num(val: str | None) -> float | None:
     return parse_br_num(m.group(0))
 
 
+_I10_NUM_RE = re.compile(r"^[-+]?\d{1,3}(?:\.\d{3})*(?:,\d+)?\s*%?$|^[-+]?\d+(?:,\d+)?\s*%?$")
+
+
+def _extrair_indicadores_i10_texto(soup, mapa_campos: dict, dados: dict):
+    """Preenche o que faltar em `dados` procurando 'rótulo' seguido de valor numérico nos textos da página."""
+    textos = [" ".join(s.split()) for s in soup.stripped_strings]
+    textos = [t for t in textos if t]
+    n_txt = len(textos)
+    for i, t in enumerate(textos):
+        if len(t) > 40:
+            continue
+        chave = mapa_campos.get(_norm_txt(t.rstrip("?").strip()))
+        if not chave or chave in dados:
+            continue
+        for j in range(i + 1, min(i + 4, n_txt)):
+            cand = textos[j]
+            if mapa_campos.get(_norm_txt(cand.rstrip("?").strip())):
+                break
+            cand_limpo = cand.replace("R$", "").strip()
+            if _I10_NUM_RE.match(cand_limpo):
+                v_num = _parse_i10_num(cand_limpo)
+                if v_num is not None:
+                    dados[chave] = v_num
+                break
+
+
 def _fetch_investidor10(ticker: str) -> tuple[str, dict]:
     soup = None
     try:
@@ -2012,6 +2038,17 @@ def _fetch_investidor10(ticker: str) -> tuple[str, dict]:
             val_num = _parse_i10_num(txt_val)
             if val_num is not None:
                 dados[chave_dst] = val_num
+
+        # Fallback independente de layout: rótulo seguido de número na sequência de textos da página
+        _extrair_indicadores_i10_texto(soup, mapa_campos, dados)
+        if (
+            "roe_i10" not in dados
+            and dados.get("lpa_i10") is not None
+            and dados.get("vpa_i10") is not None
+            and dados["lpa_i10"] > 0
+            and dados["vpa_i10"] > 0
+        ):
+            dados["roe_i10"] = dados["lpa_i10"] / dados["vpa_i10"] * 100.0
 
         for img_el in soup.find_all("img", src=True):
             src_i = (img_el.get("src") or "").strip()
@@ -8961,6 +8998,31 @@ def _ler_cache_lote(cache: _BoundedTTLCache, chaves: list[str]) -> dict:
     return {k: v for k, v in lidos if v is not _CACHE_MISS}
 
 
+def _reconciliar_roe(roe_i10, roe_fund, roe_yf, lpa, vpa):
+    """Escolhe o ROE mais coerente com LPA/VPA quando as fontes divergem.
+    Sem conflito, mantém a prioridade Investidor10 > Fundamentus > Yahoo."""
+    cands = [float(v) for v in (roe_i10, roe_fund, roe_yf) if v is not None]
+    if not cands:
+        return None
+    if len(cands) == 1:
+        return cands[0]
+    if max(cands) - min(cands) <= 8.0 and (min(cands) > 0) == (max(cands) > 0):
+        return cands[0]
+    plausiveis = [v for v in cands if abs(v) <= 150.0]
+    if plausiveis:
+        cands = plausiveis
+    if lpa is not None and float(lpa) != 0.0:
+        mesmo_sinal = [v for v in cands if (v > 0) == (float(lpa) > 0)]
+        if mesmo_sinal:
+            cands = mesmo_sinal
+    if lpa is not None and vpa is not None and float(lpa) > 0 and float(vpa) > 0:
+        roe_calc = float(lpa) / float(vpa) * 100.0
+        return min(cands, key=lambda v: abs(v - roe_calc))
+    if (min(cands) > 0) != (max(cands) > 0):
+        return min(cands)
+    return cands[0]
+
+
 dados_yf = _ler_cache_lote(_CACHE_YF, tks_cache_ler)
 dados_i10 = _ler_cache_lote(_CACHE_I10, tks_cache_ler)
 dados_news = _ler_sentimento_noticias_cache_lote(tuple(tks_cache_ler))
@@ -9062,7 +9124,7 @@ def montar_item_completo(a: dict) -> dict:
     lpa = lpa_i10 if lpa_i10 is not None else (a.get("lpa") if a.get("lpa") is not None else yf_info.get("lpa_yf"))
     vpa = vpa_i10 if vpa_i10 is not None else (a.get("vpa") if a.get("vpa") is not None else yf_info.get("vpa_yf"))
     roe_yf_val = yf_info.get("roe_yf")
-    roe = roe_i10 if roe_i10 is not None else (a.get("roe") if a.get("roe") is not None else roe_yf_val)
+    roe = _reconciliar_roe(roe_i10, a.get("roe"), roe_yf_val, lpa, vpa)
     # Guarda contra duplo negativo (-Lucro / -PL > 0) e ROE explosivo com patrimônio mínimo
     if (vpa is not None and float(vpa) <= 0.0) or (lpa is not None and float(lpa) <= 0.0):
         if roe is not None and float(roe) > 0.0:

@@ -684,7 +684,7 @@ def analisar_sentimento_noticias(itens: list[dict], agora_ts: float | None = Non
     limite_30d = agora - (30 * 86400)
     limite_7d = agora - (7 * 86400)
 
-    soma_pts = 0.0
+    contribs_news: list[float] = []
     qtd_30d = 0
     qtd_7d = 0
     cnt_critico = 0
@@ -725,7 +725,7 @@ def analisar_sentimento_noticias(itens: list[dict], agora_ts: float | None = Non
         pts = float(saldo_manchete)
 
         impacto = abs(pts) * peso_tempo
-        soma_pts += pts * peso_tempo
+        contribs_news.append(pts * peso_tempo)
         if "recuperacao judicial" in t_norm or "pedido de falencia" in t_norm or "falencia" in t_norm:
             tem_rj = True
         if cat in ("critico", "negativo") and saldo_manchete < 0.0:
@@ -760,6 +760,9 @@ def analisar_sentimento_noticias(itens: list[dict], agora_ts: float | None = Non
             if any(k in t_norm for k in ("lucro", "resultado", "supera", "recorde", "reverte prejuizo")):
                 tem_balanco_pos = True
 
+    pos_c = sorted([c for c in contribs_news if c > 0.0], reverse=True)
+    neg_c = sorted([-c for c in contribs_news if c < 0.0], reverse=True)
+    soma_pts = sum(c * (0.7 ** i) for i, c in enumerate(pos_c)) - sum(c * (0.7 ** i) for i, c in enumerate(neg_c))
     news_score = round(10.0 * math.tanh(soma_pts / 10.0), 1)
 
     if tem_rj:
@@ -4404,7 +4407,7 @@ def gerar_justificativa_detalhada(r: dict, modo: str = "score_geral") -> str:
     if news_tem_rj:
         riscos_trap.append("menção recente a recuperação judicial ou falência nas notícias")
 
-    tem_desc_patr = (pvp is not None and 0.0 < pvp <= 1.05)
+    tem_desc_patr = (pvp is not None and 0.0 < pvp <= 1.05 and (roe is None or roe >= 8.0))
 
     if eh_lp:
         partes = []
@@ -4587,7 +4590,7 @@ def gerar_justificativa_detalhada(r: dict, modo: str = "score_geral") -> str:
         sinais_alerta_cp.append(f"pressão de notícias negativas recentes ({news_score:+.1f} — {news_resumo})")
     if dist_mm200 is not None and dist_mm200 < -10.0:
         sinais_alerta_cp.append(f"preço {abs(dist_mm200):.1f}% abaixo da MM200")
-    if abs(score_lp - score_cp) >= 20.0 and not (score_lp >= 70.0 and score_cp >= 68.0):
+    if abs(score_lp - score_cp) >= 20.0 and min(score_lp, score_cp) < 55.0:
         sinais_alerta_cp.append(f"forte divergência entre LP ({score_lp}) e CP ({score_cp})")
 
     sinais_pos_cp = []
@@ -4645,12 +4648,12 @@ def gerar_relatorio_auditoria_ia(
         "  • Valuation (até 35 pts): MS Consolidada = mediana do tripé {Bazin Dinâmico, Graham Ajustado por ROE/Ke=14%, Múltiplo Justo setorial}, limitada a [-100%, +150%] (Cíclicas: máx +35%); pontos de MS (-40% a +60% → 0–20) × Fator de Confiança (1 método 0,65; 2 métodos 0,85; 3 métodos 1,0) + Múltiplos [10 pts] + Dividendos/FCF [5 pts].",
         "  • Rentabilidade (até 30 pts): Bancos (ROE até 20, com 13 pts em ROE 14% + Cresc/Estab. Lucro 10); Utilities (ROIC 12, ROE 10, Marg. EBIT 8); Commodities (ROIC 16, Marg. EBIT 8, ROE 6); Real Estate (ROE 15, Marg. Bruta 15); Geral (ROE 12, ROIC 10, Marg. Líq 8).",
         "  • Saúde & Crescimento (até 30 pts): Bancos (Proventos Consecutivos 10, Cresc. 10, P/VP Justo vs ROE 10); Utilities (Dív.Líq/EBITDA 14 [transmissoras descontam 1,5x], Liq. Corr 4, Marg. EBIT/ROIC 7, Cresc. 5); Commodities (Dív.Líq/EBITDA 16, FCF Yield 10, Liq. Corr 4); Real Estate (Dív/PL 15, Liq. Corr 8, Cresc. 7); Geral (Dív.Líq/EBITDA ou Dív/PL 12, Liq. Corr 8, Cresc. 10).",
-        "  • Notícias LP (até 5 pts): News Score (-10 a +10) normalizado para 0–5 (com blacklist SEO e filtro de trimestre defasado).",
+        "  • Notícias LP (até 5 pts): News Score (-10 a +10) normalizado para 0–5 (com blacklist SEO e filtro de trimestre defasado); manchetes da mesma polaridade têm peso decrescente (×0,7 a cada nova) para não superpontuar o mesmo fato repetido.",
         "  • Trava Anti-Armadilha: limita LP a 50 pts se Marg. Líq < 0 (não-bancos), ROE < 0, Dív.Líq/EBITDA > 4,5x (ou Dív/PL > 3,0x não-utilities) ou RJ/falência.",
         "- Score Curto Prazo (CP, 0–100):",
         "  • Médias Móveis (35 pts: MM200 até 15 + MM50 até 12 + MM20 até 8) + IFR 14d (30 pts; trava máx 12 pts se Cotação < 0,90×MM200) + Volume Direcional 5d/60d (15 pts) + Força Relativa vs IBOV 30d (10 pts) + News Score 30d (10 pts).",
         "- Faixa de Preço do Modelo: Teto com Margem = min(Graham Adj, 0,85 × [Bazin Dinâmico | Preço Justo Consolidado p/ Bancos | Múltiplo Justo p/ Utilities em capex]); Sobrepreço: Bancos = VPA × clamp(ROE/14%, 0,80, 1,60) × 1,15; demais = min(1,25×Graham Adj, DPA ref/0,04, 1,30×Preço Justo Consolidado), sempre >= 1,15×Teto. Em Cíclicas o Preço Justo Consolidado é limitado a MS +35% (lucro de pico de ciclo).",
-        "- Vereditos: Crítico (prejuízo, PL negativo, ROE<=0, alavancagem>4,5x em Utilities/Geral, RJ) -> Esticado (IFR>=70 ou Cotação > Sobrepreço com queda < 20% da máxima 52s) -> Regular 'Acima do Valor Justo' (Cotação > Sobrepreço com queda >= 20% da máxima 52s) -> Indeciso (LP>=70 e CP<40, LP<50 e CP>=70, ou News<=-4) -> Excelente (Geral>=72, LP>=70, MS>10% e Cotação<=Teto) -> Bom (Geral>=60 e LP>=60: P/VP<=0,95 / DY>=7,5% / ROE>=16% e ROIC>=12% / Equilibrado) -> Regular.",
+        "- Vereditos: Crítico (prejuízo, PL negativo, ROE<=0, alavancagem>4,5x em Utilities/Geral, RJ) -> Esticado (IFR>=70 ou Cotação > Sobrepreço com queda < 20% da máxima 52s) -> Regular 'Acima do Valor Justo' (Cotação > Sobrepreço com queda >= 20% da máxima 52s) -> Indeciso (LP>=70 e CP<40, LP<50 e CP>=70, ou News<=-4) -> Excelente (Geral>=72, LP>=70, MS>10% e Cotação<=Teto) -> Bom (Geral>=60 e LP>=60: Desc. Patrimonial se P/VP<=0,95, ROE>=10% e P/VP<=ROE/14 / DY>=7,5% / ROE>=16% e ROIC>=12% / Equilibrado) -> Regular. Alerta de divergência LP/CP só quando |LP-CP|>=20 e o menor dos dois é < 55.",
         "",
     ]
 
@@ -6217,9 +6220,9 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         pts_me_lp = min(8.0, (marg_ebit / 30.0) * 8.0) if (marg_ebit and marg_ebit > 0) else (min(8.0, (marg_liq / 20.0) * 8.0) if (marg_liq and marg_liq > 0) else 0.0)
         pts_rent_lp = min(30.0, pts_roic_lp + pts_roe_lp + pts_me_lp)
     elif eh_ciclica:
-        pts_roic_lp = min(16.0, (roic / 20.0) * 16.0) if (roic and roic > 0) else (min(16.0, (roe / 22.0) * 16.0) if (roe and roe > 0) else 0.0)
-        pts_meb_lp = min(8.0, (marg_ebit / 25.0) * 8.0) if (marg_ebit and marg_ebit > 0) else (min(8.0, (marg_liq / 18.0) * 8.0) if (marg_liq and marg_liq > 0) else 0.0)
-        pts_roe_lp = min(6.0, (roe / 22.0) * 6.0) if (roe and roe > 0) else 0.0
+        pts_roic_lp = min(16.0, (roic / 25.0) * 16.0) if (roic and roic > 0) else (min(16.0, (roe / 28.0) * 16.0) if (roe and roe > 0) else 0.0)
+        pts_meb_lp = min(8.0, (marg_ebit / 35.0) * 8.0) if (marg_ebit and marg_ebit > 0) else (min(8.0, (marg_liq / 24.0) * 8.0) if (marg_liq and marg_liq > 0) else 0.0)
+        pts_roe_lp = min(6.0, (roe / 28.0) * 6.0) if (roe and roe > 0) else 0.0
         pts_rent_lp = min(30.0, pts_roic_lp + pts_meb_lp + pts_roe_lp)
     elif eh_real_estate:
         pts_roe_lp = min(15.0, (roe / 20.0) * 15.0) if (roe and roe > 0) else 0.0
@@ -6426,7 +6429,7 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
     ):
         veredito = "🟢 Excelente (Forte Atratividade)"
     elif score_geral >= 60.0 and score_lp >= 60.0:
-        if pvp is not None and 0.0 < pvp <= 0.95:
+        if pvp is not None and 0.0 < pvp <= 0.95 and roe is not None and roe >= 10.0 and pvp <= (roe / 14.0):
             veredito = "🔵 Bom (Desconto Patrimonial Real)"
         elif dy_12m >= 7.5:
             veredito = "🔵 Bom (Foco em Renda Passiva)"

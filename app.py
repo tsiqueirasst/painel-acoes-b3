@@ -5183,6 +5183,12 @@ def gerar_justificativa_detalhada(r: dict, modo: str = "score_geral") -> str:
     dy_12m = float(r.get("dy_12m") or 0.0)
 
     avg_ms = r.get("avg_ms")
+    pj_cons_j = r.get("pt_justo_consolidado")
+    acima_justo_pct = (
+        ((cot / float(pj_cons_j)) - 1.0) * 100.0
+        if (pj_cons_j and float(pj_cons_j) > 0.0 and cot > 0.0)
+        else (abs(avg_ms) if avg_ms is not None else 0.0)
+    )
     graham = r.get("graham")
     detalhes = r.get("detalhes_score") or {}
     n_metodos = int(detalhes.get("n_metodos") or 0)
@@ -5277,6 +5283,8 @@ def gerar_justificativa_detalhada(r: dict, modo: str = "score_geral") -> str:
                 frase_rent += f", ROIC de {fmt_num(roic, 1)}% e margem líquida saudável de {fmt_num(marg_liq, 1)}%"
             elif (not eh_banco_seg) and roic is not None and roic >= 9.0:
                 frase_rent += f" e ROIC operacional consistente de {fmt_num(roic, 1)}%"
+            elif marg_liq is not None and marg_liq > 60.0 and not eh_banco_seg:
+                frase_rent += f", com margem líquida de {fmt_num(marg_liq, 1)}% (fora do padrão: provável ganho não recorrente)"
             elif marg_liq is not None and marg_liq >= 10.0 and not (eh_banco_seg and marg_liq == 0.0):
                 frase_rent += f" e margem líquida saudável de {fmt_num(marg_liq, 1)}%"
             elif marg_liq is not None and 0.0 < marg_liq < 5.0 and not eh_banco_seg:
@@ -5286,7 +5294,9 @@ def gerar_justificativa_detalhada(r: dict, modo: str = "score_geral") -> str:
                 if div_liq_ebitda is not None:
                     lim_div_ok = 2.5 if eh_utilities else 1.5
                     lim_div_mod = 3.5 if eh_utilities else 3.0
-                    if div_liq_ebitda <= lim_div_ok:
+                    if div_liq_ebitda < 0.0:
+                        frase_rent += ", aliada a caixa líquido (sem dívida líquida)"
+                    elif div_liq_ebitda <= lim_div_ok:
                         frase_rent += f", aliada a alavancagem saudável (Dív.Líq/EBITDA de {fmt_num(div_liq_ebitda)}x)"
                     elif div_liq_ebitda <= lim_div_mod:
                         frase_rent += f" e Dív.Líq/EBITDA sob controle ({fmt_num(div_liq_ebitda)}x)"
@@ -5311,7 +5321,7 @@ def gerar_justificativa_detalhada(r: dict, modo: str = "score_geral") -> str:
                 det_p.append(f"abaixo do Graham Ajustado (R$ {fmt_num(graham)})")
             frase_val = f"Apresenta desconto patrimonial relevante ({', '.join(det_p)})"
         elif avg_ms is not None:
-            frase_val = f"Cotação negocia {abs(avg_ms):.1f}% acima do preço justo consolidado do modelo"
+            frase_val = f"Cotação negocia {acima_justo_pct:.1f}% acima do preço justo consolidado do modelo"
         else:
             frase_val = "Cobertura parcial de preços-teto pelos dados atuais"
 
@@ -5432,7 +5442,7 @@ def gerar_justificativa_detalhada(r: dict, modo: str = "score_geral") -> str:
         elif tem_desc_patr:
             base_lp += " e negocia com desconto patrimonial"
         elif avg_ms is not None and avg_ms < -5.0:
-            base_lp += f", embora negocie {abs(avg_ms):.1f}% acima do valor justo consolidado"
+            base_lp += f", embora negocie {acima_justo_pct:.1f}% acima do valor justo consolidado"
 
     sinais_alerta_cp = []
     if r.get("news_indisponivel"):
@@ -5588,6 +5598,323 @@ def gerar_relatorio_auditoria_ia(
         "3. Quais melhorias práticas de cálculo/pesos você recomenda?",
     ])
     return "\n".join(linhas)
+
+
+def gerar_relatorio_auditoria_ia_v2(itens: list[dict], ctx: dict) -> str:
+    def _num(x, padrao=0.0):
+        try:
+            if x is None or pd.isna(x):
+                return padrao
+            return float(x)
+        except (TypeError, ValueError):
+            return padrao
+
+    def _f(v, casas=2, suf=""):
+        if v is None or pd.isna(v):
+            return "N/D"
+        return fmt_num(float(v), casas) + suf
+
+    def _rs(v):
+        if v is None or pd.isna(v) or float(v) <= 0:
+            return "N/D"
+        return "R$ " + fmt_num(float(v))
+
+    def _quantil(vals, q):
+        if not vals:
+            return 0.0
+        k = (len(vals) - 1) * q
+        lo, hi = int(math.floor(k)), int(math.ceil(k))
+        return vals[lo] + (vals[hi] - vals[lo]) * (k - lo)
+
+    def _dist(chave):
+        vals = sorted(_num(r.get(chave)) for r in itens)
+        if not vals:
+            return "N/D"
+        return " | ".join([
+            "mín " + fmt_num(vals[0], 1),
+            "P25 " + fmt_num(_quantil(vals, 0.25), 1),
+            "mediana " + fmt_num(_quantil(vals, 0.50), 1),
+            "P75 " + fmt_num(_quantil(vals, 0.75), 1),
+            "máx " + fmt_num(vals[-1], 1),
+            "média " + fmt_num(sum(vals) / len(vals), 1),
+        ])
+
+    def _anomalias(r):
+        out = []
+        det = r.get("detalhes_score") or {}
+        cot = _num(r.get("cotacao"))
+        dy = _num(r.get("dy_12m"))
+        lpa = r.get("lpa")
+        dpa = _num(r.get("dpa_12m"))
+        eh_bco = bool(r.get("eh_banco_seg"))
+        if dy > 25.0:
+            out.append(("DY>25%", "DY 12m de " + _f(dy, 1, "%")))
+        if lpa is not None and _num(lpa) > 0.0 and dpa > _num(lpa) * 1.10 and dy > 3.0:
+            out.append(("PAYOUT>110%", "DPA 12m " + _rs(dpa) + " > LPA " + _rs(lpa) + " (payout " + _f(dpa / _num(lpa) * 100.0, 0, "%") + ")"))
+        ml = r.get("marg_liq")
+        if (not eh_bco) and ml is not None and _num(ml) > 100.0:
+            out.append(("MARGEM>100%", "Margem líquida de " + _f(ml, 1, "%")))
+        dle = r.get("div_liq_ebitda")
+        if (not eh_bco) and dle is not None and _num(dle) > 15.0:
+            out.append(("DIVIDA>15x", "Dív.Líq/EBITDA de " + _f(dle, 1, "x")))
+        disp = _num(det.get("dispersao"), 1.0)
+        if disp > 5.0:
+            out.append(("DISPERSAO>5x", "métodos de preço justo divergem " + _f(disp, 1, "x")))
+        refs_roe = [x for x in (r.get("roe_fund"), r.get("roe_i10"), r.get("roe_yf")) if x is not None]
+        if len(refs_roe) >= 2 and (max(refs_roe) - min(refs_roe)) > 8.0:
+            out.append((
+                "ROE_FONTES",
+                "ROE Fund=" + _f(r.get("roe_fund"), 1, "%") + " / I10=" + _f(r.get("roe_i10"), 1, "%") + " / Yahoo=" + _f(r.get("roe_yf"), 1, "%"),
+            ))
+        dyf = r.get("dy_fund")
+        if dyf is not None and dy > 2.0 and abs(dy - _num(dyf)) / max(dy, 0.01) > 0.40:
+            out.append(("DY_FONTES", "DY usado " + _f(dy, 2, "%") + " vs Fundamentus " + _f(dyf, 2, "%")))
+        nq = int(r.get("news_qtd_30d") or 0)
+        if nq >= 5 and abs(_num(r.get("news_score"))) < 0.05:
+            out.append(("NEWS_ZERO", str(nq) + " manchetes em 30d e News Score 0,0 (léxico pode não cobrir)"))
+        vd = r.get("var_dia_pct")
+        if vd is not None and abs(_num(vd)) >= 9.0:
+            out.append(("VAR_DIA>=9%", "variação do dia de " + _f(vd, 2, "%") + " (evento, split ou dado atrasado?)"))
+        pp = r.get("pt_proj")
+        if pp is not None and cot > 0.0 and _num(pp) > cot * 3.0:
+            out.append(("PTPROJ>3x", "PT Projetivo " + _rs(pp) + " > 3x a cotação"))
+        d52 = r.get("dist_max_52s_pct")
+        if d52 is not None and _num(d52) <= -60.0:
+            out.append(("QUEDA52>=60%", "a " + _f(d52, 1, "%") + " da máxima de 52s (queda por provento/evento?)"))
+        if abs(_num(r.get("score_lp")) - _num(r.get("score_cp"))) >= 30.0:
+            out.append(("GAP_LP_CP>=30", "LP " + _f(r.get("score_lp"), 1) + " vs CP " + _f(r.get("score_cp"), 1)))
+        if r.get("_rankeado") and r.get("fonte_yf") != "completo":
+            out.append(("SEM_YAHOO_COMPLETO", "ranqueado sem dados Yahoo completos"))
+        return out
+
+    agora_s = datetime.now(BRT).strftime("%d/%m/%Y %H:%M:%S BRT")
+    n = len(itens)
+    L: list[str] = [
+        "# AUDITORIA COMPLETA DO RANKING DE ATRATIVIDADE — PAINEL VALUATION B3 (modelo v2)",
+        f"Gerado em: {agora_s}",
+        f"Ativos neste relatório: {n} | Universo B3 carregado: {ctx.get('universo_total', 'N/D')} | No filtro atual: {ctx.get('filtrados_total', 'N/D')} | Rankeados: {ctx.get('rankeados_total', 'N/D')}",
+        "Como usar: cole este relatório inteiro na conversa e peça a auditoria. A seção 5 traz as anomalias detectadas automaticamente e a seção 7 traz as manchetes lidas com a nota de cada uma.",
+        "",
+    ]
+
+    if not itens:
+        L.append("Nenhum ativo encontrado no filtro atual.")
+        return "\n".join(L)
+
+    snap = ctx.get("bg_snap")
+    if snap:
+        elapsed = max(0.0, time.monotonic() - snap["inicio"])
+        pct_job = 100.0 * snap["peso_feito"] / snap["total_peso"] if snap["total_peso"] else 0.0
+        estado_job = (
+            f"{ctx.get('bg_estado', 'idle')} — {fmt_num(pct_job, 1)}% (etapa: {snap['etapa'] or 'nenhuma'} "
+            f"{snap['etapa_feitos']}/{snap['etapa_total']}); concluído={snap['done']}; cancelado={snap['cancelled']}; "
+            f"decorrido={_ProgressoLote._fmt_decorrido(elapsed)}"
+        )
+    else:
+        estado_job = f"{ctx.get('bg_estado', 'idle')} (sem job ativo)"
+
+    cov_full = sum(1 for r in itens if r.get("fonte_yf") == "completo")
+    cov_leve = sum(1 for r in itens if r.get("fonte_yf") == "leve")
+    cov_aus = sum(1 for r in itens if r.get("fonte_yf") == "ausente")
+    cov_i10 = sum(1 for r in itens if r.get("tem_i10"))
+    news_fail = sum(1 for r in itens if r.get("news_indisponivel"))
+    cov_news = sum(1 for r in itens if r.get("tem_news") and not r.get("news_indisponivel"))
+    n_rank = sum(1 for r in itens if r.get("_rankeado"))
+    sem_setor = [r["ticker"] for r in itens if not r.get("setor_oficial")]
+
+    L.extend([
+        "## 1. PIPELINE EXECUTADO PARA GERAR O RANKING (o que foi feito, na ordem)",
+        "1) Lista B3 e indicadores base: Fundamentus (resultado.php) — cotação, P/L, P/VP, ROE, DY, liquidez 2m, EV/EBITDA, ROIC, margens, Liq.Corr., Dív.Bruta/PL, Cresc.Rec.5a. Cache de 15 min.",
+        "2) Setores: CVM (cad_cia_aberta + FCA) → Fundamentus por setor (em segundo plano) → detalhe individual (poucos ativos). Classes da mesma empresa herdam o setor (BBDC3→BBDC4). O setor define a TRILHA do score.",
+        "3) Score preliminar (só Fundamentus) ordena a tabela antes do ranking; ativos não rankeados NÃO entram em Ranking/Radar.",
+        "4) Ao clicar em 🏆 Rankear (segundo plano): (a) Yahoo leve (preço 5a + dividendos) para não rankeados; (b) Yahoo completo: info/fast_info, histórico 1a (IFR14 de Wilder, MM20/50/200, volume 5d/60d, retornos 5d/30d, máxima 52s), dividendos (DPA 12m, média aparada 5a, anos consecutivos, meses), Dív.Líq/EBITDA e FCF; (c) Investidor10 (cotação, var. dia, P/L, P/VP, LPA, VPA, ROE, ROIC, DY, margens, EV/EBITDA, liquidez, dívida, CAGRs); (d) Google News RSS (2 consultas por ativo, até 12 manchetes) → classificador léxico (assunto × direção × intensidade) → News Score -10..+10 (janela 30d, peso 2x nos últimos 7d, ×0,7 por manchete repetida da mesma polaridade).",
+        "5) Fusão por ativo (montar_item_completo). Prioridades: cotação = Yahoo > Investidor10 > Fundamentus; LPA/VPA/ROE = Investidor10 > Fundamentus > Yahoo; P/L e P/VP recalculados ao vivo (cotação ÷ LPA/VPA; vazio se ≤ 0); DY/DPA 12m = Investidor10 (DY × cotação) > Yahoo (se coerente com o Fundamentus, tolerância 40%) > Fundamentus; Dív.Líq/EBITDA = Investidor10 > Yahoo.",
+        "6) Preço justo: tripé {Bazin dinâmico (DPA base ÷ yield exigido; exige 3+ anos de dividendos), Graham ajustado por ROE (Ke 14%; fora do tripé se ROE < 4%), Múltiplo Justo setorial (P/L justo ponderado pelo ROE; EV/EBITDA para utilities/commodities; P/VP Gordon para bancos)}; mediana → Preço Justo Consolidado → Margem de Segurança, Teto e Sobrepreço.",
+        "7) calcular_score → LP / CP / Geral, travas (anti-armadilha, alertas, dispersão, cobertura × liquidez) → veredito (árvore de decisão) → ordenação (rankeados primeiro).",
+        f"- Yield exigido Bazin dinâmico: {_f(ctx.get('yield_bazin'), 2, '%')} | Retorno IBOV 30d: {_f(ctx.get('ibov_30d'), 2, '%')}",
+        f"- Estado do processamento em segundo plano: {estado_job}",
+        f"- Cobertura nos {n} ativos deste relatório: Yahoo completo={cov_full} | Yahoo leve={cov_leve} | Yahoo ausente={cov_aus} | Investidor10={cov_i10} | Notícias OK={cov_news} | Notícias com falha={news_fail} | Rankeados={n_rank}",
+        f"- Sem setor identificado ({len(sem_setor)}): " + (", ".join(sem_setor[:30]) + (" ..." if len(sem_setor) > 30 else "") if sem_setor else "nenhum"),
+        "",
+        "## 2. FILTROS ATIVOS E CONTEXTO",
+        f"- Modo de Análise: {ctx.get('modo_ativo', 'Geral')}",
+        f"- Listas rápidas: {', '.join(ctx.get('listas') or []) or 'Nenhuma (Todas)'}",
+        f"- Setores específicos: {', '.join(ctx.get('setores') or []) or 'Todos'}",
+        f"- Liquidez mínima (2m): {ctx.get('liq', 'N/D')}",
+        f"- Filtro de vereditos: {', '.join(ctx.get('vereditos') or []) or 'Todos'}",
+        f"- Busca código/tabela: {ctx.get('busca') or 'Nenhuma'}",
+        "",
+        "## 3. METODOLOGIA, FÓRMULAS E REGRAS (modelo v2)",
+        "- Score Geral = 0,85 × LP + 0,15 × CP (se LP < 55: Geral ≤ LP + 8; se ValueTrap: Geral ≤ LP).",
+        "- LP (0–100): Valuation até 55 [MS pontuada 0–32 (MS -40%..+60%; cíclicas até +35%) × fator de confiança (1 método 0,65; 2 métodos 0,85; 3 métodos 1,0; dispersão > 3x → 0,70; > 5x → 0,55) + Múltiplos 15 + Dividendos/FCF 8 (teto 3,2 se DY > 14%)] + Rentabilidade 30 + Saúde 30 + Notícias 5; soma bruta máx. 120, comprimida acima de 85.",
+        "- Rentabilidade por trilha: Financeiro (ROE 20 + estabilidade/crescimento 10); Utilities (ROIC 12, ROE 10, Marg.EBIT 8); Commodities (ROIC 16, Marg.EBIT 8, ROE 6); Real Estate (ROE 15, Marg.Bruta 15); Geral (ROE 12, ROIC 10, Marg.Líq 8).",
+        "- Saúde por trilha: Financeiro (proventos consecutivos 10, crescimento 10, sustentabilidade do payout 10); Utilities (Dív.Líq/EBITDA 14 [transmissoras descontam 1,5x], Liq.Corr 4, Marg.EBIT/ROIC 7, crescimento 5); Commodities (Dív.Líq/EBITDA 16, FCF Yield 10, Liq.Corr 4); Real Estate (Dív/PL 15 com desconto de até 8 pts se Dív.Líq/EBITDA > 3x, Liq.Corr 8, crescimento 7); Geral (Dív.Líq/EBITDA ou Dív/PL 12, Liq.Corr 8, crescimento 10).",
+        "- NOVO v2: alerta grave 'DPA 12m > 110% do LPA' (com DY > 3%); Graham fora do tripé se ROE < 4%; P/L justo = (8 + 0,5 × crescimento) × clamp(ROE/14, 0,5–1,0), limitado a 5–18x; teto de LP bruto de 80 se dispersão > 5x e de 70 se houver 2+ alertas graves; Esticado só se IFR ≥ 70 ou (cotação > sobrepreço E a menos de 10% da máxima 52s); 'Indeciso (Dados Atípicos)' vale com alerta grave e Geral/LP ≥ 50.",
+        "- Trava anti-armadilha: LP ≤ 50 se Marg.Líq < 0 (não-bancos), ROE ≤ 0, VPA ≤ 0, Dív.Líq/EBITDA > 4,5x (ou Dív/PL > 3x não-utilities) ou RJ/falência. Alertas graves: LP × 0,92 (um) ou × 0,85 (dois ou mais).",
+        "- CP (0–100): IFR 14d 45 (trava máx. 18 se cotação < 0,90 × MM200) + Médias 20 (MM200 8, MM50 6, MM20 6) + Volume direcional 15 + News 15 + Força relativa vs IBOV 5. Cobertura de dados × liquidez multiplicam LP e CP.",
+        "- Faixa de preço: Teto = 0,85 × Justo; Sobrepreço = 1,15 × Justo (cíclicas: 0,75 e 1,00).",
+        "- Vereditos (ordem): Crítico → Esticado → Regular 'Acima do Valor Justo' → Indeciso (LP≥70 e CP<40 | LP<50 e CP≥70 | News ≤ -4) → Indeciso 'Dados Atípicos' → Excelente (Geral≥72, LP≥70, 3 métodos com dispersão ≤ 5x, ROE≥10%, cotação ≤ Teto) → Bom → Regular.",
+        "- LIMITAÇÃO: o modelo NÃO passou por backtest; a nota ordena critérios quantitativos e não prevê retorno.",
+        "",
+    ])
+
+    rank_geral = sorted(itens, key=lambda x: _num(x.get("score_geral")), reverse=True)
+    rank_lp = sorted(itens, key=lambda x: _num(x.get("score_lp")), reverse=True)
+    rank_cp = sorted(itens, key=lambda x: _num(x.get("score_cp")), reverse=True)
+    pos_g = {r["ticker"]: i for i, r in enumerate(rank_geral, 1)}
+    pos_lp = {r["ticker"]: i for i, r in enumerate(rank_lp, 1)}
+    pos_cp = {r["ticker"]: i for i, r in enumerate(rank_cp, 1)}
+    anom = {r["ticker"]: _anomalias(r) for r in itens}
+
+    # --- 4. Estatísticas agregadas ---
+    def _det(r, k, padrao=0.0):
+        return _num((r.get("detalhes_score") or {}).get(k), padrao)
+
+    ver_cont: dict[str, int] = {}
+    trilha_cont: dict[str, list[float]] = {}
+    for r in itens:
+        v_lbl = " ".join(str(r.get("veredito", "")).split()[:2]) or "N/D"
+        ver_cont[v_lbl] = ver_cont.get(v_lbl, 0) + 1
+        tr_lbl = (r.get("detalhes_score") or {}).get("trilha") or r.get("trilha") or "N/D"
+        trilha_cont.setdefault(tr_lbl, []).append(_num(r.get("score_lp")))
+    sat_val = sum(1 for r in itens if _det(r, "pts_val_lp") >= 54.5)
+    sat_saude = sum(1 for r in itens if _det(r, "pts_saude_lp") >= 29.5)
+    sat_rent = sum(1 for r in itens if _det(r, "pts_rent_lp") >= 29.5)
+    lp90 = sum(1 for r in itens if _num(r.get("score_lp")) >= 90.0)
+    g85 = sum(1 for r in itens if _num(r.get("score_geral")) >= 85.0)
+    teto_ativo = sum(1 for r in itens if (r.get("detalhes_score") or {}).get("teto_lp_instavel"))
+    cats_news: dict[str, int] = {}
+    for r in itens:
+        for nt in (r.get("noticias_itens") or []):
+            c_n = str(nt.get("sentimento_cat", "?"))
+            cats_news[c_n] = cats_news.get(c_n, 0) + 1
+    tot_nt = sum(cats_news.values())
+
+    L.extend([
+        "## 4. ESTATÍSTICAS AGREGADAS DO MODELO",
+        "- Score Geral: " + _dist("score_geral"),
+        "- Score LP: " + _dist("score_lp"),
+        "- Score CP: " + _dist("score_cp"),
+        f"- Saturação (poder de discriminação): Valuation 55/55 em {sat_val} ativos | Rentabilidade 30/30 em {sat_rent} | Saúde 30/30 em {sat_saude} | LP ≥ 90 em {lp90} | Geral ≥ 85 em {g85} | LP limitado por teto de instabilidade em {teto_ativo}",
+        "- Vereditos: " + " | ".join(f"{k}: {v}" for k, v in sorted(ver_cont.items(), key=lambda kv: -kv[1])),
+        "- Trilhas (n | LP médio): " + " | ".join(f"{k}: {len(v)} | {fmt_num(sum(v) / len(v), 1)}" for k, v in sorted(trilha_cont.items())),
+        "- Manchetes lidas por categoria do classificador: "
+        + (" | ".join(f"{k}: {v} ({fmt_num(100.0 * v / tot_nt, 0)}%)" for k, v in sorted(cats_news.items(), key=lambda kv: -kv[1])) if tot_nt else "nenhuma"),
+        "",
+    ])
+
+    # --- 5. Anomalias ---
+    cont_cat: dict[str, int] = {}
+    for lst in anom.values():
+        for cat, _ in lst:
+            cont_cat[cat] = cont_cat.get(cat, 0) + 1
+    L.append("## 5. ANOMALIAS DETECTADAS AUTOMATICAMENTE (candidatas a erro de dado ou de regra)")
+    if cont_cat:
+        L.append("- Contagem por tipo: " + " | ".join(f"{k}: {v}" for k, v in sorted(cont_cat.items(), key=lambda kv: -kv[1])))
+        com_anom = sorted([r for r in itens if anom[r["ticker"]]], key=lambda x: len(anom[x["ticker"]]), reverse=True)
+        for r in com_anom[:60]:
+            L.append(f"- {r['ticker']} ({len(anom[r['ticker']])}): " + "; ".join(f"[{c}] {m}" for c, m in anom[r["ticker"]]))
+        if len(com_anom) > 60:
+            L.append(f"- ... e mais {len(com_anom) - 60} ativos com anomalias.")
+    else:
+        L.append("- Nenhuma anomalia detectada.")
+    L.append("")
+
+    # --- 6. Rankings compactos ---
+    lim = n if n <= 40 else 40
+    L.append("## 6. RANKINGS")
+    L.append(f"### 6.1 Geral (85% LP + 15% CP) — top {lim}")
+    for i, r in enumerate(rank_geral[:lim], 1):
+        L.append(f"{i}º {r['ticker']} ({r.get('nome', '')}) | Geral {r['score_geral']} (LP {r['score_lp']} | CP {r['score_cp']} | News {_num(r.get('news_score')):+.1f}) | {r.get('veredito', '')}")
+    L.append(f"### 6.2 Longo Prazo — top {min(lim, 20)}")
+    for i, r in enumerate(rank_lp[:min(lim, 20)], 1):
+        L.append(f"{i}º {r['ticker']} | LP {r['score_lp']} (Geral {r['score_geral']} | CP {r['score_cp']}) | {r.get('veredito', '')}")
+    L.append(f"### 6.3 Curto Prazo — top {min(lim, 20)}")
+    for i, r in enumerate(rank_cp[:min(lim, 20)], 1):
+        L.append(f"{i}º {r['ticker']} | CP {r['score_cp']} (Geral {r['score_geral']} | LP {r['score_lp']}) | IFR {_f(r.get('ifr_14'), 1)} | News {_num(r.get('news_score')):+.1f}")
+    L.append("")
+
+    # --- 7. Detalhe por ativo ---
+    if n <= 25:
+        sel = list(rank_geral)
+        nota_sel = "todos os ativos"
+    else:
+        cand = rank_geral[:12] + rank_lp[:4] + rank_cp[:4] + rank_geral[-3:]
+        cand += sorted(itens, key=lambda x: len(anom[x["ticker"]]), reverse=True)[:4]
+        sel, vistos = [], set()
+        for r_s in cand:
+            if r_s["ticker"] not in vistos:
+                vistos.add(r_s["ticker"])
+                sel.append(r_s)
+        nota_sel = "top 12 Geral + top 4 LP + top 4 CP + 3 piores + 4 mais anômalos"
+    L.append(f"## 7. ANÁLISE DETALHADA ({len(sel)} ativos: {nota_sel})")
+
+    for r in sel:
+        tk = r["ticker"]
+        det = r.get("detalhes_score") or {}
+        mp = det.get("metodos_precos") or {}
+        dfp = _dados_faixa_preco(r)
+        top_p = r.get("top_noticia_pos")
+        top_n = r.get("top_noticia_neg")
+        j_g = re.sub(r"<[^>]+>", "", gerar_justificativa_detalhada(r, "score_geral").split("\n\n")[0])
+        j_lp = re.sub(r"<[^>]+>", "", gerar_justificativa_detalhada(r, "score_lp").split("\n\n")[0])
+        j_cp = re.sub(r"<[^>]+>", "", gerar_justificativa_detalhada(r, "score_cp").split("\n\n")[0])
+        graham_obs = " (EXCLUÍDO do tripé: lucro deprimido)" if det.get("graham_fora_tripe") else ""
+        L.extend([
+            f"### {tk} — {r.get('nome', tk)} | Setor: {r.get('setor_oficial') or 'N/D'} | Trilha: {det.get('trilha', '?')} | Posições: Geral {pos_g[tk]}º · LP {pos_lp[tk]}º · CP {pos_cp[tk]}º",
+            f"- Cotação: R$ {fmt_num(_num(r.get('cotacao')))} | Var. dia: {_f(r.get('var_dia_pct'), 2, '%')} | Liquidez 2m: R$ {fmt_bi_mi(r.get('liq_2m'))}",
+            f"- Scores: Geral={r['score_geral']} | LP={r['score_lp']} [Val={det.get('pts_val_lp', 0)}/55 (MS pts={det.get('pts_ms', 0)}/32 × conf {det.get('fator_confianca', 1)}, Múltiplos={det.get('pts_mult', 0)}/15, Div={det.get('pts_div', 0)}/8), Rent={det.get('pts_rent_lp', 0)}/30, Saúde={det.get('pts_saude_lp', 0)}/30, NewsLP={det.get('pts_news_lp', 0)}/5, teto LP={det.get('teto_lp_instavel') or 'não'}, ValueTrap={r.get('eh_value_trap', False)}] | CP={r['score_cp']} [Médias={det.get('pts_medias_cp', 0)}/20, IFR={det.get('pts_ifr_cp', 0)}/45, Vol={det.get('pts_vol_cp', 0)}/15, IBOV={det.get('pts_ibov_cp', 0)}/5, News={det.get('pts_news_cp', 0)}/15, trava IFR×MM200={det.get('trava_ifr_mm200')}, trava volume={det.get('trava_vol_dist')}] | Cobertura×Liquidez={det.get('fator_cobertura', 1)}×{det.get('fator_liquidez', 1)}",
+            f"- Veredito: {r.get('veredito', '')} | Motivos: {'; '.join(r.get('motivos') or []) or 'Nenhum'}",
+            f"- Preço justo: Bazin={_rs(mp.get('bazin'))} | Graham Adj={_rs(r.get('graham'))}{graham_obs} | Múlt. Justo={_rs(mp.get('mult_justo'))} | métodos usados={det.get('n_metodos', 0)} | dispersão={det.get('dispersao', 'N/D')}x | Justo Consolidado={_rs(r.get('pt_justo_consolidado'))} | MS bruta={_f(det.get('ms_bruta'), 1, '%')} (MS pontuada={_f(r.get('avg_ms'), 1, '%')})",
+            f"- Faixa de preço ({dfp['regra_sp_lbl']}): Desconto={dfp['z_desc']} | Neutra={dfp['z_neutro']} | Sobrepreço={dfp['z_sobre']} | {re.sub(r'[*]+', '', dfp['veredito_px'])}",
+            f"- Fundamentalistas: P/L={_f(r.get('pl'))} | P/VP={_f(r.get('pvp'))} | ROE={_f(r.get('roe'), 1, '%')} | ROIC={_f(r.get('roic'), 1, '%')} | Marg.Líq={_f(r.get('marg_liq'), 1, '%')} | Marg.EBIT={_f(r.get('marg_ebit'), 1, '%')} | EV/EBITDA={_f(r.get('ev_ebitda'))} | Liq.Corr={_f(r.get('liq_corr'))} | Dív.Líq/EBITDA={_f(r.get('div_liq_ebitda'))} | Dív.Brut/PL={_f(r.get('div_brut_patrim'))} | Cresc.Rec.5a={_f(r.get('cresc_rec_5a'), 1, '%')} | LPA={_rs(r.get('lpa'))} | VPA={_rs(r.get('vpa'))}",
+            f"- Dividendos: DY 12m={_f(r.get('dy_12m'), 2, '%')} (recorrente usado no score={_f(det.get('dy_recorrente'), 2, '%')}) | DPA 12m={_rs(r.get('dpa_12m'))} | payout 12m={_f(None if det.get('payout_12m') is None else det.get('payout_12m') * 100.0, 0, '%')} | DPA média aparada 5a={_rs(r.get('dpa_med_6a'))} ({r.get('anos_hist', 0)}a, {r.get('anos_divs_consec', 0)} consec.) | DPA Proj={_rs(r.get('dpa_proj'))} | PT Méd 5a={_rs(r.get('pt_med'))} | PT Proj={_rs(r.get('pt_proj'))} | PT Bazin={_rs(r.get('pt_bazin'))}",
+            f"- Técnicos: IFR(14)={_f(r.get('ifr_14'), 1)} | MM20={_rs(r.get('mm20'))} | MM50={_rs(r.get('mm50'))} (dist {_f(r.get('dist_mm50_pct'), 1, '%')}) | MM200={_rs(r.get('mm200'))} (dist {_f(r.get('dist_mm200_pct'), 1, '%')}) | Máx 52s dist={_f(r.get('dist_max_52s_pct'), 1, '%')} | Vol 5d/60d={_f(r.get('razao_volume'), 2, 'x')} | Força rel. IBOV 30d={_f(r.get('forca_rel_ibov_30d'), 1, ' p.p.')}",
+            f"- Fontes e consistência: cotação Yahoo={_rs(r.get('cot_yf'))} | I10={_rs(r.get('cotacao_i10'))} | Fundamentus={_rs(r.get('cot_fund'))} → usada={_rs(r.get('cotacao'))} | ROE Fund={_f(r.get('roe_fund'), 1, '%')} / I10={_f(r.get('roe_i10'), 1, '%')} / Yahoo={_f(r.get('roe_yf'), 1, '%')} → usado={_f(r.get('roe'), 1, '%')} | DY Fund={_f(r.get('dy_fund'), 2, '%')} / I10={_f(r.get('dy_i10'), 2, '%')} → usado={_f(r.get('dy_12m'), 2, '%')} | Yahoo={r.get('fonte_yf')} | I10={'sim' if r.get('tem_i10') else 'não'}",
+            f"- Notícias 30d: Score={_num(r.get('news_score')):+.1f} | Resumo={r.get('news_resumo', '')} | Qtd 7d={r.get('news_qtd_7d', 0)} / 30d={r.get('news_qtd_30d', 0)} | RJ={r.get('news_tem_rj', False)}"
+            + (f" | Top+: '{top_p.get('titulo', '')}'" if top_p else "")
+            + (f" | Top-: '{top_n.get('titulo', '')}'" if top_n else ""),
+        ])
+        for nt in (r.get("noticias_itens") or [])[:8]:
+            L.append(
+                f"    · [{nt.get('tag', '')}] {_num(nt.get('sentimento_pts')):+.1f} | {nt.get('data_str', '')} | "
+                f"{str(nt.get('titulo', ''))[:130]} ({nt.get('fonte', '')})"
+            )
+        L.append("- Anomalias: " + ("; ".join(f"[{c}] {m}" for c, m in anom[tk]) if anom[tk] else "nenhuma"))
+        L.extend([
+            f"- Diagnóstico Geral: {j_g}",
+            f"- Diagnóstico LP: {j_lp}",
+            f"- Diagnóstico CP: {j_cp}",
+            "",
+        ])
+
+    # --- 8. Demais ativos (linha única) ---
+    vistos_det = {r["ticker"] for r in sel}
+    restantes = [r for r in rank_geral if r["ticker"] not in vistos_det]
+    if restantes:
+        L.append(f"## 8. DEMAIS ATIVOS (uma linha por ativo, {min(len(restantes), 300)} de {len(restantes)})")
+        for r in restantes[:300]:
+            tk = r["ticker"]
+            codigos = ",".join(c for c, _ in anom[tk])
+            L.append(
+                f"{pos_g[tk]}º {tk} | {r.get('setor_oficial') or 'N/D'} | R$ {fmt_num(_num(r.get('cotacao')))} | "
+                f"G {r['score_geral']} LP {r['score_lp']} CP {r['score_cp']} | News {_num(r.get('news_score')):+.1f} | "
+                f"{r.get('veredito', '')} | DY {_f(r.get('dy_12m'), 1, '%')} | P/L {_f(r.get('pl'), 1)} | P/VP {_f(r.get('pvp'), 2)} | "
+                f"ROE {_f(r.get('roe'), 1, '%')} | MS {_f((r.get('detalhes_score') or {}).get('ms_bruta'), 0, '%')} | "
+                f"IFR {_f(r.get('ifr_14'), 0)} | alertas {int(_det(r, 'n_alertas'))} | {codigos}"
+            )
+        L.append("")
+
+    L.extend([
+        "## 9. PEDIDO DE AUDITORIA PARA A IA",
+        "Com base nos dados, sub-scores, fórmulas, pesos, anomalias e manchetes acima:",
+        "1. Dê uma nota de 0 a 10 para o ranking (coerência, discriminação, robustez a dados ruins) e justifique.",
+        "2. A ordem dos ativos está coerente com fundamentos e momento técnico? Quais posições parecem erradas e por quê?",
+        "3. Há viés por setor/trilha, dado ruim distorcendo nota, saturação de pontos ou regra de veredito a calibrar?",
+        "4. O léxico de notícias está classificando bem? Aponte manchetes mal classificadas e proponha novas regras.",
+        "5. Entregue as correções como patch de código, com a justificativa numérica de cada uma.",
+    ])
+    return "\n".join(L)
 
 
 def render_grafico_e_tabela_ativo(
@@ -7006,7 +7333,10 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
 
     # === 1) VALUATION ROBUSTO: TRIPÉ DE MÉTODOS INDEPENDENTES + MS ===
     bazin_no_tripe = pt_bazin if historico_div_ok else None
-    pts_tripe = [float(x) for x in (bazin_no_tripe, graham, pt_mult_justo) if x is not None and float(x) > 0]
+    # Graham com lucro deprimido (ROE < 4%) gera preço justo irreal: fica fora do tripé
+    graham_no_tripe = None if (roe is not None and roe < 4.0) else graham
+    ms_bruta = None
+    pts_tripe = [float(x) for x in (bazin_no_tripe, graham_no_tripe, pt_mult_justo) if x is not None and float(x) > 0]
     n_metodos = len(pts_tripe)
     fator_confianca = 0.65 if n_metodos == 1 else (0.85 if n_metodos == 2 else 1.0)
     # Métodos muito divergentes indicam dado inconsistente (split, unidade, lucro ou provento atípico): reduz a confiança
@@ -7048,6 +7378,10 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         alertas_graves.append("lucro muito acima do resultado operacional (possível ganho não recorrente)")
     if eh_real_estate and div_liq_efetiva is not None and div_liq_efetiva > 6.0:
         alertas_graves.append(f"Dív.Líq/EBITDA de {fmt_num(div_liq_efetiva)}x muito alta")
+    if lpa is not None and float(lpa) > 0.0 and dpa_12m_v > float(lpa) * 1.10 and dy_12m > 3.0:
+        alertas_graves.append(
+            f"DPA 12m (R$ {fmt_num(dpa_12m_v)}) acima do LPA (R$ {fmt_num(float(lpa))}): provento extraordinário ou dado distorcido"
+        )
 
     # === 3) SCORE LONGO PRAZO: Val(55) + Rent(30) + Saúde(30) + News(5) = 120 brutos, comprimidos acima de 85 para caber em 0-100 ===
     if eh_banco_seg:
@@ -7171,6 +7505,8 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
             pts_div_re = 15.0 if div_brut_patrim <= 0.5 else (15.0 - ((div_brut_patrim - 0.5) / 1.0) * 7.0 if div_brut_patrim <= 1.5 else max(0.0, 8.0 - (div_brut_patrim - 1.5) * 8.0))
         else:
             pts_div_re = 7.5
+        if div_liq_efetiva is not None and div_liq_efetiva > 3.0:
+            pts_div_re = max(0.0, pts_div_re - min(8.0, (div_liq_efetiva - 3.0) * 2.0))
         pts_liq_re = (8.0 if liq_corr >= 1.5 else max(0.0, ((liq_corr - 0.8) / 0.7) * 8.0)) if liq_corr is not None else 4.0
         pts_giro_re = max(0.0, min(7.0, ((cresc_rec_5a + 5.0) / 20.0) * 7.0)) if cresc_rec_5a is not None else 3.5
         pts_saude_lp = min(30.0, pts_div_re + pts_liq_re + pts_giro_re)
@@ -7205,6 +7541,14 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         armadilha_motivos.append("risco de falência / recuperação judicial")
 
     eh_value_trap = len(armadilha_motivos) > 0
+    # Valuation instável (métodos divergindo > 5x) ou 2+ alertas graves: o LP não pode ocupar o topo do ranking
+    teto_lp_instavel = None
+    if dispersao > 5.0:
+        teto_lp_instavel = 80.0
+    if len(alertas_graves) >= 2:
+        teto_lp_instavel = 70.0 if teto_lp_instavel is None else min(teto_lp_instavel, 70.0)
+    if teto_lp_instavel is not None and score_lp_bruto > teto_lp_instavel:
+        score_lp_bruto = teto_lp_instavel
     # Compressão suave acima de 85 (120 bruto -> 100): evita empates/saturação no topo sem alterar quem pontua até 85
     if score_lp_bruto > 85.0:
         score_lp_bruto = 85.0 + (score_lp_bruto - 85.0) * (15.0 / 35.0)
@@ -7345,7 +7689,7 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         veredito = "🔴 Crítico (Risco de Falência/RJ)"
     elif (ifr_14 is not None and ifr_14 >= 70.0) or (
         preco_sobrepreco is not None and cot > 0.0 and cot > float(preco_sobrepreco)
-        and not (dist_max_52s_pct is not None and dist_max_52s_pct <= -20.0)
+        and not (dist_max_52s_pct is not None and dist_max_52s_pct <= -10.0)
     ):
         veredito = "🟣 Esticado (Alerta Topo/Sobrepreço)"
     elif preco_sobrepreco is not None and cot > 0.0 and cot > float(preco_sobrepreco):
@@ -7356,7 +7700,7 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         veredito = "🟠 Indeciso (Rali Sem Fundamento)"
     elif news_score <= -4.0:
         veredito = "🟠 Indeciso (Pressão de Notícias Negativas)"
-    elif alertas_graves and score_geral >= 60.0 and score_lp >= 60.0:
+    elif alertas_graves and score_geral >= 50.0 and score_lp >= 50.0:
         veredito = "🟠 Indeciso (Dados Atípicos: Verificar)"
     elif (
         score_geral >= 72.0
@@ -7396,6 +7740,10 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         motivos.append(f"⚠️ verificar antes de decidir: {'; '.join(alertas_graves)}")
     if dispersao > 5.0:
         motivos.append(f"métodos de preço justo divergem {fmt_num(dispersao, 1)}x entre si (baixa confiança)")
+    if teto_lp_instavel is not None:
+        motivos.append(f"Score LP limitado a {fmt_num(teto_lp_instavel, 0)} pts (valuation instável ou múltiplos alertas graves)")
+    if graham is not None and graham_no_tripe is None:
+        motivos.append("Graham fora do preço justo: lucro deprimido (ROE < 4%)")
     if not historico_div_ok and dy_12m > 0.0:
         motivos.append(f"menos de {MIN_ANOS_DIVIDENDOS} anos de dividendos: Bazin fora do preço justo")
     if n_metodos == 1:
@@ -7463,6 +7811,15 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
             "dispersao": round(dispersao, 1),
             "dy_recorrente": round(dy_rec, 2),
             "fator_alerta": fator_alerta,
+            "pts_ms": round(pts_ms, 1),
+            "pts_mult": round(pts_mult, 1),
+            "pts_div": round(pts_div, 1),
+            "ms_bruta": round(ms_bruta, 1) if ms_bruta is not None else None,
+            "graham_fora_tripe": bool(graham is not None and graham_no_tripe is None),
+            "teto_lp_instavel": teto_lp_instavel,
+            "metodos_precos": {"bazin": bazin_no_tripe, "graham": graham_no_tripe, "mult_justo": pt_mult_justo},
+            "payout_12m": (dpa_12m_v / float(lpa)) if (lpa is not None and float(lpa) > 0.0) else None,
+            "n_alertas": len(alertas_graves),
         },
     }
 
@@ -8429,7 +8786,8 @@ def montar_item_completo(a: dict) -> dict:
     else:
         if lpa is not None and float(lpa) > 0:
             cresc_peg = cresc_lucro_5a if cresc_lucro_5a is not None else (a_merged.get("cresc_rec_5a") if a_merged.get("cresc_rec_5a") is not None else 5.0)
-            pl_justo_peg = max(7.0, min(18.0, 8.0 + (0.5 * float(cresc_peg))))
+            f_roe_pl = max(0.50, min(1.0, float(roe) / 14.0)) if roe is not None else 1.0
+            pl_justo_peg = max(5.0, min(18.0, (8.0 + (0.5 * float(cresc_peg))) * f_roe_pl))
             pt_mult_justo = float(lpa) * pl_justo_peg
 
     ret_30d_a = yf_info.get("ret_30d_pct")
@@ -8478,6 +8836,19 @@ def montar_item_completo(a: dict) -> dict:
         "news_indisponivel": news_info.get("indisponivel", False),
         "top_noticia_neg": news_info.get("top_noticia_neg"),
         "top_noticia_pos": news_info.get("top_noticia_pos"),
+        "noticias_itens": news_info.get("noticias") or [],
+        "cot_fund": a.get("cotacao"),
+        "cot_yf": yf_info.get("cotacao_yf"),
+        "roe_fund": a.get("roe"),
+        "roe_i10": roe_i10,
+        "roe_yf": yf_info.get("roe_yf"),
+        "pl_fund": a.get("pl"),
+        "dy_fund": dy_fund,
+        "dy_i10": dy_i10,
+        "dpa_12m_yf": yf_info.get("dpa_12m_yf"),
+        "fonte_yf": "completo" if dados_yf.get(t) else ("leve" if dados_yf_leve.get(t) else "ausente"),
+        "tem_i10": bool(i10_info),
+        "tem_news": t in dados_news,
     }
     res_score = calcular_score(item, pt_med, pt_proj, pt_bazin, graham)
     item["score_lp"] = res_score["score_lp"]
@@ -8768,7 +9139,8 @@ with tab1:
 
         resultados_rankeados_tab = [r for r in resultados_tab if r.get("_rankeado")]
         itens_ia_aud = resultados_rankeados_tab if resultados_rankeados_tab else resultados_tab[:30]
-        relatorio_ia_txt = gerar_relatorio_auditoria_ia(
+        _job_rel = st.session_state.get("_bg_job")
+        relatorio_ia_txt = gerar_relatorio_auditoria_ia_v2(
             itens_ia_aud,
             {
                 "modo_ativo": modo_score_lbl,
@@ -8777,6 +9149,13 @@ with tab1:
                 "liq": liq_label,
                 "vereditos": filtro_vereditos,
                 "busca": busca_tickers.strip(),
+                "universo_total": len(todos_ativos),
+                "filtrados_total": len(resultados_tab),
+                "rankeados_total": len(resultados_rankeados_tab),
+                "bg_estado": st.session_state.get("bg_estado", "idle"),
+                "bg_snap": _job_rel.snapshot() if _job_rel is not None else None,
+                "yield_bazin": yield_bazin_din * 100.0,
+                "ibov_30d": ibov_ret_30d_global,
             },
         )
         _payload_ia_js = (

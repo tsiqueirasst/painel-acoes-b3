@@ -4216,20 +4216,20 @@ DICIONARIO_TERMOS = {
     "Score Geral": {
         "categoria": "🎯 Conceitos do Painel",
         "nome_completo": "Pontuação Combinada do Painel (0 a 100)",
-        "o_que_e": "Nota principal com foco em valuation e dividendos: 70% Score Longo Prazo + 30% Score Curto Prazo, com trava de coerência (se LP < 55, Geral ≤ LP + 8).",
+        "o_que_e": "Nota principal com foco em valuation e dividendos: 85% Score Longo Prazo + 15% Score Curto Prazo, com trava de coerência (se LP < 55, Geral ≤ LP + 8; em value trap, Geral ≤ LP).",
         "como_interpretar": "Acima de 72 pontos (com LP ≥ 70 e MS > 10%) indica forte alinhamento entre qualidade/desconto e bom momento. A trava impede que timing inflado mascare fundamentos fracos.",
     },
     "Score Longo Prazo (LP)": {
         "categoria": "🎯 Conceitos do Painel",
         "nome_completo": "Pontuação de Fundamentos por Trilha Setorial (0 a 100)",
-        "o_que_e": "Avalia Valuation com métodos independentes (35 pts), Rentabilidade adaptada ao setor (30 pts), Saúde Financeira/Dív.Líq÷EBITDA/Proventos (30 pts) e Notícias LP (5 pts), em 3 trilhas: Bancos/Seguros, Utilities e Commodities/Geral.",
-        "como_interpretar": "Possui trava anti-armadilha no teto de 50 pts caso haja prejuízo, alavancagem crítica (Dív.Líq/EBITDA > 4,5x ou Dív/PL > 3,0x) ou recuperação judicial.",
+        "o_que_e": "Avalia Valuation com métodos independentes (55 pts), Rentabilidade adaptada ao setor (20 pts), Saúde Financeira/Dív.Líq÷EBITDA/Proventos (20 pts) e Notícias LP (5 pts), nas 5 trilhas setoriais.",
+        "como_interpretar": "Possui trava anti-armadilha no teto de 50 pts caso haja prejuízo, alavancagem crítica (Dív.Líq/EBITDA > 4,5x) ou recuperação judicial.",
     },
     "Score Curto Prazo (CP)": {
         "categoria": "🎯 Conceitos do Painel",
         "nome_completo": "Pontuação de Timing Técnico & Catalisadores (0 a 100)",
-        "o_que_e": "Avalia Tendência nas Médias Móveis MM20/MM50/MM200 (35 pts), IFR 14d contextualizado com trava de MM200 para evitar 'faca caindo' (30 pts), Volume Direcional 5d/60d (15 pts), Força Relativa vs IBOV 30d (10 pts) e Notícias (10 pts).",
-        "como_interpretar": "Ajuda a responder se o momento do gráfico, do fluxo e das notícias é favorável sem premiar quedas severas abaixo da MM200.",
+        "o_que_e": "Avalia IFR 14d contextualizado com trava de MM200 para evitar 'faca caindo' (45 pts), Médias Móveis anti-esticamento MM20/MM50/MM200 (20 pts), Volume Direcional 5d/60d (15 pts), Notícias (15 pts) e Força Relativa vs IBOV 30d (5 pts).",
+        "como_interpretar": "Prioriza respiro técnico (IFR 30–50) e suporte construtivo sem premiar ativos já muito esticados acima da MM200.",
     },
     "News Score (Notícias)": {
         "categoria": "🎯 Conceitos do Painel",
@@ -4808,15 +4808,15 @@ def gerar_relatorio_auditoria_ia(
         f"- Busca código/tabela: {filtros_ctx.get('busca') or 'Nenhuma'}",
         "",
         "## 2. METODOLOGIA, FÓRMULAS E PESOS DO SCORE",
-        "- Score Geral (0–100) = 0,70 × Score_LP + 0,30 × Score_CP (com trava: se LP < 55, Geral ≤ LP + 8).",
-        "- Score Longo Prazo (LP, 0–100) por 3 trilhas setoriais:",
-        "  • Valuation (até 35 pts): MS Consolidada = mediana do tripé {Bazin Dinâmico, Graham Ajustado por ROE/Ke=14%, Múltiplo Justo setorial}, limitada a [-100%, +150%] (Cíclicas: máx +35%); pontos de MS (-40% a +60% → 0–20) × Fator de Confiança (1 método 0,65; 2 métodos 0,85; 3 métodos 1,0) + Múltiplos [10 pts] + Dividendos/FCF [5 pts].",
-        "  • Rentabilidade (até 30 pts): Bancos (ROE até 20, com 13 pts em ROE 14% + Cresc/Estab. Lucro 10); Utilities (ROIC 12, ROE 10, Marg. EBIT 8); Commodities (ROIC 16, Marg. EBIT 8, ROE 6); Real Estate (ROE 15, Marg. Bruta 15); Geral (ROE 12, ROIC 10, Marg. Líq 8).",
-        "  • Saúde & Crescimento (até 30 pts): Bancos (Proventos Consecutivos 10, Cresc. 10, Sustentabilidade do Payout DPA/LPA 10); Utilities (Dív.Líq/EBITDA 14 [transmissoras descontam 1,5x e usam múltiplo justo 9x], Liq. Corr 4, Marg. EBIT/ROIC 7, Cresc. 5); Commodities (Dív.Líq/EBITDA 16, FCF Yield 10, Liq. Corr 4; trava se > 4,5x); Real Estate (Dív/PL 15, Liq. Corr 8, Cresc. 7); Geral (Dív.Líq/EBITDA ou Dív/PL 12, Liq. Corr 8, Cresc. 10).",
+        "- Score Geral (0–100) = 0,85 × Score_LP + 0,15 × Score_CP (com trava: se LP < 55, Geral ≤ LP + 8; se ValueTrap, Geral ≤ LP).",
+        "- Score Longo Prazo (LP, 0–100) por 5 trilhas setoriais:",
+        "  • Valuation (até 55 pts): MS Consolidada = mediana do tripé {Bazin Dinâmico, Graham Ajustado por ROE/Ke=14%, Múltiplo Justo setorial}, limitada a [-100%, +150%] (Cíclicas: máx +35%); pontos de MS (-40% a +60% → 0–32) × Fator de Confiança (1 método 0,65; 2 métodos 0,85; 3 métodos 1,0; dispersão > 3x → 0,70) + Múltiplos [15 pts] + Dividendos/FCF [8 pts, teto 3,2 pts se DY > 14%].",
+        "  • Rentabilidade (até 20 pts, escala proporcional): Bancos (ROE até 20, com 13 pts em ROE 14% + Cresc/Estab. Lucro 10); Utilities (ROIC 12, ROE 10, Marg. EBIT 8); Commodities (ROIC 16, Marg. EBIT 8, ROE 6); Real Estate (ROE 15, Marg. Bruta 15); Geral (ROE 12, ROIC 10, Marg. Líq 8).",
+        "  • Saúde & Crescimento (até 20 pts, escala proporcional): Bancos (Proventos Consecutivos 10, Cresc. 10, Sustentabilidade do Payout DPA/LPA 10); Utilities (Dív.Líq/EBITDA 14 [transmissoras descontam 1,5x e usam múltiplo justo 9x], Liq. Corr 4, Marg. EBIT/ROIC 7, Cresc. 5); Commodities (Dív.Líq/EBITDA 16, FCF Yield 10, Liq. Corr 4; trava se > 4,5x); Real Estate (Dív/PL 15, Liq. Corr 8, Cresc. 7); Geral (Dív.Líq/EBITDA ou Dív/PL 12, Liq. Corr 8, Cresc. 10).",
         "  • Notícias LP (até 5 pts): News Score (-10 a +10) normalizado para 0–5 (com blacklist SEO e filtro de trimestre defasado); manchetes da mesma polaridade têm peso decrescente (×0,7 a cada nova) para não superpontuar o mesmo fato repetido.",
-        "  • Trava Anti-Armadilha: limita LP a 50 pts se Marg. Líq < 0 (não-bancos), ROE < 0, Dív.Líq/EBITDA > 4,5x (ou Dív/PL > 3,0x não-utilities) ou RJ/falência.",
+        "  • Trava Anti-Armadilha: limita LP a 50 pts (e Geral <= LP) se Marg. Líq < 0 (não-bancos), ROE < 0, Dív.Líq/EBITDA > 4,5x (ou Dív/PL > 3,0x não-utilities) ou RJ/falência.",
         "- Score Curto Prazo (CP, 0–100):",
-        "  • Médias Móveis (35 pts: MM200 até 15 + MM50 até 12 + MM20 até 8) + IFR 14d (30 pts; trava máx 12 pts se Cotação < 0,90×MM200) + Volume Direcional 5d/60d (15 pts) + Força Relativa vs IBOV 30d (10 pts) + News Score 30d (10 pts).",
+        "  • IFR 14d (45 pts; trava máx 18 pts se Cotação < 0,90×MM200) + Médias Móveis anti-esticamento (20 pts: MM200 até 8 + MM50 até 6 + MM20 até 6) + Volume Direcional 5d/60d (15 pts) + News Score 30d (15 pts) + Força Relativa vs IBOV 30d (5 pts).",
         "- Faixa de Preço do Modelo: Teto com Margem = min(Graham Adj, 0,85 × [Bazin Dinâmico | Preço Justo Consolidado p/ Bancos | Múltiplo Justo p/ Utilities em capex]); Sobrepreço: Bancos = VPA × clamp((ROE-5%)/9%, 0,40, 1,60) × 1,15 (mesmo P/VP justo do Múltiplo Justo); demais = min(1,25×Graham Adj, DPA ref/0,04, 1,30×Preço Justo Consolidado), sempre >= 1,15×Teto. Em Cíclicas o Preço Justo Consolidado é limitado a MS +35% (lucro de pico de ciclo). Manchetes de resumo de mercado e de movimento de preço puro têm peso mínimo no News Score.",
         "- Vereditos: Crítico (prejuízo, PL negativo, ROE<=0, alavancagem>4,5x em Utilities/Geral, RJ) -> Esticado (IFR>=70 ou Cotação > Sobrepreço com queda < 20% da máxima 52s) -> Regular 'Acima do Valor Justo' (Cotação > Sobrepreço com queda >= 20% da máxima 52s) -> Indeciso (LP>=70 e CP<40, LP<50 e CP>=70, ou News<=-4) -> Excelente (Geral>=72, LP>=70, MS>10% e Cotação<=Teto) -> Bom (Geral>=60 e LP>=60: Desc. Patrimonial se P/VP<=0,95, ROE>=10% e P/VP<=ROE/14 / DY>=7,5% / ROE>=16% e ROIC>=12% / Equilibrado) -> Regular. Alerta de divergência LP/CP só quando |LP-CP|>=20 e o menor dos dois é < 55.",
         "",
@@ -4834,7 +4834,7 @@ def gerar_relatorio_auditoria_ia(
     pos_cp_map = {r["ticker"]: i for i, r in enumerate(rank_cp, 1)}
 
     linhas.append("## 3. COMPARATIVO DOS 3 MÓDULOS DE RANKING")
-    linhas.append("### 3.1 Ranking Geral (70% LP + 30% CP)")
+    linhas.append("### 3.1 Ranking Geral (85% LP + 15% CP)")
     for i, r in enumerate(rank_geral, 1):
         linhas.append(f"{i}º {r['ticker']} ({r['nome']}) | Geral: {r['score_geral']} (LP: {r['score_lp']} | CP: {r['score_cp']} | News: {r.get('news_score', 0):+.1f}) | {r.get('veredito', '')}")
     linhas.append("")
@@ -4862,7 +4862,7 @@ def gerar_relatorio_auditoria_ia(
             f"### {tk} — {r.get('nome', tk)} | Setor: {r.get('setor_nome') or 'N/D'} | Trilha: {trilha_lbl}",
             f"- Posições: Geral {pos_g_map[tk]}º | Longo Prazo {pos_lp_map[tk]}º | Curto Prazo {pos_cp_map[tk]}º",
             f"- Cotação: R$ {fmt_num(float(r.get('cotacao') or 0.0))} | Var. Dia: {_f(r.get('var_dia_pct'), 2, '%')} | Liquidez 2m: R$ {fmt_bi_mi(r.get('liq_2m'))}",
-            f"- Scores: Geral={r['score_geral']}/100 | LP={r['score_lp']}/100 [Val={det.get('pts_val_lp', 0)}/35 (conf={det.get('fator_confianca', 1)}, métodos={det.get('n_metodos', 0)}), Rent={det.get('pts_rent_lp', 0)}/30, Saúde={det.get('pts_saude_lp', 0)}/30, NewsLP={det.get('pts_news_lp', 0)}/5, ValueTrap={r.get('eh_value_trap', False)}] | CP={r['score_cp']}/100 [Médias={det.get('pts_medias_cp', 0)}/35, IFR={det.get('pts_ifr_cp', 0)}/30, Vol={det.get('pts_vol_cp', 0)}/15, IBOV={det.get('pts_ibov_cp', 0)}/10, NewsCP={det.get('pts_news_cp', 0)}/10]",
+            f"- Scores: Geral={r['score_geral']}/100 | LP={r['score_lp']}/100 [Val={det.get('pts_val_lp', 0)}/55 (conf={det.get('fator_confianca', 1)}, métodos={det.get('n_metodos', 0)}), Rent={det.get('pts_rent_lp', 0)}/20, Saúde={det.get('pts_saude_lp', 0)}/20, NewsLP={det.get('pts_news_lp', 0)}/5, ValueTrap={r.get('eh_value_trap', False)}] | CP={r['score_cp']}/100 [Médias={det.get('pts_medias_cp', 0)}/20, IFR={det.get('pts_ifr_cp', 0)}/45, Vol={det.get('pts_vol_cp', 0)}/15, IBOV={det.get('pts_ibov_cp', 0)}/5, NewsCP={det.get('pts_news_cp', 0)}/15]",
             f"- Veredito Quantitativo: {r.get('veredito', '')}",
             f"- Motivos do Score: {'; '.join(r.get('motivos') or []) or 'Nenhum'}",
             f"- Fundamentalistas: P/L={_f(r.get('pl'))} | P/VP={_f(r.get('pvp'))} | ROE={_f(r.get('roe'), 1, '%')} | ROIC={_f(r.get('roic'), 1, '%')} | Marg.Líq={_f(r.get('marg_liq'), 1, '%')} | Marg.EBIT={_f(r.get('marg_ebit'), 1, '%')} | EV/EBITDA={_f(r.get('ev_ebitda'))} | Liq.Corr={_f(r.get('liq_corr'))} | Dív.Líq/EBITDA={_f(r.get('div_liq_ebitda'))} | Dív.Brut/PL={_f(r.get('div_brut_patrim'))} | Cresc.Rec.5a={_f(r.get('cresc_rec_5a'), 1, '%')} | LPA={_f_rs(r.get('lpa'))} | VPA={_f_rs(r.get('vpa'))}",
@@ -6271,6 +6271,7 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
     mm200 = d.get("mm200")
     mm20_incl_pos = d.get("mm20_incl_pos")
     dist_mm20_pct = d.get("dist_mm20_pct")
+    dist_mm50_pct = d.get("dist_mm50_pct")
     dist_mm200_pct = d.get("dist_mm200_pct")
     dist_max_52s_pct = d.get("dist_max_52s_pct")
     razao_volume = d.get("razao_volume")
@@ -6308,7 +6309,7 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         ms_bruta = ((pt_justo_consolidado - cot) / pt_justo_consolidado) * 100.0 if pt_justo_consolidado > 0 else -100.0
         ms_consolidada = max(-100.0, min(150.0, ms_bruta))
         ms_para_pts = max(-40.0, min(60.0, ms_consolidada))
-        pts_ms = max(0.0, min(20.0, ((ms_para_pts + 40.0) / 100.0) * 20.0)) * fator_confianca
+        pts_ms = max(0.0, min(32.0, ((ms_para_pts + 40.0) / 100.0) * 32.0)) * fator_confianca
     else:
         pt_justo_consolidado = None
         ms_consolidada = None
@@ -6344,35 +6345,35 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
     if preco_sobrepreco is not None and preco_teto_modelo is not None and preco_teto_modelo > 0:
         preco_sobrepreco = max(preco_teto_modelo * 1.15, preco_sobrepreco)
 
-    # === 3) SCORE LONGO PRAZO (0 a 100): Val(35) + Rent(30) + Saúde(30) + News(5) ===
+    # === 3) SCORE LONGO PRAZO (0 a 100): Val(55) + Rent(20) + Saúde(20) + News(5) ===
     if eh_banco_seg:
-        pts_pvp_m = (max(0.0, min(4.0, ((2.2 - pvp) / 1.4) * 4.0)) + (1.0 if pvp <= 1.0 else 0.0)) if (pvp and pvp > 0) else 0.0
-        pts_pl_m = max(0.0, min(5.0, ((16.0 - pl) / 12.0) * 5.0)) if (pl and pl > 0) else 0.0
-        pts_mult = min(10.0, pts_pvp_m + pts_pl_m)
+        pts_pvp_m = (max(0.0, min(6.0, ((2.2 - pvp) / 1.4) * 6.0)) + (1.5 if pvp <= 1.0 else 0.0)) if (pvp and pvp > 0) else 0.0
+        pts_pl_m = max(0.0, min(7.5, ((16.0 - pl) / 12.0) * 7.5)) if (pl and pl > 0) else 0.0
+        pts_mult = min(15.0, pts_pvp_m + pts_pl_m)
     elif eh_ciclica:
-        pts_ev = max(0.0, min(5.0, ((8.0 - ev_ebitda) / 4.5) * 5.0)) if (ev_ebitda and ev_ebitda > 0) else 0.0
-        pts_pl_m = max(0.0, min(3.0, ((15.0 - pl) / 11.0) * 3.0)) if (pl and pl > 0) else 0.0
-        pts_pvp_m = max(0.0, min(2.0, ((2.2 - pvp) / 1.4) * 2.0)) if (pvp and pvp > 0) else 0.0
-        pts_mult = min(10.0, pts_ev + pts_pl_m + pts_pvp_m)
+        pts_ev = max(0.0, min(7.5, ((8.0 - ev_ebitda) / 4.5) * 7.5)) if (ev_ebitda and ev_ebitda > 0) else 0.0
+        pts_pl_m = max(0.0, min(4.5, ((15.0 - pl) / 11.0) * 4.5)) if (pl and pl > 0) else 0.0
+        pts_pvp_m = max(0.0, min(3.0, ((2.2 - pvp) / 1.4) * 3.0)) if (pvp and pvp > 0) else 0.0
+        pts_mult = min(15.0, pts_ev + pts_pl_m + pts_pvp_m)
     else:
-        pts_pvp_m = (max(0.0, min(3.0, ((2.5 - pvp) / 1.5) * 3.0)) + (1.0 if pvp < 1.0 else 0.0)) if (pvp and pvp > 0) else 0.0
-        pts_pl_m = max(0.0, min(4.0, ((20.0 - pl) / 15.0) * 4.0)) if (pl and pl > 0) else 0.0
+        pts_pvp_m = (max(0.0, min(4.5, ((2.5 - pvp) / 1.5) * 4.5)) + (1.5 if pvp < 1.0 else 0.0)) if (pvp and pvp > 0) else 0.0
+        pts_pl_m = max(0.0, min(6.0, ((20.0 - pl) / 15.0) * 6.0)) if (pl and pl > 0) else 0.0
         ev_lim = 11.0 if eh_utilities else 12.0
-        pts_ev = max(0.0, min(2.0, ((ev_lim - ev_ebitda) / 6.0) * 2.0)) if (ev_ebitda and ev_ebitda > 0) else 0.0
-        pts_mult = min(10.0, pts_pvp_m + pts_pl_m + pts_ev)
+        pts_ev = max(0.0, min(3.0, ((ev_lim - ev_ebitda) / 6.0) * 3.0)) if (ev_ebitda and ev_ebitda > 0) else 0.0
+        pts_mult = min(15.0, pts_pvp_m + pts_pl_m + pts_ev)
 
     if eh_ciclica and fcf_yield is not None:
-        pts_div = min(5.0, min(3.0, (max(0.0, dy_12m) / 8.0) * 3.0) + max(0.0, min(2.0, (fcf_yield / 10.0) * 2.0)))
+        pts_div = min(8.0, min(4.8, (max(0.0, dy_12m) / 8.0) * 4.8) + max(0.0, min(3.2, (fcf_yield / 10.0) * 3.2)))
     elif trilha == "GERAL_VAREJO_TECH_IND" and dy_12m < 3.0 and roe is not None and roe >= 16.0:
-        pts_div = min(5.0, (max(0.0, dy_12m) / 6.0) * 2.5 + (min(anos_hist, 5) / 5.0) * 1.5 + 1.5)
+        pts_div = min(8.0, (max(0.0, dy_12m) / 6.0) * 4.0 + (min(anos_hist, 5) / 5.0) * 2.4 + 2.4)
     elif dy_12m <= 0.0 and dpa_med_5a <= 0.0 and anos_hist <= 0:
         pts_div = 0.0
     else:
-        pts_div = min(5.0, min(3.5, (max(0.0, dy_12m) / 8.0) * 3.5) + (min(1.5, (min(anos_hist, 5) / 5.0) * 1.5) if anos_hist > 0 else 0.0))
+        pts_div = min(8.0, min(5.6, (max(0.0, dy_12m) / 8.0) * 5.6) + (min(2.4, (min(anos_hist, 5) / 5.0) * 2.4) if anos_hist > 0 else 0.0))
     if dy_12m > 14.0:
         # DY extremo costuma refletir lucro não recorrente ou preço em colapso: não é premiado como renda sustentável
-        pts_div = min(pts_div, 2.0)
-    pts_val_lp = min(35.0, pts_ms + pts_mult + pts_div)
+        pts_div = min(pts_div, 3.2)
+    pts_val_lp = min(55.0, pts_ms + pts_mult + pts_div)
 
     # 3.2 Rentabilidade (30 pts) pelas 5 Trilhas
     if eh_banco_seg:
@@ -6500,25 +6501,43 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
     eh_value_trap = len(armadilha_motivos) > 0
     score_lp = round(min(score_lp_bruto, 50.0) if eh_value_trap else min(100.0, score_lp_bruto), 1)
 
-    # === 5) SCORE CURTO PRAZO (0 a 100): Médias(35) + IFR(30) + Vol(15) + IBOV(10) + News(10) ===
+    # === 5) SCORE CURTO PRAZO (0 a 100): IFR(45) + Médias(20) + Vol(15) + News(15) + IBOV(5) ===
     if mm20 is None and mm50 is None and mm200 is None:
-        pts_medias = 17.5
+        pts_medias = 10.0
     else:
-        pts_mm200 = 7.0
-        if dist_mm200_pct is not None:
-            pts_mm200 = 15.0 if dist_mm200_pct >= 0.0 else (7.0 if dist_mm200_pct >= -5.0 else (3.0 if dist_mm200_pct >= -10.0 else 0.0))
-        pts_mm50_al = 6.0
-        if mm50 is not None and cot > 0:
-            pts_mm50_al = 12.0 if (cot >= mm50 and (mm20 is None or mm20 >= mm50)) else (6.0 if (cot >= mm50 or (mm20 is not None and mm20 >= mm50)) else 0.0)
-        pts_mm20_tac = 4.0
-        if dist_mm20_pct is not None:
-            if -2.0 <= dist_mm20_pct <= 5.0 and (mm20_incl_pos is True or mm20_incl_pos is None):
-                pts_mm20_tac = 8.0
-            elif -4.0 <= dist_mm20_pct <= 8.0:
-                pts_mm20_tac = 4.0
-            else:
-                pts_mm20_tac = 0.0
-        pts_medias = min(35.0, pts_mm200 + pts_mm50_al + pts_mm20_tac)
+        if dist_mm200_pct is None:
+            pts_mm200 = 4.0
+        elif 0.0 <= dist_mm200_pct <= 15.0:
+            pts_mm200 = 8.0
+        elif -5.0 <= dist_mm200_pct < 0.0:
+            pts_mm200 = 5.0
+        elif dist_mm200_pct > 15.0:
+            pts_mm200 = max(2.0, 8.0 - (dist_mm200_pct - 15.0) * 0.4)
+        elif dist_mm200_pct >= -10.0:
+            pts_mm200 = 2.5
+        else:
+            pts_mm200 = 0.0
+
+        d50_calc = dist_mm50_pct if dist_mm50_pct is not None else (((cot / mm50) - 1.0) * 100.0 if (mm50 is not None and mm50 > 0 and cot > 0) else None)
+        if d50_calc is None:
+            pts_mm50_al = 3.0
+        elif -3.0 <= d50_calc <= 8.0:
+            pts_mm50_al = 6.0
+        elif d50_calc > 8.0:
+            pts_mm50_al = max(1.5, 6.0 - (d50_calc - 8.0) * 0.4)
+        else:
+            pts_mm50_al = 1.5
+
+        if dist_mm20_pct is None:
+            pts_mm20_tac = 3.0
+        elif -2.5 <= dist_mm20_pct <= 4.0 and (mm20_incl_pos is True or mm20_incl_pos is None):
+            pts_mm20_tac = 6.0
+        elif -5.0 <= dist_mm20_pct <= 6.5:
+            pts_mm20_tac = 3.0
+        else:
+            pts_mm20_tac = 0.0
+
+        pts_medias = min(20.0, pts_mm200 + pts_mm50_al + pts_mm20_tac)
 
     trava_ifr_mm200 = False
     if ifr_14 is not None:
@@ -6535,8 +6554,9 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         if mm200 is not None and cot > 0 and cot < (mm200 * 0.90):
             trava_ifr_mm200 = True
             pts_ifr = min(pts_ifr, 12.0)
+        pts_ifr = pts_ifr * (45.0 / 30.0)
     else:
-        pts_ifr = 15.0
+        pts_ifr = 22.5
 
     trava_vol_dist = False
     if razao_volume is not None:
@@ -6558,16 +6578,16 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         pts_vol = 7.5
 
     if forca_rel_ibov is not None:
-        if forca_rel_ibov > 5.0:
-            pts_ibov = 10.0
-        elif forca_rel_ibov < -5.0:
-            pts_ibov = 0.0
+        if -3.0 <= forca_rel_ibov <= 5.0:
+            pts_ibov = 5.0
+        elif forca_rel_ibov > 5.0:
+            pts_ibov = max(1.5, 5.0 - (forca_rel_ibov - 5.0) * 0.4)
         else:
-            pts_ibov = 5.0 + (forca_rel_ibov / 5.0) * 5.0
+            pts_ibov = max(1.0, 5.0 - abs(forca_rel_ibov + 3.0) * 0.4)
     else:
-        pts_ibov = 5.0
+        pts_ibov = 2.5
 
-    pts_news_cp = max(0.0, min(10.0, ((news_score + 10.0) / 20.0) * 10.0))
+    pts_news_cp = max(0.0, min(15.0, ((news_score + 10.0) / 20.0) * 15.0))
 
     score_cp = round(min(100.0, pts_medias + pts_ifr + pts_vol + pts_ibov + pts_news_cp), 1)
     # === 5.1) AJUSTE DE CONFIANÇA: cobertura de dados e liquidez (evita topo do ranking com ativo ilíquido ou com dados faltantes) ===
@@ -6593,8 +6613,10 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
     fator_ajuste = fator_cobertura * fator_liquidez
     score_lp = round(score_lp * fator_ajuste, 1)
     score_cp = round(score_cp * fator_ajuste, 1)
-    score_geral_bruto = (0.70 * score_lp) + (0.30 * score_cp)
+    score_geral_bruto = (0.85 * score_lp) + (0.15 * score_cp)
     score_geral = round(min(score_geral_bruto, score_lp + 8.0) if score_lp < 55.0 else min(100.0, score_geral_bruto), 1)
+    if eh_value_trap:
+        score_geral = round(min(score_geral, score_lp), 1)
     if eh_value_trap:
         score_geral = round(min(score_geral, score_lp), 1)
 
@@ -6676,7 +6698,7 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
             motivos.append(f"ROE baixo ({fmt_num(roe, 1)}%)")
     if ifr_14 is not None:
         if trava_ifr_mm200:
-            motivos.append(f"IFR {fmt_num(ifr_14, 1)} travado (máx 12 pts) abaixo da MM200")
+            motivos.append(f"IFR {fmt_num(ifr_14, 1)} travado (máx 18 pts) abaixo da MM200")
         elif 38.0 <= ifr_14 <= 50.0:
             motivos.append(f"IFR em ponto técnico atrativo ({fmt_num(ifr_14, 1)})")
         elif ifr_14 >= 70.0:
@@ -8136,7 +8158,7 @@ with tab1:
         with st.expander(f"📋 Tabela Comparativa ({len(resultados_tab)} ativos no filtro) — clique para minimizar/maximizar | clique em qualquer linha para abrir/fechar o Raio-X", expanded=True):
             opcoes_ordenacao = {
                 "Atratividade (Score Ativo)": "score_ativo",
-                "Score Geral (70% LP + 30% CP)": "score_geral",
+                "Score Geral (85% LP + 15% CP)": "score_geral",
                 "Score Longo Prazo (LP)": "score_lp",
                 "Score Curto Prazo (CP)": "score_cp",
                 "Margem de Segurança Consolidada (%)": "avg_ms",

@@ -106,18 +106,6 @@ def _criar_estado_persistente() -> dict:
         "cambio": (8, 86400), "setores_id": (60, 86400), "i10_chart": (50, 300),
         "ohlcv": (35, 180), "hist_fund": (25, 900), "selic": (2, 43200),
     }
-    # Rastro de auditoria: todos os valores intermediários numéricos/booleanos/textuais do cálculo (sub-scores, fatores, travas, preços justos)
-    _trace_calc = {}
-    _pref_trace = ("pts_", "fator_", "score_", "ms_", "pt_", "preco_", "div_liq_efetiva", "n_", "cobertura", "trava_", "em_capex", "eh_", "armadilha", "d50_", "mid_")
-    for _k_tr, _v_tr in list(locals().items()):
-        if not _k_tr.startswith(_pref_trace):
-            continue
-        if _v_tr is None or isinstance(_v_tr, (bool, int, float)):
-            _trace_calc[_k_tr] = _v_tr
-        elif isinstance(_v_tr, str) and len(_v_tr) <= 200:
-            _trace_calc[_k_tr] = _v_tr
-        elif isinstance(_v_tr, (list, tuple)) and len(_v_tr) <= 12 and all(isinstance(_x, (bool, int, float, str)) for _x in _v_tr):
-            _trace_calc[_k_tr] = list(_v_tr)
     return {
         "miss": miss,
         "caches": {k: _BoundedTTLCache(mx, ttl, miss) for k, (mx, ttl) in limites.items()},
@@ -7503,7 +7491,7 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         "preco_sobrepreco": preco_sobrepreco,
         "alertas": alertas_graves,
         "detalhes": {
-            "trace": _trace_calc,
+            "trace": {k: v for k, v in locals().items() if k.startswith(("pts_", "fator_", "score_", "ms_", "pt_", "preco_", "div_liq_efetiva", "n_", "cobertura", "trava_", "eh_")) and (v is None or isinstance(v, (bool, int, float)))},
             "trilha": trilha,
             "pts_val_lp": round(pts_val_lp, 1),
             "pts_rent_lp": round(pts_rent_lp, 1),

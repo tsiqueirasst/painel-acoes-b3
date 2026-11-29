@@ -8749,14 +8749,20 @@ with tab1:
                 pWin.__valTableObserver.observe(pDoc.body, { childList: true, subtree: true });
             }
 
+            /* rank-action-v8 */
             pDoc.querySelectorAll(".rank-action-btn").forEach(function(b) {
                 b.disabled = false;
+                if (b.classList.contains("active")) {
+                    b.textContent = "✅ Rankeado";
+                }
             });
 
             pWin.__onRankBtnClick = function(rankBtn) {
                 if (!rankBtn) return;
                 rankBtn.disabled = true;
-                if (!rankBtn.classList.contains("active")) {
+                if (rankBtn.classList.contains("active")) {
+                    rankBtn.textContent = "✅ Rankeado";
+                } else {
                     rankBtn.textContent = "⏳ Rankeando...";
                 }
                 setTimeout(function() {

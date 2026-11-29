@@ -42,11 +42,9 @@ HEADERS = {
 }
 
 
-_CACHE_MISS = object()
-
-
 class _BoundedTTLCache:
-    def __init__(self, maxsize: int, ttl: float):
+    def __init__(self, maxsize: int, ttl: float, miss: object):
+        self.miss = miss
         self.maxsize = max(1, int(maxsize))
         self.ttl = float(ttl)
         self._data: OrderedDict[object, tuple[float, object]] = OrderedDict()
@@ -57,17 +55,17 @@ class _BoundedTTLCache:
         with self._lock:
             item = self._data.get(key)
             if item is None:
-                return _CACHE_MISS
+                return self.miss
             exp, val = item
             if now >= exp:
                 self._data.pop(key, None)
-                return _CACHE_MISS
+                return self.miss
             self._data.move_to_end(key)
             return val
 
-    def set(self, key, val):
+    def set(self, key, val, ttl: float | None = None):
         now = time.monotonic()
-        exp = now + self.ttl
+        exp = now + (self.ttl if ttl is None else float(ttl))
         with self._lock:
             if key in self._data:
                 self._data.move_to_end(key)
@@ -91,19 +89,53 @@ class _BoundedTTLCache:
                 self._data.pop(k, None)
 
 
-_CACHE_YF = _BoundedTTLCache(maxsize=1200, ttl=900)
-_CACHE_YF_LEVE = _BoundedTTLCache(maxsize=1200, ttl=900)
-_CACHE_I10 = _BoundedTTLCache(maxsize=1200, ttl=900)
-_CACHE_NEWS = _BoundedTTLCache(maxsize=1200, ttl=1800)
-_CACHE_FUND_DET = _BoundedTTLCache(maxsize=120, ttl=3600)
-_CACHE_DIVS_CART = _BoundedTTLCache(maxsize=60, ttl=1800)
-_CACHE_DIVS_AT = _BoundedTTLCache(maxsize=80, ttl=1800)
-_CACHE_CAMBIO = _BoundedTTLCache(maxsize=8, ttl=86400)
-_CACHE_SETORES_ID = _BoundedTTLCache(maxsize=60, ttl=86400)
-_CACHE_I10_CHART = _BoundedTTLCache(maxsize=50, ttl=300)
-_CACHE_OHLCV = _BoundedTTLCache(maxsize=35, ttl=180)
-_CACHE_HIST_FUND = _BoundedTTLCache(maxsize=25, ttl=900)
-_CACHE_SELIC = _BoundedTTLCache(maxsize=2, ttl=43200)
+TTL_FALHA_YAHOO = 300
+
+
+@st.cache_resource(show_spinner=False)
+def _criar_estado_persistente() -> dict:
+    """Criado uma única vez por processo.
+
+    O Streamlit executa o app.py em um módulo novo a cada rerun: variáveis globais comuns
+    são zeradas. Tudo que precisa sobreviver entre reruns (e ser visto pelas threads) fica aqui.
+    """
+    miss = object()
+    limites = {
+        "yf": (1200, 900), "yf_leve": (1200, 900), "i10": (1200, 900), "news": (1200, 1800),
+        "fund_det": (120, 3600), "divs_cart": (60, 1800), "divs_at": (80, 1800),
+        "cambio": (8, 86400), "setores_id": (60, 86400), "i10_chart": (50, 300),
+        "ohlcv": (35, 180), "hist_fund": (25, 900), "selic": (2, 43200),
+    }
+    return {
+        "miss": miss,
+        "caches": {k: _BoundedTTLCache(mx, ttl, miss) for k, (mx, ttl) in limites.items()},
+        "setores": {
+            "lock": threading.Lock(),
+            "thread": None,
+            "proxima_tentativa": 0.0,
+            "disco_lido": False,
+            "por_sid": {},
+            "por_ticker": {},
+            "falhas": {},
+        },
+    }
+
+
+_ESTADO = _criar_estado_persistente()
+_CACHE_MISS = _ESTADO["miss"]
+_CACHE_YF = _ESTADO["caches"]["yf"]
+_CACHE_YF_LEVE = _ESTADO["caches"]["yf_leve"]
+_CACHE_I10 = _ESTADO["caches"]["i10"]
+_CACHE_NEWS = _ESTADO["caches"]["news"]
+_CACHE_FUND_DET = _ESTADO["caches"]["fund_det"]
+_CACHE_DIVS_CART = _ESTADO["caches"]["divs_cart"]
+_CACHE_DIVS_AT = _ESTADO["caches"]["divs_at"]
+_CACHE_CAMBIO = _ESTADO["caches"]["cambio"]
+_CACHE_SETORES_ID = _ESTADO["caches"]["setores_id"]
+_CACHE_I10_CHART = _ESTADO["caches"]["i10_chart"]
+_CACHE_OHLCV = _ESTADO["caches"]["ohlcv"]
+_CACHE_HIST_FUND = _ESTADO["caches"]["hist_fund"]
+_CACHE_SELIC = _ESTADO["caches"]["selic"]
 
 _TODAS_CACHES_MEMORIA = (
     _CACHE_YF,
@@ -272,40 +304,45 @@ class _BackgroundLoader:
         tks_yf: list[str],
         tks_news: list[str],
         tks_i10: list[str],
+        tks_leve: list[str],
     ):
         self.job_id = secrets.token_hex(4)
         self.sig = sig
         self.tks_yf = list(dict.fromkeys(tks_yf))
         self.tks_news = list(dict.fromkeys(tks_news))
         self.tks_i10 = list(dict.fromkeys(tks_i10))
+        self.tks_leve = list(dict.fromkeys(tks_leve))
         self.cancel_ev = threading.Event()
         self._lock = threading.Lock()
         self.inicio = time.monotonic()
         self.done = False
         self.cancelled = False
 
+        self.falt_leve = [
+            t for t in self.tks_leve
+            if _CACHE_YF_LEVE.get(t) is _CACHE_MISS and _CACHE_YF.get(t) is _CACHE_MISS
+        ]
         self.falt_yf = [t for t in self.tks_yf if _CACHE_YF.get(t) is _CACHE_MISS]
         self.falt_nw = [t for t in self.tks_news if _CACHE_NEWS.get(t) is _CACHE_MISS]
         self.falt_i10 = [t for t in self.tks_i10 if _CACHE_I10.get(t) is _CACHE_MISS]
 
+        self.n_leve = len(self.falt_leve)
         self.n_yf = len(self.falt_yf)
         self.n_nw = len(self.falt_nw)
         self.n_i10 = len(self.falt_i10)
-        self.total_peso = max(1.0, (self.n_yf * 2.0) + (self.n_nw * 1.5) + (self.n_i10 * 2.0))
+        self.total_peso = max(1.0, self.n_leve + (self.n_yf * 2.0) + (self.n_nw * 1.5) + (self.n_i10 * 2.0))
         self.peso_feito = 0.0
         self.feitos_itens = 0
         self.etapa = ""
         self.etapa_num = 0
-        self.etapa_total_etapas = sum(1 for q in (self.n_yf, self.n_nw, self.n_i10) if q > 0)
+        self.etapa_total_etapas = sum(1 for q in (self.n_leve, self.n_yf, self.n_nw, self.n_i10) if q > 0)
         self.etapa_feitos = 0
         self.etapa_total = 0
 
-        if self.n_nw > 0 and (self.n_yf > 0 or self.n_i10 > 0):
-            self.titulo = f"Carregando dados de 6 anos, técnicos e notícias para {len(self.tks_yf)} ativo(s)"
-        elif self.n_nw > 0:
-            self.titulo = f"Carregando notícias (Rankear) para {len(self.tks_news)} ativo(s)"
+        if self.n_yf > 0 or self.n_nw > 0 or self.n_i10 > 0:
+            self.titulo = f"Calculando Ranking (técnicos e notícias) para {len(set(self.tks_yf + self.tks_news + self.tks_i10))} ativo(s)"
         else:
-            self.titulo = f"Carregando dados de 6 anos e técnicos para {len(self.tks_yf)} ativo(s)"
+            self.titulo = f"Carregando cotações e dividendos para {self.n_leve} ativo(s)"
 
         self._thread = threading.Thread(target=self._run, daemon=True)
 
@@ -348,6 +385,22 @@ class _BackgroundLoader:
 
     def _run(self):
         try:
+            if self.falt_leve and not self.cancel_ev.is_set():
+                self._set_etapa("Cotações e dividendos", self.n_leve)
+
+                def _w_leve(tk_f: str, ev: threading.Event):
+                    if ev.is_set():
+                        return None
+                    res = _fetch_yf_leve(tk_f)
+                    return None if ev.is_set() else res
+
+                def _on_leve(res):
+                    tk_r, dados_r = res
+                    _CACHE_YF_LEVE.set(tk_r, dados_r, ttl=None if dados_r else TTL_FALHA_YAHOO)
+                    self._avancar(1.0)
+
+                _executar_lote_cancelavel_bg(self.falt_leve, _w_leve, 6, _on_leve, self.cancel_ev)
+
             if self.falt_yf and not self.cancel_ev.is_set():
                 self._set_etapa("Yahoo Finance", self.n_yf)
 
@@ -359,7 +412,7 @@ class _BackgroundLoader:
 
                 def _on_yf(res):
                     tk_r, dados_r = res
-                    _CACHE_YF.set(tk_r, dados_r)
+                    _CACHE_YF.set(tk_r, dados_r, ttl=None if dados_r else TTL_FALHA_YAHOO)
                     self._avancar(2.0)
 
                 _executar_lote_cancelavel_bg(self.falt_yf, _w_yf, 4, _on_yf, self.cancel_ev)
@@ -1431,11 +1484,11 @@ def carregar_setores_fundamentus() -> dict[str, str]:
             soup.decompose()
 
 
-def _ler_tabela_fundamentus(url: str, session: requests.Session | None = None) -> list[dict]:
+def _ler_tabela_fundamentus(url: str, session: requests.Session | None = None, timeout: float = 20) -> list[dict]:
     cliente = session or requests
     soup = None
     try:
-        with cliente.get(url, headers=HEADERS, timeout=20) as resp:
+        with cliente.get(url, headers=HEADERS, timeout=timeout) as resp:
             resp.raise_for_status()
             if not resp.encoding or resp.encoding.lower() in ("ascii", "utf-8"):
                 resp.encoding = "ISO-8859-1"
@@ -2903,73 +2956,142 @@ def carregar_todos_ativos_b3() -> list[dict]:
     return _carregar_todos_ativos_b3_cached()
 
 
-def carregar_tickers_por_setor(setor_ids: tuple[str, ...], _v: int = 5) -> dict[str, str]:
+_ARQ_SETORES = os.path.join(tempfile.gettempdir(), "painel_b3_setores.json")
+_PAUSA_FALHA_SETORES = 180
+
+
+def _ler_setores_disco():
+    """Recupera a última lista de setores obtida com sucesso (sobrevive a reinícios do app)."""
+    est = _ESTADO["setores"]
+    with est["lock"]:
+        if est["disco_lido"]:
+            return
+        est["disco_lido"] = True
+        try:
+            with open(_ARQ_SETORES, encoding="utf-8") as f_set:
+                salvo = json.load(f_set)
+            est["por_sid"].update(salvo.get("por_sid") or {})
+            est["por_ticker"].update(salvo.get("por_ticker") or {})
+        except (OSError, ValueError):
+            pass
+
+
+def _salvar_setores_disco():
+    est = _ESTADO["setores"]
+    with est["lock"]:
+        try:
+            tmp_set = f"{_ARQ_SETORES}.tmp"
+            with open(tmp_set, "w", encoding="utf-8") as f_set:
+                json.dump({"por_sid": dict(est["por_sid"]), "por_ticker": dict(est["por_ticker"])}, f_set)
+            os.replace(tmp_set, _ARQ_SETORES)
+        except OSError:
+            pass
+
+
+def _baixar_setores_fundamentus(setor_ids: list[str]):
+    """Baixa os setores um a um, com intervalo. Após 3 falhas seguidas, aguarda antes de tentar de novo."""
+    est = _ESTADO["setores"]
+    if not setor_ids or time.monotonic() < est["proxima_tentativa"]:
+        return
+    houve_sucesso = False
+    with requests.Session() as sess_s:
+        sess_s.headers.update(HEADERS)
+        try:
+            sess_s.get("https://www.fundamentus.com.br/buscaavancada.php", timeout=8)
+        except Exception:
+            pass
+        falhas_seg = 0
+        # Quem já falhou vai para o fim da fila, para não travar os demais setores
+        for sid in sorted(setor_ids, key=lambda x: est["falhas"].get(x, 0)):
+            if _CACHE_SETORES_ID.get(sid) is not _CACHE_MISS:
+                continue
+            papeis_ok = None
+            for tentativa in range(2):
+                try:
+                    linhas = _ler_tabela_fundamentus(
+                        f"https://www.fundamentus.com.br/resultado.php?setor={sid}", session=sess_s, timeout=8
+                    )
+                    papeis_ok = [row.get("Papel", "").strip().upper() for row in linhas if row.get("Papel", "").strip()]
+                    if papeis_ok:
+                        break
+                except Exception:
+                    pass
+                time.sleep(1.0 * (tentativa + 1))
+            if papeis_ok:
+                falhas_seg = 0
+                houve_sucesso = True
+                _CACHE_SETORES_ID.set(sid, papeis_ok)
+                est["por_sid"][sid] = papeis_ok
+            else:
+                falhas_seg += 1
+                est["falhas"][sid] = est["falhas"].get(sid, 0) + 1
+                if falhas_seg >= 3:
+                    est["proxima_tentativa"] = time.monotonic() + _PAUSA_FALHA_SETORES
+                    break
+            time.sleep(0.35)
+    if houve_sucesso:
+        _salvar_setores_disco()
+    gc.collect()
+
+
+def _mapa_dos_setores(setor_ids, setores_dict: dict[str, str]) -> dict[str, str]:
+    """Monta {ticker: setor} com o que já foi baixado (cache atual ou último sucesso)."""
+    id_para_nome = {v: k for k, v in setores_dict.items()}
+    mapa: dict[str, str] = {}
+    for sid in dict.fromkeys(setor_ids):
+        papeis = _CACHE_SETORES_ID.get(sid)
+        if papeis is _CACHE_MISS:
+            papeis = _ESTADO["setores"]["por_sid"].get(sid, [])
+        for papel in papeis:
+            mapa[papel] = id_para_nome.get(sid, f"Setor {sid}")
+    return mapa
+
+
+def carregar_tickers_por_setor(setor_ids: tuple[str, ...]) -> dict[str, str]:
+    """Carga imediata, usada só para os poucos setores necessários agora."""
     if not setor_ids:
         return {}
-    mapa_setor: dict[str, str] = {}
+    _ler_setores_disco()
     setores_dict = carregar_setores_fundamentus()
-    id_para_nome = {v: k for k, v in setores_dict.items()}
-
-    faltantes: list[str] = []
-    por_sid: dict[str, list[str]] = {}
-    for sid in dict.fromkeys(setor_ids):
-        cached = _CACHE_SETORES_ID.get(sid)
-        if cached is not _CACHE_MISS:
-            por_sid[sid] = cached
-        else:
-            faltantes.append(sid)
-
-    if faltantes:
-        with requests.Session() as sess_s:
-            sess_s.headers.update(HEADERS)
-            try:
-                sess_s.get("https://www.fundamentus.com.br/buscaavancada.php", timeout=8)
-            except Exception:
-                pass
-            falhas_seg = 0
-            for sid in faltantes:
-                url_s = f"https://www.fundamentus.com.br/resultado.php?setor={sid}"
-                papeis_ok = None
-                for tentativa in range(2):
-                    try:
-                        linhas = _ler_tabela_fundamentus(url_s, session=sess_s)
-                        cand = [row.get("Papel", "").strip().upper() for row in linhas if row.get("Papel", "").strip()]
-                        if cand:
-                            papeis_ok = cand
-                            break
-                    except Exception:
-                        pass
-                    time.sleep(0.5 * (tentativa + 1))
-                if papeis_ok:
-                    falhas_seg = 0
-                    _CACHE_SETORES_ID.set(sid, papeis_ok)
-                    por_sid[sid] = papeis_ok
-                else:
-                    falhas_seg += 1
-                    if falhas_seg >= 4:
-                        break
-                time.sleep(0.08)
-        gc.collect()
-
-    for sid, papeis in por_sid.items():
-        nome_setor = id_para_nome.get(sid, f"Setor {sid}")
-        for papel in papeis:
-            mapa_setor[papel] = nome_setor
-    return mapa_setor
+    _baixar_setores_fundamentus([sid for sid in setor_ids if _CACHE_SETORES_ID.get(sid) is _CACHE_MISS])
+    return _mapa_dos_setores(setor_ids, setores_dict)
 
 
-def carregar_mapa_todos_setores(_v: int = 5) -> dict[str, str]:
+def setores_em_carregamento() -> bool:
+    thread_set = _ESTADO["setores"]["thread"]
+    return thread_set is not None and thread_set.is_alive()
+
+
+def carregar_mapa_todos_setores() -> dict[str, str]:
+    """Responde na hora (CVM + setores já baixados) e completa o Fundamentus em segundo plano."""
+    _ler_setores_disco()
+    est = _ESTADO["setores"]
     mapa: dict[str, str] = {}
     try:
         mapa.update(carregar_setores_cvm_tickers())
     except Exception:
         pass
+    mapa.update(est["por_ticker"])
     try:
         setores_dict = carregar_setores_fundamentus()
-        mapa.update(carregar_tickers_por_setor(tuple(setores_dict.values()), _v=_v))
+        ids_todos = list(setores_dict.values())
+        faltam = [sid for sid in ids_todos if _CACHE_SETORES_ID.get(sid) is _CACHE_MISS]
+        with est["lock"]:
+            if faltam and not setores_em_carregamento() and time.monotonic() >= est["proxima_tentativa"]:
+                est["thread"] = threading.Thread(target=_baixar_setores_fundamentus, args=(faltam,), daemon=True)
+                est["thread"].start()
+        mapa.update(_mapa_dos_setores(ids_todos, setores_dict))
     except Exception:
         pass
     return mapa
+
+
+def completar_setores_por_empresa(mapa: dict[str, str], tickers: list[str]):
+    """Classes da mesma empresa (ON, PN, Unit) compartilham o setor: BBDC3 -> BBDC4."""
+    por_raiz = {tk[:4]: setor for tk, setor in mapa.items() if setor}
+    for tk in tickers:
+        if not mapa.get(tk) and tk[:4] in por_raiz:
+            mapa[tk] = por_raiz[tk[:4]]
 
 
 def _fetch_yf(ticker: str) -> tuple[str, dict]:
@@ -3360,7 +3482,7 @@ def buscar_yahoo_leve_lote(tickers_tuple: tuple[str, ...], on_step=None) -> dict
 
         def _on_item_yf_leve(res):
             ticker, dados = res
-            _CACHE_YF_LEVE.set(ticker, dados)
+            _CACHE_YF_LEVE.set(ticker, dados, ttl=None if dados else TTL_FALHA_YAHOO)
             resultados[ticker] = dados
             if on_step:
                 on_step()
@@ -7263,7 +7385,7 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
 def sort_resultados(lista: list[dict], chave: str, reverso: bool) -> list[dict]:
     validos = [x for x in lista if x.get(chave) is not None]
     nulos = [x for x in lista if x.get(chave) is None]
-    validos.sort(key=lambda x: x[chave], reverse=reverso)
+    validos.sort(key=lambda x: x.get(f"_ord_{chave}", x[chave]), reverse=reverso)
     return validos + nulos
 
 
@@ -7766,7 +7888,7 @@ with st.sidebar:
         if prev_job_upd is not None:
             prev_job_upd.stop()
         try:
-            carregar_todos_ativos_b3.clear()
+            _carregar_todos_ativos_b3_cached.clear()
         except Exception:
             pass
         try:
@@ -7787,10 +7909,7 @@ with st.sidebar:
             for c_mem in (_CACHE_YF, _CACHE_YF_LEVE, _CACHE_I10, _CACHE_FUND_DET, _CACHE_OHLCV, _CACHE_I10_CHART, _CACHE_DIVS_AT, _CACHE_DIVS_CART):
                 c_mem.clear()
         if st.session_state.get("_cob_setor_baixa"):
-            try:
-                carregar_tickers_por_setor.clear()
-            except Exception:
-                pass
+            _ESTADO["setores"]["proxima_tentativa"] = 0.0
         st.session_state["rankear_tickers"] = set()
         st.session_state["bg_estado"] = "running"
         st.session_state.pop("bg_paused_sig", None)
@@ -7922,13 +8041,7 @@ try:
 except Exception:
     pass
 
-_cob_setor_n = sum(1 for _a in todos_ativos if mapa_setores_ativos.get(_a["ticker"]))
-st.session_state["_cob_setor_baixa"] = bool(todos_ativos and _cob_setor_n < 0.9 * len(todos_ativos))
-if st.session_state["_cob_setor_baixa"]:
-    st.warning(
-        f"⚠️ Setor identificado para apenas {_cob_setor_n} de {len(todos_ativos)} ativos (Fundamentus indisponível ou limitando acessos). "
-        "Bancos, elétricas e commodities podem ser pontuados na trilha geral e o ranking fica menos confiável. Recarregue a página em alguns minutos."
-    )
+completar_setores_por_empresa(mapa_setores_ativos, [a["ticker"] for a in todos_ativos])
 
 ativos_filtrados = todos_ativos
 
@@ -7978,6 +8091,7 @@ yield_bazin_din = buscar_yield_exigido_bazin()
 TRANSMISSORAS_B3 = {"TAEE11", "TAEE3", "TAEE4", "ISAE4", "ISAE3", "TRPL4", "TRPL3", "ALUP11", "ALUP3", "ALUP4"}
 
 preliminares = []
+scores_preliminares: dict[str, dict] = {}
 for a in ativos_filtrados:
     setor_of_pre = mapa_setores_ativos.get(a["ticker"], "") or mapa_fin_seg.get(a["ticker"], "")
     trilha_pre = mapear_trilha(setor_of_pre)
@@ -8005,6 +8119,7 @@ for a in ativos_filtrados:
         graham = None
     res_pre = calcular_score(a_pre, None, None, pt_bazin, graham)
     preliminares.append((res_pre["score_geral"], a))
+    scores_preliminares[a["ticker"]] = res_pre
 preliminares.sort(key=lambda x: x[0], reverse=True)
 
 rankear_tickers = set(st.session_state.get("rankear_tickers", set()))
@@ -8018,8 +8133,13 @@ tks_cache_ler = list(dict.fromkeys(
     + list(st.session_state.get("comp_selecionados", []))
     + list(posicoes_carteira.keys())
 ))
-dados_yf = {tk_p: _CACHE_YF.get(tk_p) for tk_p in tks_cache_ler if _CACHE_YF.get(tk_p) is not _CACHE_MISS}
-dados_i10 = {tk_p: _CACHE_I10.get(tk_p) for tk_p in tks_cache_ler if _CACHE_I10.get(tk_p) is not _CACHE_MISS}
+def _ler_cache_lote(cache: _BoundedTTLCache, chaves: list[str]) -> dict:
+    lidos = ((k, cache.get(k)) for k in chaves)
+    return {k: v for k, v in lidos if v is not _CACHE_MISS}
+
+
+dados_yf = _ler_cache_lote(_CACHE_YF, tks_cache_ler)
+dados_i10 = _ler_cache_lote(_CACHE_I10, tks_cache_ler)
 dados_news = _ler_sentimento_noticias_cache_lote(tuple(tks_cache_ler))
 
 for tk_rx_dir in (raiox_tk_ativo, ativo_url):
@@ -8030,10 +8150,10 @@ for tk_rx_dir in (raiox_tk_ativo, ativo_url):
             dados_i10.update(buscar_investidor10_lote((tk_rx_dir,)))
 
 ibov_ret_30d_global = buscar_ret_ibov_30d() if dados_yf else None
-dados_yf_leve: dict[str, dict] = {}
+dados_yf_leve: dict[str, dict] = _ler_cache_lote(_CACHE_YF_LEVE, tks_cache_ler)
 
 nomes_cvm_mapa = carregar_nomes_cvm_tickers()
-tks_meta_alvo = [tk_m for tk_m in tks_cache_ler if tk_m in dados_yf or tk_m in (raiox_tk_ativo, ativo_url)]
+tks_meta_alvo = [tk_m for tk_m in tks_cache_ler if tk_m in dados_yf or tk_m in dados_yf_leve or tk_m in (raiox_tk_ativo, ativo_url)]
 falt_meta_fund = [
     tk_m for tk_m in tks_meta_alvo
     if not mapa_setores_ativos.get(tk_m) or (not nomes_cvm_mapa.get(tk_m) and (not dados_yf.get(tk_m, {}).get("nome") or dados_yf.get(tk_m, {}).get("nome") == tk_m))
@@ -8052,6 +8172,20 @@ if 0 < len(falt_meta_fund) <= 40:
                 mapa_nomes_fund_extra[tk_m] = emp_m
             if set_m and not mapa_setores_ativos.get(tk_m):
                 mapa_setores_ativos[tk_m] = set_m
+                _ESTADO["setores"]["por_ticker"][tk_m] = set_m
+    if any(t in _ESTADO["setores"]["por_ticker"] for t in falt_meta_fund):
+        _salvar_setores_disco()
+
+_n_sem_setor = sum(
+    1 for _, a_s in preliminares
+    if not (mapa_setores_ativos.get(a_s["ticker"]) or mapa_fin_seg.get(a_s["ticker"]))
+)
+st.session_state["_cob_setor_baixa"] = _n_sem_setor > max(3, 0.1 * len(preliminares))
+if st.session_state["_cob_setor_baixa"] and not setores_em_carregamento():
+    st.warning(
+        f"⚠️ {_n_sem_setor} de {len(preliminares)} ativos deste filtro estão sem setor identificado "
+        "e serão pontuados na trilha geral. Clique em **🔄 Atualizar Dados** daqui a alguns minutos para tentar novamente."
+    )
 
 def montar_item_completo(a: dict) -> dict:
     t = a["ticker"]
@@ -8273,11 +8407,19 @@ def montar_item_completo(a: dict) -> dict:
     item["preco_sobrepreco"] = res_score["preco_sobrepreco"]
     item["detalhes_score"] = res_score["detalhes"]
     item["_rankeado"] = (t in rankear_tickers) and (t in dados_yf) and (_CACHE_NEWS.get(t) is not _CACHE_MISS)
+    pre = scores_preliminares.get(t)
+    if pre and not item["_rankeado"]:
+        for k_sc in ("score_geral", "score_lp", "score_cp"):
+            item[f"_ord_{k_sc}"] = pre[k_sc]
     return item
 
 
+def _score_ordem(x: dict, chave: str):
+    return x.get(f"_ord_{chave}", x.get(chave))
+
+
 resultados = [montar_item_completo(a) for _, a in preliminares]
-resultados.sort(key=lambda x: (1 if x.get("_rankeado") else 0, x["score_geral"], x["score_lp"]), reverse=True)
+resultados.sort(key=lambda x: (1 if x.get("_rankeado") else 0, _score_ordem(x, "score_geral"), _score_ordem(x, "score_lp")), reverse=True)
 idx_pos_r = 0
 for r in resultados:
     if r.get("_rankeado"):
@@ -8347,10 +8489,13 @@ if resultados:
     _ch_sc_pre = MODO_SCORE_OPCOES.get(st.session_state["tab1_modo_score_val"], "score_geral")
     _res_pre_ord = sorted(
         resultados,
-        key=lambda x: (1 if x.get("_rankeado") else 0, x[_ch_sc_pre], x["score_lp"], x["score_geral"]),
+        key=lambda x: (1 if x.get("_rankeado") else 0, _score_ordem(x, _ch_sc_pre), _score_ordem(x, "score_lp"), _score_ordem(x, "score_geral")),
         reverse=True,
     )
-    _lista_pre = [{**r, "score_ativo": r[_ch_sc_pre]} for r in _res_pre_ord]
+    _lista_pre = [
+        {**r, "score_ativo": r[_ch_sc_pre], **({"_ord_score_ativo": _score_ordem(r, _ch_sc_pre)} if not r.get("_rankeado") else {})}
+        for r in _res_pre_ord
+    ]
     _ver_pre = st.session_state["tab1_filtro_veredito_val"]
     if _ver_pre:
         _ver_pref = tuple(" ".join(v.split()[:2]) for v in _ver_pre)
@@ -8372,15 +8517,20 @@ if resultados:
     _exibir_pre = _ord_pre if _maxl_pre == 0 else _ord_pre[:_maxl_pre]
 
     exibir_tks_bg = list(dict.fromkeys(r["ticker"] for r in _exibir_pre))
-    tks_nw_bg = [t for t in exibir_tks_bg if t in rankear_tickers]
-    tks_i10_bg = list(exibir_tks_bg)
+    # Sem Rankear: só a carga leve (1 requisição por ativo). Com Rankear: completa + notícias + Investidor10.
+    tks_rk_bg = [t for t in exibir_tks_bg if t in rankear_tickers]
+    tks_leve_bg = [t for t in exibir_tks_bg if t not in rankear_tickers]
 
-    n_miss_yf = sum(1 for t in exibir_tks_bg if _CACHE_YF.get(t) is _CACHE_MISS)
-    n_miss_nw = sum(1 for t in tks_nw_bg if _CACHE_NEWS.get(t) is _CACHE_MISS)
-    n_miss_i10 = sum(1 for t in tks_i10_bg if _CACHE_I10.get(t) is _CACHE_MISS)
-    n_miss_total = n_miss_yf + n_miss_nw + n_miss_i10
+    n_miss_leve = sum(
+        1 for t in tks_leve_bg
+        if _CACHE_YF_LEVE.get(t) is _CACHE_MISS and _CACHE_YF.get(t) is _CACHE_MISS
+    )
+    n_miss_yf = sum(1 for t in tks_rk_bg if _CACHE_YF.get(t) is _CACHE_MISS)
+    n_miss_nw = sum(1 for t in tks_rk_bg if _CACHE_NEWS.get(t) is _CACHE_MISS)
+    n_miss_i10 = sum(1 for t in tks_rk_bg if _CACHE_I10.get(t) is _CACHE_MISS)
+    n_miss_total = n_miss_leve + n_miss_yf + n_miss_nw + n_miss_i10
 
-    req_sig_bg = (tuple(exibir_tks_bg), tuple(tks_nw_bg), tuple(tks_i10_bg))
+    req_sig_bg = (tuple(tks_leve_bg), tuple(tks_rk_bg))
     bg_estado = st.session_state.get("bg_estado", "idle")
     bg_paused_sig = st.session_state.get("bg_paused_sig")
     cur_job_bg = st.session_state.get("_bg_job")
@@ -8395,17 +8545,12 @@ if resultados:
         if cur_job_bg is not None and not cur_job_bg.done:
             cur_job_bg.stop()
         if bg_estado == "pausado":
-            total_etp_p = (len(exibir_tks_bg) * 2) + len(tks_nw_bg)
-            feitos_etp_p = (len(exibir_tks_bg) - n_miss_yf) + (len(tks_nw_bg) - n_miss_nw) + (len(tks_i10_bg) - n_miss_i10)
+            total_etp_p = len(tks_leve_bg) + (len(tks_rk_bg) * 3)
+            feitos_etp_p = total_etp_p - n_miss_total
             with st.container(border=True):
                 c_ps1, c_ps2, c_ps3 = st.columns([3.0, 1.0, 1.0], vertical_alignment="center")
                 with c_ps1:
-                    st.markdown(
-                        f"⏸️ **Pesquisa pausada** — **{feitos_etp_p}/{total_etp_p}** etapas em cache "
-                        f"(Yahoo: {len(exibir_tks_bg) - n_miss_yf}/{len(exibir_tks_bg)}"
-                        + (f" · Notícias: {len(tks_nw_bg) - n_miss_nw}/{len(tks_nw_bg)}" if tks_nw_bg else "")
-                        + f" · Investidor10: {len(tks_i10_bg) - n_miss_i10}/{len(tks_i10_bg)})."
-                    )
+                    st.markdown(f"⏸️ **Pesquisa pausada** — **{feitos_etp_p}/{total_etp_p}** etapas em cache.")
                 with c_ps2:
                     if st.button("▶️ Retomar", key="bg_btn_resume", type="primary", use_container_width=True):
                         st.session_state["bg_estado"] = "running"
@@ -8448,7 +8593,7 @@ if resultados:
         if precisa_novo:
             if cur_job_bg is not None:
                 cur_job_bg.stop()
-            cur_job_bg = _BackgroundLoader(req_sig_bg, exibir_tks_bg, tks_nw_bg, tks_i10_bg)
+            cur_job_bg = _BackgroundLoader(req_sig_bg, tks_rk_bg, tks_rk_bg, tks_rk_bg, tks_leve_bg)
             cur_job_bg.start()
             st.session_state["_bg_job"] = cur_job_bg
             st.session_state["_bg_rendered_itens"] = 0
@@ -8515,7 +8660,7 @@ with tab1:
 
         resultados_tab_ord = sorted(
             resultados,
-            key=lambda x: (1 if x.get("_rankeado") else 0, x[chave_score_ativo], x["score_lp"], x["score_geral"]),
+            key=lambda x: (1 if x.get("_rankeado") else 0, _score_ordem(x, chave_score_ativo), _score_ordem(x, "score_lp"), _score_ordem(x, "score_geral")),
             reverse=True,
         )
         idx_rk_tab = 0
@@ -8526,7 +8671,10 @@ with tab1:
                 pos_rk_tab = idx_rk_tab
             else:
                 pos_rk_tab = None
-            resultados_tab.append({**r, "pos_ranking": pos_rk_tab, "score_ativo": r[chave_score_ativo]})
+            item_tab = {**r, "pos_ranking": pos_rk_tab, "score_ativo": r[chave_score_ativo]}
+            if not r.get("_rankeado"):
+                item_tab["_ord_score_ativo"] = _score_ordem(r, chave_score_ativo)
+            resultados_tab.append(item_tab)
         if filtro_vereditos:
             ver_prefixos = tuple(" ".join(v.split()[:2]) for v in filtro_vereditos)
             resultados_tab = [r for r in resultados_tab if str(r.get("veredito", "")).startswith(ver_prefixos)]
@@ -8681,10 +8829,10 @@ with tab1:
                 prev_job_rk = st.session_state.pop("_bg_job", None)
                 if prev_job_rk is not None:
                     prev_job_rk.stop()
-                for c_mem in (_CACHE_YF, _CACHE_YF_LEVE, _CACHE_I10, _CACHE_NEWS):
+                for c_mem in (_CACHE_YF, _CACHE_I10, _CACHE_NEWS):
                     c_mem.delete_keys(exibir_tks)
                 try:
-                    carregar_todos_ativos_b3.clear()
+                    _carregar_todos_ativos_b3_cached.clear()
                 except Exception:
                     pass
                 try:

@@ -6345,7 +6345,7 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
     if preco_sobrepreco is not None and preco_teto_modelo is not None and preco_teto_modelo > 0:
         preco_sobrepreco = max(preco_teto_modelo * 1.15, preco_sobrepreco)
 
-    # === 3) SCORE LONGO PRAZO (0 a 100): Val(55) + Rent(20) + Saúde(20) + News(5) ===
+    # === 3) SCORE LONGO PRAZO: Val(55) + Rent(30) + Saúde(30) + News(5) = 120 brutos, comprimidos acima de 85 para caber em 0-100 ===
     if eh_banco_seg:
         pts_pvp_m = (max(0.0, min(6.0, ((2.2 - pvp) / 1.4) * 6.0)) + (1.5 if pvp <= 1.0 else 0.0)) if (pvp and pvp > 0) else 0.0
         pts_pl_m = max(0.0, min(7.5, ((16.0 - pl) / 12.0) * 7.5)) if (pl and pl > 0) else 0.0
@@ -6499,6 +6499,9 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         armadilha_motivos.append("risco de falência / recuperação judicial")
 
     eh_value_trap = len(armadilha_motivos) > 0
+    # Compressão suave acima de 85 (120 bruto -> 100): evita empates/saturação no topo sem alterar quem pontua até 85
+    if score_lp_bruto > 85.0:
+        score_lp_bruto = 85.0 + (score_lp_bruto - 85.0) * (15.0 / 35.0)
     score_lp = round(min(score_lp_bruto, 50.0) if eh_value_trap else min(100.0, score_lp_bruto), 1)
 
     # === 5) SCORE CURTO PRAZO (0 a 100): IFR(45) + Médias(20) + Vol(15) + News(15) + IBOV(5) ===
@@ -6615,8 +6618,6 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
     score_cp = round(score_cp * fator_ajuste, 1)
     score_geral_bruto = (0.85 * score_lp) + (0.15 * score_cp)
     score_geral = round(min(score_geral_bruto, score_lp + 8.0) if score_lp < 55.0 else min(100.0, score_geral_bruto), 1)
-    if eh_value_trap:
-        score_geral = round(min(score_geral, score_lp), 1)
     if eh_value_trap:
         score_geral = round(min(score_geral, score_lp), 1)
 
@@ -8539,9 +8540,15 @@ with tab1:
 
                         if r.get("_rankeado", False):
                             pos_rk_ex = f"{r['pos_ranking']}º · " if r.get("pos_ranking") else ""
+                            _modo_tag = {"score_lp": "LP", "score_cp": "CP"}.get(modo_score_chave, "")
+                            tag_modo_rk = f" <small style='opacity:0.7; font-weight:600;'>{_modo_tag}</small>" if _modo_tag else ""
+                            tit_sc_rk = html.escape(
+                                f"Posição no Ranking e Score Ativo (0 a 100) · Geral {fmt_num(r.get('score_geral') or 0.0, 1)} | LP {fmt_num(r.get('score_lp') or 0.0, 1)} | CP {fmt_num(r.get('score_cp') or 0.0, 1)}. O selo de veredito é sempre calculado sobre o Score Geral.",
+                                quote=True,
+                            )
                             rank_cell_html = (
                                 f"<td style='text-align:center; line-height:1.35;'>"
-                                f"<span style='font-weight:700;' title='Posição no Ranking e Score Ativo (0 a 100)'>{pos_rk_ex}<strong>{fmt_num(score_at, 1)}</strong></span>"
+                                f"<span style='font-weight:700;' title='{tit_sc_rk}'>{pos_rk_ex}<strong>{fmt_num(score_at, 1)}</strong>{tag_modo_rk}</span>"
                                 f"<br>{badge_v}"
                                 f"<br><small style='opacity:0.85; white-space:nowrap;' title='IFR 14 dias (RSI): {ifr_ic} | Notícias 30d: {html.escape(news_res_r)}'>{ifr_ic} | {news_ic}</small>"
                                 f"</td>"

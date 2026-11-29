@@ -94,7 +94,7 @@ TTL_NOTICIAS = 3 * 3600
 
 
 @st.cache_resource(show_spinner=False)
-def _criar_estado_persistente(_v: int = 2) -> dict:
+def _criar_estado_persistente(_v: int = 3) -> dict:
     """Criado uma única vez por processo.
 
     O Streamlit executa o app.py em um módulo novo a cada rerun: variáveis globais comuns
@@ -102,7 +102,7 @@ def _criar_estado_persistente(_v: int = 2) -> dict:
     """
     miss = object()
     limites = {
-        "yf": (1200, 900), "yf_leve": (1200, 900), "i10": (1200, 900), "news": (1200, TTL_NOTICIAS),
+        "yf": (1200, 900), "yf_leve": (1200, 900), "i10": (1200, 900), "news": (1200, 86400),
         "fund_det": (120, 3600), "divs_cart": (60, 1800), "divs_at": (80, 1800),
         "cambio": (8, 86400), "setores_id": (60, 86400), "i10_chart": (50, 300),
         "ohlcv": (35, 180), "hist_fund": (25, 900), "selic": (2, 43200),
@@ -1489,7 +1489,7 @@ class _NoticiasIndisponiveis(list):
 
 def _guardar_noticias(ticker: str, itens: list):
     falhou = getattr(itens, "falhou", False)
-    _CACHE_NEWS.set(ticker, itens, ttl=TTL_FALHA_NOTICIAS if falhou else TTL_NOTICIAS)
+    _CACHE_NEWS.set(ticker, itens, ttl=TTL_FALHA_NOTICIAS if falhou else None)
     if not falhou:
         agora = time.time()
         meta = _ESTADO["news_meta"]
@@ -1541,28 +1541,22 @@ def _fmt_status_noticias(tickers: list[str] | None = None, compacto: bool = Fals
         return (
             "🕒 Última atualiz. notícias: ainda não realizada."
             if compacto
-            else "🕒 **Última atualização das notícias:** ainda não realizada nesta sessão (atualização automática apenas após 3h)."
+            else "🕒 **Última atualização das notícias:** ainda não realizada nesta sessão."
         )
     dt_brt = datetime.fromtimestamp(ts_ult, tz=BRT)
     dt_str = dt_brt.strftime("%d/%m/%Y às %H:%M:%S")
     dt_curto = dt_brt.strftime("%d/%m %H:%M")
     idade_seg = max(0.0, time.time() - ts_ult)
+    idade_min = max(0, int(idade_seg // 60))
+    h_id, m_id = divmod(idade_min, 60)
+    idade_txt = f"{h_id}h {m_id:02d}min" if h_id else f"{m_id}min"
     if idade_seg < TTL_NOTICIAS:
-        falta_min = max(1, int(math.ceil((TTL_NOTICIAS - idade_seg) / 60.0)))
-        h_f, m_f = divmod(falta_min, 60)
-        falta_txt = f"{h_f}h {m_f:02d}min" if h_f else f"{m_f}min"
         if compacto:
-            return f"🕒 Notícias: {dt_curto} (próx. auto em {falta_txt})"
-        return (
-            f"🕒 **Última atualização das notícias:** {dt_str} BRT · "
-            f"_Atualização automática após 3h (restam ~{falta_txt})_"
-        )
+            return f"🕒 Notícias: {dt_curto} (há {idade_txt} · < 3h)"
+        return f"🕒 **Última atualização das notícias:** {dt_str} BRT (há **{idade_txt}** — menos de 3 horas atrás)."
     if compacto:
-        return f"🕒 Notícias: {dt_curto} (+3h, auto liberada)"
-    return (
-        f"🕒 **Última atualização das notícias:** {dt_str} BRT · "
-        "_Já passou de 3h (atualização automática liberada)_"
-    )
+        return f"🕒 Notícias: {dt_curto} (há {idade_txt} · +3h)"
+    return f"🕒 **Última atualização das notícias:** {dt_str} BRT (há **{idade_txt}** — mais de 3 horas atrás)."
 
 
 def _fetch_noticias_worker(ticker: str, cancel_ev: threading.Event | None = None, agora_ts: float | None = None):
@@ -8722,6 +8716,7 @@ with st.sidebar:
         st.session_state.pop("bg_paused_sig", None)
         st.session_state.pop("_bg_applied_job_id", None)
         st.session_state["bg_aviso_parado_oculto"] = False
+        st.session_state.pop("news_aviso_recente", None)
         for _k_rst in (
             "lote_pausado", "lote_parado", "lote_aviso_parado_oculto",
             "leve_pausado", "leve_parado", "leve_aviso_parado_oculto",
@@ -8730,22 +8725,6 @@ with st.sidebar:
             st.session_state[_k_rst] = False
         gc.collect()
         st.rerun()
-
-    if st.button(
-        "📰 Atualizar Notícias",
-        key="btn_atualizar_noticias_sb",
-        use_container_width=True,
-        help="Força a atualização imediata das notícias. Automaticamente, as notícias só atualizam após 3 horas.",
-    ):
-        _forcar_atualizacao_noticias()
-        st.session_state["_forcar_news_raiox"] = True
-        if not st.session_state.get("rankear_tickers") and not st.session_state.get("ms_news_sel"):
-            st.session_state["_aviso_news_sb"] = True
-        st.rerun()
-    slot_nw_ts_sb = st.empty()
-    slot_nw_ts_sb.caption(_fmt_status_noticias(compacto=True))
-    if st.session_state.pop("_aviso_news_sb", False) and not st.session_state.get("raiox_visivel"):
-        st.caption("ℹ️ Clique em **🏆 Rankear** na tabela ou abra o bloco de **Notícias** para buscar agora.")
 
     slot_copiar_ia = st.empty()
 
@@ -8963,9 +8942,6 @@ def _ler_cache_lote(cache: _BoundedTTLCache, chaves: list[str]) -> dict:
 
 dados_yf = _ler_cache_lote(_CACHE_YF, tks_cache_ler)
 dados_i10 = _ler_cache_lote(_CACHE_I10, tks_cache_ler)
-_tks_rx_forcar_nw = tuple(dict.fromkeys(t for t in (raiox_tk_ativo, ativo_url) if t))
-if st.session_state.pop("_forcar_news_raiox", False) and _tks_rx_forcar_nw:
-    buscar_noticias_lote(_tks_rx_forcar_nw)
 dados_news = _ler_sentimento_noticias_cache_lote(tuple(tks_cache_ler))
 
 for tk_rx_dir in (raiox_tk_ativo, ativo_url):
@@ -9515,6 +9491,35 @@ if resultados:
             st.session_state["_bg_rendered_itens"] = 0
         _frag_progresso_bg()
 
+    _aviso_nw_rec = st.session_state.get("news_aviso_recente")
+    if _aviso_nw_rec:
+        _tks_av_nw = _aviso_nw_rec.get("tickers") or []
+        _ts_av_nw = _aviso_nw_rec.get("ts")
+        if _ts_av_nw and (time.time() - float(_ts_av_nw)) < TTL_NOTICIAS:
+            _dt_av_str = datetime.fromtimestamp(float(_ts_av_nw), tz=BRT).strftime("%d/%m/%Y às %H:%M:%S")
+            _idade_min_av = max(0, int((time.time() - float(_ts_av_nw)) // 60))
+            _h_av, _m_av = divmod(_idade_min_av, 60)
+            _idade_av_txt = f"{_h_av}h {_m_av:02d}min" if _h_av else f"{_m_av}min"
+            with st.container(border=True):
+                c_nw_av1, c_nw_av2 = st.columns([3.0, 1.15], vertical_alignment="center")
+                with c_nw_av1:
+                    st.markdown(
+                        f"🕒 **Notícias mantidas do cache** — A última atualização das notícias antes deste pedido aconteceu em "
+                        f"**{_dt_av_str} BRT** (há **{_idade_av_txt}**, menos de 3 horas atrás)."
+                    )
+                with c_nw_av2:
+                    if st.button(
+                        "🔄 Atualizar Notícias",
+                        key="btn_atualizar_noticias_top",
+                        use_container_width=True,
+                        help="Recarregar as notícias agora mesmo tendo sido atualizadas há menos de 3 horas.",
+                    ):
+                        _forcar_atualizacao_noticias(_tks_av_nw or None)
+                        st.session_state.pop("news_aviso_recente", None)
+                        st.rerun()
+        else:
+            st.session_state.pop("news_aviso_recente", None)
+
 tab1, tab2, tab3 = st.tabs([
     f"📊 Tabela & Raio-X ({len(resultados)} ativos)",
     "⚖️ Comparar Ativos",
@@ -9742,7 +9747,6 @@ with tab1:
             if not raw_rk:
                 return
             exibir_tks = list(st.session_state.get("_tab1_exibir_tickers", []))
-            atuais_rk = set(st.session_state.get("rankear_tickers", set()))
             estava_interrompido = st.session_state.get("bg_estado") in ("pausado", "parado")
             st.session_state["bg_estado"] = "running"
             st.session_state.pop("bg_paused_sig", None)
@@ -9750,21 +9754,37 @@ with tab1:
             st.session_state["news_pausado"] = False
             st.session_state["news_parado"] = False
             st.session_state["news_aviso_parado_oculto"] = False
-            news_falhas = [t for t in exibir_tks if getattr(_CACHE_NEWS.get(t), "falhou", False)]
-            if news_falhas and all(t in atuais_rk for t in exibir_tks):
-                # Já rankeado, mas com falhas: tenta de novo só as notícias que falharam
-                prev_job_rk = st.session_state.pop("_bg_job", None)
-                if prev_job_rk is not None:
-                    prev_job_rk.stop()
-                _CACHE_NEWS.delete_keys(news_falhas)
-            elif not estava_interrompido and exibir_tks and all(t in atuais_rk for t in exibir_tks):
+
+            agora_nw = time.time()
+            meta_nw = _ESTADO["news_meta"]
+            tks_nw_atualizar: list[str] = []
+            tks_nw_recentes: list[str] = []
+            ts_recentes: list[float] = []
+            with meta_nw["lock"]:
+                for t_nw in exibir_tks:
+                    cached_nw = _CACHE_NEWS.get(t_nw)
+                    ts_nw = meta_nw["ts_por_ticker"].get(t_nw)
+                    if (
+                        cached_nw is _CACHE_MISS
+                        or getattr(cached_nw, "falhou", False)
+                        or ts_nw is None
+                        or (agora_nw - float(ts_nw)) >= TTL_NOTICIAS
+                    ):
+                        tks_nw_atualizar.append(t_nw)
+                        meta_nw["ts_por_ticker"].pop(t_nw, None)
+                    else:
+                        tks_nw_recentes.append(t_nw)
+                        ts_recentes.append(float(ts_nw))
+
+            if tks_nw_atualizar:
+                _CACHE_NEWS.delete_keys(tks_nw_atualizar)
+
+            if not estava_interrompido and exibir_tks:
                 prev_job_rk = st.session_state.pop("_bg_job", None)
                 if prev_job_rk is not None:
                     prev_job_rk.stop()
                 for c_mem in (_CACHE_YF, _CACHE_I10):
                     c_mem.delete_keys(exibir_tks)
-                if news_falhas:
-                    _CACHE_NEWS.delete_keys(news_falhas)
                 try:
                     _carregar_todos_ativos_b3_cached.clear()
                 except Exception:
@@ -9774,6 +9794,15 @@ with tab1:
                 except Exception:
                     pass
                 gc.collect()
+
+            if tks_nw_recentes:
+                st.session_state["news_aviso_recente"] = {
+                    "ts": max(ts_recentes),
+                    "tickers": tks_nw_recentes,
+                }
+            else:
+                st.session_state.pop("news_aviso_recente", None)
+
             st.session_state["rankear_tickers"] = set(exibir_tks)
 
         st.text_input(
@@ -11131,45 +11160,14 @@ with tab1:
                             placeholder="Digite sigla ou nome (ex: BBAS3, Banco do Brasil, CMIG, Cemig)",
                             key="ms_news_sel",
                         )
-                    qtd_news_ef = int(qtd_news)
-                    if tks_news_sel:
-                        alvo_news = [mapa_news_lbl_para_tk[x] for x in tks_news_sel if x in mapa_news_lbl_para_tk]
-                    elif rankear_tickers:
-                        alvo_news = [r["ticker"] for r in ativos_para_news[:qtd_news_ef] if r.get("_rankeado")]
-                    elif st.session_state.get("_news_exp_liberado"):
-                        alvo_news = [r["ticker"] for r in ativos_para_news[:qtd_news_ef]]
-                    else:
-                        alvo_news = []
+                    alvo_news = (
+                        [mapa_news_lbl_para_tk[x] for x in tks_news_sel if x in mapa_news_lbl_para_tk]
+                        if tks_news_sel
+                        else ([r["ticker"] for r in ativos_para_news[:int(qtd_news)] if r.get("_rankeado")] if rankear_tickers else [])
+                    )
                 else:
-                    qtd_news_ef = len(ativos_para_news)
                     tks_news_sel = []
-                    if rankear_tickers:
-                        alvo_news = [r["ticker"] for r in ativos_para_news if r.get("_rankeado")]
-                    elif st.session_state.get("_news_exp_liberado"):
-                        alvo_news = [r["ticker"] for r in ativos_para_news]
-                    else:
-                        alvo_news = []
-
-                c_nw_hdr1, c_nw_hdr2 = st.columns([2.8, 1.2], vertical_alignment="center")
-                with c_nw_hdr1:
-                    slot_nw_ts_exp = st.empty()
-                    slot_nw_ts_exp.markdown(_fmt_status_noticias(alvo_news or None))
-                with c_nw_hdr2:
-                    if st.button(
-                        "🔄 Atualizar Notícias",
-                        key="btn_atualizar_noticias_exp",
-                        use_container_width=True,
-                        help="Força a atualização imediata das notícias. Sem clique, as notícias só atualizam após 3 horas.",
-                    ):
-                        if not rankear_tickers and not tks_news_sel:
-                            st.session_state["_news_exp_liberado"] = True
-                            alvo_forcar = [r["ticker"] for r in ativos_para_news[:qtd_news_ef]]
-                            _forcar_atualizacao_noticias(alvo_forcar)
-                        elif tks_news_sel:
-                            _forcar_atualizacao_noticias(alvo_news)
-                        else:
-                            _forcar_atualizacao_noticias()
-                        st.rerun()
+                    alvo_news = [r["ticker"] for r in ativos_para_news if r.get("_rankeado")] if rankear_tickers else []
 
                 if st.session_state.pop("nw_btn_pause", False):
                     st.session_state["news_pausado"] = True
@@ -11186,10 +11184,10 @@ with tab1:
                     st.session_state["news_aviso_parado_oculto"] = True
 
                 if not alvo_news:
-                    st.info("Para economizar memória, a busca em lote de notícias é executada após clicar em **🏆 Rankear**, selecionar ativos específicos acima ou clicar em **🔄 Atualizar Notícias**.")
+                    st.info("Para economizar memória, a busca em lote de notícias é executada somente após clicar em **🏆 Rankear** na coluna Rank / Score da tabela ou ao selecionar ativos específicos acima.")
                 else:
                     n_nw_tab = sum(1 for tk_p in dict.fromkeys(alvo_news) if _CACHE_NEWS.get(tk_p) is _CACHE_MISS)
-                    nw_gerido_bg = (not tks_news_sel) and bool(rankear_tickers)
+                    nw_gerido_bg = (not tks_news_sel)
                     nw_pausado_on = bool(st.session_state.get("news_pausado"))
                     nw_parado_on = bool(st.session_state.get("news_parado"))
                     if nw_gerido_bg or n_nw_tab == 0 or (n_nw_tab > 0 and (nw_pausado_on or nw_parado_on)):
@@ -11225,13 +11223,9 @@ with tab1:
                             noticias_dict = buscar_noticias_lote(tuple(alvo_news), on_step=lambda: prog_nw.avancar(1.0))
                         finally:
                             prog_nw.fechar()
-                        slot_nw_ts_exp.markdown(_fmt_status_noticias(alvo_news or None))
-                        slot_nw_ts_sb.caption(_fmt_status_noticias(compacto=True))
                     else:
                         with st.spinner(f"Buscando últimas notícias no Google News para {len(alvo_news)} ativo(s)..."):
                             noticias_dict = buscar_noticias_lote(tuple(alvo_news))
-                        slot_nw_ts_exp.markdown(_fmt_status_noticias(alvo_news or None))
-                        slot_nw_ts_sb.caption(_fmt_status_noticias(compacto=True))
 
                     mapa_nomes_tab = {r["ticker"]: r["nome"] for r in resultados}
                     for t_n in alvo_news:

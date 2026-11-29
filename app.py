@@ -760,7 +760,7 @@ def analisar_sentimento_noticias(itens: list[dict], agora_ts: float | None = Non
             if any(k in t_norm for k in ("lucro", "resultado", "supera", "recorde", "reverte prejuizo")):
                 tem_balanco_pos = True
 
-    news_score = round(max(-10.0, min(10.0, soma_pts)), 1)
+    news_score = round(10.0 * math.tanh(soma_pts / 10.0), 1)
 
     if tem_rj:
         news_resumo = "🚨 Risco Crítico / RJ"
@@ -4245,7 +4245,7 @@ def _dados_faixa_preco(r: dict) -> dict:
     eh_banco_seg_fp = bool(r.get("eh_banco_seg", False)) or any(
         k in setor_norm_fp for k in ("banco", "intermediarios financeiros", "seguro", "previdencia")
     )
-    regra_sp_lbl = "P/VP(ROE/Ke) / Graham Adj · Setor Financeiro" if eh_banco_seg_fp else "DY 4% / Graham Adj 1,25x"
+    regra_sp_lbl = "P/VP(ROE/Ke) / Graham Adj · Setor Financeiro" if eh_banco_seg_fp else "DY 4% / Graham Adj 1,25x / Justo 1,30x"
 
     return {
         "tem_dados": (teto_f is not None or sobre_f is not None),
@@ -4491,7 +4491,7 @@ def gerar_justificativa_detalhada(r: dict, modo: str = "score_geral") -> str:
         if ifr_14 is not None:
             if trava_ifr_mm200:
                 partes.append(
-                    f"IFR em {fmt_num(ifr_14, 1)}, porém com trava de tendência acionada (preço >10% abaixo da MM200 sem recuperar MM20), "
+                    f"IFR em {fmt_num(ifr_14, 1)}, porém com trava de tendência acionada (preço >10% abaixo da MM200), "
                     "evitando sinal falso de compra em queda."
                 )
             elif 35.0 <= ifr_14 <= 48.0:
@@ -4555,7 +4555,7 @@ def gerar_justificativa_detalhada(r: dict, modo: str = "score_geral") -> str:
     else:
         if score_lp >= 72.0:
             abertura = "Combina números muito fortes de longo prazo"
-        elif score_lp >= 58.0:
+        elif score_lp >= 58.0 and not (roe is not None and roe < 8.0):
             abertura = "Apresenta boa consistência fundamentalista"
         else:
             abertura = "Mostra fundamentos mais moderados nesta leitura"
@@ -4583,7 +4583,7 @@ def gerar_justificativa_detalhada(r: dict, modo: str = "score_geral") -> str:
         sinais_alerta_cp.append(f"IFR esticado em {fmt_num(ifr_14, 1)} (sobrecompra)")
     elif ifr_14 is not None and ifr_14 < 30.0:
         sinais_alerta_cp.append(f"IFR fortemente sobrevendido ({fmt_num(ifr_14, 1)})")
-    if news_score < 0.0:
+    if news_score <= -2.0:
         sinais_alerta_cp.append(f"pressão de notícias negativas recentes ({news_score:+.1f} — {news_resumo})")
     if dist_mm200 is not None and dist_mm200 < -10.0:
         sinais_alerta_cp.append(f"preço {abs(dist_mm200):.1f}% abaixo da MM200")
@@ -4642,15 +4642,15 @@ def gerar_relatorio_auditoria_ia(
         "## 2. METODOLOGIA, FÓRMULAS E PESOS DO SCORE",
         "- Score Geral (0–100) = 0,70 × Score_LP + 0,30 × Score_CP (com trava: se LP < 55, Geral ≤ LP + 8).",
         "- Score Longo Prazo (LP, 0–100) por 3 trilhas setoriais:",
-        "  • Valuation (até 35 pts): MS Consolidada pela mediana dos métodos independentes (Dividendos Sustentáveis com fusão Bazin/Proj se diff < 10%, Graham Ajustado por ROE/Ke=14% e Múltiplo Justo setorial) com piso -100% [até 20 pts × Fator de Confiança] + Múltiplos [10 pts] + Dividendos/FCF [5 pts].",
-        "  • Rentabilidade (até 30 pts): Bancos (ROE 20 com 14%→13 pts + Cresc/Estab. Lucro 5a 10); Utilities (ROE 10, ROIC 10, Marg. Líq 5, Marg. EBIT 5); Commodities (ROIC 14, ROE 8, Marg. Líq 4, Marg. EBIT 4); Geral (ROE 12, ROIC 10, Marg. Líq 5, Marg. EBIT 3).",
-        "  • Saúde & Crescimento (até 30 pts): Bancos (Proventos Consecutivos 6a 10, Cresc. 5a 10, P/VP Justo vs ROE 10); Utilities (Dív.Líq/EBITDA 14, Liq. Corr 4, Cresc. 6, Estab. EBIT/ROIC 6); Commodities (Dív.Líq/EBITDA 15, Liq. Corr >=0,85x 5, Cresc. Suavizado 5, Solidez/FCF 5); Geral (Dív.Líq/EBITDA ou Dív/PL 12, Liq. Corr 8, Cresc. 10).",
+        "  • Valuation (até 35 pts): MS Consolidada = mediana do tripé {Bazin Dinâmico, Graham Ajustado por ROE/Ke=14%, Múltiplo Justo setorial}, limitada a [-100%, +150%] (Cíclicas: máx +35%); pontos de MS (-40% a +60% → 0–20) × Fator de Confiança (1 método 0,65; 2 métodos 0,85; 3 métodos 1,0) + Múltiplos [10 pts] + Dividendos/FCF [5 pts].",
+        "  • Rentabilidade (até 30 pts): Bancos (ROE até 20, com 13 pts em ROE 14% + Cresc/Estab. Lucro 10); Utilities (ROIC 12, ROE 10, Marg. EBIT 8); Commodities (ROIC 16, Marg. EBIT 8, ROE 6); Real Estate (ROE 15, Marg. Bruta 15); Geral (ROE 12, ROIC 10, Marg. Líq 8).",
+        "  • Saúde & Crescimento (até 30 pts): Bancos (Proventos Consecutivos 10, Cresc. 10, P/VP Justo vs ROE 10); Utilities (Dív.Líq/EBITDA 14 [transmissoras descontam 1,5x], Liq. Corr 4, Marg. EBIT/ROIC 7, Cresc. 5); Commodities (Dív.Líq/EBITDA 16, FCF Yield 10, Liq. Corr 4); Real Estate (Dív/PL 15, Liq. Corr 8, Cresc. 7); Geral (Dív.Líq/EBITDA ou Dív/PL 12, Liq. Corr 8, Cresc. 10).",
         "  • Notícias LP (até 5 pts): News Score (-10 a +10) normalizado para 0–5 (com blacklist SEO e filtro de trimestre defasado).",
         "  • Trava Anti-Armadilha: limita LP a 50 pts se Marg. Líq < 0 (não-bancos), ROE < 0, Dív.Líq/EBITDA > 4,5x (ou Dív/PL > 3,0x não-utilities) ou RJ/falência.",
         "- Score Curto Prazo (CP, 0–100):",
-        "  • Médias Móveis MM20/MM50/MM200 (35 pts) + IFR 14d com trava máx 15 pts se Cotação < 0,90×MM200 sem recuperar MM20 inclinada (30 pts) + Volume Direcional 5d/60d (15 pts) + Força Relativa vs IBOV 30d (10 pts) + News Score 30d (10 pts).",
-        "- Faixa de Preço do Modelo: Teto com Margem = min(Graham Adj, PT_div_ref × 0,85) com PT_div_ref = 0,60×PT_Bazin_Atual_ou_Proj + 0,40×PT_Mediana_6a (<=1,25×PT_Bazin_Atual); Sobrepreço = Bancos min(Graham Adj, VPA × clamp(ROE/14%, 0,65, 1,50)); demais min(1,25×Graham Adj, DPA/0,04).",
-        "- Vereditos: Crítico -> Esticado (IFR>=70 ou Cotação > Sobrepreço) -> Indeciso (|LP-CP|>=20, News<=-2,5, lucro sólido com news<0, ou ROE<8% com histórico) -> Excelente (Geral>=72, LP>=70, MS>10% e Cotação<=Sobrepreço) -> Bom (Desc. Patr. se P/VP<=1,05 / Qualidade / Acúmulo LP) -> Regular.",
+        "  • Médias Móveis (35 pts: MM200 até 15 + MM50 até 12 + MM20 até 8) + IFR 14d (30 pts; trava máx 12 pts se Cotação < 0,90×MM200) + Volume Direcional 5d/60d (15 pts) + Força Relativa vs IBOV 30d (10 pts) + News Score 30d (10 pts).",
+        "- Faixa de Preço do Modelo: Teto com Margem = min(Graham Adj, 0,85 × [Bazin Dinâmico | Preço Justo Consolidado p/ Bancos | Múltiplo Justo p/ Utilities em capex]); Sobrepreço: Bancos = VPA × clamp(ROE/14%, 0,80, 1,60) × 1,15; demais = min(1,25×Graham Adj, DPA ref/0,04, 1,30×Preço Justo Consolidado), sempre >= 1,15×Teto. Em Cíclicas o Preço Justo Consolidado é limitado a MS +35% (lucro de pico de ciclo).",
+        "- Vereditos: Crítico (prejuízo, PL negativo, ROE<=0, alavancagem>4,5x em Utilities/Geral, RJ) -> Esticado (IFR>=70 ou Cotação > Sobrepreço com queda < 20% da máxima 52s) -> Regular 'Acima do Valor Justo' (Cotação > Sobrepreço com queda >= 20% da máxima 52s) -> Indeciso (LP>=70 e CP<40, LP<50 e CP>=70, ou News<=-4) -> Excelente (Geral>=72, LP>=70, MS>10% e Cotação<=Teto) -> Bom (Geral>=60 e LP>=60: P/VP<=0,95 / DY>=7,5% / ROE>=16% e ROIC>=12% / Equilibrado) -> Regular.",
         "",
     ]
 
@@ -6131,6 +6131,9 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         pts_ord = sorted(pts_tripe)
         mid_m = len(pts_ord) // 2
         pt_justo_consolidado = pts_ord[mid_m] if (len(pts_ord) % 2 == 1) else ((pts_ord[mid_m - 1] + pts_ord[mid_m]) / 2.0)
+        if eh_ciclica:
+            # Lucro de pico de ciclo infla Graham/Múltiplo Justo: limita o preço justo a +35% de margem de segurança
+            pt_justo_consolidado = min(pt_justo_consolidado, cot / 0.65)
         ms_bruta = ((pt_justo_consolidado - cot) / pt_justo_consolidado) * 100.0 if pt_justo_consolidado > 0 else -100.0
         ms_consolidada = max(-100.0, min(150.0, ms_bruta))
         ms_para_pts = max(-40.0, min(60.0, ms_consolidada))
@@ -6160,10 +6163,11 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         dpa_ref_sp = max(dpa_12m_v, dpa_med_5a * 0.85) if (dpa_12m_v > 0 or dpa_med_5a > 0) else 0.0
         p_yield_4pct = (dpa_ref_sp / 0.04) if dpa_ref_sp > 0 else None
         p_graham_125 = (float(graham) * 1.25) if (graham and graham > 0) else None
+        p_justo_130 = (float(pt_justo_consolidado) * 1.30) if (pt_justo_consolidado and pt_justo_consolidado > 0) else None
         if em_capex_utilities and pt_mult_justo:
-            cands_sp = [x for x in (p_graham_125, float(pt_mult_justo) * 1.15) if x is not None]
+            cands_sp = [x for x in (p_graham_125, float(pt_mult_justo) * 1.15, p_justo_130) if x is not None]
         else:
-            cands_sp = [x for x in (p_graham_125, p_yield_4pct) if x is not None]
+            cands_sp = [x for x in (p_graham_125, p_yield_4pct, p_justo_130) if x is not None]
         preco_sobrepreco = min(cands_sp) if cands_sp else None
 
     if preco_sobrepreco is not None and preco_teto_modelo is not None and preco_teto_modelo > 0:
@@ -6401,8 +6405,13 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         veredito = "🔴 Crítico (Alavancagem Perigosa)"
     elif news_tem_rj:
         veredito = "🔴 Crítico (Risco de Falência/RJ)"
-    elif (ifr_14 is not None and ifr_14 >= 70.0) or (preco_sobrepreco is not None and cot > 0.0 and cot > float(preco_sobrepreco)):
+    elif (ifr_14 is not None and ifr_14 >= 70.0) or (
+        preco_sobrepreco is not None and cot > 0.0 and cot > float(preco_sobrepreco)
+        and not (dist_max_52s_pct is not None and dist_max_52s_pct <= -20.0)
+    ):
         veredito = "🟣 Esticado (Alerta Topo/Sobrepreço)"
+    elif preco_sobrepreco is not None and cot > 0.0 and cot > float(preco_sobrepreco):
+        veredito = "🟡 Regular (Acima do Valor Justo do Modelo)"
     elif score_lp >= 70.0 and score_cp < 40.0:
         veredito = "🟠 Indeciso (Aguardar Estabilização Técnica)"
     elif score_lp < 50.0 and score_cp >= 70.0:
@@ -9521,7 +9530,7 @@ with tab3:
                     x for x in pool_bruto
                     if float(x.get("cotacao") or 0.0) > 0.0
                     and not x.get("eh_value_trap")
-                    and not str(x.get("veredito", "")).startswith(("🔴 Crítico", "🟣 Esticado"))
+                    and not str(x.get("veredito", "")).startswith(("🔴 Crítico", "🟣 Esticado", "🟡 Regular (Acima"))
                 ]
 
                 if not elegiveis_ap:

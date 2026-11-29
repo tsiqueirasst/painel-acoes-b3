@@ -2517,7 +2517,8 @@ def carregar_tickers_por_setor(setor_ids: tuple[str, ...], _v: int = 4) -> dict[
 
     def _one_setor(sid: str):
         url_s = f"https://www.fundamentus.com.br/resultado.php?setor={sid}"
-        for tentativa in range(4):
+        for tentativa in range(3):
+            time.sleep(0.6 + 0.5 * tentativa)  # ritmo educado: evita bloqueio por excesso de requisições
             try:
                 linhas = _ler_tabela_fundamentus(url_s)
                 papeis_ok = [row.get("Papel", "").strip().upper() for row in linhas if row.get("Papel", "").strip()]
@@ -2525,7 +2526,6 @@ def carregar_tickers_por_setor(setor_ids: tuple[str, ...], _v: int = 4) -> dict[
                     return sid, papeis_ok
             except Exception:
                 pass
-            time.sleep(0.4 * (tentativa + 1))
         return sid, None
 
     faltantes: list[str] = []
@@ -2538,8 +2538,8 @@ def carregar_tickers_por_setor(setor_ids: tuple[str, ...], _v: int = 4) -> dict[
             faltantes.append(sid)
 
     if faltantes:
-        with ThreadPoolExecutor(max_workers=2) as ex:
-            for sid, papeis in ex.map(_one_setor, faltantes):
+        with ThreadPoolExecutor(max_workers=1) as ex:
+            for sid, papeis in ex.map(_one_setor, faltantes[:14]):
                 if papeis is None:
                     continue  # falha: não cacheia, tenta de novo na próxima execução
                 _CACHE_SETORES_ID.set(sid, papeis)
@@ -7254,6 +7254,13 @@ with st.sidebar:
             key="sb_busca_tickers",
             placeholder="Ex: BBAS3, BBDC3, TAEE11",
         )
+    _tent_setor = int(st.session_state.get("_tent_setor", 0))
+    if _tent_setor < 8:
+        st.session_state["_tent_setor"] = _tent_setor + 1
+        time.sleep(1.0)
+        st.rerun()
+else:
+    st.session_state["_tent_setor"] = 0
 
     with st.container(border=True):
         st.markdown(

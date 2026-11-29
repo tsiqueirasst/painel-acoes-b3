@@ -415,6 +415,17 @@ def _classificar_sentimento_noticia(titulo: str, fonte: str = "", link: str = ""
     t = _norm_txt(titulo)
     t_work = f" {' '.join(re.sub(r'[^a-z0-9%]+', ' ', t).split())} "
 
+    # Manchete em forma de pergunta/opinião (clickbait de SEO) não é fato: neutraliza
+    if titulo.strip().endswith("?") or "vale a pena" in t:
+        return "📰 Notícia", "neutro", 0.0
+
+    # Notícia só de movimento de preço já é medida por IFR/médias móveis: reduz o peso (evita dupla contagem)
+    kws_fundamento = (
+        "lucro", "resultado", "receita", "dividendo", "provento", "jcp", "prejuizo",
+        "ebitda", "margem", "balanco", "guidance", "divida", "trimestre", "payout",
+    )
+    fator_preco = 1.0 if any(k in t for k in kws_fundamento) else 0.4
+
     critico_kw = (
         "recuperacao judicial", "pedido de falencia", "falencia", "fraude",
         "calote", "default", "cvm investiga", "investigada pela cvm",
@@ -649,11 +660,11 @@ def _classificar_sentimento_noticia(titulo: str, fonte: str = "", link: str = ""
             nota_neg = min(-4.0, nota_neg)
         else:
             nota_neg = min(-2.0, nota_neg)
-        pts_final = round(max(-8.0, nota_neg), 1)
+        pts_final = round(max(-8.0, nota_neg) * fator_preco, 1)
         return "🔴 Atenção", "negativo", pts_final
 
     if pts_pos > 0.0:
-        pts_final = round(min(4.0, max(1.5, pts_pos)), 1)
+        pts_final = round(min(4.0, max(1.5, pts_pos)) * fator_preco, 1)
         return "🟢 Positivo/Provento", "positivo", pts_final
 
     corp_kw = (

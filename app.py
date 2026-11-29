@@ -16,7 +16,7 @@ import time
 import xml.etree.ElementTree as ET
 import zipfile
 from collections import OrderedDict
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from urllib.parse import urlencode
@@ -126,6 +126,75 @@ def _limpar_caches_memoria():
     for c_mem in _TODAS_CACHES_MEMORIA:
         c_mem.clear()
     gc.collect()
+
+
+class _ProgressoLote:
+    def __init__(self, titulo: str, total_peso: float):
+        self.titulo = titulo
+        self.total_peso = max(1.0, float(total_peso))
+        self.peso_feito = 0.0
+        self.inicio = time.monotonic()
+        self.etapa = ""
+        self.etapa_feitos = 0
+        self.etapa_total = 0
+        self._last_ui_ts = 0.0
+        self._box = st.empty()
+        self._lbl = None
+        self._bar = None
+        self._render(forcar=True)
+
+    @staticmethod
+    def _fmt_eta(segs: float) -> str:
+        s = max(0, int(round(segs)))
+        if s < 60:
+            return f"~{s}s restantes"
+        m, r = divmod(s, 60)
+        if m < 60:
+            return f"~{m}m {r:02d}s restantes"
+        h, m = divmod(m, 60)
+        return f"~{h}h {m:02d}m restantes"
+
+    def _render(self, forcar: bool = False):
+        agora = time.monotonic()
+        if not forcar and (agora - self._last_ui_ts) < 0.12 and self.peso_feito < self.total_peso:
+            return
+        self._last_ui_ts = agora
+        frac = min(1.0, max(0.0, self.peso_feito / self.total_peso))
+        pct = frac * 100.0
+        elapsed = agora - self.inicio
+        if self.peso_feito >= self.total_peso:
+            eta_txt = "Concluído"
+        elif self.peso_feito >= 2.0 and elapsed >= 0.8:
+            rate = self.peso_feito / elapsed
+            eta_seg = (self.total_peso - self.peso_feito) / rate if rate > 0 else 0.0
+            eta_txt = self._fmt_eta(eta_seg)
+        else:
+            eta_txt = "calculando tempo restante..."
+        etapa_txt = ""
+        if self.etapa:
+            cnt_txt = f" ({self.etapa_feitos}/{self.etapa_total})" if self.etapa_total > 0 else ""
+            etapa_txt = f" · Etapa: {self.etapa}{cnt_txt}"
+        msg = f"⏳ **{self.titulo}** — **{fmt_num(pct, 1)}%** ({eta_txt}{etapa_txt})"
+        if self._bar is None:
+            with self._box.container():
+                self._lbl = st.empty()
+                self._bar = st.progress(frac)
+        self._lbl.markdown(msg)
+        self._bar.progress(frac)
+
+    def definir_etapa(self, etapa: str, total_etapa: int):
+        self.etapa = etapa
+        self.etapa_feitos = 0
+        self.etapa_total = max(0, int(total_etapa))
+        self._render(forcar=True)
+
+    def avancar(self, peso: float = 1.0):
+        self.etapa_feitos += 1
+        self.peso_feito = min(self.total_peso, self.peso_feito + float(peso))
+        self._render(forcar=(self.peso_feito >= self.total_peso))
+
+    def fechar(self):
+        self._box.empty()
 
 BESST_SETORES = {
     "Intermediários Financeiros",
@@ -951,7 +1020,7 @@ def analisar_sentimento_noticias(itens: list[dict], agora_ts: float | None = Non
         "top_noticia_pos": top_pos,
     }
 
-def buscar_noticias_lote(tickers_tuple: tuple[str, ...], _v: int = 3) -> dict[str, list[dict]]:
+def buscar_noticias_lote(tickers_tuple: tuple[str, ...], _v: int = 3, on_step=None) -> dict[str, list[dict]]:
     if not tickers_tuple:
         return {}
     agora_ts = time.time()
@@ -1018,14 +1087,18 @@ def buscar_noticias_lote(tickers_tuple: tuple[str, ...], _v: int = 3) -> dict[st
 
     if faltantes:
         with ThreadPoolExecutor(max_workers=6) as ex:
-            for t, res in ex.map(_one, faltantes):
+            futs = [ex.submit(_one, tk_f) for tk_f in faltantes]
+            for fut in as_completed(futs):
+                t, res = fut.result()
                 _CACHE_NEWS.set(t, res)
                 out[t] = res
+                if on_step:
+                    on_step()
         gc.collect()
     return out
 
-def buscar_sentimento_noticias_lote(tickers_tuple: tuple[str, ...]) -> dict[str, dict]:
-    noticias_lote = buscar_noticias_lote(tickers_tuple)
+def buscar_sentimento_noticias_lote(tickers_tuple: tuple[str, ...], on_step=None) -> dict[str, dict]:
+    noticias_lote = buscar_noticias_lote(tickers_tuple, on_step=on_step)
     agora_ts = time.time()
     out: dict[str, dict] = {}
     for tk in tickers_tuple:
@@ -1285,7 +1358,7 @@ def _fetch_investidor10(ticker: str) -> tuple[str, dict]:
             soup.decompose()
 
 
-def buscar_investidor10_lote(tickers_tuple: tuple[str, ...], _v: int = 2) -> dict[str, dict]:
+def buscar_investidor10_lote(tickers_tuple: tuple[str, ...], _v: int = 2, on_step=None) -> dict[str, dict]:
     if not tickers_tuple:
         return {}
     out: dict[str, dict] = {}
@@ -1303,9 +1376,13 @@ def buscar_investidor10_lote(tickers_tuple: tuple[str, ...], _v: int = 2) -> dic
 
     if faltantes:
         with ThreadPoolExecutor(max_workers=4) as ex:
-            for tk, dados in ex.map(_fetch_investidor10, faltantes):
+            futs = [ex.submit(_fetch_investidor10, tk_f) for tk_f in faltantes]
+            for fut in as_completed(futs):
+                tk, dados = fut.result()
                 _CACHE_I10.set(tk, dados)
                 out[tk] = dados
+                if on_step:
+                    on_step()
         gc.collect()
     return out
 
@@ -2725,7 +2802,7 @@ def _fetch_yf(ticker: str) -> tuple[str, dict]:
     except Exception:
         return ticker, {}
 
-def buscar_yahoo_lote(tickers_tuple: tuple[str, ...], _v: int = 2) -> dict[str, dict]:
+def buscar_yahoo_lote(tickers_tuple: tuple[str, ...], _v: int = 2, on_step=None) -> dict[str, dict]:
     if not tickers_tuple:
         return {}
     resultados: dict[str, dict] = {}
@@ -2743,9 +2820,13 @@ def buscar_yahoo_lote(tickers_tuple: tuple[str, ...], _v: int = 2) -> dict[str, 
 
     if faltantes:
         with ThreadPoolExecutor(max_workers=4) as executor:
-            for ticker, dados in executor.map(_fetch_yf, faltantes):
+            futs = [executor.submit(_fetch_yf, tk_f) for tk_f in faltantes]
+            for fut in as_completed(futs):
+                ticker, dados = fut.result()
                 _CACHE_YF.set(ticker, dados)
                 resultados[ticker] = dados
+                if on_step:
+                    on_step()
         gc.collect()
     return resultados
 
@@ -2826,7 +2907,7 @@ def _fetch_yf_leve(ticker: str) -> tuple[str, dict]:
         return ticker, {}
 
 
-def buscar_yahoo_leve_lote(tickers_tuple: tuple[str, ...]) -> dict[str, dict]:
+def buscar_yahoo_leve_lote(tickers_tuple: tuple[str, ...], on_step=None) -> dict[str, dict]:
     if not tickers_tuple:
         return {}
     resultados: dict[str, dict] = {}
@@ -2848,9 +2929,13 @@ def buscar_yahoo_leve_lote(tickers_tuple: tuple[str, ...]) -> dict[str, dict]:
 
     if faltantes:
         with ThreadPoolExecutor(max_workers=4) as executor:
-            for ticker, dados in executor.map(_fetch_yf_leve, faltantes):
+            futs = [executor.submit(_fetch_yf_leve, tk_f) for tk_f in faltantes]
+            for fut in as_completed(futs):
+                ticker, dados = fut.result()
                 _CACHE_YF_LEVE.set(ticker, dados)
                 resultados[ticker] = dados
+                if on_step:
+                    on_step()
         gc.collect()
     return resultados
 
@@ -7344,7 +7429,29 @@ for ex in (raiox_tk_ativo, ativo_url):
         tickers_para_yf.append(ex)
 
 if tickers_para_yf:
-    with st.spinner(f"Buscando dados de 6 anos, indicadores fundamentalistas, técnicos e notícias para {len(tickers_para_yf)} ativo(s)..."):
+    n_yf_f = sum(1 for tk_p in dict.fromkeys(tickers_para_yf) if _CACHE_YF.get(tk_p) is _CACHE_MISS)
+    n_nw_f = sum(1 for tk_p in dict.fromkeys(tickers_para_yf) if _CACHE_NEWS.get(tk_p) is _CACHE_MISS)
+    n_i10_f = sum(1 for tk_p in dict.fromkeys(tickers_para_yf) if _CACHE_I10.get(tk_p) is _CACHE_MISS)
+    total_peso_p = (n_yf_f * 2.0) + (n_nw_f * 1.0) + (n_i10_f * 2.0)
+    if total_peso_p > 0:
+        prog_main = _ProgressoLote(
+            f"Carregando dados de 6 anos, técnicos e notícias para {len(tickers_para_yf)} ativo(s)",
+            total_peso_p,
+        )
+        try:
+            if n_yf_f > 0:
+                prog_main.definir_etapa("Yahoo Finance", n_yf_f)
+            dados_yf = buscar_yahoo_lote(tuple(tickers_para_yf), on_step=lambda: prog_main.avancar(2.0))
+            if n_nw_f > 0:
+                prog_main.definir_etapa("Notícias", n_nw_f)
+            dados_news = buscar_sentimento_noticias_lote(tuple(tickers_para_yf), on_step=lambda: prog_main.avancar(1.0))
+            if n_i10_f > 0:
+                prog_main.definir_etapa("Investidor10", n_i10_f)
+            dados_i10 = buscar_investidor10_lote(tuple(tickers_para_yf), on_step=lambda: prog_main.avancar(2.0))
+            ibov_ret_30d_global = buscar_ret_ibov_30d()
+        finally:
+            prog_main.fechar()
+    else:
         dados_yf = buscar_yahoo_lote(tuple(tickers_para_yf))
         dados_news = buscar_sentimento_noticias_lote(tuple(tickers_para_yf))
         dados_i10 = buscar_investidor10_lote(tuple(tickers_para_yf))
@@ -8359,7 +8466,23 @@ with tab1:
                 if r["ticker"] not in dados_yf and r["ticker"] not in dados_yf_leve
             )
             if alvos_leve:
-                dados_yf_leve.update(buscar_yahoo_leve_lote(alvos_leve))
+                n_leve_f = sum(
+                    1 for tk_p in dict.fromkeys(alvos_leve)
+                    if (_CACHE_YF.get(tk_p) is _CACHE_MISS or not _CACHE_YF.get(tk_p))
+                    and _CACHE_YF_LEVE.get(tk_p) is _CACHE_MISS
+                )
+                if n_leve_f >= 4:
+                    prog_leve = _ProgressoLote(
+                        f"Carregando variação do dia e Preço Teto 6a ({n_leve_f} ativo(s))",
+                        float(n_leve_f),
+                    )
+                    try:
+                        prog_leve.definir_etapa("Yahoo Finance (leve)", n_leve_f)
+                        dados_yf_leve.update(buscar_yahoo_leve_lote(alvos_leve, on_step=lambda: prog_leve.avancar(1.0)))
+                    finally:
+                        prog_leve.fechar()
+                else:
+                    dados_yf_leve.update(buscar_yahoo_leve_lote(alvos_leve))
                 mapa_base_todos_l = {a["ticker"]: a for a in todos_ativos}
                 set_alvos_l = set(alvos_leve)
                 if len(lista_tab) <= 60:
@@ -9290,8 +9413,20 @@ with tab1:
                 if not alvo_news:
                     st.info("Para economizar memória, a busca em lote de notícias é executada após clicar em **🏆 Rankear** na tabela ou ao selecionar ativos específicos acima.")
                 else:
-                    with st.spinner(f"Buscando últimas notícias no Google News para {len(alvo_news)} ativo(s)..."):
-                        noticias_dict = buscar_noticias_lote(tuple(alvo_news))
+                    n_nw_tab = sum(1 for tk_p in dict.fromkeys(alvo_news) if _CACHE_NEWS.get(tk_p) is _CACHE_MISS)
+                    if n_nw_tab >= 4:
+                        prog_nw = _ProgressoLote(
+                            f"Buscando últimas notícias para {n_nw_tab} ativo(s)",
+                            float(n_nw_tab),
+                        )
+                        try:
+                            prog_nw.definir_etapa("Google News", n_nw_tab)
+                            noticias_dict = buscar_noticias_lote(tuple(alvo_news), on_step=lambda: prog_nw.avancar(1.0))
+                        finally:
+                            prog_nw.fechar()
+                    else:
+                        with st.spinner(f"Buscando últimas notícias no Google News para {len(alvo_news)} ativo(s)..."):
+                            noticias_dict = buscar_noticias_lote(tuple(alvo_news))
 
                     mapa_nomes_tab = {r["ticker"]: r["nome"] for r in resultados}
                     for t_n in alvo_news:

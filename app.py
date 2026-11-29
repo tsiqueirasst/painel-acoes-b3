@@ -1086,6 +1086,15 @@ def _classificar_noticia(titulo: str) -> str:
     return _classificar_sentimento_noticia(titulo)[0]
 
 
+_RJ_PAT = re.compile(r"recuperacao (?:extra)?judicial|pedido de falencia|\bfalencia\b")
+_RJ_SAIDA = re.compile(r"\b(?:sai|saiu|saida|encerra|encerrou|encerramento|fim|termino)\b(?:\s+\w+){0,3}\s+recuperacao")
+
+
+def _titulo_sinaliza_rj(t_norm: str) -> bool:
+    """RJ/falência na manchete, ignorando notícias de saída da recuperação."""
+    return bool(_RJ_PAT.search(t_norm)) and not _RJ_SAIDA.search(t_norm)
+
+
 # --- CLASSIFICADOR DE NOTÍCIAS V2: ASSUNTO x DIREÇÃO x INTENSIDADE ---
 # assunto: (peso, invertido). Invertido = quando cai é bom (despesa, dívida, prejuízo...)
 _NEWS_SUBJ = {
@@ -1120,7 +1129,7 @@ _NEWS_DIR = {
     "reduz": -2.0, "reduziu": -2.0, "reducao": -2.0, "diminui": -2.0, "diminuiu": -2.0,
     "encolhe": -2.0, "encolheu": -2.0, "encolheram": -2.0, "piora": -2.0, "piorou": -2.0, "pioraram": -2.0,
     "deteriora": -2.0, "desacelera": -2.0, "desacelerou": -2.0, "desaceleracao": -2.0,
-    "freia": -1.8, "freou": -1.8, "baixa": -1.5,
+    "freia": -1.8, "freou": -1.8, "baixa": -1.5, "menor": -1.8, "menores": -1.8,
     "diminuir": -2.0, "cair": -2.0, "reduzir": -2.0, "encolher": -2.0, "despencar": -3.0, "desabar": -3.0, "cortar": -2.5,
     "subir": 2.0, "crescer": 2.0, "aumentar": 2.0, "disparar": 3.0, "saltar": 3.0,
 }
@@ -1161,6 +1170,7 @@ _NEWS_FRASES = (
     ("pressao", -1.5), ("crise", -2.0),
     ("reforca compra", 1.2), ("recomendacao de compra", 1.0), ("potencial de alta", 0.8),
     ("rebaixa preco alvo", -1.8), ("corta previsao", -1.5),
+    (" data de corte ", 0.0), (" data com ", 0.0),
 )
 
 
@@ -1189,9 +1199,9 @@ def _classificar_sentimento_noticia(titulo: str, fonte: str = "", link: str = ""
         "recuperacao judicial", "pedido de falencia", "falencia", "fraude",
         "calote", "default", "cvm investiga", "investigada pela cvm",
         "investigacao da cvm", "pf investiga", "mpf investiga",
-        "rombo", "intervencao", "liquidacao extrajudicial",
+        "rombo", "intervencao", "liquidacao extrajudicial", "recuperacao extrajudicial",
     )
-    if any(k in t_work for k in critico_kw):
+    if any(k in t_work for k in critico_kw) and not _RJ_SAIDA.search(t_work):
         return "🚨 Risco Crítico", "critico", -7.0
     # OPA/oferta pública é evento societário de preço (não fundamento): não pontua como notícia positiva/negativa
     if re.search(r"\bopa\b|oferta publica", t_work):
@@ -1412,7 +1422,7 @@ def analisar_sentimento_noticias(itens: list[dict], agora_ts: float | None = Non
                         break
             if not mesmo_ev:
                 eventos_vistos.append([ts, toks_ev, nums_ev, pts, fator_trim])
-        if "recuperacao judicial" in t_norm or "pedido de falencia" in t_norm or "falencia" in t_norm:
+        if _titulo_sinaliza_rj(t_norm):
             tem_rj = True
         if cat in ("critico", "negativo") and saldo_manchete < 0.0:
             cand_n = (impacto, ts)
@@ -5520,7 +5530,7 @@ def gerar_justificativa_detalhada(r: dict, modo: str = "score_geral") -> str:
         riscos_trap.append(f"ROE negativo ({fmt_num(roe, 1)}%)")
     if (not eh_banco_seg) and (div_liq_ebitda is not None) and div_liq_ebitda > 4.5:
         riscos_trap.append(f"alavancagem crítica (Dív.Líq/EBITDA de {fmt_num(div_liq_ebitda)}x)")
-    elif (not eh_banco_seg) and (not eh_utilities) and (div_brut_patrim is not None) and div_brut_patrim > 3.0:
+    elif (not eh_banco_seg) and (not eh_utilities) and (div_brut_patrim is not None) and div_brut_patrim > 3.0 and (div_liq_ebitda is None or div_liq_ebitda > 3.5):
         riscos_trap.append(f"endividamento elevado (Dívida/PL de {fmt_num(div_brut_patrim)}x)")
     if news_tem_rj:
         riscos_trap.append("menção recente a recuperação judicial ou falência nas notícias")
@@ -7619,6 +7629,14 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
             div_liq_para_trava = min(float(div_liq_efetiva), div_est * 1.25)
         else:
             div_liq_para_trava = None
+    # Dív.Bruta/PL > 3x só é crítica quando o Dív.Líq/EBITDA não a desmente (arrendadoras, varejo IFRS 16 e concessões têm PL pequeno)
+    alav_dpl_critica = bool(
+        (not eh_banco_seg)
+        and (not eh_utilities)
+        and div_brut_patrim is not None
+        and float(div_brut_patrim) > 3.0
+        and (div_liq_para_trava is None or float(div_liq_para_trava) > 3.5)
+    )
 
     # === 0.1) DIVIDENDO RECORRENTE ===
     historico_div_ok = anos_hist >= MIN_ANOS_DIVIDENDOS
@@ -7873,7 +7891,7 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
             armadilha_motivos.append(f"alavancagem perigosa (Dív.Líq/EBITDA {fmt_num(div_liq_para_trava)}x > 4,5x)")
     if eh_real_estate and div_liq_para_trava is not None and ((div_liq_para_trava > 6.5 and (roe is None or roe < 8.0)) or div_liq_para_trava > 15.0):
         armadilha_motivos.append(f"alavancagem perigosa (Dív.Líq/EBITDA {fmt_num(div_liq_para_trava)}x)")
-    if (not eh_banco_seg) and (not eh_utilities) and div_brut_patrim is not None and div_brut_patrim > 3.0:
+    if alav_dpl_critica:
         armadilha_motivos.append(f"alavancagem perigosa (Dív/PL {fmt_num(div_brut_patrim)}x > 3,0x)")
     if news_tem_rj:
         armadilha_motivos.append("risco de falência / recuperação judicial")
@@ -7885,6 +7903,9 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         teto_lp_instavel = 80.0
     if len(alertas_graves) >= 2:
         teto_lp_instavel = 70.0 if teto_lp_instavel is None else min(teto_lp_instavel, 70.0)
+    # Retorno sobre o patrimônio abaixo de 5% (pior que renda fixa) não sustenta LP no topo do ranking
+    if roe is not None and 0.0 < float(roe) < 5.0:
+        teto_lp_instavel = 62.0 if teto_lp_instavel is None else min(teto_lp_instavel, 62.0)
     if teto_lp_instavel is not None and score_lp_bruto > teto_lp_instavel:
         score_lp_bruto = teto_lp_instavel
     # Compressão suave acima de 85 (120 bruto -> 100): evita empates/saturação no topo sem alterar quem pontua até 85
@@ -8036,7 +8057,7 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         veredito = "🔴 Crítico (Alavancagem Perigosa)"
     elif eh_real_estate and div_liq_para_trava is not None and ((div_liq_para_trava > 6.5 and (roe is None or roe < 8.0)) or div_liq_para_trava > 15.0):
         veredito = "🔴 Crítico (Alavancagem Perigosa)"
-    elif (not eh_banco_seg) and (not eh_utilities) and div_brut_patrim is not None and div_brut_patrim > 3.0:
+    elif alav_dpl_critica:
         veredito = "🔴 Crítico (Alavancagem Perigosa)"
     elif news_tem_rj:
         veredito = "🔴 Crítico (Risco de Falência/RJ)"
@@ -8097,7 +8118,7 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
     if dispersao > 5.0:
         motivos.append(f"métodos de preço justo divergem {fmt_num(dispersao, 1)}x entre si (baixa confiança)")
     if teto_lp_instavel is not None:
-        motivos.append(f"Score LP limitado a {fmt_num(teto_lp_instavel, 0)} pts (valuation instável ou múltiplos alertas graves)")
+        motivos.append(f"Score LP limitado a {fmt_num(teto_lp_instavel, 0)} pts (valuation instável, ROE < 5% ou múltiplos alertas graves)")
     if graham is not None and graham_no_tripe is None:
         motivos.append("Graham fora do preço justo: lucro deprimido (ROE < 4%)")
     if not historico_div_ok and dy_12m > 0.0:

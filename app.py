@@ -679,6 +679,154 @@ def _classificar_sentimento_noticia(titulo: str, fonte: str = "", link: str = ""
 def _classificar_noticia(titulo: str) -> str:
     return _classificar_sentimento_noticia(titulo)[0]
 
+
+# --- CLASSIFICADOR DE NOTÍCIAS V2: ASSUNTO x DIREÇÃO x INTENSIDADE ---
+# assunto: (peso, invertido). Invertido = quando cai é bom (despesa, dívida, prejuízo...)
+_NEWS_SUBJ = {
+    "lucro": (1.0, False), "lucros": (1.0, False), "lucra": (1.0, False), "lucram": (1.0, False),
+    "resultado": (0.9, False), "resultados": (0.9, False), "ebitda": (1.0, False),
+    "receita": (0.9, False), "receitas": (0.9, False), "faturamento": (0.9, False),
+    "margem": (0.8, False), "margens": (0.8, False), "vendas": (0.7, False),
+    "dividendo": (1.0, False), "dividendos": (1.0, False), "provento": (1.0, False),
+    "proventos": (1.0, False), "jcp": (1.0, False), "payout": (0.8, False),
+    "caixa": (0.7, False), "producao": (0.6, False), "alvo": (0.8, False),
+    "prejuizo": (1.0, True), "prejuizos": (1.0, True), "divida": (0.9, True),
+    "endividamento": (0.9, True), "alavancagem": (0.9, True), "despesas": (0.8, True),
+    "custos": (0.8, True), "inadimplencia": (1.0, True), "provisoes": (0.8, True),
+    "perdas": (0.9, True),
+}
+_NEWS_DIR = {
+    "dispara": 3.0, "disparou": 3.0, "salta": 3.0, "saltou": 3.0, "salto": 3.0, "explode": 3.0,
+    "multiplica": 3.0, "triplica": 3.0, "dobra": 2.5, "sobe": 2.0, "subiu": 2.0,
+    "cresce": 2.0, "cresceu": 2.0, "crescimento": 2.0, "aumenta": 2.0, "aumentou": 2.0,
+    "aumento": 2.0, "avanca": 2.0, "avancou": 2.0, "avanco": 2.0, "eleva": 2.0, "elevou": 2.0,
+    "melhora": 2.0, "melhorou": 2.0, "melhoria": 2.0, "amplia": 2.0, "ampliou": 2.0,
+    "expande": 2.0, "supera": 2.0, "superou": 2.0, "recupera": 1.5, "recuperacao": 1.5, "alta": 1.5,
+    "despenca": -3.0, "despencou": -3.0, "desaba": -3.0, "desabou": -3.0, "derrete": -3.0,
+    "tomba": -3.0, "tombo": -3.0, "afunda": -3.0, "zera": -3.0, "zerou": -3.0,
+    "reverte": -2.5, "reverteu": -2.5, "elimina": -2.5, "corta": -2.5, "cortou": -2.5,
+    "corte": -2.5, "suspende": -2.5, "suspendeu": -2.5, "cai": -2.0, "caiu": -2.0,
+    "queda": -2.0, "recua": -2.0, "recuou": -2.0, "recuo": -2.0, "reduz": -2.0,
+    "reduziu": -2.0, "reducao": -2.0, "diminui": -2.0, "diminuiu": -2.0, "encolhe": -2.0,
+    "encolheu": -2.0, "piora": -2.0, "piorou": -2.0, "deteriora": -2.0, "baixa": -1.5,
+}
+_NEWS_FRASES = (
+    ("acima do esperado", 2.5), ("acima das estimativas", 2.5), ("acima das expectativas", 2.5),
+    ("supera estimativas", 2.5), ("supera expectativas", 2.5), ("bate estimativas", 2.0),
+    ("abaixo do esperado", -2.5), ("abaixo das estimativas", -2.5), ("abaixo das expectativas", -2.5),
+    ("decepciona", -2.5), ("frustra", -2.5), ("sem prejuizo", 1.0), ("recorde", 1.5),
+    ("dividendos extraordinarios", 1.8), ("proventos extraordinarios", 1.8),
+    ("aprova dividendos", 1.2), ("aprova proventos", 1.2), ("aprova jcp", 1.2),
+    ("anuncia dividendos", 1.2), ("anuncia proventos", 1.2), ("anuncia jcp", 1.2),
+    ("paga dividendos", 1.0), ("paga proventos", 1.0), ("paga jcp", 1.0),
+    ("eleva preco alvo", 1.8), ("eleva recomendacao", 1.8), ("corta preco alvo", -1.8),
+    ("reduz preco alvo", -1.8), ("upgrade", 1.5), ("recompra", 1.0),
+    ("downgrade", -2.0), ("rebaixa", -2.0), ("rebaixamento", -2.0), ("multa", -1.5),
+    ("investigacao", -2.0), ("investigada", -2.0), ("greve", -1.5), ("acidente", -2.0),
+    ("vazamento", -2.0), ("rompimento", -2.0), ("duvidas", -1.8), ("incerteza", -1.5),
+    ("pressao", -1.5), ("crise", -2.0),
+)
+
+
+def _classificar_sentimento_noticia(titulo: str, fonte: str = "", link: str = "") -> tuple[str, str, float]:
+    if _eh_pagina_seo_ou_irrelevante(titulo, fonte=fonte, link=link):
+        return "🚫 SEO/Ficha", "seo", 0.0
+
+    # 1) Descarta sentenças em forma de pergunta/opinião, mantendo os fatos da manchete
+    partes = re.split(r"(?<=\?)\s+|;\s+|\s+[-–|]\s+", (titulo or "").strip())
+    fatos = [p for p in partes if p.strip() and not p.strip().endswith("?") and "vale a pena" not in _norm_txt(p)]
+    if not fatos:
+        return "❓ Pergunta/Opinião", "neutro", 0.0
+    texto = " ".join(fatos)
+
+    t = _norm_txt(texto)
+    t_work = f" {' '.join(re.sub(r'[^a-z0-9%]+', ' ', t).split())} "
+
+    critico_kw = (
+        "recuperacao judicial", "pedido de falencia", "falencia", "fraude",
+        "calote", "default", "cvm investiga", "investigada pela cvm",
+        "investigacao da cvm", "pf investiga", "mpf investiga",
+        "rombo", "intervencao", "liquidacao extrajudicial",
+    )
+    if any(k in t_work for k in critico_kw):
+        return "🚨 Risco Crítico", "critico", -7.0
+
+    score = 0.0
+
+    # 2) Frases/eventos com peso próprio
+    for frase, pts in _NEWS_FRASES:
+        if frase in t_work:
+            score += pts
+            t_work = t_work.replace(frase, " ")
+
+    # 3) Direção (subiu/caiu) aplicada ao assunto mais próximo (invertido p/ despesa, dívida, prejuízo...)
+    toks = t_work.split()
+    usados: set[int] = set()
+    for i, w in enumerate(toks):
+        if w not in _NEWS_DIR:
+            continue
+        direcao = _NEWS_DIR[w]
+        alvo = None
+        for dist in range(1, 5):
+            for j in (i + dist, i - dist):
+                if 0 <= j < len(toks) and j not in usados and toks[j] in _NEWS_SUBJ:
+                    alvo = j
+                    break
+            if alvo is not None:
+                break
+        fator_prox = 1.0
+        if alvo is None:
+            livres = [j for j, tk in enumerate(toks) if j not in usados and tk in _NEWS_SUBJ]
+            if livres:
+                alvo = min(livres, key=lambda j: abs(j - i))
+                fator_prox = 0.8
+        if alvo is not None:
+            peso, inv = _NEWS_SUBJ[toks[alvo]]
+            usados.add(alvo)
+        else:
+            peso, inv, fator_prox = 0.4, False, 1.0  # só movimento de preço (IFR/médias já medem)
+        score += direcao * peso * fator_prox * (-1.0 if inv else 1.0)
+
+    if abs(score) < 0.05:
+        corp_kw = (
+            "privatiz", "leilao", "fusao", "aquisicao", " compra ", " venda ",
+            "fato relevante", "estatiz", "governo", "desestatiz", "bonificacao",
+        )
+        if any(k in t_work for k in corp_kw):
+            return "🏛️ Fato/Corporativo", "corporativo", 0.0
+        return "📰 Notícia", "neutro", 0.0
+
+    # 4) Intensidade pelo percentual citado
+    pcts = []
+    for m in re.findall(r"(\d+(?:[.,]\d+)?)\s*%", t):
+        try:
+            pcts.append(float(m.replace(",", ".")))
+        except ValueError:
+            pass
+    pct_max = max(pcts) if pcts else 0.0
+    score *= 1.5 if pct_max >= 30.0 else (1.25 if pct_max >= 15.0 else (1.1 if pct_max >= 8.0 else 1.0))
+
+    # 5) Manchete que cita várias empresas pesa menos (notícia não é só deste ativo)
+    empresas = {tk[:4] for tk in re.findall(r"\b[A-Z]{4}\d{1,2}\b", texto)}
+    if len(empresas) >= 2:
+        score *= 0.6
+
+    s_final = round(6.0 * math.tanh(score / 6.0), 1)
+    a = abs(s_final)
+    if a < 0.7:
+        return "📰 Notícia", "neutro", 0.0
+    if s_final > 0:
+        if a >= 3.5:
+            return "🟢🟢 Muito Positivo", "positivo", s_final
+        if a >= 1.8:
+            return "🟢 Positivo", "positivo", s_final
+        return "🟢 Levemente Positivo", "positivo", s_final
+    if a >= 3.5:
+        return "🔴🔴 Muito Negativo", "negativo", s_final
+    if a >= 1.8:
+        return "🔴 Negativo", "negativo", s_final
+    return "🟠 Levemente Negativo", "negativo", s_final
+
 def analisar_sentimento_noticias(itens: list[dict], agora_ts: float | None = None) -> dict:
     if not itens:
         return {

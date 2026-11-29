@@ -135,6 +135,8 @@ class _ProgressoLote:
         self.peso_feito = 0.0
         self.inicio = time.monotonic()
         self.etapa = ""
+        self.etapa_num = 0
+        self.etapa_total_etapas = 0
         self.etapa_feitos = 0
         self.etapa_total = 0
         self._last_ui_ts = 0.0
@@ -173,7 +175,11 @@ class _ProgressoLote:
         etapa_txt = ""
         if self.etapa:
             cnt_txt = f" ({self.etapa_feitos}/{self.etapa_total})" if self.etapa_total > 0 else ""
-            etapa_txt = f" · Etapa: {self.etapa}{cnt_txt}"
+            if self.etapa_num > 0 and self.etapa_total_etapas > 0:
+                etapa_lbl = f"Etapa {self.etapa_num}/{self.etapa_total_etapas}: {self.etapa}"
+            else:
+                etapa_lbl = f"Etapa: {self.etapa}"
+            etapa_txt = f" · {etapa_lbl}{cnt_txt}"
         msg = f"⏳ **{self.titulo}** — **{fmt_num(pct, 1)}%** ({eta_txt}{etapa_txt})"
         if self._bar is None:
             with self._box.container():
@@ -182,8 +188,10 @@ class _ProgressoLote:
         self._lbl.markdown(msg)
         self._bar.progress(frac)
 
-    def definir_etapa(self, etapa: str, total_etapa: int):
+    def definir_etapa(self, etapa: str, total_etapa: int, num_etapa: int = 0, total_etapas: int = 0):
         self.etapa = etapa
+        self.etapa_num = int(num_etapa)
+        self.etapa_total_etapas = int(total_etapas)
         self.etapa_feitos = 0
         self.etapa_total = max(0, int(total_etapa))
         self._render(forcar=True)
@@ -7408,6 +7416,11 @@ with st.sidebar:
         else:
             components.html(_js_favs_paste, height=0)
 
+    if st.button("🔄 Atualizar Dados", type="primary", use_container_width=True):
+        st.cache_data.clear()
+        _limpar_caches_memoria()
+        st.rerun()
+
     with st.container(border=True):
         st.markdown(
             "<div class='sb-sec-label'>Recursos</div>"
@@ -7422,10 +7435,6 @@ with st.sidebar:
         if st.button("📖 Dicionário de Termos", key="btn_dic_sidebar", type="primary", use_container_width=True):
             modal_dicionario()
 
-    if st.button("🔄 Atualizar Dados", type="primary", use_container_width=True):
-        st.cache_data.clear()
-        _limpar_caches_memoria()
-        st.rerun()
     slot_copiar_ia = st.empty()
 
 st.query_params["liq"] = liq_label
@@ -7538,7 +7547,11 @@ rankear_tickers = set(st.session_state.get("rankear_tickers", set()))
 ativo_url = st.query_params.get("ativo", "").strip().upper()
 raiox_tk_ativo = st.session_state.get("raiox_ativo_sel", "").strip().upper() if st.session_state.get("raiox_visivel") else ""
 
-tickers_para_yf = [item[1]["ticker"] for item in preliminares if item[1]["ticker"] in rankear_tickers]
+if rankear_tickers:
+    tickers_para_yf = [item[1]["ticker"] for item in preliminares if item[1]["ticker"] in rankear_tickers]
+else:
+    tickers_para_yf = []
+
 for ex in (raiox_tk_ativo, ativo_url):
     if ex and ex not in tickers_para_yf:
         tickers_para_yf.append(ex)
@@ -7553,15 +7566,20 @@ if tickers_para_yf:
             f"Carregando dados de 6 anos, técnicos e notícias para {len(tickers_para_yf)} ativo(s)",
             total_peso_p,
         )
+        total_etapas_calc = sum(1 for q in (n_yf_f, n_nw_f, n_i10_f) if q > 0)
+        curr_etapa_idx = 0
         try:
             if n_yf_f > 0:
-                prog_main.definir_etapa("Yahoo Finance", n_yf_f)
+                curr_etapa_idx += 1
+                prog_main.definir_etapa("Yahoo Finance", n_yf_f, curr_etapa_idx, total_etapas_calc)
             dados_yf = buscar_yahoo_lote(tuple(tickers_para_yf), on_step=lambda: prog_main.avancar(2.0))
             if n_nw_f > 0:
-                prog_main.definir_etapa("Notícias", n_nw_f)
+                curr_etapa_idx += 1
+                prog_main.definir_etapa("Notícias", n_nw_f, curr_etapa_idx, total_etapas_calc)
             dados_news = buscar_sentimento_noticias_lote(tuple(tickers_para_yf), on_step=lambda: prog_main.avancar(1.0))
             if n_i10_f > 0:
-                prog_main.definir_etapa("Investidor10", n_i10_f)
+                curr_etapa_idx += 1
+                prog_main.definir_etapa("Investidor10", n_i10_f, curr_etapa_idx, total_etapas_calc)
             dados_i10 = buscar_investidor10_lote(tuple(tickers_para_yf), on_step=lambda: prog_main.avancar(2.0))
             ibov_ret_30d_global = buscar_ret_ibov_30d()
         finally:
@@ -8592,7 +8610,7 @@ with tab1:
                         float(n_leve_f),
                     )
                     try:
-                        prog_leve.definir_etapa("Yahoo Finance (leve)", n_leve_f)
+                        prog_leve.definir_etapa("Yahoo Finance (leve)", n_leve_f, 1, 1)
                         dados_yf_leve.update(buscar_yahoo_leve_lote(alvos_leve, on_step=lambda: prog_leve.avancar(1.0)))
                     finally:
                         prog_leve.fechar()
@@ -9535,7 +9553,7 @@ with tab1:
                             float(n_nw_tab),
                         )
                         try:
-                            prog_nw.definir_etapa("Google News", n_nw_tab)
+                            prog_nw.definir_etapa("Google News", n_nw_tab, 1, 1)
                             noticias_dict = buscar_noticias_lote(tuple(alvo_news), on_step=lambda: prog_nw.avancar(1.0))
                         finally:
                             prog_nw.fechar()

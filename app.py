@@ -8749,9 +8749,30 @@ with tab1:
                 pWin.__valTableObserver.observe(pDoc.body, { childList: true, subtree: true });
             }
 
-            if (!pWin.__rankClickHandlerAttached) {
+            pDoc.querySelectorAll(".rank-table-btn").forEach(function(b) {
+                b.disabled = false;
+            });
+
+            pWin.__onRankBtnClick = function(rankBtn) {
+                if (!rankBtn) return;
+                rankBtn.disabled = true;
+                if (!rankBtn.classList.contains("active")) {
+                    rankBtn.textContent = "⏳ Rankeando...";
+                }
+                setTimeout(function() {
+                    if (rankBtn && rankBtn.isConnected) {
+                        rankBtn.disabled = false;
+                    }
+                }, 8000);
+                if (pWin.__rankSyncBridge) {
+                    pWin.__rankSyncBridge();
+                }
+            };
+
+            if (!pWin.__rankWinClickAttached) {
+                pWin.__rankWinClickAttached = true;
                 pWin.__rankClickHandlerAttached = true;
-                pDoc.addEventListener("click", function(e) {
+                pWin.addEventListener("click", function(e) {
                     const rankBtn = e.target && e.target.closest ? e.target.closest(".rank-table-btn") : null;
                     if (!rankBtn) return;
                     e.preventDefault();
@@ -8759,15 +8780,8 @@ with tab1:
                     if (typeof e.stopImmediatePropagation === "function") {
                         e.stopImmediatePropagation();
                     }
-                    rankBtn.disabled = true;
-                    rankBtn.textContent = rankBtn.classList.contains("active") ? "⏳ Atualizando..." : "⏳ Rankeando...";
-                    setTimeout(function() {
-                        if (rankBtn && rankBtn.isConnected) {
-                            rankBtn.disabled = false;
-                        }
-                    }, 8000);
-                    if (pWin.__rankSyncBridge) {
-                        pWin.__rankSyncBridge();
+                    if (pWin.__onRankBtnClick) {
+                        pWin.__onRankBtnClick(rankBtn);
                     }
                 }, true);
             }

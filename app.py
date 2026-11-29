@@ -397,6 +397,73 @@ class _BackgroundLoader:
                 self.done = True
             gc.collect()
 
+
+@st.fragment(run_every=timedelta(seconds=1.2))
+def _frag_progresso_bg():
+    job_f = st.session_state.get("_bg_job")
+    if job_f is None or job_f.cancelled:
+        return
+    if st.session_state.get("bg_estado") != "running":
+        return
+    snap = job_f.snapshot()
+    if snap["done"]:
+        if st.session_state.get("_bg_applied_job_id") != job_f.job_id:
+            st.session_state["_bg_applied_job_id"] = job_f.job_id
+            st.rerun(scope="app")
+        return
+
+    frac = min(1.0, max(0.0, snap["peso_feito"] / snap["total_peso"]))
+    pct = frac * 100.0
+    elapsed = time.monotonic() - snap["inicio"]
+    if snap["peso_feito"] >= 2.0 and elapsed >= 0.8:
+        rate = snap["peso_feito"] / elapsed
+        eta_seg = (snap["total_peso"] - snap["peso_feito"]) / rate if rate > 0 else 0.0
+        eta_txt = _ProgressoLote._fmt_eta(eta_seg)
+    else:
+        eta_txt = "calculando tempo restante..."
+    etapa_txt = ""
+    if snap["etapa"]:
+        cnt_txt = f" ({snap['etapa_feitos']}/{snap['etapa_total']})" if snap["etapa_total"] > 0 else ""
+        if snap["etapa_num"] > 0 and snap["etapa_total_etapas"] > 0:
+            etapa_lbl = f"Etapa {snap['etapa_num']}/{snap['etapa_total_etapas']}: {snap['etapa']}"
+        else:
+            etapa_lbl = f"Etapa: {snap['etapa']}"
+        etapa_txt = f" · {etapa_lbl}{cnt_txt}"
+
+    with st.container(border=True):
+        st.markdown(
+            f"⏳ **{snap['titulo']}** — **{fmt_num(pct, 1)}%** ({eta_txt}{etapa_txt}) "
+            "· _Você já pode clicar e mexer nos ativos abaixo enquanto carrega_"
+        )
+        st.progress(frac)
+        feitos_novos = snap["feitos_itens"]
+        c_b1, c_b2, c_b3, _ = st.columns([1.0, 1.0, 1.8, 2.2])
+        with c_b1:
+            if st.button("⏸️ Pausar", key=f"bg_pause_{job_f.job_id}", use_container_width=True):
+                job_f.stop()
+                st.session_state["bg_estado"] = "pausado"
+                st.session_state["bg_paused_sig"] = job_f.sig
+                st.rerun(scope="app")
+        with c_b2:
+            if st.button("⏹️ Parar", key=f"bg_stop_{job_f.job_id}", use_container_width=True):
+                job_f.stop()
+                st.session_state["bg_estado"] = "parado"
+                st.session_state["bg_paused_sig"] = job_f.sig
+                st.session_state["bg_aviso_parado_oculto"] = False
+                if st.session_state.get("rankear_tickers"):
+                    st.session_state["rankear_tickers"] = {
+                        t for t in st.session_state["rankear_tickers"]
+                        if _CACHE_YF.get(t) is not _CACHE_MISS and _CACHE_NEWS.get(t) is not _CACHE_MISS
+                    }
+                st.rerun(scope="app")
+        with c_b3:
+            delta_novos = feitos_novos - st.session_state.get("_bg_rendered_itens", 0)
+            if delta_novos > 0:
+                if st.button(f"🔄 Aplicar já carregados (+{delta_novos})", key=f"bg_sync_{job_f.job_id}", use_container_width=True):
+                    st.session_state["_bg_rendered_itens"] = feitos_novos
+                    st.rerun(scope="app")
+
+
 BESST_SETORES = {
     "Intermediários Financeiros",
     "Energia Elétrica",
@@ -2235,11 +2302,76 @@ _CVM_BPA_CODES = {"1.01.01", "1.01.02"}
 _CVM_BPP_CODES = {"2.01.04", "2.02.01", "2.03", "2.03.09", "2.07", "2.07.01", "2.07.02"}
 
 
+def _mapear_setor_cvm_para_fund(setor_ativ: str, denom_ref: str = "") -> str:
+    s = _norm_txt(setor_ativ)
+    d = _norm_txt(denom_ref)
+    if not s:
+        return ""
+    if any(k in s for k in ("banco", "intermediac", "arrendamento mercantil")):
+        return "Intermediários Financeiros"
+    if any(k in s for k in ("segurad", "previdenc")):
+        return "Previdência e Seguros"
+    if "energia eletrica" in s:
+        return "Energia Elétrica"
+    if "saneamento" in s or "agua" in s:
+        return "Água e Saneamento"
+    if "telecomunicac" in s:
+        return "Telecomunicações"
+    if "petroleo" in s or "combustiv" in s:
+        return "Petróleo, Gás e Biocombustíveis"
+    if "extracao mineral" in s or "minerac" in s:
+        return "Mineração"
+    if "siderurg" in s or "metalurg" in s:
+        return "Siderurgia e Metalurgia"
+    if "papel e celulose" in s or "madeira" in s:
+        return "Madeira e Papel"
+    if "construcao civil" in s:
+        return "Construção Civil"
+    if "imobiliari" in s or "exploracao de imoveis" in s or "shopping" in s:
+        return "Exploração de Imóveis"
+    if any(k in s for k in ("agropecuar", "agricultura", "pecuaria", "sucroalcooleiro")):
+        return "Agropecuária"
+    if "alimentos" in s:
+        return "Alimentos Processados"
+    if "bebidas" in s:
+        return "Bebidas"
+    if "comercio" in s or "varejo" in s:
+        return "Comércio"
+    if "transporte" in s or "logistica" in s:
+        return "Transporte"
+    if any(k in s for k in ("textil", "vestuario", "calcad")):
+        return "Tecidos, Vestuário e Calçados"
+    if any(k in s for k in ("farmaceut", "medicament", "saude", "hospital", "servic" and "medic")):
+        return "Serv.Méd.Hospit..Análises e Diagnósticos"
+    if "quimic" in s or "petroquimic" in s:
+        return "Químicos"
+    if any(k in s for k in ("informatica", "software", "tecnologia")):
+        return "Programas e Serviços"
+    if "maquinas" in s or "equipamentos" in s:
+        return "Máquinas e Equipamentos"
+    if any(k in s for k in ("servicos financeiros", "bolsas", "securitiz", "credito")):
+        return "Serviços Financeiros Diversos"
+    if "participac" in s or "holding" in s:
+        if any(k in d for k in ("banco", "itau", "bradesco", "btg", "banrisul")):
+            return "Intermediários Financeiros"
+        if any(k in d for k in ("energia", "eletric", "geracao", "transmiss")):
+            return "Energia Elétrica"
+        if any(k in d for k in ("segur", "previd")):
+            return "Previdência e Seguros"
+        if "saneam" in d:
+            return "Água e Saneamento"
+        if "telecom" in d:
+            return "Telecomunicações"
+        return "Holdings Diversificadas"
+    return setor_ativ.strip()
+
+
 @st.cache_data(ttl=86400, show_spinner=False, max_entries=2)
-def _carregar_cad_cia_aberta_cvm() -> tuple[dict[str, str], dict[str, str]]:
-    """Baixa cad_cia_aberta.csv uma única vez e retorna (mapa_cd_cvm_para_cnpj, mapa_cnpj_para_nome)."""
+def _carregar_cad_cia_aberta_completo() -> tuple[dict[str, str], dict[str, str], dict[str, str]]:
+    """Baixa cad_cia_aberta.csv uma única vez e retorna (cd_cvm->cnpj, cnpj->nome, cnpj->setor)."""
     mapa_cod: dict[str, str] = {}
     mapa_cnpj_nome: dict[str, str] = {}
+    mapa_cnpj_setor: dict[str, str] = {}
     try:
         with requests.get(
             "https://dados.cvm.gov.br/dados/CIA_ABERTA/CAD/DADOS/cad_cia_aberta.csv",
@@ -2247,7 +2379,7 @@ def _carregar_cad_cia_aberta_cvm() -> tuple[dict[str, str], dict[str, str]]:
             timeout=20,
         ) as resp_cad:
             if resp_cad.status_code != 200:
-                return mapa_cod, mapa_cnpj_nome
+                return mapa_cod, mapa_cnpj_nome, mapa_cnpj_setor
             txt_cad = resp_cad.content.decode("latin-1", errors="replace")
         reader = csv.DictReader(io.StringIO(txt_cad, newline=""), delimiter=";")
         for row in reader:
@@ -2257,8 +2389,10 @@ def _carregar_cad_cia_aberta_cvm() -> tuple[dict[str, str], dict[str, str]]:
             cd_c = str(row.get("CD_CVM") or "").strip().lstrip("0")
             if cd_c:
                 mapa_cod[cd_c] = cnpj_c
-            soc = formatar_nome_empresa_completo(str(row.get("DENOM_SOCIAL") or ""))
-            com = formatar_nome_empresa_completo(str(row.get("DENOM_COMERC") or ""))
+            soc_raw = str(row.get("DENOM_SOCIAL") or "")
+            com_raw = str(row.get("DENOM_COMERC") or "")
+            soc = formatar_nome_empresa_completo(soc_raw)
+            com = formatar_nome_empresa_completo(com_raw)
             if soc and com:
                 soc_n = _norm_txt(soc)
                 com_n = _norm_txt(com)
@@ -2272,11 +2406,32 @@ def _carregar_cad_cia_aberta_cvm() -> tuple[dict[str, str], dict[str, str]]:
                 nome_f = soc or com
             if nome_f:
                 mapa_cnpj_nome[cnpj_c] = nome_f
+            setor_cvm = _mapear_setor_cvm_para_fund(str(row.get("SETOR_ATIV") or ""), f"{soc_raw} {com_raw}")
+            if setor_cvm:
+                mapa_cnpj_setor[cnpj_c] = setor_cvm
         del txt_cad
     except Exception:
         pass
     gc.collect()
+    return mapa_cod, mapa_cnpj_nome, mapa_cnpj_setor
+
+
+def _carregar_cad_cia_aberta_cvm() -> tuple[dict[str, str], dict[str, str]]:
+    """Retorna (mapa_cd_cvm_para_cnpj, mapa_cnpj_para_nome)."""
+    mapa_cod, mapa_cnpj_nome, _ = _carregar_cad_cia_aberta_completo()
     return mapa_cod, mapa_cnpj_nome
+
+
+@st.cache_data(ttl=86400, show_spinner=False, max_entries=2)
+def carregar_setores_cvm_tickers() -> dict[str, str]:
+    """Retorna mapa {ticker: setor} direto da base cadastral da CVM (fallback confiável)."""
+    mapa_tk, _ = carregar_mapa_cvm_tickers()
+    if not mapa_tk:
+        return {}
+    _, _, mapa_cnpj_setor = _carregar_cad_cia_aberta_completo()
+    if not mapa_cnpj_setor:
+        return {}
+    return {tk: mapa_cnpj_setor[cnpj] for tk, cnpj in mapa_tk.items() if cnpj in mapa_cnpj_setor}
 
 
 @st.cache_data(ttl=86400, show_spinner=False, max_entries=2)
@@ -2748,26 +2903,12 @@ def carregar_todos_ativos_b3() -> list[dict]:
     return _carregar_todos_ativos_b3_cached()
 
 
-@st.cache_data(ttl=86400, show_spinner=False, max_entries=10)
-def carregar_tickers_por_setor(setor_ids: tuple[str, ...], _v: int = 4) -> dict[str, str]:
+def carregar_tickers_por_setor(setor_ids: tuple[str, ...], _v: int = 5) -> dict[str, str]:
     if not setor_ids:
         return {}
     mapa_setor: dict[str, str] = {}
     setores_dict = carregar_setores_fundamentus()
     id_para_nome = {v: k for k, v in setores_dict.items()}
-
-    def _one_setor(sid: str):
-        url_s = f"https://www.fundamentus.com.br/resultado.php?setor={sid}"
-        for tentativa in range(4):
-            try:
-                linhas = _ler_tabela_fundamentus(url_s)
-                papeis_ok = [row.get("Papel", "").strip().upper() for row in linhas if row.get("Papel", "").strip()]
-                if papeis_ok:
-                    return sid, papeis_ok
-            except Exception:
-                pass
-            time.sleep(0.4 * (tentativa + 1))
-        return sid, None
 
     faltantes: list[str] = []
     por_sid: dict[str, list[str]] = {}
@@ -2779,12 +2920,35 @@ def carregar_tickers_por_setor(setor_ids: tuple[str, ...], _v: int = 4) -> dict[
             faltantes.append(sid)
 
     if faltantes:
-        with ThreadPoolExecutor(max_workers=2) as ex:
-            for sid, papeis in ex.map(_one_setor, faltantes):
-                if papeis is None:
-                    continue  # falha: não cacheia, tenta de novo na próxima execução
-                _CACHE_SETORES_ID.set(sid, papeis)
-                por_sid[sid] = papeis
+        with requests.Session() as sess_s:
+            sess_s.headers.update(HEADERS)
+            try:
+                sess_s.get("https://www.fundamentus.com.br/buscaavancada.php", timeout=8)
+            except Exception:
+                pass
+            falhas_seg = 0
+            for sid in faltantes:
+                url_s = f"https://www.fundamentus.com.br/resultado.php?setor={sid}"
+                papeis_ok = None
+                for tentativa in range(2):
+                    try:
+                        linhas = _ler_tabela_fundamentus(url_s, session=sess_s)
+                        cand = [row.get("Papel", "").strip().upper() for row in linhas if row.get("Papel", "").strip()]
+                        if cand:
+                            papeis_ok = cand
+                            break
+                    except Exception:
+                        pass
+                    time.sleep(0.5 * (tentativa + 1))
+                if papeis_ok:
+                    falhas_seg = 0
+                    _CACHE_SETORES_ID.set(sid, papeis_ok)
+                    por_sid[sid] = papeis_ok
+                else:
+                    falhas_seg += 1
+                    if falhas_seg >= 4:
+                        break
+                time.sleep(0.08)
         gc.collect()
 
     for sid, papeis in por_sid.items():
@@ -2794,9 +2958,18 @@ def carregar_tickers_por_setor(setor_ids: tuple[str, ...], _v: int = 4) -> dict[
     return mapa_setor
 
 
-def carregar_mapa_todos_setores(_v: int = 4) -> dict[str, str]:
-    setores_dict = carregar_setores_fundamentus()
-    return carregar_tickers_por_setor(tuple(setores_dict.values()), _v=_v)
+def carregar_mapa_todos_setores(_v: int = 5) -> dict[str, str]:
+    mapa: dict[str, str] = {}
+    try:
+        mapa.update(carregar_setores_cvm_tickers())
+    except Exception:
+        pass
+    try:
+        setores_dict = carregar_setores_fundamentus()
+        mapa.update(carregar_tickers_por_setor(tuple(setores_dict.values()), _v=_v))
+    except Exception:
+        pass
+    return mapa
 
 
 def _fetch_yf(ticker: str) -> tuple[str, dict]:
@@ -7858,7 +8031,6 @@ for tk_rx_dir in (raiox_tk_ativo, ativo_url):
 
 ibov_ret_30d_global = buscar_ret_ibov_30d() if dados_yf else None
 dados_yf_leve: dict[str, dict] = {}
-slot_progresso_bg = st.container()
 
 nomes_cvm_mapa = carregar_nomes_cvm_tickers()
 tks_meta_alvo = [tk_m for tk_m in tks_cache_ler if tk_m in dados_yf or tk_m in (raiox_tk_ativo, ativo_url)]
@@ -8114,6 +8286,174 @@ for r in resultados:
     else:
         r["pos_ranking"] = None
 
+MODO_SCORE_OPCOES = {
+    "🏆 Geral (Melhor Compra Equilibrada)": "score_geral",
+    "🏛️ Longo Prazo (Fundamentos & Dividendos)": "score_lp",
+    "⚡ Curto Prazo (Timing & Catalisadores)": "score_cp",
+}
+VEREDITOS_OPCOES = [
+    "🟢 Excelente (Forte Atratividade)",
+    "🔵 Bom (Desc. Patr. / Renda / Eficiência / Equil.)",
+    "🟣 Esticado (Alerta Topo/Sobrepreço)",
+    "🟠 Indeciso (Estabilização / Rali / Notícias)",
+    "🟡 Regular (Aguardar Melhor Ponto)",
+    "🔴 Crítico (Prejuízo / Capital / Alavancagem / RJ)",
+]
+_TAB1_ORD_OPCOES = {
+    "Atratividade (Score Ativo)": "score_ativo",
+    "Score Geral (85% LP + 15% CP)": "score_geral",
+    "Score Longo Prazo (LP)": "score_lp",
+    "Score Curto Prazo (CP)": "score_cp",
+    "Margem de Segurança Consolidada (%)": "avg_ms",
+    "IFR (14 dias)": "ifr_14",
+    "Notícias 30d (News Score)": "news_score",
+    "Cotação (R$)": "cotacao",
+    "Dividend Yield 12m (%)": "dy_12m",
+    "P/L": "pl",
+    "P/VP": "pvp",
+    "ROE (%)": "roe",
+    "ROIC (%)": "roic",
+    "Preço Teto Med. Aparada (5a)": "pt_med",
+    "Preço Teto Projetivo": "pt_proj",
+    "Preço-Teto Bazin Dinâmico": "pt_bazin",
+    "Preço Justo Graham Adj.": "graham",
+    "Ticker (A-Z)": "ticker",
+}
+_TAB1_DIR_OPCOES = ["Decrescente (Maior → Menor)", "Crescente (Menor → Maior)"]
+
+if "tab1_modo_score_val" not in st.session_state:
+    modo_url = st.query_params.get("modo", "")
+    st.session_state["tab1_modo_score_val"] = modo_url if modo_url in MODO_SCORE_OPCOES else list(MODO_SCORE_OPCOES.keys())[0]
+if "tab1_filtro_veredito_val" not in st.session_state:
+    ver_url = st.query_params.get_all("ver")
+    st.session_state["tab1_filtro_veredito_val"] = [v for v in ver_url if v in VEREDITOS_OPCOES]
+_ord_keys_pre = list(_TAB1_ORD_OPCOES.keys())
+if "tab1_ord_col" not in st.session_state or st.session_state["tab1_ord_col"] not in _ord_keys_pre:
+    ord_url_pre = st.query_params.get("ord", "")
+    st.session_state["tab1_ord_col"] = ord_url_pre if ord_url_pre in _ord_keys_pre else _ord_keys_pre[0]
+if "tab1_ord_dir" not in st.session_state or st.session_state["tab1_ord_dir"] not in _TAB1_DIR_OPCOES:
+    dir_url_pre = st.query_params.get("dir", "")
+    if dir_url_pre in _TAB1_DIR_OPCOES:
+        st.session_state["tab1_ord_dir"] = dir_url_pre
+    else:
+        st.session_state["tab1_ord_dir"] = _TAB1_DIR_OPCOES[1 if st.session_state["tab1_ord_col"] in ("P/L", "P/VP", "Ticker (A-Z)") else 0]
+if "tab1_max_linhas" not in st.session_state:
+    try:
+        st.session_state["tab1_max_linhas"] = max(0, min(1000, int(st.query_params.get("maxl", "50"))))
+    except Exception:
+        st.session_state["tab1_max_linhas"] = 50
+
+if resultados:
+    _ch_sc_pre = MODO_SCORE_OPCOES.get(st.session_state["tab1_modo_score_val"], "score_geral")
+    _res_pre_ord = sorted(
+        resultados,
+        key=lambda x: (1 if x.get("_rankeado") else 0, x[_ch_sc_pre], x["score_lp"], x["score_geral"]),
+        reverse=True,
+    )
+    _lista_pre = [{**r, "score_ativo": r[_ch_sc_pre]} for r in _res_pre_ord]
+    _ver_pre = st.session_state["tab1_filtro_veredito_val"]
+    if _ver_pre:
+        _ver_pref = tuple(" ".join(v.split()[:2]) for v in _ver_pre)
+        _lista_pre = [r for r in _lista_pre if str(r.get("veredito", "")).startswith(_ver_pref)]
+    _rst_id_pre = st.session_state.get("tab1_busca_reset", 0)
+    _q_key_pre = "busca_live" if _rst_id_pre == 0 else f"busca_live_{_rst_id_pre}"
+    _q_val_pre = st.session_state.get(_q_key_pre, "" if _rst_id_pre > 0 else st.query_params.get("q", ""))
+    if _q_val_pre and str(_q_val_pre).strip():
+        _termo_pre = str(_q_val_pre).strip().upper()
+        _lista_pre = [r for r in _lista_pre if _termo_pre in r["ticker"] or _termo_pre in r["nome"].upper()]
+    _ch_ord_pre = _TAB1_ORD_OPCOES[st.session_state["tab1_ord_col"]]
+    _rev_pre = st.session_state["tab1_ord_dir"].startswith("Decrescente")
+    _rk_pre_exists = any(r.get("_rankeado") for r in _lista_pre)
+    if _ch_ord_pre in ("score_ativo", "score_geral", "score_lp", "score_cp") and _rk_pre_exists:
+        _ord_pre = sort_resultados([r for r in _lista_pre if r.get("_rankeado")], _ch_ord_pre, _rev_pre) + sort_resultados([r for r in _lista_pre if not r.get("_rankeado")], _ch_ord_pre, _rev_pre)
+    else:
+        _ord_pre = sort_resultados(_lista_pre, _ch_ord_pre, _rev_pre)
+    _maxl_pre = int(st.session_state["tab1_max_linhas"])
+    _exibir_pre = _ord_pre if _maxl_pre == 0 else _ord_pre[:_maxl_pre]
+
+    exibir_tks_bg = list(dict.fromkeys(r["ticker"] for r in _exibir_pre))
+    tks_nw_bg = [t for t in exibir_tks_bg if t in rankear_tickers]
+    tks_i10_bg = list(exibir_tks_bg)
+
+    n_miss_yf = sum(1 for t in exibir_tks_bg if _CACHE_YF.get(t) is _CACHE_MISS)
+    n_miss_nw = sum(1 for t in tks_nw_bg if _CACHE_NEWS.get(t) is _CACHE_MISS)
+    n_miss_i10 = sum(1 for t in tks_i10_bg if _CACHE_I10.get(t) is _CACHE_MISS)
+    n_miss_total = n_miss_yf + n_miss_nw + n_miss_i10
+
+    req_sig_bg = (tuple(exibir_tks_bg), tuple(tks_nw_bg), tuple(tks_i10_bg))
+    bg_estado = st.session_state.get("bg_estado", "idle")
+    bg_paused_sig = st.session_state.get("bg_paused_sig")
+    cur_job_bg = st.session_state.get("_bg_job")
+
+    if n_miss_total == 0:
+        if cur_job_bg is not None and not cur_job_bg.done:
+            cur_job_bg.stop()
+        st.session_state["bg_estado"] = "idle"
+        st.session_state.pop("bg_paused_sig", None)
+        st.session_state.pop("_bg_job", None)
+    elif bg_estado in ("pausado", "parado") and bg_paused_sig == req_sig_bg:
+        if cur_job_bg is not None and not cur_job_bg.done:
+            cur_job_bg.stop()
+        if bg_estado == "pausado":
+            total_etp_p = (len(exibir_tks_bg) * 2) + len(tks_nw_bg)
+            feitos_etp_p = (len(exibir_tks_bg) - n_miss_yf) + (len(tks_nw_bg) - n_miss_nw) + (len(tks_i10_bg) - n_miss_i10)
+            with st.container(border=True):
+                c_ps1, c_ps2, c_ps3 = st.columns([3.0, 1.0, 1.0], vertical_alignment="center")
+                with c_ps1:
+                    st.markdown(
+                        f"⏸️ **Pesquisa pausada** — **{feitos_etp_p}/{total_etp_p}** etapas em cache "
+                        f"(Yahoo: {len(exibir_tks_bg) - n_miss_yf}/{len(exibir_tks_bg)}"
+                        + (f" · Notícias: {len(tks_nw_bg) - n_miss_nw}/{len(tks_nw_bg)}" if tks_nw_bg else "")
+                        + f" · Investidor10: {len(tks_i10_bg) - n_miss_i10}/{len(tks_i10_bg)})."
+                    )
+                with c_ps2:
+                    if st.button("▶️ Retomar", key="bg_btn_resume", type="primary", use_container_width=True):
+                        st.session_state["bg_estado"] = "running"
+                        st.session_state.pop("bg_paused_sig", None)
+                        st.rerun()
+                with c_ps3:
+                    if st.button("⏹️ Parar", key="bg_btn_paused_stop", use_container_width=True):
+                        st.session_state["bg_estado"] = "parado"
+                        st.session_state["bg_aviso_parado_oculto"] = False
+                        if st.session_state.get("rankear_tickers"):
+                            st.session_state["rankear_tickers"] = {
+                                t for t in st.session_state["rankear_tickers"]
+                                if _CACHE_YF.get(t) is not _CACHE_MISS and _CACHE_NEWS.get(t) is not _CACHE_MISS
+                            }
+                        st.rerun()
+        elif not st.session_state.get("bg_aviso_parado_oculto"):
+            with st.container(border=True):
+                c_sp1, c_sp2, c_sp3 = st.columns([3.0, 1.1, 0.8], vertical_alignment="center")
+                with c_sp1:
+                    st.markdown("⏹️ **Pesquisa interrompida.** Você pode navegar normalmente pelos ativos já carregados.")
+                with c_sp2:
+                    if st.button("▶️ Retomar restantes", key="bg_btn_stopped_resume", use_container_width=True):
+                        st.session_state["bg_estado"] = "running"
+                        st.session_state.pop("bg_paused_sig", None)
+                        st.session_state["bg_aviso_parado_oculto"] = False
+                        st.rerun()
+                with c_sp3:
+                    if st.button("✖️ Ocultar", key="bg_btn_stopped_dismiss", use_container_width=True):
+                        st.session_state["bg_aviso_parado_oculto"] = True
+                        st.rerun()
+    else:
+        st.session_state["bg_estado"] = "running"
+        st.session_state.pop("bg_paused_sig", None)
+        precisa_novo = (
+            cur_job_bg is None
+            or cur_job_bg.sig != req_sig_bg
+            or cur_job_bg.cancelled
+            or (cur_job_bg.done and st.session_state.get("_bg_applied_job_id") == cur_job_bg.job_id)
+        )
+        if precisa_novo:
+            if cur_job_bg is not None:
+                cur_job_bg.stop()
+            cur_job_bg = _BackgroundLoader(req_sig_bg, exibir_tks_bg, tks_nw_bg, tks_i10_bg)
+            cur_job_bg.start()
+            st.session_state["_bg_job"] = cur_job_bg
+            st.session_state["_bg_rendered_itens"] = 0
+        _frag_progresso_bg()
+
 tab1, tab2, tab3 = st.tabs([
     f"📊 Tabela & Raio-X ({len(resultados)} ativos)",
     "⚖️ Comparar Ativos",
@@ -8125,26 +8465,6 @@ with tab1:
     if not resultados:
         st.info("Nenhum ativo encontrado no filtro atual.")
     else:
-        MODO_SCORE_OPCOES = {
-            "🏆 Geral (Melhor Compra Equilibrada)": "score_geral",
-            "🏛️ Longo Prazo (Fundamentos & Dividendos)": "score_lp",
-            "⚡ Curto Prazo (Timing & Catalisadores)": "score_cp",
-        }
-        VEREDITOS_OPCOES = [
-            "🟢 Excelente (Forte Atratividade)",
-            "🔵 Bom (Desc. Patr. / Renda / Eficiência / Equil.)",
-            "🟣 Esticado (Alerta Topo/Sobrepreço)",
-            "🟠 Indeciso (Estabilização / Rali / Notícias)",
-            "🟡 Regular (Aguardar Melhor Ponto)",
-            "🔴 Crítico (Prejuízo / Capital / Alavancagem / RJ)",
-        ]
-
-        if "tab1_modo_score_val" not in st.session_state:
-            modo_url = st.query_params.get("modo", "")
-            st.session_state["tab1_modo_score_val"] = modo_url if modo_url in MODO_SCORE_OPCOES else list(MODO_SCORE_OPCOES.keys())[0]
-        if "tab1_filtro_veredito_val" not in st.session_state:
-            ver_url = st.query_params.get_all("ver")
-            st.session_state["tab1_filtro_veredito_val"] = [v for v in ver_url if v in VEREDITOS_OPCOES]
         if "tab1_modo_score_tab" not in st.session_state:
             st.session_state["tab1_modo_score_tab"] = st.session_state["tab1_modo_score_val"]
         if "tab1_modo_score_rank" not in st.session_state:
@@ -8869,154 +9189,7 @@ with tab1:
                         st.rerun()
 
             mapa_res_tab = {r["ticker"]: r for r in resultados_tab}
-            exibir_tks_bg = list(dict.fromkeys(r["ticker"] for r in exibir))
-            tks_nw_bg = [t for t in exibir_tks_bg if t in rankear_tickers]
-            tks_i10_bg = list(exibir_tks_bg)
-
-            n_miss_yf = sum(1 for t in exibir_tks_bg if _CACHE_YF.get(t) is _CACHE_MISS)
-            n_miss_nw = sum(1 for t in tks_nw_bg if _CACHE_NEWS.get(t) is _CACHE_MISS)
-            n_miss_i10 = sum(1 for t in tks_i10_bg if _CACHE_I10.get(t) is _CACHE_MISS)
-            n_miss_total = n_miss_yf + n_miss_nw + n_miss_i10
-
-            req_sig_bg = (tuple(exibir_tks_bg), tuple(tks_nw_bg), tuple(tks_i10_bg))
-            bg_estado = st.session_state.get("bg_estado", "idle")
-            bg_paused_sig = st.session_state.get("bg_paused_sig")
-            cur_job_bg = st.session_state.get("_bg_job")
-
-            if n_miss_total == 0:
-                if cur_job_bg is not None and not cur_job_bg.done:
-                    cur_job_bg.stop()
-                st.session_state["bg_estado"] = "idle"
-                st.session_state.pop("bg_paused_sig", None)
-                st.session_state.pop("_bg_job", None)
-            elif bg_estado in ("pausado", "parado") and bg_paused_sig == req_sig_bg:
-                if cur_job_bg is not None and not cur_job_bg.done:
-                    cur_job_bg.stop()
-                with slot_progresso_bg:
-                    if bg_estado == "pausado":
-                        total_etp_p = (len(exibir_tks_bg) * 2) + len(tks_nw_bg)
-                        feitos_etp_p = (len(exibir_tks_bg) - n_miss_yf) + (len(tks_nw_bg) - n_miss_nw) + (len(tks_i10_bg) - n_miss_i10)
-                        with st.container(border=True):
-                            c_ps1, c_ps2, c_ps3 = st.columns([3.0, 1.0, 1.0], vertical_alignment="center")
-                            with c_ps1:
-                                st.markdown(
-                                    f"⏸️ **Pesquisa pausada** — **{feitos_etp_p}/{total_etp_p}** etapas em cache "
-                                    f"(Yahoo: {len(exibir_tks_bg) - n_miss_yf}/{len(exibir_tks_bg)}"
-                                    + (f" · Notícias: {len(tks_nw_bg) - n_miss_nw}/{len(tks_nw_bg)}" if tks_nw_bg else "")
-                                    + f" · Investidor10: {len(tks_i10_bg) - n_miss_i10}/{len(tks_i10_bg)})."
-                                )
-                            with c_ps2:
-                                if st.button("▶️ Retomar", key="bg_btn_resume", type="primary", use_container_width=True):
-                                    st.session_state["bg_estado"] = "running"
-                                    st.session_state.pop("bg_paused_sig", None)
-                                    st.rerun()
-                            with c_ps3:
-                                if st.button("⏹️ Parar", key="bg_btn_paused_stop", use_container_width=True):
-                                    st.session_state["bg_estado"] = "parado"
-                                    st.session_state["bg_aviso_parado_oculto"] = False
-                                    if st.session_state.get("rankear_tickers"):
-                                        st.session_state["rankear_tickers"] = {
-                                            t for t in st.session_state["rankear_tickers"]
-                                            if _CACHE_YF.get(t) is not _CACHE_MISS and _CACHE_NEWS.get(t) is not _CACHE_MISS
-                                        }
-                                    st.rerun()
-                    elif not st.session_state.get("bg_aviso_parado_oculto"):
-                        with st.container(border=True):
-                            c_sp1, c_sp2, c_sp3 = st.columns([3.0, 1.1, 0.8], vertical_alignment="center")
-                            with c_sp1:
-                                st.markdown("⏹️ **Pesquisa interrompida.** Você pode navegar normalmente pelos ativos já carregados.")
-                            with c_sp2:
-                                if st.button("▶️ Retomar restantes", key="bg_btn_stopped_resume", use_container_width=True):
-                                    st.session_state["bg_estado"] = "running"
-                                    st.session_state.pop("bg_paused_sig", None)
-                                    st.session_state["bg_aviso_parado_oculto"] = False
-                                    st.rerun()
-                            with c_sp3:
-                                if st.button("✖️ Ocultar", key="bg_btn_stopped_dismiss", use_container_width=True):
-                                    st.session_state["bg_aviso_parado_oculto"] = True
-                                    st.rerun()
-            else:
-                st.session_state["bg_estado"] = "running"
-                st.session_state.pop("bg_paused_sig", None)
-                precisa_novo = (
-                    cur_job_bg is None
-                    or cur_job_bg.sig != req_sig_bg
-                    or cur_job_bg.cancelled
-                    or (cur_job_bg.done and st.session_state.get("_bg_applied_job_id") == cur_job_bg.job_id)
-                )
-                if precisa_novo:
-                    if cur_job_bg is not None:
-                        cur_job_bg.stop()
-                    cur_job_bg = _BackgroundLoader(req_sig_bg, exibir_tks_bg, tks_nw_bg, tks_i10_bg)
-                    cur_job_bg.start()
-                    st.session_state["_bg_job"] = cur_job_bg
-                    st.session_state["_bg_rendered_itens"] = 0
-
-                @st.fragment(run_every=1.2)
-                def _frag_progresso_bg():
-                    job_f = st.session_state.get("_bg_job")
-                    if job_f is None or job_f.cancelled:
-                        return
-                    snap = job_f.snapshot()
-                    if snap["done"]:
-                        if st.session_state.get("_bg_applied_job_id") != job_f.job_id:
-                            st.session_state["_bg_applied_job_id"] = job_f.job_id
-                            st.rerun(scope="app")
-                        return
-
-                    frac = min(1.0, max(0.0, snap["peso_feito"] / snap["total_peso"]))
-                    pct = frac * 100.0
-                    elapsed = time.monotonic() - snap["inicio"]
-                    if snap["peso_feito"] >= 2.0 and elapsed >= 0.8:
-                        rate = snap["peso_feito"] / elapsed
-                        eta_seg = (snap["total_peso"] - snap["peso_feito"]) / rate if rate > 0 else 0.0
-                        eta_txt = _ProgressoLote._fmt_eta(eta_seg)
-                    else:
-                        eta_txt = "calculando tempo restante..."
-                    etapa_txt = ""
-                    if snap["etapa"]:
-                        cnt_txt = f" ({snap['etapa_feitos']}/{snap['etapa_total']})" if snap["etapa_total"] > 0 else ""
-                        if snap["etapa_num"] > 0 and snap["etapa_total_etapas"] > 0:
-                            etapa_lbl = f"Etapa {snap['etapa_num']}/{snap['etapa_total_etapas']}: {snap['etapa']}"
-                        else:
-                            etapa_lbl = f"Etapa: {snap['etapa']}"
-                        etapa_txt = f" · {etapa_lbl}{cnt_txt}"
-
-                    with st.container(border=True):
-                        st.markdown(
-                            f"⏳ **{snap['titulo']}** — **{fmt_num(pct, 1)}%** ({eta_txt}{etapa_txt}) "
-                            "· _Você já pode clicar e mexer nos ativos abaixo enquanto carrega_"
-                        )
-                        st.progress(frac)
-                        feitos_novos = snap["feitos_itens"]
-                        c_b1, c_b2, c_b3, _ = st.columns([1.0, 1.0, 1.8, 2.2])
-                        with c_b1:
-                            if st.button("⏸️ Pausar", key=f"bg_pause_{job_f.job_id}", use_container_width=True):
-                                job_f.stop()
-                                st.session_state["bg_estado"] = "pausado"
-                                st.session_state["bg_paused_sig"] = job_f.sig
-                                st.rerun(scope="app")
-                        with c_b2:
-                            if st.button("⏹️ Parar", key=f"bg_stop_{job_f.job_id}", use_container_width=True):
-                                job_f.stop()
-                                st.session_state["bg_estado"] = "parado"
-                                st.session_state["bg_paused_sig"] = job_f.sig
-                                st.session_state["bg_aviso_parado_oculto"] = False
-                                if st.session_state.get("rankear_tickers"):
-                                    st.session_state["rankear_tickers"] = {
-                                        t for t in st.session_state["rankear_tickers"]
-                                        if _CACHE_YF.get(t) is not _CACHE_MISS and _CACHE_NEWS.get(t) is not _CACHE_MISS
-                                    }
-                                st.rerun(scope="app")
-                        with c_b3:
-                            delta_novos = feitos_novos - st.session_state.get("_bg_rendered_itens", 0)
-                            if delta_novos > 0:
-                                if st.button(f"🔄 Aplicar já carregados (+{delta_novos})", key=f"bg_sync_{job_f.job_id}", use_container_width=True):
-                                    st.session_state["_bg_rendered_itens"] = feitos_novos
-                                    st.rerun(scope="app")
-
-                with slot_progresso_bg:
-                    _frag_progresso_bg()
+            pass
 
 
             if not exibir:
@@ -9727,7 +9900,7 @@ with tab1:
             if total_rank > 0
             else "🏆 Ranking de Atratividade (sob demanda) — clique para minimizar/maximizar"
         )
-        with st.expander(tit_rank_exp, expanded=(total_rank > 0)):
+        with st.expander(tit_rank_exp, expanded=False):
             with st.container(border=True):
                 if total_rank > 1:
                     c_r_modo, c_r_ver, c_r_qtd = st.columns([2.1, 1.5, 1.1])
@@ -9835,7 +10008,7 @@ with tab1:
 
         # --- SETOR DE ÚLTIMAS NOTÍCIAS E FATOS RELEVANTES (ABAIXO DO RANKING) ---
         ativos_para_news = exibir if exibir else lista_rank_base
-        with st.expander("📰 Últimas Informações e Notícias dos Ativos Pesquisados / Filtrados — clique para minimizar/maximizar", expanded=True):
+        with st.expander("📰 Últimas Informações e Notícias dos Ativos Pesquisados / Filtrados — clique para minimizar/maximizar", expanded=False):
             if not ativos_para_news:
                 st.info("Nenhum ativo no filtro atual para exibir notícias.")
             else:

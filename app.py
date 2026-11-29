@@ -1171,6 +1171,8 @@ _NEWS_FRASES = (
     ("reforca compra", 1.2), ("recomendacao de compra", 1.0), ("potencial de alta", 0.8),
     ("rebaixa preco alvo", -1.8), ("corta previsao", -1.5),
     (" data de corte ", 0.0), (" data com ", 0.0),
+    ("resultados fracos", -2.2), ("resultado fraco", -2.2), ("balanco fraco", -2.2),
+    ("balancos fracos", -2.2), ("desempenho fraco", -2.0), ("varejo fraco", -1.5),
 )
 
 
@@ -3484,6 +3486,14 @@ def _fetch_yf(ticker: str) -> tuple[str, dict]:
 
         try:
             hist_1y = tk.history(period="1y", interval="1d", auto_adjust=False)
+            # Split/grupamento no último ano distorce MMs, retornos e força relativa: refaz com preço ajustado
+            if hist_1y is not None and not hist_1y.empty and "Close" in hist_1y.columns:
+                _c_chk = hist_1y["Close"].dropna()
+                _r_chk = (_c_chk / _c_chk.shift(1)).dropna()
+                if len(_r_chk) and (float(_r_chk.max()) > 2.5 or float(_r_chk.min()) < 0.4):
+                    _hist_adj = tk.history(period="1y", interval="1d", auto_adjust=True)
+                    if _hist_adj is not None and not _hist_adj.empty and "Close" in _hist_adj.columns:
+                        hist_1y = _hist_adj
             if hist_1y is not None and not hist_1y.empty and "Close" in hist_1y.columns:
                 close_s = hist_1y["Close"].dropna()
                 if not cot_yf and not close_s.empty:
@@ -7672,7 +7682,11 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         and (not eh_utilities)
         and div_brut_patrim is not None
         and float(div_brut_patrim) > 3.0
-        and (div_liq_para_trava is None or float(div_liq_para_trava) > 3.5)
+        and (
+            float(div_liq_para_trava) > 3.5
+            if div_liq_para_trava is not None
+            else (roe is None or float(roe) < 12.0)
+        )
     )
 
     # === 0.1) DIVIDENDO RECORRENTE ===
@@ -8072,7 +8086,14 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         else:
             fator_liquidez = 0.72
     fator_ajuste = fator_cobertura * fator_liquidez
-    score_lp = round(score_lp * fator_ajuste, 1)
+    # Queda profunda frente à máxima de 52s: o lucro dos últimos 12m ainda não mostra a deterioração que o preço antecipa
+    fator_queda = 1.0
+    if (not eh_value_trap) and dist_max_52s_pct is not None:
+        if float(dist_max_52s_pct) <= -60.0:
+            fator_queda = 0.85
+        elif float(dist_max_52s_pct) <= -45.0:
+            fator_queda = 0.92
+    score_lp = round(score_lp * fator_ajuste * fator_queda, 1)
     score_cp = round(score_cp * fator_ajuste, 1)
     score_geral_bruto = (0.80 * score_lp) + (0.20 * score_cp)
     if trava_ifr_mm200:
@@ -8139,6 +8160,11 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
 
     # === 7) MOTIVOS EXPLICATIVOS ===
     motivos = []
+    if fator_queda < 1.0:
+        motivos.append(
+            f"Score LP ×{fmt_num(fator_queda, 2)}: ação {fmt_num(abs(float(dist_max_52s_pct)), 0)}% abaixo da máxima de 52s "
+            "(deterioração que os balanços ainda podem não refletir)"
+        )
     if fator_ajuste < 0.97:
         motivos.append(f"ajuste de confiança ×{fmt_num(fator_ajuste, 2)} (cobertura de dados {fmt_num(cobertura_dados * 100.0, 0)}% / liquidez)")
     if eh_value_trap:
@@ -9120,6 +9146,17 @@ def montar_item_completo(a: dict) -> dict:
     vpa_i10 = i10_info.get("vpa_i10")
     roe_i10 = i10_info.get("roe_i10")
     dy_i10 = i10_info.get("dy_i10")
+    # LPA/VPA do Investidor10 muito distantes do Fundamentus indicam dado quebrado (unidade/ações): descarta
+    _lpa_f = a.get("lpa")
+    if lpa_i10 is not None and _lpa_f not in (None, 0) and float(lpa_i10) * float(_lpa_f) > 0:
+        _r_lpa = float(lpa_i10) / float(_lpa_f)
+        if _r_lpa > 3.0 or _r_lpa < (1.0 / 3.0):
+            lpa_i10 = None
+    _vpa_f = a.get("vpa")
+    if vpa_i10 is not None and _vpa_f not in (None, 0) and float(vpa_i10) * float(_vpa_f) > 0:
+        _r_vpa = float(vpa_i10) / float(_vpa_f)
+        if _r_vpa > 3.0 or _r_vpa < (1.0 / 3.0):
+            vpa_i10 = None
 
     lpa = lpa_i10 if lpa_i10 is not None else (a.get("lpa") if a.get("lpa") is not None else yf_info.get("lpa_yf"))
     vpa = vpa_i10 if vpa_i10 is not None else (a.get("vpa") if a.get("vpa") is not None else yf_info.get("vpa_yf"))
@@ -9299,16 +9336,28 @@ def montar_item_completo(a: dict) -> dict:
             pt_mult_justo = float(lpa) * pl_alvo_uc
     else:
         if lpa is not None and float(lpa) > 0:
-            cresc_peg = cresc_lucro_5a if cresc_lucro_5a is not None else (a_merged.get("cresc_rec_5a") if a_merged.get("cresc_rec_5a") is not None else 5.0)
+            if cresc_lucro_5a is not None:
+                cresc_peg = float(cresc_lucro_5a)
+            elif a_merged.get("cresc_rec_5a") is not None:
+                cresc_peg = float(a_merged["cresc_rec_5a"]) * 0.6  # CAGR nominal de receita: desconta inflação
+            else:
+                cresc_peg = 5.0
             # Crescimento extremo de lucro (base deprimida) não pode inflar o P/L justo
             cresc_peg = max(-10.0, min(15.0, float(cresc_peg)))
             f_roe_pl = max(0.50, min(1.0, float(roe) / 14.0)) if roe is not None else 1.0
-            teto_pl_justo = 12.0 if trilha_t == "REAL_ESTATE" else 18.0
+            if trilha_t == "REAL_ESTATE":
+                teto_pl_justo = 8.0 if "constru" in _norm_txt(setor_oficial_t) else 12.0
+            else:
+                teto_pl_justo = 14.0
             pl_justo_peg = max(5.0, min(teto_pl_justo, (8.0 + (0.5 * cresc_peg)) * f_roe_pl))
             pt_mult_justo = float(lpa) * pl_justo_peg
 
     ret_30d_a = yf_info.get("ret_30d_pct")
-    forca_rel_ibov_30d = (ret_30d_a - ibov_ret_30d_global) if (ret_30d_a is not None and ibov_ret_30d_global is not None) else None
+    forca_rel_ibov_30d = (
+        (ret_30d_a - ibov_ret_30d_global)
+        if (ret_30d_a is not None and ibov_ret_30d_global is not None and abs(float(ret_30d_a)) <= 300.0)
+        else None
+    )
 
     item = {
         **a_merged,

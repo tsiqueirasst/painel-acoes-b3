@@ -5029,6 +5029,12 @@ def render_grafico_e_tabela_ativo(
                     var_1d_tabela = dados_i10.get(ticker, {}).get("var_dia_i10")
                 if var_1d_tabela is not None:
                     var_pct = float(var_1d_tabela)
+            if (not usar_custom_range) and periodo == "1 D" and moeda_graf == "Real":
+                var_1d_tabela = (base_ativo or {}).get("var_dia_pct")
+                if var_1d_tabela is None:
+                    var_1d_tabela = dados_i10.get(ticker, {}).get("var_dia_i10")
+                if var_1d_tabela is not None:
+                    var_pct = float(var_1d_tabela)
             cor = "#22c55e" if var_pct >= 0 else "#dc2626"
             fill_cor = "rgba(34, 197, 94, 0.16)" if var_pct >= 0 else "rgba(220, 38, 38, 0.18)"
             sinal = "+" if var_pct >= 0 else ""

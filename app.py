@@ -87,6 +87,7 @@ class _BoundedTTLCache:
 
 
 _CACHE_YF = _BoundedTTLCache(maxsize=250, ttl=300)
+_CACHE_YF_LEVE = _BoundedTTLCache(maxsize=250, ttl=900)
 _CACHE_I10 = _BoundedTTLCache(maxsize=250, ttl=900)
 _CACHE_NEWS = _BoundedTTLCache(maxsize=250, ttl=1800)
 _CACHE_FUND_DET = _BoundedTTLCache(maxsize=120, ttl=3600)
@@ -101,6 +102,7 @@ _CACHE_SELIC = _BoundedTTLCache(maxsize=2, ttl=43200)
 
 _TODAS_CACHES_MEMORIA = (
     _CACHE_YF,
+    _CACHE_YF_LEVE,
     _CACHE_I10,
     _CACHE_NEWS,
     _CACHE_FUND_DET,
@@ -2567,6 +2569,111 @@ def buscar_yahoo_lote(tickers_tuple: tuple[str, ...], _v: int = 2) -> dict[str, 
         with ThreadPoolExecutor(max_workers=4) as executor:
             for ticker, dados in executor.map(_fetch_yf, faltantes):
                 _CACHE_YF.set(ticker, dados)
+                resultados[ticker] = dados
+        gc.collect()
+    return resultados
+
+
+def _fetch_yf_leve(ticker: str) -> tuple[str, dict]:
+    try:
+        tk = yf.Ticker(f"{ticker}.SA")
+        ano_ini = datetime.now(BRT).year - 5
+        hist = tk.history(start=f"{ano_ini}-01-01", interval="1d", actions=True, auto_adjust=False)
+        if hist is None or hist.empty or "Close" not in hist.columns:
+            return ticker, {}
+
+        close_s = hist["Close"].dropna()
+        cot_yf = float(close_s.iloc[-1]) if not close_s.empty else None
+        var_dia_pct = None
+        if len(close_s) >= 2 and cot_yf and cot_yf > 0:
+            idx_brt = _idx_para_brt_naive(close_s.index)
+            agora_brt = datetime.now(BRT)
+            hoje_brt_d = agora_brt.date()
+            ult_d_h = idx_brt[-1].date()
+            c_ult = float(close_s.iloc[-1])
+            c_ant = float(close_s.iloc[-2])
+            prev_ref = c_ant
+            if ult_d_h < hoje_brt_d and hoje_brt_d.weekday() < 5 and agora_brt.hour >= 10:
+                try:
+                    fi = tk.fast_info
+                    if fi:
+                        fi_pc = fi.get("previousClose") or fi.get("regularMarketPreviousClose")
+                        if fi_pc and float(fi_pc) > 0 and abs(float(fi_pc) - c_ult) <= max(0.03, c_ult * 0.005):
+                            prev_ref = float(fi_pc)
+                except Exception:
+                    pass
+            if prev_ref and prev_ref > 0:
+                var_dia_pct = ((c_ult / prev_ref) - 1.0) * 100.0
+
+        dpa_12m = None
+        dpa_med_6a = None
+        anos_hist = 0
+        anos_divs_consec = 0
+        if "Dividends" in hist.columns:
+            divs = hist["Dividends"]
+            divs = divs[divs > 0]
+            if not divs.empty:
+                divs.index = pd.to_datetime(divs.index).tz_localize(None)
+                hoje = pd.Timestamp.now().tz_localize(None)
+                dpa_12m = float(divs[divs.index >= (hoje - timedelta(days=365))].sum())
+                ano_atual = hoje.year
+                anos_validos_5a = [a for a in range(ano_atual - 5, ano_atual)]
+                divs_5a = divs[divs.index.year.isin(anos_validos_5a)]
+                if not divs_5a.empty:
+                    por_ano = divs_5a.groupby(divs_5a.index.year).sum()
+                    anos_hist = len(por_ano)
+                    ano_min_div = int(por_ano.index.min())
+                    serie_anos = sorted([float(por_ano.get(a, 0.0)) for a in anos_validos_5a if a >= ano_min_div])
+                    if len(serie_anos) >= 3:
+                        aparados = serie_anos[1:-1]
+                        dpa_med_6a = float(sum(aparados) / len(aparados))
+                    elif serie_anos:
+                        dpa_med_6a = float(sum(serie_anos) / len(serie_anos))
+                    else:
+                        dpa_med_6a = float(por_ano.median())
+                anos_com_div = {int(y) for y in divs.index.year}
+                yr_chk = ano_atual if ano_atual in anos_com_div else (ano_atual - 1)
+                while yr_chk in anos_com_div:
+                    anos_divs_consec += 1
+                    yr_chk -= 1
+
+        del hist, tk
+        return ticker, {
+            "cotacao_yf": cot_yf,
+            "var_dia_pct": float(var_dia_pct) if var_dia_pct is not None else None,
+            "dpa_12m_yf": float(dpa_12m) if dpa_12m is not None else None,
+            "dpa_med_6a": float(dpa_med_6a) if dpa_med_6a is not None else None,
+            "anos_hist": anos_hist,
+            "anos_divs_consec": anos_divs_consec,
+        }
+    except Exception:
+        return ticker, {}
+
+
+def buscar_yahoo_leve_lote(tickers_tuple: tuple[str, ...]) -> dict[str, dict]:
+    if not tickers_tuple:
+        return {}
+    resultados: dict[str, dict] = {}
+    faltantes: list[str] = []
+    vistos: set[str] = set()
+    for tk in tickers_tuple:
+        if tk in vistos:
+            continue
+        vistos.add(tk)
+        full_c = _CACHE_YF.get(tk)
+        if full_c is not _CACHE_MISS and full_c:
+            resultados[tk] = full_c
+            continue
+        cached = _CACHE_YF_LEVE.get(tk)
+        if cached is not _CACHE_MISS:
+            resultados[tk] = cached
+        else:
+            faltantes.append(tk)
+
+    if faltantes:
+        with ThreadPoolExecutor(max_workers=4) as executor:
+            for ticker, dados in executor.map(_fetch_yf_leve, faltantes):
+                _CACHE_YF_LEVE.set(ticker, dados)
                 resultados[ticker] = dados
         gc.collect()
     return resultados
@@ -6977,6 +7084,7 @@ else:
     dados_news = {}
     dados_i10 = {}
     ibov_ret_30d_global = None
+dados_yf_leve: dict[str, dict] = {}
 
 nomes_cvm_mapa = carregar_nomes_cvm_tickers()
 falt_meta_fund = [
@@ -7000,7 +7108,7 @@ if 0 < len(falt_meta_fund) <= 40:
 
 def montar_item_completo(a: dict) -> dict:
     t = a["ticker"]
-    yf_info = dados_yf.get(t, {})
+    yf_info = dados_yf.get(t) or dados_yf_leve.get(t, {})
     news_info = dados_news.get(t, {})
     i10_info = dados_i10.get(t, {})
     cot = yf_info.get("cotacao_yf") or i10_info.get("cotacao_i10") or a.get("cotacao") or 0.0
@@ -7964,6 +8072,49 @@ with tab1:
                         st.rerun()
 
             mapa_res_tab = {r["ticker"]: r for r in resultados_tab}
+            alvos_leve = tuple(
+                r["ticker"] for r in (lista_tab if len(lista_tab) <= 60 else exibir[:60])
+                if r["ticker"] not in dados_yf and r["ticker"] not in dados_yf_leve
+            )
+            if alvos_leve:
+                dados_yf_leve.update(buscar_yahoo_leve_lote(alvos_leve))
+                mapa_base_todos_l = {a["ticker"]: a for a in todos_ativos}
+                set_alvos_l = set(alvos_leve)
+                if len(lista_tab) <= 60:
+                    lista_tab_upd = []
+                    for r_lt in lista_tab:
+                        tk_lt = r_lt["ticker"]
+                        if tk_lt in set_alvos_l and tk_lt in mapa_base_todos_l:
+                            it_lt = montar_item_completo(mapa_base_todos_l[tk_lt])
+                            it_lt["pos_ranking"] = r_lt["pos_ranking"]
+                            it_lt["score_ativo"] = it_lt[chave_score_ativo]
+                            lista_tab_upd.append(it_lt)
+                            mapa_res_tab[tk_lt] = it_lt
+                        else:
+                            lista_tab_upd.append(r_lt)
+                    lista_tab = lista_tab_upd
+                    if chave_ord in ("score_ativo", "score_geral", "score_lp", "score_cp") and resultados_rankeados_tab:
+                        rk_part = sort_resultados([r for r in lista_tab if r.get("_rankeado")], chave_ord, reverso)
+                        un_part = sort_resultados([r for r in lista_tab if not r.get("_rankeado")], chave_ord, reverso)
+                        resultados_ordenados = rk_part + un_part
+                    else:
+                        resultados_ordenados = sort_resultados(lista_tab, chave_ord, reverso)
+                    exibir = resultados_ordenados if max_linhas == 0 else resultados_ordenados[:int(max_linhas)]
+                else:
+                    exibir_upd_l = []
+                    for r_ex in exibir:
+                        tk_ex = r_ex["ticker"]
+                        if tk_ex in set_alvos_l and tk_ex in mapa_base_todos_l:
+                            it_l = montar_item_completo(mapa_base_todos_l[tk_ex])
+                            it_l["pos_ranking"] = r_ex["pos_ranking"]
+                            it_l["score_ativo"] = it_l[chave_score_ativo]
+                            exibir_upd_l.append(it_l)
+                            mapa_res_tab[tk_ex] = it_l
+                        else:
+                            exibir_upd_l.append(r_ex)
+                    exibir = exibir_upd_l
+                st.session_state["_tab1_exibir_tickers"] = [r["ticker"] for r in exibir]
+
             falt_i10_tab = tuple(
                 r["ticker"] for r in exibir
                 if r["ticker"] in rankear_tickers and r["ticker"] not in dados_i10
@@ -8582,6 +8733,29 @@ with tab1:
                 pWin.__valTableObserver.observe(pDoc.body, { childList: true, subtree: true });
             }
 
+            if (!pWin.__rankClickHandlerAttached) {
+                pWin.__rankClickHandlerAttached = true;
+                pDoc.addEventListener("click", function(e) {
+                    const rankBtn = e.target && e.target.closest ? e.target.closest(".rank-table-btn") : null;
+                    if (!rankBtn) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    if (typeof e.stopImmediatePropagation === "function") {
+                        e.stopImmediatePropagation();
+                    }
+                    rankBtn.disabled = true;
+                    rankBtn.textContent = rankBtn.classList.contains("active") ? "⏳ Limpando..." : "⏳ Rankeando...";
+                    setTimeout(function() {
+                        if (rankBtn && rankBtn.isConnected) {
+                            rankBtn.disabled = false;
+                        }
+                    }, 8000);
+                    if (pWin.__rankSyncBridge) {
+                        pWin.__rankSyncBridge();
+                    }
+                }, true);
+            }
+
             if (!pWin.__raioxClickHandlerAttached) {
                 pWin.__raioxClickHandlerAttached = true;
                 pDoc.addEventListener("click", function(e) {
@@ -8610,18 +8784,6 @@ with tab1:
                             if (tkCmp && pWin.__compSyncBridge) {
                                 pWin.__compSyncBridge(tkCmp);
                             }
-                        }
-                        return;
-                    }
-
-                    const rankBtn = e.target && e.target.closest ? e.target.closest(".rank-table-btn") : null;
-                    if (rankBtn) {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        rankBtn.disabled = true;
-                        rankBtn.textContent = rankBtn.classList.contains("active") ? "⏳ Limpando..." : "⏳ Rankeando...";
-                        if (pWin.__rankSyncBridge) {
-                            pWin.__rankSyncBridge();
                         }
                         return;
                     }

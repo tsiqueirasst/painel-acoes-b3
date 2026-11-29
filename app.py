@@ -1215,10 +1215,11 @@ def _classificar_sentimento_noticia(titulo: str, fonte: str = "", link: str = ""
         score += 1.2
         t_work = re.sub(r"\breducao\s+(?:de|do)\s+capital\b", " ", t_work)
 
-    # 1.2) Lembrete de data de pagamento (ex.: "paga hoje", "paga nesta sexta") sem anúncio/aprovação nova é neutro
+    # 1.2) Pagamento/calendário de provento já declarado (sem aprova/anuncia/declara/extraordinário) é neutro
+    tem_anuncio_prov = bool(re.search(r"\b(?:aprova|aprovam|anuncia|anunciam|declara|declaram|delibera|deliberou|extraordinari\w*)\b", t_work))
     eh_lembrete_pagto = bool(
-        re.search(r"\b(?:paga|pagam|serao pagos|pagos)\b(?:\s+\w+){0,6}?\s+(?:hoje|nesta|amanha|semana)\b", t_work)
-        and not re.search(r"\b(?:aprova|aprovam|anuncia|anunciam|declara|declaram|extraordinari\w*)\b", t_work)
+        (not tem_anuncio_prov)
+        and re.search(r"\b(?:paga|pagam|vai pagar|vao pagar|pagara|serao pagos|pagos)\b", t_work)
     )
 
     # 2) Frases/eventos com peso próprio
@@ -1230,17 +1231,17 @@ def _classificar_sentimento_noticia(titulo: str, fonte: str = "", link: str = ""
             score += pts
             t_work = t_work.replace(frase, " ")
 
-    # 2.1) Evento de provento com verbo no meio da frase ou pagamento em R$ por ação
+    # 2.1) Evento de provento com verbo no meio da frase (usa \S+ para atravessar R$ e valores)
     tem_fato_provento = False
-    if re.search(r"\b(?:aprova|aprovam|anuncia|anunciam|declara|declaram|distribui|distribuem|vai pagar|vao pagar|pagara)\b(?:\s+\w+){0,9}?\s+(?:dividendos?|jcp|proventos|juros sobre capital)\b", t_work):
+    if re.search(r"\b(?:aprova|aprovam|anuncia|anunciam|declara|declaram|distribui|distribuem)\b(?:\s+\S+){0,9}?\s+(?:dividendos?|jcp|proventos|juros sobre capital)\b", t_work):
         score += 1.0
         tem_fato_provento = True
         t_work = re.sub(r"\b(?:dividendos?|jcp|proventos)\b", " ", t_work, count=1)
-    elif (not eh_lembrete_pagto) and re.search(r"\b(?:paga|pagam)\b(?:\s+\w+){0,9}?\s+(?:dividendos?|jcp|proventos|juros sobre capital)\b", t_work):
+    elif (not eh_lembrete_pagto) and re.search(r"\b(?:paga|pagam|vai pagar|vao pagar|pagara)\b(?:\s+\S+){0,9}?\s+(?:dividendos?|jcp|proventos|juros sobre capital)\b", t_work):
         score += 1.0
         tem_fato_provento = True
         t_work = re.sub(r"\b(?:dividendos?|jcp|proventos)\b", " ", t_work, count=1)
-    elif (not eh_lembrete_pagto) and re.search(r"\b(?:vai pagar|vao pagar|pagara|paga|pagam|distribui|distribuira)\b(?:\s+\w+){0,5}?\s+(?:r\$\s*)?\d+(?:\s+\d+)?(?:\s*(?:bi|mi|mil))?\s+por acao\b", t_work):
+    elif tem_anuncio_prov and re.search(r"\b(?:aprova|aprovam|anuncia|anunciam|declara|declaram)\b(?:\s+\S+){0,6}?\s+\d+(?:\s+\d+)?(?:\s*(?:bi|mi|mil))?\s+por acao\b", t_work):
         score += 1.0
         tem_fato_provento = True
 
@@ -1470,7 +1471,7 @@ def analisar_sentimento_noticias(itens: list[dict], agora_ts: float | None = Non
             cnt_critico += 1
         elif cat == "negativo" and saldo_manchete < 0.0:
             cnt_neg += 1
-            if any(k in t_norm for k in ("prejuizo", "reverte lucro", "frustra", "queda de receita", "queda na receita", "corta dividendo", "corte de dividendo")):
+            if any(k in t_norm for k in ("prejuizo", "reverte lucro", "corta dividendo", "corte de dividendo")):
                 tem_prej_ou_frustra = True
         elif cat == "positivo" and saldo_manchete > 0.0:
             cnt_pos += 1
@@ -1948,13 +1949,16 @@ def _fetch_investidor10(ticker: str) -> tuple[str, dict]:
         container_ind = soup.find(id="table-indicators") or soup.find(id=re.compile(r"indicators", re.IGNORECASE)) or soup
         celulas_ind = container_ind.find_all("div", class_=re.compile(r"\bcell\b"))
         if not celulas_ind:
-            celulas_ind = container_ind.find_all(["div", "tr"], class_=re.compile(r"indicator|item|row|cell", re.IGNORECASE))
+            celulas_ind = container_ind.find_all(["div", "tr"], class_=re.compile(r"indicator|item|cell", re.IGNORECASE))
         for cell in celulas_ind:
-            val_div = cell.find("div", class_=re.compile(r"\bvalue\b"))
+            val_divs = cell.find_all("div", class_=re.compile(r"\bvalue\b"))
+            if len(val_divs) > 1:
+                continue
+            val_div = val_divs[0] if val_divs else None
             lbl_raw = ""
-            for child in cell.find_all(["span", "h3", "h4", "div", "td", "th"], recursive=False):
-                cls_ch = " ".join(child.get("class", []))
-                if "value" in cls_ch or "compare" in cls_ch:
+            for child in cell.find_all(["span", "h3", "h4", "div", "td", "th", "a"], recursive=False):
+                cls_ch = " ".join(child.get("class", [])).lower()
+                if any(k_ign in cls_ch for k_ign in ("value", "compare", "detail", "tooltip", "info")):
                     continue
                 t_ch = " ".join(child.get_text(" ", strip=True).split()).rstrip("?:").strip()
                 t_ch = re.sub(r"\s+(?:saiba mais|ver historico|historico).*$", "", t_ch, flags=re.IGNORECASE).strip()
@@ -1962,8 +1966,11 @@ def _fetch_investidor10(ticker: str) -> tuple[str, dict]:
                     lbl_raw = t_ch
                     break
             if not lbl_raw or _norm_txt(lbl_raw) not in mapa_campos:
-                for cand_sp in cell.find_all(["span", "h3", "h4", "p", "strong", "th"]):
+                for cand_sp in cell.find_all(["span", "h3", "h4", "strong", "th", "a"]):
                     if val_div and cand_sp in val_div.descendants:
+                        continue
+                    cls_sp = " ".join(cand_sp.get("class", [])).lower()
+                    if any(k_ign in cls_sp for k_ign in ("detail", "tooltip", "info", "compare")):
                         continue
                     t_sp = " ".join(cand_sp.get_text(" ", strip=True).split()).rstrip("?:").strip()
                     t_sp = re.sub(r"\s+(?:saiba mais|ver historico|historico).*$", "", t_sp, flags=re.IGNORECASE).strip()
@@ -1998,6 +2005,14 @@ def _fetch_investidor10(ticker: str) -> tuple[str, dict]:
             val_num = _parse_i10_num(txt_val)
             if val_num is not None and chave_dst not in dados:
                 dados[chave_dst] = val_num
+
+        # Auto-checagem contra troca P/L <-> LPA no próprio Investidor10
+        cot_chk_i10 = dados.get("cotacao_i10")
+        pl_chk_i10 = dados.get("pl_i10")
+        lpa_chk_i10 = dados.get("lpa_i10")
+        if cot_chk_i10 and pl_chk_i10 and lpa_chk_i10 and cot_chk_i10 > 0 and pl_chk_i10 > 0 and lpa_chk_i10 != 0:
+            if abs(lpa_chk_i10 - pl_chk_i10) / max(abs(pl_chk_i10), 1e-6) < 0.05 and abs((cot_chk_i10 / lpa_chk_i10) - pl_chk_i10) > 0.20 * abs(pl_chk_i10):
+                dados.pop("lpa_i10", None)
 
         for img_el in soup.find_all("img", src=True):
             src_i = (img_el.get("src") or "").strip()
@@ -6024,12 +6039,12 @@ def gerar_relatorio_auditoria_ia_v2(itens: list[dict], ctx: dict) -> str:
         f"- Filtro de vereditos: {', '.join(ctx.get('vereditos') or []) or 'Todos'}",
         f"- Busca código/tabela: {ctx.get('busca') or 'Nenhuma'}",
         "",
-        "## 3. METODOLOGIA, FÓRMULAS E REGRAS (modelo v4.2)",
-        "- Score Geral = 0,80 × LP + 0,20 × CP (se LP < 55: Geral ≤ LP + 8; se ValueTrap: Geral ≤ LP).",
+        "## 3. METODOLOGIA, FÓRMULAS E REGRAS (modelo v4.4)",
+        "- Score Geral = 0,80 × LP + 0,20 × CP (×0,95 se trava MM200 ativa em LP ≥ 70; se LP < 55: Geral ≤ LP + 8; se ValueTrap: Geral ≤ LP).",
         "- LP (0–100): Valuation até 55 [MS pontuada 0–32 (MS -40%..+60%; cíclicas até +35%) × fator ROE × confiança (1 método 0,65; 2 métodos 0,85; 3 métodos 1,0; dispersão > 3x → 0,70; > 5x → 0,55; > 8x → 0,40) + Múltiplos 15 × fator ROE + Dividendos/FCF 8 (teto 3,2 se DY > 14%)] + Rentabilidade 30 + Saúde 30 + Notícias 5; soma bruta máx. 120, comprimida acima de 85.",
         "- Rentabilidade por trilha: Financeiro (ROE 20 + estabilidade/crescimento 10); Utilities (ROIC 12, ROE 10, Marg.EBIT 8); Commodities (ROIC 16, Marg.EBIT 8, ROE 6); Real Estate (ROE 14, Marg.Bruta 8, ROIC/Marg.Líq 8); Geral (ROE 12, ROIC 10, Marg.Líq 8).",
         "- Saúde por trilha: Financeiro (proventos 0,7×10 + cresc. 1,15×10 + payout 0,85×10, ponderados por ROE/18); Utilities (Dív.Líq/EBITDA 14 [transmissoras -1,5x], Liq.Corr 4, Marg.EBIT/ROIC 7, crescimento 5); Commodities (Dív.Líq/EBITDA 16, FCF Yield 10, Liq.Corr 4); Real Estate (Dív/PL 15 com desconto se Dív.Líq/EBITDA > 2,5x, Liq.Corr 8, crescimento 7); Geral (Dív.Líq/EBITDA ou Dív/PL 12, Liq.Corr 8, crescimento 10).",
-        "- Higiene e robustez v4.2: cache de notícias de 3h sob demanda no Rankear; anula ROE positivo se VPA ≤ 0 ou LPA ≤ 0; Dív.Brut/PL negativa sanitizada; Dív.Líq/EBITDA incompatível com EV/EBITDA usa teto estimado por estrutura de capital na trava; herança de histórico de dividendos entre classes; Múltiplo Justo winsorizado se >2× preço e >1,5× Graham (teto P/L justo 15x em Geral); 2 métodos divergentes (>1,5x) usam média conservadora; desempate no teto ValueTrap (44–50 pts); notícias com clustering 21d, ressalva de cluster não recorrente e escala de queda de lucro ≤20%.",
+        "- Higiene e robustez v4.4: cache de notícias de 3h sob demanda no Rankear + botão de recarga manual; trava matemática LPA ≈ ROE × VPA e filtro de célula única no Investidor10; proteção contra conflito de sinal ROE/Marg.Líq entre fontes (evita falso Crítico); anula ROE positivo se VPA ≤ 0 ou LPA ≤ 0; Dív.Brut/PL negativa sanitizada; Dív.Líq/EBITDA incompatível com EV/EBITDA usa teto estimado por estrutura de capital na trava; herança de histórico de dividendos entre classes; Múltiplo Justo winsorizado se >2× preço e >1,5× Graham (P/L justo 5a monotônico no ROE, teto 14,5x em Geral); 2 métodos divergentes (>1,5x) usam média conservadora; desempate no teto ValueTrap (44–50 pts); notícias com clustering 21d, ressalva não recorrente e trava de RJ por eventos de crédito.",
         "- Trava anti-armadilha: teto LP 44–50 (proporcional ao LP bruto) se Marg.Líq < 0 (não-bancos), ROE ≤ 0, VPA ≤ 0, Dív.Líq/EBITDA > 4,5x (ou Real Estate crítico, ou Dív/PL > 3x não-utilities) ou RJ/falência. Alertas graves: LP × 0,92 (um) ou × 0,85 (dois ou mais).",
         "- CP (0–100): IFR 14d 45 (trava contínua entre 0,95× e 0,85×MM200 até máx. 18) + Médias 20 (MM200 8, MM50 6, MM20 6) + Volume direcional 15 (limitado a 7,5 em follow-on) + News 15 + Força relativa vs IBOV 5. Cobertura (0,78 + 0,22 × cob.) × liquidez (log 100k..5M) multiplicam LP e CP.",
         "- Faixa de preço: Teto = 0,85 × Justo; Sobrepreço = 1,15 × Justo (cíclicas: 0,75 e 1,05).",
@@ -7737,6 +7752,8 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         )
     if d.get("roe_conflito_sinal"):
         alertas_graves.append("ROE com sinais opostos entre fontes (Fundamentus vs Yahoo)")
+    if d.get("marg_liq_conflito"):
+        alertas_graves.append("Margem Líquida negativa contradiz ROE/LPA positivos")
 
     # === 3) SCORE LONGO PRAZO: Val(55) + Rent(30) + Saúde(30) + News(5) = 120 brutos, comprimidos acima de 85 para caber em 0-100 ===
     if eh_banco_seg:
@@ -8053,12 +8070,14 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
     score_lp = round(score_lp * fator_ajuste, 1)
     score_cp = round(score_cp * fator_ajuste, 1)
     score_geral_bruto = (0.80 * score_lp) + (0.20 * score_cp)
+    if trava_ifr_mm200 and score_lp >= 70.0:
+        score_geral_bruto *= 0.95
     score_geral = round(min(score_geral_bruto, score_lp + 8.0) if score_lp < 55.0 else min(100.0, score_geral_bruto), 1)
     if eh_value_trap:
         score_geral = round(min(score_geral, score_lp), 1)
 
     # === 6) ÁRVORE DE DECISÃO DOS VEREDITOS (SEQUÊNCIA EXATA) ===
-    if d.get("roe_conflito_sinal") and (vpa is None or float(vpa) > 0.0) and not news_tem_rj:
+    if (d.get("roe_conflito_sinal") or d.get("marg_liq_conflito")) and (vpa is None or float(vpa) > 0.0) and not news_tem_rj:
         veredito = "🟠 Indeciso (Dados Atípicos: Verificar)"
     elif (marg_liq is not None and marg_liq < 0) and trilha != "FINANCEIRO":
         veredito = "🔴 Crítico (Prejuízo Operacional)"
@@ -9084,7 +9103,15 @@ def montar_item_completo(a: dict) -> dict:
     roe_fund_val = a.get("roe")
     roe_conflito_sinal = False
     if roe_i10 is not None:
-        roe = roe_i10
+        if (
+            abs(float(roe_i10)) > 100.0
+            and roe_fund_val is not None
+            and roe_yf_val is not None
+            and abs(float(roe_fund_val) - float(roe_yf_val)) <= 8.0
+        ):
+            roe = float(roe_fund_val)
+        else:
+            roe = roe_i10
     elif (
         roe_fund_val is not None
         and roe_yf_val is not None
@@ -9113,8 +9140,26 @@ def montar_item_completo(a: dict) -> dict:
         else:
             roe = max(-150.0, min(150.0, float(roe)))
 
+    # Trava pela identidade contábil (LPA ≈ ROE * VPA): impede troca P/L <-> LPA entre fontes
+    if lpa is not None and vpa is not None and float(vpa) > 0.0 and roe is not None and abs(float(roe)) > 1.0:
+        lpa_teorico = (float(roe) / 100.0) * float(vpa)
+        if lpa_teorico != 0.0 and (
+            (float(lpa) > 0.0) != (lpa_teorico > 0.0)
+            or (float(lpa) / lpa_teorico) > 2.2
+            or (float(lpa) / lpa_teorico) < 0.45
+        ):
+            cands_lpa = [a.get("lpa"), yf_info.get("lpa_yf")]
+            if cot > 0.0 and a.get("pl") is not None and float(a["pl"]) > 0.0:
+                cands_lpa.append(cot / float(a["pl"]))
+            for cand_l in cands_lpa:
+                if cand_l is not None and float(cand_l) != 0.0:
+                    ratio_l = float(cand_l) / lpa_teorico
+                    if 0.45 <= ratio_l <= 2.2:
+                        lpa = float(cand_l)
+                        break
+
     # Recálculo ao vivo: P/L = None se LPA <= 0; P/VP = None se VPA <= 0
-    if lpa is not None:
+    if lpa is not None and not (vpa is not None and float(vpa) <= 0.0 and roe is not None and float(roe) < -10.0):
         pl = (cot / float(lpa)) if (cot > 0 and float(lpa) > 0.0) else None
     elif pl_i10 is not None and float(pl_i10) > 0 and cot > 0 and cot_i10 and cot_i10 > 0:
         pl = pl_i10 * (cot / cot_i10)
@@ -9224,6 +9269,20 @@ def montar_item_completo(a: dict) -> dict:
             a_merged[k_base] = i10_info[k_i10]
     if a_merged.get("div_brut_patrim") is not None and float(a_merged["div_brut_patrim"]) < 0.0:
         a_merged["div_brut_patrim"] = 0.0 if (vpa is not None and float(vpa) > 0.0) else None
+
+    marg_liq_conflito = False
+    if (
+        (not eh_banco_seg)
+        and a_merged.get("marg_liq") is not None
+        and float(a_merged["marg_liq"]) < 0.0
+        and roe is not None
+        and float(roe) > 5.0
+        and lpa is not None
+        and float(lpa) > 0.0
+        and (a_merged.get("marg_ebit") is None or float(a_merged["marg_ebit"]) > 0.0)
+    ):
+        a_merged["marg_liq"] = None
+        marg_liq_conflito = True
 
     if eh_banco_seg:
         for k_nd in ("roic", "marg_bruta", "marg_liq", "marg_ebit", "ev_ebitda", "ev_ebit", "liq_corr", "div_brut_patrim"):
@@ -9338,6 +9397,7 @@ def montar_item_completo(a: dict) -> dict:
         "dy_i10": dy_i10,
         "dpa_12m_yf": yf_info.get("dpa_12m_yf"),
         "roe_conflito_sinal": roe_conflito_sinal,
+        "marg_liq_conflito": marg_liq_conflito,
         "fonte_yf": "completo" if dados_yf.get(t) else ("leve" if dados_yf_leve.get(t) else "ausente"),
         "tem_i10": bool(i10_info),
         "tem_news": t in dados_news,
@@ -10307,6 +10367,50 @@ with tab1:
                             if qp_clr in st.query_params:
                                 del st.query_params[qp_clr]
                         st.rerun()
+
+                tks_ex_nw = [r["ticker"] for r in exibir]
+                tss_nw_ex = [float(_NEWS_FETCH_TS.get(t, 0.0)) for t in tks_ex_nw if float(_NEWS_FETCH_TS.get(t, 0.0)) > 0.0]
+                if tss_nw_ex:
+                    ult_nw_ts = max(tss_nw_ex)
+                    dt_nw_brt = datetime.fromtimestamp(ult_nw_ts, tz=BRT).strftime("%d/%m/%Y %H:%M BRT")
+                    dec_nw = max(0, int(time.time() - ult_nw_ts))
+                    rest_nw = max(0, int(TTL_RECARGA_NOTICIAS_RANK - dec_nw))
+                    if dec_nw < 60:
+                        ha_nw_s = f"há {dec_nw}s"
+                    elif dec_nw < 3600:
+                        ha_nw_s = f"há {dec_nw // 60} min"
+                    else:
+                        ha_nw_s = f"há {dec_nw // 3600}h {(dec_nw % 3600) // 60:02d}m"
+                    prox_nw_s = (
+                        f"próx. recarga automática no Rankear em {rest_nw // 3600}h {(rest_nw % 3600) // 60:02d}m"
+                        if rest_nw > 0
+                        else "pronta para recarregar no próximo Rankear"
+                    )
+                    c_nw_st1, c_nw_st2 = st.columns([2.8, 1.4], vertical_alignment="center")
+                    with c_nw_st1:
+                        st.caption(f"📰 Última atualização de notícias: **{dt_nw_brt}** ({ha_nw_s} · {prox_nw_s})")
+                    with c_nw_st2:
+                        if st.button(
+                            "📰 Atualizar Notícias Agora",
+                            key="btn_forcar_news_tab1",
+                            use_container_width=True,
+                            help="Força a recarga das notícias no Google News agora, mesmo antes de completar 3 horas.",
+                        ):
+                            prev_job_fnw = st.session_state.pop("_bg_job", None)
+                            if prev_job_fnw is not None:
+                                prev_job_fnw.stop()
+                            _CACHE_NEWS.delete_keys(tks_ex_nw)
+                            for _tk_fnw in tks_ex_nw:
+                                _NEWS_FETCH_TS.pop(_tk_fnw, None)
+                            rk_set_now = set(st.session_state.get("rankear_tickers", set()))
+                            rk_set_now.update(tks_ex_nw)
+                            st.session_state["rankear_tickers"] = rk_set_now
+                            st.session_state["bg_estado"] = "running"
+                            st.session_state.pop("bg_paused_sig", None)
+                            st.session_state["bg_aviso_parado_oculto"] = False
+                            st.rerun()
+                else:
+                    st.caption("📰 Notícias ainda não carregadas para este filtro (clique em **🏆 Rankear** na tabela).")
 
             mapa_res_tab = {r["ticker"]: r for r in resultados_tab}
             pass

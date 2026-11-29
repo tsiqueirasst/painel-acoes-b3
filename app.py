@@ -85,6 +85,11 @@ class _BoundedTTLCache:
         with self._lock:
             self._data.clear()
 
+    def delete_keys(self, keys):
+        with self._lock:
+            for k in keys:
+                self._data.pop(k, None)
+
 
 _CACHE_YF = _BoundedTTLCache(maxsize=250, ttl=300)
 _CACHE_YF_LEVE = _BoundedTTLCache(maxsize=250, ttl=900)
@@ -7572,10 +7577,18 @@ with tab1:
             exibir_tks = list(st.session_state.get("_tab1_exibir_tickers", []))
             atuais_rk = set(st.session_state.get("rankear_tickers", set()))
             if exibir_tks and all(t in atuais_rk for t in exibir_tks):
-                st.session_state["rankear_tickers"] = set()
+                for c_mem in (_CACHE_YF, _CACHE_YF_LEVE, _CACHE_I10, _CACHE_NEWS):
+                    c_mem.delete_keys(exibir_tks)
+                try:
+                    carregar_todos_ativos_b3.clear()
+                except Exception:
+                    pass
+                try:
+                    buscar_ret_ibov_30d.clear()
+                except Exception:
+                    pass
                 gc.collect()
-            else:
-                st.session_state["rankear_tickers"] = set(exibir_tks)
+            st.session_state["rankear_tickers"] = set(exibir_tks)
 
         st.text_input(
             "comp_bridge_input",
@@ -8314,7 +8327,7 @@ with tab1:
                     rank_btn_cls = "rank-table-btn active" if exibir_todos_rankeados else "rank-table-btn"
                     rank_btn_lbl = "✅ Rankeado" if exibir_todos_rankeados else "🏆 Rankear"
                     rank_btn_title = (
-                        "Ações desta tabela já rankeadas (clique para limpar o ranking e reduzir o uso de memória)"
+                        "Ações desta tabela rankeadas (clique para atualizar cotações, indicadores e notícias do ranking)"
                         if exibir_todos_rankeados
                         else "Calcular Score, IFR, Notícias e Ranking apenas para as ações desta tabela (economiza memória)"
                     )
@@ -8747,7 +8760,7 @@ with tab1:
                         e.stopImmediatePropagation();
                     }
                     rankBtn.disabled = true;
-                    rankBtn.textContent = rankBtn.classList.contains("active") ? "⏳ Limpando..." : "⏳ Rankeando...";
+                    rankBtn.textContent = rankBtn.classList.contains("active") ? "⏳ Atualizando..." : "⏳ Rankeando...";
                     setTimeout(function() {
                         if (rankBtn && rankBtn.isConnected) {
                             rankBtn.disabled = false;

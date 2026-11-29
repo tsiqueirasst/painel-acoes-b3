@@ -7633,7 +7633,7 @@ with tab1:
             "background-image:linear-gradient(rgba(59,130,246,0.14),rgba(59,130,246,0.14))!important;}"
             ".val-table th.col-sticky-1,.val-table td.col-sticky-1{"
             "box-shadow:3px 0 8px rgba(0,0,0,0.32)!important;}"
-            ".col-resizer{position:absolute;top:0;right:-3px;width:7px;height:100%;cursor:col-resize;z-index:10;}"
+            ".col-resizer{position:absolute;top:0;right:0;width:8px;height:100%;cursor:col-resize;z-index:10;}"
             ".col-resizer:hover,.col-resizer.resizing{background:rgba(96,165,250,0.55);}"
             ".comp-chk-btn{position:relative;display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;min-width:18px;min-height:18px;border-radius:4px!important;border:1.5px solid rgba(148,163,184,0.75);background:transparent;cursor:pointer;user-select:none;outline:none!important;transition:background-color 0.12s ease,border-color 0.12s ease;}"
             ".comp-chk-btn:hover{border-color:#60a5fa;}"
@@ -8332,7 +8332,7 @@ with tab1:
                         "<small>Veredito | IFR | News</small>"
                         "</div>"
                         "</th>"
-                        f"<th title='Cotação atual da ação, variação diária (%) e DY (Dividend Yield 12 meses)'>Cotação ({datetime.now(BRT).strftime('%d/%m/%Y %H:%M')}) & DY</th>"
+                        f"<th title='Cotação atual da ação, variação diária (%) e DY (Dividend Yield 12 meses)'>Cotação &amp; DY<br><small>({datetime.now(BRT).strftime('%d/%m/%Y %H:%M')})</small></th>"
                         "<th title='P/L: Preço/Lucro | P/VP: Preço/Valor Patrimonial | ROE: Retorno sobre Patrimônio Líquido'>Indicadores<br><small>(P/L | P/VP | ROE)</small></th>"
                         "<th title='LPA: Lucro por Ação | VPA: Valor Patrimonial por Ação | DPA: Dividendo por Ação (12m, média 6 anos e projetivo)'>Dados Base<br><small>(LPA | VPA | DPAs)</small></th>"
                         "<th title='Preço-Teto Médio (6a): teto para 6% de yield usando a média de dividendos de 6 anos | MS: Margem de Segurança'>Preço Teto Médio (6a) & MS</th>"
@@ -8400,7 +8400,7 @@ with tab1:
         (function() {
             const pWin = __USE_PARENT__ ? window.parent : window;
             const pDoc = pWin.document;
-            const STORAGE_KEY = "painel_b3_val_col_widths_v4";
+            const STORAGE_KEY = "painel_b3_val_col_widths_v5";
 
             function applyStickyBgVars() {
                 const refEl = pDoc.querySelector('[data-testid="stAppViewContainer"]') || pDoc.body;
@@ -8568,20 +8568,20 @@ with tab1:
                 applyStickyBgVars();
                 syncWrapScroll();
 
-                if (topTable.dataset.resizeReady && (!botTable || botTable.dataset.resizeReady)) return;
+                if (topTable.dataset.resizeReady === "5" && (!botTable || botTable.dataset.resizeReady === "5")) return;
 
                 let widths = [];
                 let totalW = 0;
 
-                if (topTable.dataset.resizeReady) {
+                if (topTable.dataset.resizeReady === "5") {
                     const colsTop = Array.from(topTable.querySelectorAll("colgroup col"));
                     widths = colsTop.map(function(c, i) {
                         return Math.max(40, Math.round(parseFloat(c.style.width) || ths[i].getBoundingClientRect().width));
                     });
                     totalW = widths.reduce(function(a, b) { return a + b; }, 0);
-                    if (botTable && !botTable.dataset.resizeReady) {
+                    if (botTable && botTable.dataset.resizeReady !== "5") {
                         applyColgroupToTable(botTable, widths, totalW);
-                        botTable.dataset.resizeReady = "1";
+                        botTable.dataset.resizeReady = "5";
                     }
                     return;
                 }
@@ -8598,7 +8598,7 @@ with tab1:
                     widths = ths.map((_, i) => Math.max(40, Number(saved[i]) || 90));
                 } else {
                     topTable.style.tableLayout = "auto";
-                    widths = ths.map((th, i) => Math.max(i === 0 ? 42 : (i === 1 ? 235 : (i === 3 ? 185 : 54)), Math.round(th.getBoundingClientRect().width)));
+                    widths = ths.map((th, i) => Math.max(i === 0 ? 42 : (i === 1 ? 235 : 54), Math.round(th.getBoundingClientRect().width)));
                 }
 
                 totalW = widths.reduce((a, b) => a + b, 0);
@@ -8607,7 +8607,7 @@ with tab1:
 
                 if (botTable) {
                     applyColgroupToTable(botTable, widths, totalW);
-                    botTable.dataset.resizeReady = "1";
+                    botTable.dataset.resizeReady = "5";
                 }
 
                 ths.forEach((th, idx) => {
@@ -8631,7 +8631,7 @@ with tab1:
                         widthsNow.forEach(function(w, i) { ths[i].style.width = w + "px"; });
                         if (bTbl) {
                             applyColgroupToTable(bTbl, widthsNow, newTotal);
-                            bTbl.dataset.resizeReady = "1";
+                            bTbl.dataset.resizeReady = "5";
                         }
                         if (idx === 0) {
                             syncStickyCols(topTable, fitW);
@@ -8701,7 +8701,7 @@ with tab1:
                     th.appendChild(resizer);
                 });
 
-                topTable.dataset.resizeReady = "1";
+                topTable.dataset.resizeReady = "5";
             };
 
             pWin.__initValTableResize();

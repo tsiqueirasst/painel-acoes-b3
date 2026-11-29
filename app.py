@@ -4891,6 +4891,8 @@ def render_grafico_e_tabela_ativo(
                     else None
                 )
                 var_dia_ref = (base_ativo or {}).get("var_dia_pct")
+                if var_pct_forcado is None and var_dia_ref is not None:
+                    var_pct_forcado = float(var_dia_ref)
                 if prev_card_i10 and prev_card_i10 > 0 and (not prev_i10_1d or abs(prev_card_i10 - prev_i10_1d) / prev_i10_1d <= 0.005):
                     p_ref_var = prev_card_i10
                 elif prev_i10_1d and prev_i10_1d > 0:

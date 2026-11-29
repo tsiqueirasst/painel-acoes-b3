@@ -7074,153 +7074,271 @@ tickers_b3 = sorted([a["ticker"] for a in todos_ativos])
 
 # --- BARRA LATERAL ---
 with st.sidebar:
-    st.header("👤 Sua Conta")
-    if usuario_atual:
-        st.success(f"Logado: **{usuario_atual}**")
-        if st.button("🚪 Sair da Conta", use_container_width=True):
-            metodo = st.session_state.get("metodo_auth")
-            for k in ("usuario_email", "metodo_auth", "nuvem_carregada_para"):
-                st.session_state.pop(k, None)
-            st.session_state["favoritos"] = []
-            st.session_state["ms_favs"] = []
-            st.session_state["lancamentos"] = []
-            if metodo == "sso":
-                st.logout()
-            st.rerun()
-    else:
-        render_tela_login(key_prefix="sidebar_login", compacto=True)
+    st.markdown(
+        "<style>"
+        "section[data-testid='stSidebar'],section[data-testid='stSidebar']>div:first-child,"
+        "section[data-testid='stSidebar'] [data-testid='stSidebarContent']{"
+        "background:#111113!important;border-right:1px solid rgba(255,255,255,0.07)!important;color:#e4e4e7!important;}"
+        "section[data-testid='stSidebar'] [data-testid='stSidebarUserContent']{"
+        "padding-top:1.1rem!important;padding-bottom:1.4rem!important;}"
+        "section[data-testid='stSidebar'] [data-testid='stVerticalBlockBorderWrapper']{"
+        "background:#18181b!important;border:1px solid rgba(255,255,255,0.08)!important;"
+        "border-radius:12px!important;padding:12px 13px!important;box-shadow:0 2px 10px rgba(0,0,0,0.22)!important;}"
+        "section[data-testid='stSidebar'] [data-testid='stButton'] button[kind='primary']{"
+        "background:#27272a!important;border:1px solid rgba(255,255,255,0.15)!important;color:#f4f4f5!important;"
+        "border-radius:10px!important;font-weight:600!important;min-height:38px!important;"
+        "box-shadow:0 1px 4px rgba(0,0,0,0.28)!important;transition:all 0.15s ease!important;}"
+        "section[data-testid='stSidebar'] [data-testid='stButton'] button[kind='primary']:hover{"
+        "background:#323238!important;border-color:rgba(255,255,255,0.28)!important;color:#ffffff!important;}"
+        "section[data-testid='stSidebar'] [data-testid='stButton'] button[kind='secondary']{"
+        "background:rgba(255,255,255,0.03)!important;border:1px solid rgba(255,255,255,0.10)!important;color:#d4d4d8!important;"
+        "border-radius:10px!important;font-weight:500!important;min-height:36px!important;transition:all 0.15s ease!important;}"
+        "section[data-testid='stSidebar'] [data-testid='stButton'] button[kind='secondary']:hover{"
+        "background:#242429!important;border-color:rgba(255,255,255,0.22)!important;color:#ffffff!important;}"
+        "section[data-testid='stSidebar'] div[data-baseweb='select']>div,"
+        "section[data-testid='stSidebar'] div[data-baseweb='input']>div{"
+        "background-color:#111114!important;border:1px solid rgba(255,255,255,0.10)!important;"
+        "border-radius:8px!important;color:#e4e4e7!important;}"
+        "section[data-testid='stSidebar'] div[data-baseweb='select']>div:hover,"
+        "section[data-testid='stSidebar'] div[data-baseweb='input']>div:hover{"
+        "border-color:rgba(255,255,255,0.22)!important;}"
+        "section[data-testid='stSidebar'] div[data-baseweb='select']>div:focus-within,"
+        "section[data-testid='stSidebar'] div[data-baseweb='input']>div:focus-within{"
+        "border-color:rgba(255,255,255,0.34)!important;box-shadow:none!important;}"
+        "section[data-testid='stSidebar'] span[data-baseweb='tag']{"
+        "background-color:#27272a!important;border:1px solid rgba(255,255,255,0.14)!important;"
+        "color:#f4f4f5!important;border-radius:6px!important;}"
+        "section[data-testid='stSidebar'] span[data-baseweb='tag'] svg{"
+        "color:#a1a1aa!important;}"
+        "section[data-testid='stSidebar'] span[data-baseweb='tag'] svg:hover{"
+        "color:#ffffff!important;}"
+        "section[data-testid='stSidebar'] label p{"
+        "color:#a1a1aa!important;font-size:12.5px!important;font-weight:500!important;}"
+        ".sb-sec-label{font-size:10px;font-weight:700;letter-spacing:0.09em;text-transform:uppercase;"
+        "color:#71717a;margin-bottom:6px;}"
+        ".sb-card-head{display:flex;align-items:center;gap:8px;margin-bottom:4px;}"
+        ".sb-card-title{font-size:14.5px;font-weight:700;color:#f4f4f5;line-height:1.2;}"
+        ".sb-card-sub{font-size:12px;color:#a1a1aa;line-height:1.38;margin-bottom:8px;}"
+        "</style>"
+        "<div style='display:flex;align-items:center;justify-content:space-between;gap:10px;"
+        "padding:2px 2px 12px 2px;margin-bottom:6px;border-bottom:1px solid rgba(255,255,255,0.07);'>"
+        "<div style='display:flex;align-items:center;gap:10px;'>"
+        "<div style='width:34px;height:34px;border-radius:10px;background:#27272a;"
+        "border:1px solid rgba(255,255,255,0.14);display:flex;align-items:center;justify-content:center;flex-shrink:0;'>"
+        "<svg width='18' height='18' viewBox='0 0 24 24' fill='none' stroke='#f4f4f5' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'>"
+        "<path d='M3 3v18h18'/><path d='m19 9-5 5-4-4-3 3'/></svg>"
+        "</div>"
+        "<div>"
+        "<div style='font-size:15px;font-weight:700;color:#f4f4f5;letter-spacing:0.02em;line-height:1.15;'>PAINEL B3</div>"
+        "<div style='font-size:11.5px;color:#71717a;line-height:1.2;margin-top:1px;'>Valuation &amp; Análise</div>"
+        "</div>"
+        "</div>"
+        "<span style='font-size:9.5px;font-weight:700;letter-spacing:0.06em;padding:2px 7px;border-radius:6px;"
+        "background:#27272a;border:1px solid rgba(255,255,255,0.12);color:#a1a1aa;'>B3</span>"
+        "</div>",
+        unsafe_allow_html=True,
+    )
 
-    st.divider()
     with st.container(border=True):
-        st.caption("📚 **Dúvida sobre alguma sigla?**")
+        st.markdown(
+            "<div class='sb-sec-label'>Conta</div>"
+            "<div class='sb-card-head'>"
+            "<svg width='15' height='15' viewBox='0 0 24 24' fill='none' stroke='#a1a1aa' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'>"
+            "<path d='M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2'/><circle cx='12' cy='7' r='4'/></svg>"
+            "<span class='sb-card-title'>Sua Conta</span>"
+            "</div>",
+            unsafe_allow_html=True,
+        )
+        if usuario_atual:
+            st.markdown(
+                "<div style='background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.09);"
+                "border-radius:9px;padding:8px 10px;margin:4px 0 8px 0;display:flex;align-items:center;gap:8px;'>"
+                "<span style='width:8px;height:8px;border-radius:50%;background:#22c55e;box-shadow:0 0 0 3px rgba(34,197,94,0.16);flex-shrink:0;'></span>"
+                "<div style='min-width:0;'>"
+                "<div style='font-size:11px;color:#71717a;line-height:1.15;'>Logado</div>"
+                f"<div style='font-size:12.5px;font-weight:600;color:#f4f4f5;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' title='{html.escape(usuario_atual)}'>{html.escape(usuario_atual)}</div>"
+                "</div>"
+                "</div>",
+                unsafe_allow_html=True,
+            )
+            if st.button("🚪 Sair da Conta", use_container_width=True):
+                metodo = st.session_state.get("metodo_auth")
+                for k in ("usuario_email", "metodo_auth", "nuvem_carregada_para"):
+                    st.session_state.pop(k, None)
+                st.session_state["favoritos"] = []
+                st.session_state["ms_favs"] = []
+                st.session_state["lancamentos"] = []
+                if metodo == "sso":
+                    st.logout()
+                st.rerun()
+        else:
+            render_tela_login(key_prefix="sidebar_login", compacto=True)
+
+    with st.container(border=True):
+        st.markdown(
+            "<div class='sb-sec-label'>Recursos</div>"
+            "<div class='sb-card-head'>"
+            "<svg width='15' height='15' viewBox='0 0 24 24' fill='none' stroke='#a1a1aa' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'>"
+            "<path d='M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z'/><path d='M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z'/></svg>"
+            "<span class='sb-card-title'>Dicionário de Termos</span>"
+            "</div>"
+            "<div class='sb-card-sub'>Consulte o significado das siglas e indicadores.</div>",
+            unsafe_allow_html=True,
+        )
         if st.button("📖 Dicionário de Termos", key="btn_dic_sidebar", type="primary", use_container_width=True):
             modal_dicionario()
 
-    st.header("🔍 Filtros da Bolsa")
-    st.caption("Combine quantos filtros desejar ao mesmo tempo.")
-
-    opcoes_listas = [
-        "🌟 BESST (Bancos, Energia, Saneamento, Seguros e Telecom)",
-        "⭐ Apenas Meus Favoritos",
-        "💼 Apenas Minha Carteira",
-    ]
-    opcoes_setores_exibir = sorted(
-        [SETOR_ALIAS.get(s, s) for s in setores_dict.keys()],
-        key=_norm_txt,
-    )
-
-    setor_url = st.query_params.get("setor", "")
-    listas_url = st.query_params.get_all("listas")
-    if not listas_url and setor_url in opcoes_listas:
-        listas_url = [setor_url]
-    default_listas = [x for x in listas_url if x in opcoes_listas]
-
-    setores_url = st.query_params.get_all("setores")
-    if not setores_url and SETOR_ALIAS.get(setor_url, setor_url) in opcoes_setores_exibir:
-        setores_url = [SETOR_ALIAS.get(setor_url, setor_url)]
-    default_setores = [
-        SETOR_ALIAS.get(x, x) for x in setores_url if SETOR_ALIAS.get(x, x) in opcoes_setores_exibir
-    ]
-
-    if "sb_filtro_listas" not in st.session_state:
-        st.session_state["sb_filtro_listas"] = default_listas
-    if "sb_filtro_setores" not in st.session_state:
-        st.session_state["sb_filtro_setores"] = default_setores
-
-    filtro_listas = st.multiselect(
-        "Listas rápidas:",
-        options=opcoes_listas,
-        key="sb_filtro_listas",
-        placeholder="Todas (ou escolha 1 ou mais)",
-        help="Favoritos e Carteira filtram seus ativos (interseção entre si). BESST soma-se aos Setores específicos abaixo.",
-    )
-    filtro_setores = st.multiselect(
-        "Setores específicos:",
-        options=opcoes_setores_exibir,
-        key="sb_filtro_setores",
-        placeholder="Todos os setores",
-        help="Soma-se ao BESST (se selecionado) e filtra em conjunto com Favoritos/Carteira.",
-    )
-
-    liq_min_opcoes = {
-        "R$ 0 (mostrar literalmente todas)": 0,
-        "R$ 100 mil/dia (recomendado)": 100_000,
-        "R$ 1 milhão/dia (alta liquidez)": 1_000_000,
-    }
-    liq_keys = list(liq_min_opcoes.keys())
-    liq_url = st.query_params.get("liq", liq_keys[0])
-    idx_liq = liq_keys.index(liq_url) if liq_url in liq_keys else 0
-    if "sb_liq_label" not in st.session_state or st.session_state["sb_liq_label"] not in liq_keys:
-        st.session_state["sb_liq_label"] = liq_keys[idx_liq]
-    liq_label = st.selectbox("Liquidez mínima (2 meses):", liq_keys, key="sb_liq_label")
-    liq_min = liq_min_opcoes[liq_label]
-
-    if "sb_busca_tickers" not in st.session_state:
-        st.session_state["sb_busca_tickers"] = st.query_params.get("busca", "")
-    busca_tickers = st.text_input(
-        "Filtrar códigos na barra (opcional):",
-        key="sb_busca_tickers",
-        placeholder="Ex: BBAS3, BBDC3, TAEE11",
-    )
-
-    st.divider()
-    st.subheader("⭐ Ações Favoritas")
-    if not tickers_b3:
-        st.caption("⚠️ Lista de ativos indisponível no momento; seus favoritos salvos foram preservados.")
-    else:
-        def _ao_colar_favs_bridge(tickers_validos: list[str]):
-            raw_fp = st.session_state.get("favs_paste_bridge", "").strip()
-            st.session_state["favs_paste_bridge"] = ""
-            if not raw_fp:
-                return
-            texto_siglas = raw_fp.rsplit("|", 1)[0] if "|" in raw_fp else raw_fp
-            set_b3 = set(tickers_validos)
-            encontrados: list[str] = []
-            ignorados: list[str] = []
-            vistos_f: set[str] = set()
-            for raw_tok in re.split(r"[\s,;|\t\r\n/\\]+", texto_siglas.upper()):
-                tok = re.sub(r"^[^A-Z0-9.]+|[^A-Z0-9.]+$", "", raw_tok.strip())
-                tok = re.sub(r"\.SA$", "", tok)
-                tok = re.sub(r"^[^A-Z0-9]+|[^A-Z0-9]+$", "", tok)
-                if not tok or tok in vistos_f:
-                    continue
-                vistos_f.add(tok)
-                if tok in set_b3:
-                    encontrados.append(tok)
-                else:
-                    ignorados.append(tok)
-
-            if not encontrados:
-                st.session_state["_favs_paste_msg"] = (
-                    "warning",
-                    "Nenhuma sigla válida da B3 encontrada no texto colado.",
-                )
-                return
-
-            nova_lista = list(dict.fromkeys(list(st.session_state.get("favoritos", [])) + encontrados))
-            st.session_state["favoritos"] = nova_lista
-            st.session_state["ms_favs"] = list(nova_lista)
-            aviso_ig = f" | Não encontradas: {', '.join(ignorados)}" if ignorados else ""
-            st.session_state["_favs_paste_msg"] = (
-                "success",
-                f"{len(encontrados)} sigla(s) adicionada(s): {', '.join(encontrados)}{aviso_ig}",
-            )
-            salvar_dados_usuario_nuvem()
-
-        opcoes_favs = sorted(set(tickers_b3) | set(st.session_state["favoritos"]))
-        if "ms_favs" not in st.session_state:
-            st.session_state["ms_favs"] = list(st.session_state["favoritos"])
-        favs_sel = st.multiselect(
-            "Selecione suas favoritas:",
-            options=opcoes_favs,
-            key="ms_favs",
-            help="Você pode digitar ou colar várias siglas de uma vez (uma por linha, vírgula ou espaço) direto aqui.",
+    with st.container(border=True):
+        st.markdown(
+            "<div class='sb-sec-label'>Explorar</div>"
+            "<div class='sb-card-head'>"
+            "<svg width='15' height='15' viewBox='0 0 24 24' fill='none' stroke='#a1a1aa' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'>"
+            "<polygon points='22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3'/></svg>"
+            "<span class='sb-card-title'>Filtros da Bolsa</span>"
+            "</div>"
+            "<div class='sb-card-sub'>Combine quantos filtros desejar ao mesmo tempo.</div>",
+            unsafe_allow_html=True,
         )
-        if favs_sel != st.session_state["favoritos"]:
-            st.session_state["favoritos"] = favs_sel
-            salvar_dados_usuario_nuvem()
-            st.rerun()
 
+        opcoes_listas = [
+            "🌟 BESST (Bancos, Energia, Saneamento, Seguros e Telecom)",
+            "⭐ Apenas Meus Favoritos",
+            "💼 Apenas Minha Carteira",
+        ]
+        opcoes_setores_exibir = sorted(
+            [SETOR_ALIAS.get(s, s) for s in setores_dict.keys()],
+            key=_norm_txt,
+        )
+
+        setor_url = st.query_params.get("setor", "")
+        listas_url = st.query_params.get_all("listas")
+        if not listas_url and setor_url in opcoes_listas:
+            listas_url = [setor_url]
+        default_listas = [x for x in listas_url if x in opcoes_listas]
+
+        setores_url = st.query_params.get_all("setores")
+        if not setores_url and SETOR_ALIAS.get(setor_url, setor_url) in opcoes_setores_exibir:
+            setores_url = [SETOR_ALIAS.get(setor_url, setor_url)]
+        default_setores = [
+            SETOR_ALIAS.get(x, x) for x in setores_url if SETOR_ALIAS.get(x, x) in opcoes_setores_exibir
+        ]
+
+        if "sb_filtro_listas" not in st.session_state:
+            st.session_state["sb_filtro_listas"] = default_listas
+        if "sb_filtro_setores" not in st.session_state:
+            st.session_state["sb_filtro_setores"] = default_setores
+
+        filtro_listas = st.multiselect(
+            "Listas rápidas:",
+            options=opcoes_listas,
+            key="sb_filtro_listas",
+            placeholder="Todas (ou escolha 1 ou mais)",
+            help="Favoritos e Carteira filtram seus ativos (interseção entre si). BESST soma-se aos Setores específicos abaixo.",
+        )
+        filtro_setores = st.multiselect(
+            "Setores específicos:",
+            options=opcoes_setores_exibir,
+            key="sb_filtro_setores",
+            placeholder="Todos os setores",
+            help="Soma-se ao BESST (se selecionado) e filtra em conjunto com Favoritos/Carteira.",
+        )
+
+        liq_min_opcoes = {
+            "R$ 0 (mostrar literalmente todas)": 0,
+            "R$ 100 mil/dia (recomendado)": 100_000,
+            "R$ 1 milhão/dia (alta liquidez)": 1_000_000,
+        }
+        liq_keys = list(liq_min_opcoes.keys())
+        liq_url = st.query_params.get("liq", liq_keys[0])
+        idx_liq = liq_keys.index(liq_url) if liq_url in liq_keys else 0
+        if "sb_liq_label" not in st.session_state or st.session_state["sb_liq_label"] not in liq_keys:
+            st.session_state["sb_liq_label"] = liq_keys[idx_liq]
+        liq_label = st.selectbox("Liquidez mínima (2 meses):", liq_keys, key="sb_liq_label")
+        liq_min = liq_min_opcoes[liq_label]
+
+        if "sb_busca_tickers" not in st.session_state:
+            st.session_state["sb_busca_tickers"] = st.query_params.get("busca", "")
+        busca_tickers = st.text_input(
+            "Filtrar códigos na barra (opcional):",
+            key="sb_busca_tickers",
+            placeholder="Ex: BBAS3, BBDC3, TAEE11",
+        )
+
+    with st.container(border=True):
+        st.markdown(
+            "<div class='sb-sec-label'>Lista</div>"
+            "<div class='sb-card-head'>"
+            "<svg width='15' height='15' viewBox='0 0 24 24' fill='none' stroke='#a1a1aa' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'>"
+            "<polygon points='12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2'/></svg>"
+            "<span class='sb-card-title'>Ações Favoritas</span>"
+            "</div>",
+            unsafe_allow_html=True,
+        )
+        if not tickers_b3:
+            st.caption("⚠️ Lista de ativos indisponível no momento; seus favoritos salvos foram preservados.")
+        else:
+            def _ao_colar_favs_bridge(tickers_validos: list[str]):
+                raw_fp = st.session_state.get("favs_paste_bridge", "").strip()
+                st.session_state["favs_paste_bridge"] = ""
+                if not raw_fp:
+                    return
+                texto_siglas = raw_fp.rsplit("|", 1)[0] if "|" in raw_fp else raw_fp
+                set_b3 = set(tickers_validos)
+                encontrados: list[str] = []
+                ignorados: list[str] = []
+                vistos_f: set[str] = set()
+                for raw_tok in re.split(r"[\s,;|\t\r\n/\\]+", texto_siglas.upper()):
+                    tok = re.sub(r"^[^A-Z0-9.]+|[^A-Z0-9.]+$", "", raw_tok.strip())
+                    tok = re.sub(r"\.SA$", "", tok)
+                    tok = re.sub(r"^[^A-Z0-9]+|[^A-Z0-9]+$", "", tok)
+                    if not tok or tok in vistos_f:
+                        continue
+                    vistos_f.add(tok)
+                    if tok in set_b3:
+                        encontrados.append(tok)
+                    else:
+                        ignorados.append(tok)
+
+                if not encontrados:
+                    st.session_state["_favs_paste_msg"] = (
+                        "warning",
+                        "Nenhuma sigla válida da B3 encontrada no texto colado.",
+                    )
+                    return
+
+                nova_lista = list(dict.fromkeys(list(st.session_state.get("favoritos", [])) + encontrados))
+                st.session_state["favoritos"] = nova_lista
+                st.session_state["ms_favs"] = list(nova_lista)
+                aviso_ig = f" | Não encontradas: {', '.join(ignorados)}" if ignorados else ""
+                st.session_state["_favs_paste_msg"] = (
+                    "success",
+                    f"{len(encontrados)} sigla(s) adicionada(s): {', '.join(encontrados)}{aviso_ig}",
+                )
+                salvar_dados_usuario_nuvem()
+
+            opcoes_favs = sorted(set(tickers_b3) | set(st.session_state["favoritos"]))
+            if "ms_favs" not in st.session_state:
+                st.session_state["ms_favs"] = list(st.session_state["favoritos"])
+            favs_sel = st.multiselect(
+                "Selecione suas favoritas:",
+                options=opcoes_favs,
+                key="ms_favs",
+                help="Você pode digitar ou colar várias siglas de uma vez (uma por linha, vírgula ou espaço) direto aqui.",
+            )
+            if favs_sel != st.session_state["favoritos"]:
+                st.session_state["favoritos"] = favs_sel
+                salvar_dados_usuario_nuvem()
+                st.rerun()
+
+            msg_favs = st.session_state.pop("_favs_paste_msg", None)
+            if msg_favs:
+                tp_msg, txt_msg = msg_favs
+                if tp_msg == "success":
+                    st.success(txt_msg)
+                else:
+                    st.warning(txt_msg)
+
+    if tickers_b3:
         st.text_input(
             "favs_paste_bridge_input",
             key="favs_paste_bridge",
@@ -7298,14 +7416,6 @@ with st.sidebar:
             st.html(_js_favs_paste, unsafe_allow_javascript=True)
         else:
             components.html(_js_favs_paste, height=0)
-
-        msg_favs = st.session_state.pop("_favs_paste_msg", None)
-        if msg_favs:
-            tp_msg, txt_msg = msg_favs
-            if tp_msg == "success":
-                st.success(txt_msg)
-            else:
-                st.warning(txt_msg)
 
     if st.button("🔄 Atualizar Dados", type="primary", use_container_width=True):
         st.cache_data.clear()
@@ -7839,9 +7949,9 @@ with tab1:
         <div style="display:flex; flex-direction:column; align-items:center; justify-content:center; gap:4px; margin-top:2px;">
           <button id="btn-copiar-ia-b3" type="button"
             title="Copiar análise completa dos {len(itens_ia_aud)} ativos (Geral, LP e CP) para auditar em IA"
-            style="width:36px; height:36px; border-radius:50%; border:1.5px solid rgba(96,165,250,0.65);
-                   background:linear-gradient(135deg, rgba(59,130,246,0.28), rgba(37,99,235,0.45));
-                   color:#ffffff; font-size:16px; cursor:pointer; display:inline-flex;
+            style="width:36px; height:36px; border-radius:50%; border:1.5px solid rgba(255,255,255,0.18);
+                   background:#27272a;
+                   color:#f4f4f5; font-size:16px; cursor:pointer; display:inline-flex;
                    align-items:center; justify-content:center; box-shadow:0 2px 8px rgba(0,0,0,0.35);
                    transition:transform 0.12s ease, background 0.15s ease, border-color 0.15s ease;">
             🤖
@@ -7912,8 +8022,8 @@ with tab1:
               }}
               setTimeout(function() {{
                 btn.textContent = "🤖";
-                btn.style.background = "linear-gradient(135deg, rgba(59,130,246,0.28), rgba(37,99,235,0.45))";
-                btn.style.borderColor = "rgba(96,165,250,0.65)";
+                btn.style.background = "#27272a";
+                btn.style.borderColor = "rgba(255,255,255,0.18)";
                 if (lbl) lbl.textContent = "";
               }}, 2800);
             }} else if (lbl) {{

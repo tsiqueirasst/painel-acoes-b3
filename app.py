@@ -7076,14 +7076,18 @@ tickers_b3 = sorted([a["ticker"] for a in todos_ativos])
 with st.sidebar:
     st.markdown(
         "<style>"
+        "section[data-testid='stSidebar'][aria-expanded='true']{min-width:296px!important;}"
         "section[data-testid='stSidebar'],section[data-testid='stSidebar']>div:first-child,"
         "section[data-testid='stSidebar'] [data-testid='stSidebarContent']{"
         "background:#111113!important;border-right:1px solid rgba(255,255,255,0.07)!important;color:#e4e4e7!important;}"
+        "section[data-testid='stSidebar'] [data-testid='stSidebarHeader']{"
+        "padding:0.45rem 0.75rem 0.05rem 0.75rem!important;min-height:0!important;height:auto!important;margin-bottom:0!important;}"
         "section[data-testid='stSidebar'] [data-testid='stSidebarUserContent']{"
-        "padding-top:1.1rem!important;padding-bottom:1.4rem!important;}"
+        "padding:0.15rem 0.6rem 1.25rem 0.6rem!important;}"
+        "section[data-testid='stSidebar'] [data-stale='true']{display:none!important;}"
         "section[data-testid='stSidebar'] [data-testid='stVerticalBlockBorderWrapper']{"
-        "background:#18181b!important;border:1px solid rgba(255,255,255,0.08)!important;"
-        "border-radius:12px!important;padding:12px 13px!important;box-shadow:0 2px 10px rgba(0,0,0,0.22)!important;}"
+        "background:#18181b!important;border:1px solid rgba(255,255,255,0.09)!important;"
+        "border-radius:12px!important;padding:11px 12px!important;box-shadow:0 2px 10px rgba(0,0,0,0.22)!important;}"
         "section[data-testid='stSidebar'] [data-testid='stButton'] button[kind='primary']{"
         "background:#27272a!important;border:1px solid rgba(255,255,255,0.15)!important;color:#f4f4f5!important;"
         "border-radius:10px!important;font-weight:600!important;min-height:38px!important;"
@@ -7097,7 +7101,7 @@ with st.sidebar:
         "background:#242429!important;border-color:rgba(255,255,255,0.22)!important;color:#ffffff!important;}"
         "section[data-testid='stSidebar'] div[data-baseweb='select']>div,"
         "section[data-testid='stSidebar'] div[data-baseweb='input']>div{"
-        "background-color:#111114!important;border:1px solid rgba(255,255,255,0.10)!important;"
+        "background-color:#111114!important;border:1px solid rgba(255,255,255,0.11)!important;"
         "border-radius:8px!important;color:#e4e4e7!important;}"
         "section[data-testid='stSidebar'] div[data-baseweb='select']>div:hover,"
         "section[data-testid='stSidebar'] div[data-baseweb='input']>div:hover{"
@@ -7105,13 +7109,18 @@ with st.sidebar:
         "section[data-testid='stSidebar'] div[data-baseweb='select']>div:focus-within,"
         "section[data-testid='stSidebar'] div[data-baseweb='input']>div:focus-within{"
         "border-color:rgba(255,255,255,0.34)!important;box-shadow:none!important;}"
-        "section[data-testid='stSidebar'] span[data-baseweb='tag']{"
-        "background-color:#27272a!important;border:1px solid rgba(255,255,255,0.14)!important;"
+        "section[data-testid='stSidebar'] [data-baseweb='tag'],"
+        "section[data-testid='stSidebar'] [data-testid='stMultiSelect'] [data-baseweb='tag'],"
+        "section[data-testid='stSidebar'] div[data-baseweb='select'] [data-baseweb='tag']{"
+        "background:#27272a!important;background-color:#27272a!important;"
+        "border:1px solid rgba(255,255,255,0.16)!important;"
         "color:#f4f4f5!important;border-radius:6px!important;}"
-        "section[data-testid='stSidebar'] span[data-baseweb='tag'] svg{"
-        "color:#a1a1aa!important;}"
-        "section[data-testid='stSidebar'] span[data-baseweb='tag'] svg:hover{"
-        "color:#ffffff!important;}"
+        "section[data-testid='stSidebar'] [data-baseweb='tag'] span{"
+        "color:#f4f4f5!important;}"
+        "section[data-testid='stSidebar'] [data-baseweb='tag'] svg{"
+        "color:#a1a1aa!important;fill:#a1a1aa!important;}"
+        "section[data-testid='stSidebar'] [data-baseweb='tag'] svg:hover{"
+        "color:#ffffff!important;fill:#ffffff!important;}"
         "section[data-testid='stSidebar'] label p{"
         "color:#a1a1aa!important;font-size:12.5px!important;font-weight:500!important;}"
         ".sb-sec-label{font-size:10px;font-weight:700;letter-spacing:0.09em;text-transform:uppercase;"
@@ -7120,9 +7129,8 @@ with st.sidebar:
         ".sb-card-title{font-size:14.5px;font-weight:700;color:#f4f4f5;line-height:1.2;}"
         ".sb-card-sub{font-size:12px;color:#a1a1aa;line-height:1.38;margin-bottom:8px;}"
         "</style>"
-        "<div style='display:flex;align-items:center;justify-content:space-between;gap:10px;"
-        "padding:2px 2px 12px 2px;margin-bottom:6px;border-bottom:1px solid rgba(255,255,255,0.07);'>"
-        "<div style='display:flex;align-items:center;gap:10px;'>"
+        "<div style='display:flex;align-items:center;gap:10px;"
+        "padding:0 2px 10px 2px;margin-bottom:4px;border-bottom:1px solid rgba(255,255,255,0.07);'>"
         "<div style='width:34px;height:34px;border-radius:10px;background:#27272a;"
         "border:1px solid rgba(255,255,255,0.14);display:flex;align-items:center;justify-content:center;flex-shrink:0;'>"
         "<svg width='18' height='18' viewBox='0 0 24 24' fill='none' stroke='#f4f4f5' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'>"
@@ -7132,9 +7140,6 @@ with st.sidebar:
         "<div style='font-size:15px;font-weight:700;color:#f4f4f5;letter-spacing:0.02em;line-height:1.15;'>PAINEL B3</div>"
         "<div style='font-size:11.5px;color:#71717a;line-height:1.2;margin-top:1px;'>Valuation &amp; Análise</div>"
         "</div>"
-        "</div>"
-        "<span style='font-size:9.5px;font-weight:700;letter-spacing:0.06em;padding:2px 7px;border-radius:6px;"
-        "background:#27272a;border:1px solid rgba(255,255,255,0.12);color:#a1a1aa;'>B3</span>"
         "</div>",
         unsafe_allow_html=True,
     )
@@ -7173,20 +7178,6 @@ with st.sidebar:
                 st.rerun()
         else:
             render_tela_login(key_prefix="sidebar_login", compacto=True)
-
-    with st.container(border=True):
-        st.markdown(
-            "<div class='sb-sec-label'>Recursos</div>"
-            "<div class='sb-card-head'>"
-            "<svg width='15' height='15' viewBox='0 0 24 24' fill='none' stroke='#a1a1aa' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'>"
-            "<path d='M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z'/><path d='M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z'/></svg>"
-            "<span class='sb-card-title'>Dicionário de Termos</span>"
-            "</div>"
-            "<div class='sb-card-sub'>Consulte o significado das siglas e indicadores.</div>",
-            unsafe_allow_html=True,
-        )
-        if st.button("📖 Dicionário de Termos", key="btn_dic_sidebar", type="primary", use_container_width=True):
-            modal_dicionario()
 
     with st.container(border=True):
         st.markdown(
@@ -7249,8 +7240,8 @@ with st.sidebar:
             "R$ 1 milhão/dia (alta liquidez)": 1_000_000,
         }
         liq_keys = list(liq_min_opcoes.keys())
-        liq_url = st.query_params.get("liq", liq_keys[0])
-        idx_liq = liq_keys.index(liq_url) if liq_url in liq_keys else 0
+        liq_url = st.query_params.get("liq", liq_keys[1])
+        idx_liq = liq_keys.index(liq_url) if liq_url in liq_keys else 1
         if "sb_liq_label" not in st.session_state or st.session_state["sb_liq_label"] not in liq_keys:
             st.session_state["sb_liq_label"] = liq_keys[idx_liq]
         liq_label = st.selectbox("Liquidez mínima (2 meses):", liq_keys, key="sb_liq_label")
@@ -7416,6 +7407,20 @@ with st.sidebar:
             st.html(_js_favs_paste, unsafe_allow_javascript=True)
         else:
             components.html(_js_favs_paste, height=0)
+
+    with st.container(border=True):
+        st.markdown(
+            "<div class='sb-sec-label'>Recursos</div>"
+            "<div class='sb-card-head'>"
+            "<svg width='15' height='15' viewBox='0 0 24 24' fill='none' stroke='#a1a1aa' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'>"
+            "<path d='M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z'/><path d='M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z'/></svg>"
+            "<span class='sb-card-title'>Dicionário de Termos</span>"
+            "</div>"
+            "<div class='sb-card-sub'>Consulte o significado das siglas e indicadores.</div>",
+            unsafe_allow_html=True,
+        )
+        if st.button("📖 Dicionário de Termos", key="btn_dic_sidebar", type="primary", use_container_width=True):
+            modal_dicionario()
 
     if st.button("🔄 Atualizar Dados", type="primary", use_container_width=True):
         st.cache_data.clear()

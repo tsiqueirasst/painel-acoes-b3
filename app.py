@@ -179,6 +179,15 @@ class _ProgressoLote:
         self._render(forcar=True)
 
     @staticmethod
+    def _fmt_decorrido(segs: float) -> str:
+        s = max(0, int(segs))
+        h, resto = divmod(s, 3600)
+        m, r = divmod(resto, 60)
+        if h:
+            return f"{h}h {m:02d}m {r:02d}s"
+        return f"{m}m {r:02d}s" if m else f"{r}s"
+
+    @staticmethod
     def _fmt_eta(segs: float) -> str:
         s = max(0, int(round(segs)))
         if s < 60:
@@ -417,19 +426,6 @@ class _BackgroundLoader:
 
                 _executar_lote_cancelavel_bg(self.falt_yf, _w_yf, 4, _on_yf, self.cancel_ev)
 
-            if self.falt_nw and not self.cancel_ev.is_set():
-                self._set_etapa("Notícias", self.n_nw)
-
-                def _w_nw(tk_f: str, ev: threading.Event):
-                    return _fetch_noticias_worker(tk_f, ev)
-
-                def _on_nw(res):
-                    tk_r, itens_r = res
-                    _CACHE_NEWS.set(tk_r, itens_r)
-                    self._avancar(1.5)
-
-                _executar_lote_cancelavel_bg(self.falt_nw, _w_nw, 8, _on_nw, self.cancel_ev)
-
             if self.falt_i10 and not self.cancel_ev.is_set():
                 self._set_etapa("Investidor10", self.n_i10)
 
@@ -441,10 +437,23 @@ class _BackgroundLoader:
 
                 def _on_i10(res):
                     tk_r, dados_r = res
-                    _CACHE_I10.set(tk_r, dados_r)
+                    _CACHE_I10.set(tk_r, dados_r, ttl=None if dados_r else TTL_FALHA_YAHOO)
                     self._avancar(2.0)
 
                 _executar_lote_cancelavel_bg(self.falt_i10, _w_i10, 4, _on_i10, self.cancel_ev)
+
+            if self.falt_nw and not self.cancel_ev.is_set():
+                self._set_etapa("Notícias", self.n_nw)
+
+                def _w_nw(tk_f: str, ev: threading.Event):
+                    return _fetch_noticias_worker(tk_f, ev)
+
+                def _on_nw(res):
+                    tk_r, itens_r = res
+                    _guardar_noticias(tk_r, itens_r)
+                    self._avancar(1.5)
+
+                _executar_lote_cancelavel_bg(self.falt_nw, _w_nw, 4, _on_nw, self.cancel_ev)
         finally:
             with self._lock:
                 self.done = True
@@ -485,7 +494,8 @@ def _frag_progresso_bg():
 
     with st.container(border=True):
         st.markdown(
-            f"⏳ **{snap['titulo']}** — **{fmt_num(pct, 1)}%** ({eta_txt}{etapa_txt}) "
+            f"⏳ **{snap['titulo']}** — **{fmt_num(pct, 1)}%** "
+            f"(⏱️ decorrido: {_ProgressoLote._fmt_decorrido(elapsed)} · {eta_txt}{etapa_txt}) "
             "· _Você já pode clicar e mexer nos ativos abaixo enquanto carrega_"
         )
         st.progress(frac)
@@ -1341,7 +1351,21 @@ def analisar_sentimento_noticias(itens: list[dict], agora_ts: float | None = Non
         "top_noticia_pos": top_pos,
     }
 
+TTL_FALHA_NOTICIAS = 900
+
+
+class _NoticiasIndisponiveis(list):
+    """Lista vazia que indica falha na consulta (diferente de 'não há notícias')."""
+
+    falhou = True
+
+
+def _guardar_noticias(ticker: str, itens: list):
+    _CACHE_NEWS.set(ticker, itens, ttl=TTL_FALHA_NOTICIAS if getattr(itens, "falhou", False) else None)
+
+
 def _fetch_noticias_worker(ticker: str, cancel_ev: threading.Event | None = None, agora_ts: float | None = None):
+    houve_resposta = False
     agora = agora_ts if agora_ts is not None else time.time()
     for q_str in (f'"{ticker}"', f"{ticker} ações"):
         if cancel_ev is not None and cancel_ev.is_set():
@@ -1349,9 +1373,22 @@ def _fetch_noticias_worker(ticker: str, cancel_ev: threading.Event | None = None
         try:
             url = "https://news.google.com/rss/search"
             params = {"q": q_str, "hl": "pt-BR", "gl": "BR", "ceid": "BR:pt-419"}
-            with requests.get(url, params=params, headers=HEADERS, timeout=6) as resp:
-                resp.raise_for_status()
-                root = ET.fromstring(resp.content)
+            conteudo = None
+            for tentativa in range(3):
+                with requests.get(url, params=params, headers=HEADERS, timeout=6) as resp:
+                    if resp.status_code in (429, 503) and tentativa < 2:
+                        espera = 2.0 * (tentativa + 1)
+                    else:
+                        resp.raise_for_status()
+                        conteudo = resp.content
+                        break
+                if cancel_ev is not None:
+                    if cancel_ev.wait(espera):
+                        return None
+                else:
+                    time.sleep(espera)
+            root = ET.fromstring(conteudo)
+            houve_resposta = True
             if cancel_ev is not None and cancel_ev.is_set():
                 root.clear()
                 return None
@@ -1394,7 +1431,7 @@ def _fetch_noticias_worker(ticker: str, cancel_ev: threading.Event | None = None
             continue
     if cancel_ev is not None and cancel_ev.is_set():
         return None
-    return ticker, []
+    return ticker, [] if houve_resposta else _NoticiasIndisponiveis()
 
 
 def buscar_noticias_lote(tickers_tuple: tuple[str, ...], _v: int = 3, on_step=None) -> dict[str, list[dict]]:
@@ -1421,12 +1458,12 @@ def buscar_noticias_lote(tickers_tuple: tuple[str, ...], _v: int = 3, on_step=No
 
         def _on_item_nw(res):
             t, itens_r = res
-            _CACHE_NEWS.set(t, itens_r)
+            _guardar_noticias(t, itens_r)
             out[t] = itens_r
             if on_step:
                 on_step()
 
-        _executar_lote_cancelavel(faltantes, _one, max_workers=8, on_item=_on_item_nw)
+        _executar_lote_cancelavel(faltantes, _one, max_workers=4, on_item=_on_item_nw)
         gc.collect()
     return out
 
@@ -1446,6 +1483,8 @@ def _ler_sentimento_noticias_cache_lote(tickers_tuple: tuple[str, ...]) -> dict[
     out: dict[str, dict] = {}
     for tk, itens in noticias_lote.items():
         analise = analisar_sentimento_noticias(itens, agora_ts=agora_ts)
+        if getattr(itens, "falhou", False):
+            analise = {**analise, "news_resumo": "⚠️ Notícias indisponíveis", "indisponivel": True}
         out[tk] = {**analise, "noticias": itens}
     return out
 
@@ -4820,7 +4859,7 @@ DICIONARIO_TERMOS = {
     "Faixa de Preço do Modelo": {
         "categoria": "💵 Dividendos & Preços-Teto",
         "nome_completo": "Teto com Margem de Segurança vs Zona de Sobrepreço",
-        "o_que_e": "Define duas faixas: o Teto com Margem (menor valor entre Graham Ajustado e o teto ponderado 60% Bazin Atual/Proj + 40% Mediana 6a com trava 1,25x Bazin Atual, descontado em 15%) e a Zona de Sobrepreço (para Bancos/Seguradoras: menor valor entre Graham e VPA × clamp(ROE/14%, 0,65, 1,50); para demais: menor valor entre 1,25× Graham e DY 4%).",
+        "o_que_e": "Duas faixas calculadas sobre o Preço Justo Consolidado, o mesmo da Margem de Segurança: Teto com Margem = 85% do justo e Sobrepreço = 115% do justo. Em empresas cíclicas: 75% e 100%.",
         "como_interpretar": "Abaixo do Teto com Margem o ativo oferece ótimo desconto; entre o Teto e o Sobrepreço está em faixa intermediária; acima da Zona de Sobrepreço dispara alerta de esticamento.",
     },
     "ROE": {
@@ -4881,7 +4920,7 @@ DICIONARIO_TERMOS = {
         "categoria": "🎯 Conceitos do Painel",
         "nome_completo": "Selos Quantitativos de Classificação (Excelente, Bom, Regular, Indeciso, Esticado, Crítico)",
         "o_que_e": "Resumo visual automático que cruza fundamentos, descontos patrimoniais (P/VP ≤ 1,05), faixa de preço, divergência LP/CP, técnica e notícias.",
-        "como_interpretar": "🟢 Excelente: Geral ≥ 72, LP ≥ 70, MS > +10% e abaixo do sobrepreço. 🔵 Bom: Desconto Patrimonial (P/VP ≤ 1,05), Qualidade (ROE ≥ 15% e MS ≥ -10%) ou Acúmulo LP. 🟠 Indeciso: |LP - CP| ≥ 20 ou notícia negativa/queda de ROE. 🟣 Esticado: IFR ≥ 70 ou Cotação > Sobrepreço. 🔴 Crítico: prejuízo, alavancagem crítica ou RJ.",
+        "como_interpretar": "🟢 Excelente: Geral ≥ 72, LP ≥ 70, cotação até o Teto com Margem, os 3 métodos de preço justo sem divergência acima de 5x, ROE ≥ 10% e nenhum alerta. 🔵 Bom: Geral e LP ≥ 60. 🟠 Indeciso: dados atípicos a verificar, técnica fraca, rali sem fundamento ou notícias negativas. 🟣 Esticado: IFR ≥ 70 ou cotação acima do sobrepreço perto da máxima. 🔴 Crítico: prejuízo, alavancagem crítica ou RJ.",
     },
 }
 
@@ -5053,7 +5092,8 @@ def _dados_faixa_preco(r: dict) -> dict:
     eh_banco_seg_fp = bool(r.get("eh_banco_seg", False)) or any(
         k in setor_norm_fp for k in ("banco", "intermediarios financeiros", "seguro", "previdencia")
     )
-    regra_sp_lbl = "P/VP(ROE/Ke) / Graham Adj · Setor Financeiro" if eh_banco_seg_fp else "DY 4% / Graham Adj 1,25x / Justo 1,30x"
+    eh_ciclica_fp = bool(r.get("eh_ciclica", False))
+    regra_sp_lbl = "Preço Justo Consolidado: teto 75% / sobrepreço 100% (cíclica)" if eh_ciclica_fp else "Preço Justo Consolidado: teto 85% / sobrepreço 115%"
 
     return {
         "tem_dados": (teto_f is not None or sobre_f is not None),
@@ -5281,7 +5321,11 @@ def gerar_justificativa_detalhada(r: dict, modo: str = "score_geral") -> str:
             frase_val += " (cobertura de 2 métodos independentes)"
         partes.append(frase_val + ".")
 
-        if dy_12m >= 6.0:
+        if r.get("alertas"):
+            partes.append(f"⚠️ Antes de decidir, confirme: {'; '.join(r['alertas'])}.")
+        elif eh_value_trap:
+            partes.append(f"DY de {fmt_num(dy_12m, 1)}% em 12 meses, que não compensa o risco apontado pela trava.")
+        elif float(detalhes.get("dy_recorrente") or 0.0) >= 6.0:
             partes.append(f"Excelente perfil para acúmulo e renda passiva com dividendos de {fmt_num(dy_12m, 1)}% em 12 meses.")
         elif dy_12m >= 3.5:
             partes.append(f"Entrega retorno intermediário em proventos (DY de {fmt_num(dy_12m, 1)}%), equilibrando renda e crescimento.")
@@ -5301,6 +5345,10 @@ def gerar_justificativa_detalhada(r: dict, modo: str = "score_geral") -> str:
                 partes.append(
                     f"IFR em {fmt_num(ifr_14, 1)}, porém com trava de tendência acionada (preço >10% abaixo da MM200), "
                     "evitando sinal falso de compra em queda."
+                )
+            elif 35.0 <= ifr_14 <= 48.0 and eh_value_trap:
+                partes.append(
+                    f"IFR em {fmt_num(ifr_14, 1)}: o sinal técnico não anula o risco apontado pela trava anti-armadilha."
                 )
             elif 35.0 <= ifr_14 <= 48.0:
                 partes.append(
@@ -5387,6 +5435,10 @@ def gerar_justificativa_detalhada(r: dict, modo: str = "score_geral") -> str:
             base_lp += f", embora negocie {abs(avg_ms):.1f}% acima do valor justo consolidado"
 
     sinais_alerta_cp = []
+    if r.get("news_indisponivel"):
+        news_resumo = "não verificado (falha ao consultar notícias)"
+    if r.get("alertas"):
+        base_lp += f" (⚠️ verificar: {'; '.join(r['alertas'])})"
     if ifr_14 is not None and ifr_14 >= 70.0:
         sinais_alerta_cp.append(f"IFR esticado em {fmt_num(ifr_14, 1)} (sobrecompra)")
     elif ifr_14 is not None and ifr_14 < 30.0:
@@ -5457,8 +5509,9 @@ def gerar_relatorio_auditoria_ia(
         "  • Trava Anti-Armadilha: limita LP a 50 pts (e Geral <= LP) se Marg. Líq < 0 (não-bancos), ROE < 0, Dív.Líq/EBITDA > 4,5x (ou Dív/PL > 3,0x não-utilities) ou RJ/falência.",
         "- Score Curto Prazo (CP, 0–100):",
         "  • IFR 14d (45 pts; trava máx 18 pts se Cotação < 0,90×MM200) + Médias Móveis anti-esticamento (20 pts: MM200 até 8 + MM50 até 6 + MM20 até 6) + Volume Direcional 5d/60d (15 pts) + News Score 30d (15 pts) + Força Relativa vs IBOV 30d (5 pts).",
-        "- Faixa de Preço do Modelo: Teto com Margem = min(Graham Adj, 0,85 × [Bazin Dinâmico | Preço Justo Consolidado p/ Bancos | Múltiplo Justo p/ Utilities em capex]); Sobrepreço: Bancos = VPA × clamp((ROE-5%)/9%, 0,40, 1,60) × 1,15 (mesmo P/VP justo do Múltiplo Justo); demais = min(1,25×Graham Adj, DPA ref/0,04, 1,30×Preço Justo Consolidado), sempre >= 1,15×Teto. Em Cíclicas o Preço Justo Consolidado é limitado a MS +35% (lucro de pico de ciclo). Manchetes de resumo de mercado e de movimento de preço puro têm peso mínimo no News Score.",
-        "- Vereditos: Crítico (prejuízo, PL negativo, ROE<=0, alavancagem>4,5x em Utilities/Geral, RJ) -> Esticado (IFR>=70 ou Cotação > Sobrepreço com queda < 20% da máxima 52s) -> Regular 'Acima do Valor Justo' (Cotação > Sobrepreço com queda >= 20% da máxima 52s) -> Indeciso (LP>=70 e CP<40, LP<50 e CP>=70, ou News<=-4) -> Excelente (Geral>=72, LP>=70, MS>10% e Cotação<=Teto) -> Bom (Geral>=60 e LP>=60: Desc. Patrimonial se P/VP<=0,95, ROE>=10% e P/VP<=ROE/14 / DY>=7,5% / ROE>=16% e ROIC>=12% / Equilibrado) -> Regular. Alerta de divergência LP/CP só quando |LP-CP|>=20 e o menor dos dois é < 55.",
+        "- Faixa de Preço do Modelo: deriva do mesmo Preço Justo Consolidado da MS. Teto com Margem = 0,85 × Justo; Sobrepreço = 1,15 × Justo (Cíclicas: 0,75 e 1,00). Em Cíclicas, a MS pontua no máximo até +35%.",
+        "- Qualidade: Bazin só entra no preço justo com 3+ anos de dividendos; pontos de renda usam o DY recorrente (12m limitado a 1,25 × média aparada; com histórico curto, 60% do DY limitado a 12%). Dispersão > 3x: confiança 0,70; > 5x: 0,55. Alertas graves (DY > 25%; Marg. Líq > 1,5 × Marg. EBIT e 10 p.p. acima, exceto financeiras; Real Estate com Dív.Líq/EBITDA > 6x): LP × 0,92 (um) ou × 0,85 (dois ou mais).",
+        "- Vereditos: Crítico (prejuízo, PL negativo, ROE<=0, alavancagem>4,5x em Utilities/Geral, RJ) -> Esticado (IFR>=70 ou Cotação > Sobrepreço com queda < 20% da máxima 52s) -> Regular 'Acima do Valor Justo' (Cotação > Sobrepreço com queda >= 20% da máxima 52s) -> Indeciso (LP>=70 e CP<40, LP<50 e CP>=70, ou News<=-4) -> Indeciso 'Dados Atípicos' (alerta grave com Geral e LP>=60) -> Excelente (Geral>=72, LP>=70, os 3 métodos com dispersão<=5x, ROE>=10% e Cotação<=Teto) -> Bom (Geral>=60 e LP>=60: Desc. Patrimonial se P/VP<=0,95, ROE>=10% e P/VP<=ROE/14 / DY>=7,5% / ROE>=16% e ROIC>=12% / Equilibrado) -> Regular. Alerta de divergência LP/CP só quando |LP-CP|>=20 e o menor dos dois é < 55.",
         "",
     ]
 
@@ -5473,6 +5526,15 @@ def gerar_relatorio_auditoria_ia(
     pos_lp_map = {r["ticker"]: i for i, r in enumerate(rank_lp, 1)}
     pos_cp_map = {r["ticker"]: i for i, r in enumerate(rank_cp, 1)}
 
+    sem_news = [r["ticker"] for r in itens if r.get("news_indisponivel")]
+    nao_rk = sum(1 for r in itens if not r.get("_rankeado"))
+    linhas.extend([
+        "## COBERTURA DOS DADOS",
+        f"- Ativos com notícias não verificadas (falha na consulta): {len(sem_news)}" + (f" ({', '.join(sem_news)})" if sem_news else ""),
+        f"- Ativos ainda não rankeados (dados incompletos): {nao_rk}",
+        "- O modelo não passou por backtest: a nota ordena critérios quantitativos e não prevê retorno.",
+        "",
+    ])
     linhas.append("## 3. COMPARATIVO DOS 3 MÓDULOS DE RANKING")
     linhas.append("### 3.1 Ranking Geral (85% LP + 15% CP)")
     for i, r in enumerate(rank_geral, 1):
@@ -6869,6 +6931,9 @@ def mapear_trilha(setor: str, subsetor: str = "", segmento: str = "") -> str:
     return "GERAL_VAREJO_TECH_IND"
 
 
+MIN_ANOS_DIVIDENDOS = 3
+
+
 def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazin: float | None, graham: float | None) -> dict:
     cot = float(d.get("cotacao") or 0.0)
     setor_str = str(d.get("setor_oficial") or d.get("setor_nome") or d.get("setor") or "")
@@ -6931,59 +6996,58 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         # EBITDA contábil de transmissoras é subestimado (ativo de contrato da receita regulada): desconta 1,5x
         div_liq_efetiva = max(0.0, float(div_liq_efetiva) - 1.5)
 
+    # === 0.1) DIVIDENDO RECORRENTE ===
+    historico_div_ok = anos_hist >= MIN_ANOS_DIVIDENDOS
+    if historico_div_ok and dpa_med_5a > 0 and cot > 0:
+        dy_rec = min(dy_12m, (dpa_base / cot) * 100.0)
+    else:
+        # Sem 3 anos de histórico não há como saber se o provento se repete
+        dy_rec = min(dy_12m, 12.0) * 0.6
+
     # === 1) VALUATION ROBUSTO: TRIPÉ DE MÉTODOS INDEPENDENTES + MS ===
-    pts_tripe = [float(x) for x in (pt_bazin, graham, pt_mult_justo) if x is not None and float(x) > 0]
+    bazin_no_tripe = pt_bazin if historico_div_ok else None
+    pts_tripe = [float(x) for x in (bazin_no_tripe, graham, pt_mult_justo) if x is not None and float(x) > 0]
     n_metodos = len(pts_tripe)
     fator_confianca = 0.65 if n_metodos == 1 else (0.85 if n_metodos == 2 else 1.0)
-    # Métodos muito divergentes (ex.: 8x entre o menor e o maior) indicam dado inconsistente (split/unidade): reduz a confiança
-    if n_metodos >= 2 and min(pts_tripe) > 0 and (max(pts_tripe) / min(pts_tripe)) > 3.0:
+    # Métodos muito divergentes indicam dado inconsistente (split, unidade, lucro ou provento atípico): reduz a confiança
+    dispersao = (max(pts_tripe) / min(pts_tripe)) if n_metodos >= 2 else 1.0
+    if dispersao > 5.0:
+        fator_confianca = min(fator_confianca, 0.55)
+    elif dispersao > 3.0:
         fator_confianca = min(fator_confianca, 0.70)
 
     if pts_tripe and cot > 0:
         pts_ord = sorted(pts_tripe)
         mid_m = len(pts_ord) // 2
         pt_justo_consolidado = pts_ord[mid_m] if (len(pts_ord) % 2 == 1) else ((pts_ord[mid_m - 1] + pts_ord[mid_m]) / 2.0)
-        if eh_ciclica:
-            # Lucro de pico de ciclo infla Graham/Múltiplo Justo: limita o preço justo a +35% de margem de segurança
-            pt_justo_consolidado = min(pt_justo_consolidado, cot / 0.65)
         ms_bruta = ((pt_justo_consolidado - cot) / pt_justo_consolidado) * 100.0 if pt_justo_consolidado > 0 else -100.0
         ms_consolidada = max(-100.0, min(150.0, ms_bruta))
-        ms_para_pts = max(-40.0, min(60.0, ms_consolidada))
+        # Cíclicas: lucro de pico de ciclo infla o preço justo, então a margem só pontua até +35%
+        ms_para_pts = max(-40.0, min(35.0 if eh_ciclica else 60.0, ms_consolidada))
         pts_ms = max(0.0, min(32.0, ((ms_para_pts + 40.0) / 100.0) * 32.0)) * fator_confianca
     else:
         pt_justo_consolidado = None
         ms_consolidada = None
         pts_ms = 0.0
 
-    # === 2) FAIXA DE PREÇO DO MODELO (CONSISTENTE E UNIVERSAL) ===
-    cands_teto = []
-    if graham and graham > 0:
-        cands_teto.append(float(graham))
-    em_capex_utilities = eh_utilities and dy_12m < 4.5 and (div_liq_efetiva is None or div_liq_efetiva < 3.0) and pt_mult_justo and float(pt_mult_justo) > 0
-    if em_capex_utilities:
-        cands_teto.append(float(pt_mult_justo) * 0.85)
-    elif eh_banco_seg and pt_justo_consolidado and pt_justo_consolidado > 0:
-        cands_teto.append(float(pt_justo_consolidado) * 0.85)
-    elif pt_bazin and pt_bazin > 0:
-        cands_teto.append(float(pt_bazin) * 0.85)
-    preco_teto_modelo = min(cands_teto) if cands_teto else None
-
-    if eh_banco_seg:
-        fator_roe_sp = max(0.40, min(1.60, (float(roe) - 5.0) / 9.0)) if roe is not None else 1.0
-        preco_sobrepreco = (float(vpa) * fator_roe_sp * 1.15) if (vpa is not None and float(vpa) > 0) else (float(graham) * 1.15 if graham else None)
+    # === 2) FAIXA DE PREÇO DO MODELO: derivada do MESMO preço justo usado na margem de segurança ===
+    # Assim a faixa, a MS e o veredito nunca se contradizem. Cíclicas exigem margem maior.
+    mult_teto, mult_sobre = (0.75, 1.00) if eh_ciclica else (0.85, 1.15)
+    if pt_justo_consolidado and pt_justo_consolidado > 0:
+        preco_teto_modelo = pt_justo_consolidado * mult_teto
+        preco_sobrepreco = pt_justo_consolidado * mult_sobre
     else:
-        dpa_ref_sp = max(dpa_12m_v, dpa_med_5a * 0.85) if (dpa_12m_v > 0 or dpa_med_5a > 0) else 0.0
-        p_yield_4pct = (dpa_ref_sp / 0.04) if dpa_ref_sp > 0 else None
-        p_graham_125 = (float(graham) * 1.25) if (graham and graham > 0) else None
-        p_justo_130 = (float(pt_justo_consolidado) * 1.30) if (pt_justo_consolidado and pt_justo_consolidado > 0) else None
-        if em_capex_utilities and pt_mult_justo:
-            cands_sp = [x for x in (p_graham_125, float(pt_mult_justo) * 1.15, p_justo_130) if x is not None]
-        else:
-            cands_sp = [x for x in (p_graham_125, p_yield_4pct, p_justo_130) if x is not None]
-        preco_sobrepreco = min(cands_sp) if cands_sp else None
+        preco_teto_modelo = None
+        preco_sobrepreco = None
 
-    if preco_sobrepreco is not None and preco_teto_modelo is not None and preco_teto_modelo > 0:
-        preco_sobrepreco = max(preco_teto_modelo * 1.15, preco_sobrepreco)
+    # === 2.1) ALERTAS DE QUALIDADE DOS DADOS (impedem veredito de compra e reduzem o Score LP) ===
+    alertas_graves = []
+    if dy_12m > 25.0:
+        alertas_graves.append(f"DY de {fmt_num(dy_12m, 1)}% é extraordinário ou dado distorcido")
+    if (not eh_banco_seg) and marg_liq is not None and marg_ebit is not None and marg_liq > 10.0 and marg_liq > max(marg_ebit, 0.0) * 1.5 and (marg_liq - marg_ebit) > 10.0:
+        alertas_graves.append("lucro muito acima do resultado operacional (possível ganho não recorrente)")
+    if eh_real_estate and div_liq_efetiva is not None and div_liq_efetiva > 6.0:
+        alertas_graves.append(f"Dív.Líq/EBITDA de {fmt_num(div_liq_efetiva)}x muito alta")
 
     # === 3) SCORE LONGO PRAZO: Val(55) + Rent(30) + Saúde(30) + News(5) = 120 brutos, comprimidos acima de 85 para caber em 0-100 ===
     if eh_banco_seg:
@@ -7003,13 +7067,13 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         pts_mult = min(15.0, pts_pvp_m + pts_pl_m + pts_ev)
 
     if eh_ciclica and fcf_yield is not None:
-        pts_div = min(8.0, min(4.8, (max(0.0, dy_12m) / 8.0) * 4.8) + max(0.0, min(3.2, (fcf_yield / 10.0) * 3.2)))
+        pts_div = min(8.0, min(4.8, (max(0.0, dy_rec) / 8.0) * 4.8) + max(0.0, min(3.2, (fcf_yield / 10.0) * 3.2)))
     elif trilha == "GERAL_VAREJO_TECH_IND" and dy_12m < 3.0 and roe is not None and roe >= 16.0:
-        pts_div = min(8.0, (max(0.0, dy_12m) / 6.0) * 4.0 + (min(anos_hist, 5) / 5.0) * 2.4 + 2.4)
+        pts_div = min(8.0, (max(0.0, dy_rec) / 6.0) * 4.0 + (min(anos_hist, 5) / 5.0) * 2.4 + 2.4)
     elif dy_12m <= 0.0 and dpa_med_5a <= 0.0 and anos_hist <= 0:
         pts_div = 0.0
     else:
-        pts_div = min(8.0, min(5.6, (max(0.0, dy_12m) / 8.0) * 5.6) + (min(2.4, (min(anos_hist, 5) / 5.0) * 2.4) if anos_hist > 0 else 0.0))
+        pts_div = min(8.0, min(5.6, (max(0.0, dy_rec) / 8.0) * 5.6) + (min(2.4, (min(anos_hist, 5) / 5.0) * 2.4) if anos_hist > 0 else 0.0))
     if dy_12m > 14.0:
         # DY extremo costuma refletir lucro não recorrente ou preço em colapso: não é premiado como renda sustentável
         pts_div = min(pts_div, 3.2)
@@ -7135,6 +7199,8 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
     if div_liq_efetiva is not None and div_liq_efetiva > 4.5 and trilha in ("CONCESSOES_UTILITIES", "GERAL_VAREJO_TECH_IND", "COMMODITIES_CICLICAS"):
         if not (eh_transmissora and div_liq_fco is not None and div_liq_fco <= 4.5):
             armadilha_motivos.append(f"alavancagem perigosa (Dív.Líq/EBITDA {fmt_num(div_liq_efetiva)}x > 4,5x)")
+    if (not eh_banco_seg) and (not eh_utilities) and div_brut_patrim is not None and div_brut_patrim > 3.0:
+        armadilha_motivos.append(f"alavancagem perigosa (Dív/PL {fmt_num(div_brut_patrim)}x > 3,0x)")
     if news_tem_rj:
         armadilha_motivos.append("risco de falência / recuperação judicial")
 
@@ -7142,7 +7208,8 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
     # Compressão suave acima de 85 (120 bruto -> 100): evita empates/saturação no topo sem alterar quem pontua até 85
     if score_lp_bruto > 85.0:
         score_lp_bruto = 85.0 + (score_lp_bruto - 85.0) * (15.0 / 35.0)
-    score_lp = round(min(score_lp_bruto, 50.0) if eh_value_trap else min(100.0, score_lp_bruto), 1)
+    fator_alerta = 1.0 if not alertas_graves else (0.92 if len(alertas_graves) == 1 else 0.85)
+    score_lp = round((min(score_lp_bruto, 50.0) if eh_value_trap else min(100.0, score_lp_bruto)) * fator_alerta, 1)
 
     # === 5) SCORE CURTO PRAZO (0 a 100): IFR(45) + Médias(20) + Vol(15) + News(15) + IBOV(5) ===
     if mm20 is None and mm50 is None and mm200 is None:
@@ -7272,6 +7339,8 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         veredito = "🔴 Crítico (Destruição de Capital)"
     elif div_liq_efetiva is not None and div_liq_efetiva > 4.5 and trilha in ("CONCESSOES_UTILITIES", "GERAL_VAREJO_TECH_IND", "COMMODITIES_CICLICAS") and not (eh_transmissora and div_liq_fco is not None and div_liq_fco <= 4.5):
         veredito = "🔴 Crítico (Alavancagem Perigosa)"
+    elif (not eh_banco_seg) and (not eh_utilities) and div_brut_patrim is not None and div_brut_patrim > 3.0:
+        veredito = "🔴 Crítico (Alavancagem Perigosa)"
     elif news_tem_rj:
         veredito = "🔴 Crítico (Risco de Falência/RJ)"
     elif (ifr_14 is not None and ifr_14 >= 70.0) or (
@@ -7287,17 +7356,21 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         veredito = "🟠 Indeciso (Rali Sem Fundamento)"
     elif news_score <= -4.0:
         veredito = "🟠 Indeciso (Pressão de Notícias Negativas)"
+    elif alertas_graves and score_geral >= 60.0 and score_lp >= 60.0:
+        veredito = "🟠 Indeciso (Dados Atípicos: Verificar)"
     elif (
         score_geral >= 72.0
         and score_lp >= 70.0
-        and (ms_consolidada is not None and ms_consolidada > 10.0)
-        and (preco_teto_modelo is None or cot <= float(preco_teto_modelo))
+        and n_metodos == 3
+        and dispersao <= 5.0
+        and roe is not None and roe >= 10.0
+        and preco_teto_modelo is not None and cot <= float(preco_teto_modelo)
     ):
         veredito = "🟢 Excelente (Forte Atratividade)"
     elif score_geral >= 60.0 and score_lp >= 60.0:
         if pvp is not None and 0.0 < pvp <= 0.95 and roe is not None and roe >= 10.0 and pvp <= (roe / 14.0):
             veredito = "🔵 Bom (Desconto Patrimonial Real)"
-        elif dy_12m >= 7.5:
+        elif dy_rec >= 7.5:
             veredito = "🔵 Bom (Foco em Renda Passiva)"
         elif roe is not None and roe >= 16.0 and roic is not None and roic >= 12.0:
             veredito = "🔵 Bom (Empresa de Alta Eficiência)"
@@ -7319,6 +7392,12 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
             motivos.append(f"margem de segurança consolidada positiva ({ms_consolidada:+.1f}%)")
         else:
             motivos.append(f"negociada acima do preço justo consolidado ({ms_consolidada:+.1f}%)")
+    if alertas_graves:
+        motivos.append(f"⚠️ verificar antes de decidir: {'; '.join(alertas_graves)}")
+    if dispersao > 5.0:
+        motivos.append(f"métodos de preço justo divergem {fmt_num(dispersao, 1)}x entre si (baixa confiança)")
+    if not historico_div_ok and dy_12m > 0.0:
+        motivos.append(f"menos de {MIN_ANOS_DIVIDENDOS} anos de dividendos: Bazin fora do preço justo")
     if n_metodos == 1:
         motivos.append("cobertura limitada (apenas 1 método independente)")
     elif n_metodos == 2:
@@ -7344,7 +7423,9 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
             motivos.append(f"IFR em ponto técnico atrativo ({fmt_num(ifr_14, 1)})")
         elif ifr_14 >= 70.0:
             motivos.append(f"IFR sobrecomprado ({fmt_num(ifr_14, 1)})")
-    if news_resumo != "⚪ Neutro":
+    if d.get("news_indisponivel"):
+        motivos.append("⚠️ notícias não verificadas (falha na consulta): risco de RJ e fatos recentes não avaliados")
+    elif news_resumo != "⚪ Neutro":
         motivos.append(f"notícias 30d: {news_resumo}")
 
     return {
@@ -7361,6 +7442,7 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         "trilha": trilha,
         "preco_teto_modelo": preco_teto_modelo,
         "preco_sobrepreco": preco_sobrepreco,
+        "alertas": alertas_graves,
         "detalhes": {
             "trilha": trilha,
             "pts_val_lp": round(pts_val_lp, 1),
@@ -7378,6 +7460,9 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
             "fator_cobertura": round(fator_cobertura, 3),
             "fator_liquidez": round(fator_liquidez, 3),
             "n_metodos": n_metodos,
+            "dispersao": round(dispersao, 1),
+            "dy_recorrente": round(dy_rec, 2),
+            "fator_alerta": fator_alerta,
         },
     }
 
@@ -8390,6 +8475,7 @@ def montar_item_completo(a: dict) -> dict:
         "news_qtd_30d": news_info.get("qtd_30d", 0),
         "news_qtd_7d": news_info.get("qtd_7d", 0),
         "news_tem_rj": news_info.get("tem_rj", False),
+        "news_indisponivel": news_info.get("indisponivel", False),
         "top_noticia_neg": news_info.get("top_noticia_neg"),
         "top_noticia_pos": news_info.get("top_noticia_pos"),
     }
@@ -8405,6 +8491,7 @@ def montar_item_completo(a: dict) -> dict:
     item["eh_value_trap"] = res_score["eh_value_trap"]
     item["preco_teto_modelo"] = res_score["preco_teto_modelo"]
     item["preco_sobrepreco"] = res_score["preco_sobrepreco"]
+    item["alertas"] = res_score["alertas"]
     item["detalhes_score"] = res_score["detalhes"]
     item["_rankeado"] = (t in rankear_tickers) and (t in dados_yf) and (_CACHE_NEWS.get(t) is not _CACHE_MISS)
     pre = scores_preliminares.get(t)
@@ -8825,7 +8912,14 @@ with tab1:
             st.session_state["news_pausado"] = False
             st.session_state["news_parado"] = False
             st.session_state["news_aviso_parado_oculto"] = False
-            if not estava_interrompido and exibir_tks and all(t in atuais_rk for t in exibir_tks):
+            news_falhas = [t for t in exibir_tks if getattr(_CACHE_NEWS.get(t), "falhou", False)]
+            if news_falhas and all(t in atuais_rk for t in exibir_tks):
+                # Já rankeado, mas com falhas: tenta de novo só as notícias que falharam
+                prev_job_rk = st.session_state.pop("_bg_job", None)
+                if prev_job_rk is not None:
+                    prev_job_rk.stop()
+                _CACHE_NEWS.delete_keys(news_falhas)
+            elif not estava_interrompido and exibir_tks and all(t in atuais_rk for t in exibir_tks):
                 prev_job_rk = st.session_state.pop("_bg_job", None)
                 if prev_job_rk is not None:
                     prev_job_rk.stop()
@@ -9439,7 +9533,9 @@ with tab1:
                             ifr_ic = f"📊 {fmt_num(ifr_val, 0)}"
                         news_res_r = r.get("news_resumo", "⚪ Neutro")
                         news_sc_r = float(r.get("news_score") or 0.0)
-                        if "🚨" in news_res_r:
+                        if r.get("news_indisponivel"):
+                            news_ic = "📰⚠️ s/ dados"
+                        elif "🚨" in news_res_r:
                             news_ic = f"🚨 {news_sc_r:+.0f}"
                         elif "🔴" in news_res_r:
                             news_ic = f"📰🔴 {news_sc_r:+.0f}"
@@ -10268,7 +10364,10 @@ with tab1:
                         nome_n = mapa_nomes_tab.get(t_n, t_n)
                         st.markdown(f"**🗞️ {t_n}** — _{nome_n}_")
                         if not lista_n:
-                            st.caption("Nenhuma notícia recente encontrada no Google News para este código.")
+                            if getattr(lista_n, "falhou", False):
+                                st.caption("⚠️ Não foi possível consultar o Google News para este código. Isso não significa que não há notícias.")
+                            else:
+                                st.caption("Nenhuma notícia recente encontrada no Google News para este código.")
                         else:
                             for n_it in lista_n:
                                 fonte_txt = f" · **{n_it['fonte']}**" if n_it["fonte"] else ""

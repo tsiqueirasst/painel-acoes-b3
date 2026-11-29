@@ -6294,6 +6294,9 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
     pts_tripe = [float(x) for x in (pt_bazin, graham, pt_mult_justo) if x is not None and float(x) > 0]
     n_metodos = len(pts_tripe)
     fator_confianca = 0.65 if n_metodos == 1 else (0.85 if n_metodos == 2 else 1.0)
+    # Métodos muito divergentes (ex.: 8x entre o menor e o maior) indicam dado inconsistente (split/unidade): reduz a confiança
+    if n_metodos >= 2 and min(pts_tripe) > 0 and (max(pts_tripe) / min(pts_tripe)) > 3.0:
+        fator_confianca = min(fator_confianca, 0.70)
 
     if pts_tripe and cot > 0:
         pts_ord = sorted(pts_tripe)

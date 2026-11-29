@@ -753,6 +753,9 @@ def _classificar_sentimento_noticia(titulo: str, fonte: str = "", link: str = ""
     # OPA/oferta pública é evento societário de preço (não fundamento): não pontua como notícia positiva/negativa
     if re.search(r"\bopa\b|oferta publica", t_work):
         return "🏛️ Fato/Corporativo", "corporativo", 0.0
+    # Resumo de mercado (maiores altas/baixas, Ibovespa, dólar) não é notícia sobre este ativo: neutraliza
+    if re.search(r"maiores (altas|baixas)|\bibovespa\b|\bibov\b|\bdolar\b", t_work):
+        return "📰 Notícia", "neutro", 0.0
 
     score = 0.0
 
@@ -787,7 +790,7 @@ def _classificar_sentimento_noticia(titulo: str, fonte: str = "", link: str = ""
             peso, inv = _NEWS_SUBJ[toks[alvo]]
             usados.add(alvo)
         else:
-            peso, inv, fator_prox = 0.4, False, 1.0  # só movimento de preço (IFR/médias já medem)
+            peso, inv, fator_prox = 0.15, False, 1.0  # só movimento de preço (IFR/médias já medem)
         score += direcao * peso * fator_prox * (-1.0 if inv else 1.0)
 
     if abs(score) < 0.05:
@@ -4814,7 +4817,7 @@ def gerar_relatorio_auditoria_ia(
         "  • Trava Anti-Armadilha: limita LP a 50 pts se Marg. Líq < 0 (não-bancos), ROE < 0, Dív.Líq/EBITDA > 4,5x (ou Dív/PL > 3,0x não-utilities) ou RJ/falência.",
         "- Score Curto Prazo (CP, 0–100):",
         "  • Médias Móveis (35 pts: MM200 até 15 + MM50 até 12 + MM20 até 8) + IFR 14d (30 pts; trava máx 12 pts se Cotação < 0,90×MM200) + Volume Direcional 5d/60d (15 pts) + Força Relativa vs IBOV 30d (10 pts) + News Score 30d (10 pts).",
-        "- Faixa de Preço do Modelo: Teto com Margem = min(Graham Adj, 0,85 × [Bazin Dinâmico | Preço Justo Consolidado p/ Bancos | Múltiplo Justo p/ Utilities em capex]); Sobrepreço: Bancos = VPA × clamp(ROE/14%, 0,80, 1,60) × 1,15; demais = min(1,25×Graham Adj, DPA ref/0,04, 1,30×Preço Justo Consolidado), sempre >= 1,15×Teto. Em Cíclicas o Preço Justo Consolidado é limitado a MS +35% (lucro de pico de ciclo).",
+        "- Faixa de Preço do Modelo: Teto com Margem = min(Graham Adj, 0,85 × [Bazin Dinâmico | Preço Justo Consolidado p/ Bancos | Múltiplo Justo p/ Utilities em capex]); Sobrepreço: Bancos = VPA × clamp((ROE-5%)/9%, 0,40, 1,60) × 1,15 (mesmo P/VP justo do Múltiplo Justo); demais = min(1,25×Graham Adj, DPA ref/0,04, 1,30×Preço Justo Consolidado), sempre >= 1,15×Teto. Em Cíclicas o Preço Justo Consolidado é limitado a MS +35% (lucro de pico de ciclo). Manchetes de resumo de mercado e de movimento de preço puro têm peso mínimo no News Score.",
         "- Vereditos: Crítico (prejuízo, PL negativo, ROE<=0, alavancagem>4,5x em Utilities/Geral, RJ) -> Esticado (IFR>=70 ou Cotação > Sobrepreço com queda < 20% da máxima 52s) -> Regular 'Acima do Valor Justo' (Cotação > Sobrepreço com queda >= 20% da máxima 52s) -> Indeciso (LP>=70 e CP<40, LP<50 e CP>=70, ou News<=-4) -> Excelente (Geral>=72, LP>=70, MS>10% e Cotação<=Teto) -> Bom (Geral>=60 e LP>=60: Desc. Patrimonial se P/VP<=0,95, ROE>=10% e P/VP<=ROE/14 / DY>=7,5% / ROE>=16% e ROIC>=12% / Equilibrado) -> Regular. Alerta de divergência LP/CP só quando |LP-CP|>=20 e o menor dos dois é < 55.",
         "",
     ]
@@ -6322,7 +6325,7 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
     preco_teto_modelo = min(cands_teto) if cands_teto else None
 
     if eh_banco_seg:
-        fator_roe_sp = max(0.80, min(1.60, float(roe) / 14.0)) if roe is not None else 1.0
+        fator_roe_sp = max(0.40, min(1.60, (float(roe) - 5.0) / 9.0)) if roe is not None else 1.0
         preco_sobrepreco = (float(vpa) * fator_roe_sp * 1.15) if (vpa is not None and float(vpa) > 0) else (float(graham) * 1.15 if graham else None)
     else:
         dpa_ref_sp = max(dpa_12m_v, dpa_med_5a * 0.85) if (dpa_12m_v > 0 or dpa_med_5a > 0) else 0.0

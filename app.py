@@ -8278,7 +8278,7 @@ with tab1:
                         else:
                             rank_cell_html = (
                                 "<td style='text-align:center; line-height:1.35;'>"
-                                "<span style='opacity:0.72; font-size:12px; font-weight:600;' title='Clique em 🏆 Rankear na coluna Ticker / Empresa para calcular o Ranking'>⏳ —</span>"
+                                "<span style='opacity:0.72; font-size:12px; font-weight:600;' title='Clique em 🏆 Rankear na coluna Rank / Score para calcular o Ranking'>⏳ —</span>"
                                 "<br><small style='opacity:0.65; white-space:nowrap;'>Não rankeado</small>"
                                 "</td>"
                             )
@@ -8322,13 +8322,16 @@ with tab1:
                     thead_html = (
                         "<thead><tr>"
                         "<th class='col-sticky-0' style='text-align:center;' title='Marque os ativos para comparar lado a lado na aba Comparar Ativos'>⚖️</th>"
-                        "<th class='col-sticky-1' title='Código na B3, nome da empresa e setor de atuação'>"
-                        "<div style='display:flex; align-items:center; justify-content:space-between; gap:8px; padding-right:4px;'>"
-                        "<span>Ticker / Empresa</span>"
-                        f"<button type='button' class='{rank_btn_cls}' title='{html.escape(rank_btn_title, quote=True)}'>{rank_btn_lbl}</button>"
+                        "<th class='col-sticky-1' title='Código na B3, nome da empresa e setor de atuação'>Ticker / Empresa</th>"
+                        "<th style='text-align:center;' title='Posição no Ranking, Score Ativo (0 a 100), Veredito do Modelo, IFR 14 dias e Sentimento de Notícias (30d)'>"
+                        "<div style='display:flex; flex-direction:column; align-items:center; gap:3px;'>"
+                        "<div style='display:flex; align-items:center; justify-content:center; gap:6px; flex-wrap:wrap;'>"
+                        "<span>Rank / Score</span>"
+                        f"<button type='button' class='{rank_btn_cls}' style='padding:2px 7px; font-size:10.5px;' title='{html.escape(rank_btn_title, quote=True)}'>{rank_btn_lbl}</button>"
+                        "</div>"
+                        "<small>Veredito | IFR | News</small>"
                         "</div>"
                         "</th>"
-                        "<th style='text-align:center;' title='Posição no Ranking, Score Ativo (0 a 100), Veredito do Modelo, IFR 14 dias e Sentimento de Notícias (30d)'>Rank / Score<br><small>Veredito | IFR | News</small></th>"
                         f"<th title='Cotação atual da ação, variação diária (%) e DY (Dividend Yield 12 meses)'>Cotação ({datetime.now(BRT).strftime('%d/%m/%Y %H:%M')}) & DY</th>"
                         "<th title='P/L: Preço/Lucro | P/VP: Preço/Valor Patrimonial | ROE: Retorno sobre Patrimônio Líquido'>Indicadores<br><small>(P/L | P/VP | ROE)</small></th>"
                         "<th title='LPA: Lucro por Ação | VPA: Valor Patrimonial por Ação | DPA: Dividendo por Ação (12m, média 6 anos e projetivo)'>Dados Base<br><small>(LPA | VPA | DPAs)</small></th>"
@@ -8881,7 +8884,7 @@ with tab1:
 
             if total_rank == 0:
                 if not rankear_tickers:
-                    st.info("Para economizar memória, o Ranking completo é gerado sob demanda. Clique em **🏆 Rankear** no cabeçalho da coluna **Ticker / Empresa** da tabela acima.")
+                    st.info("Para economizar memória, o Ranking completo é gerado sob demanda. Clique em **🏆 Rankear** no cabeçalho da coluna **Rank / Score** da tabela acima.")
                 else:
                     st.info("Nenhum ativo rankeado corresponde aos filtros de Veredito ou busca selecionados.")
             else:

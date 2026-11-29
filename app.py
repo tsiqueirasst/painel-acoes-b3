@@ -750,6 +750,9 @@ def _classificar_sentimento_noticia(titulo: str, fonte: str = "", link: str = ""
     )
     if any(k in t_work for k in critico_kw):
         return "🚨 Risco Crítico", "critico", -7.0
+    # OPA/oferta pública é evento societário de preço (não fundamento): não pontua como notícia positiva/negativa
+    if re.search(r"\bopa\b|oferta publica", t_work):
+        return "🏛️ Fato/Corporativo", "corporativo", 0.0
 
     score = 0.0
 
@@ -928,9 +931,9 @@ def analisar_sentimento_noticias(itens: list[dict], agora_ts: float | None = Non
         news_resumo = "🚨 Risco Crítico / RJ"
     elif cnt_critico > 0:
         news_resumo = "🔴 Alerta em Notícias"
-    elif news_score <= -2.0 or (cnt_neg > cnt_pos and news_score < 0.0):
+    elif news_score <= -2.0 or (cnt_neg > cnt_pos and news_score <= -1.0):
         news_resumo = "🔴 Prejuízo / Corte Recente" if tem_prej_ou_frustra else "🔴 Notícias Negativas"
-    elif news_score >= 2.0 or (cnt_pos > cnt_neg and news_score > 0.0):
+    elif news_score >= 2.0 or (cnt_pos > cnt_neg and news_score >= 1.0):
         news_resumo = "🟢 Balanço / Proventos" if (tem_provento or tem_balanco_pos) else "🟢 Positivo"
     else:
         news_resumo = "⚪ Neutro"
@@ -4806,7 +4809,7 @@ def gerar_relatorio_auditoria_ia(
         "- Score Longo Prazo (LP, 0–100) por 3 trilhas setoriais:",
         "  • Valuation (até 35 pts): MS Consolidada = mediana do tripé {Bazin Dinâmico, Graham Ajustado por ROE/Ke=14%, Múltiplo Justo setorial}, limitada a [-100%, +150%] (Cíclicas: máx +35%); pontos de MS (-40% a +60% → 0–20) × Fator de Confiança (1 método 0,65; 2 métodos 0,85; 3 métodos 1,0) + Múltiplos [10 pts] + Dividendos/FCF [5 pts].",
         "  • Rentabilidade (até 30 pts): Bancos (ROE até 20, com 13 pts em ROE 14% + Cresc/Estab. Lucro 10); Utilities (ROIC 12, ROE 10, Marg. EBIT 8); Commodities (ROIC 16, Marg. EBIT 8, ROE 6); Real Estate (ROE 15, Marg. Bruta 15); Geral (ROE 12, ROIC 10, Marg. Líq 8).",
-        "  • Saúde & Crescimento (até 30 pts): Bancos (Proventos Consecutivos 10, Cresc. 10, P/VP Justo vs ROE 10); Utilities (Dív.Líq/EBITDA 14 [transmissoras descontam 1,5x], Liq. Corr 4, Marg. EBIT/ROIC 7, Cresc. 5); Commodities (Dív.Líq/EBITDA 16, FCF Yield 10, Liq. Corr 4); Real Estate (Dív/PL 15, Liq. Corr 8, Cresc. 7); Geral (Dív.Líq/EBITDA ou Dív/PL 12, Liq. Corr 8, Cresc. 10).",
+        "  • Saúde & Crescimento (até 30 pts): Bancos (Proventos Consecutivos 10, Cresc. 10, Sustentabilidade do Payout DPA/LPA 10); Utilities (Dív.Líq/EBITDA 14 [transmissoras descontam 1,5x e usam múltiplo justo 9x], Liq. Corr 4, Marg. EBIT/ROIC 7, Cresc. 5); Commodities (Dív.Líq/EBITDA 16, FCF Yield 10, Liq. Corr 4; trava se > 4,5x); Real Estate (Dív/PL 15, Liq. Corr 8, Cresc. 7); Geral (Dív.Líq/EBITDA ou Dív/PL 12, Liq. Corr 8, Cresc. 10).",
         "  • Notícias LP (até 5 pts): News Score (-10 a +10) normalizado para 0–5 (com blacklist SEO e filtro de trimestre defasado); manchetes da mesma polaridade têm peso decrescente (×0,7 a cada nova) para não superpontuar o mesmo fato repetido.",
         "  • Trava Anti-Armadilha: limita LP a 50 pts se Marg. Líq < 0 (não-bancos), ROE < 0, Dív.Líq/EBITDA > 4,5x (ou Dív/PL > 3,0x não-utilities) ou RJ/falência.",
         "- Score Curto Prazo (CP, 0–100):",
@@ -4860,7 +4863,7 @@ def gerar_relatorio_auditoria_ia(
             f"- Veredito Quantitativo: {r.get('veredito', '')}",
             f"- Motivos do Score: {'; '.join(r.get('motivos') or []) or 'Nenhum'}",
             f"- Fundamentalistas: P/L={_f(r.get('pl'))} | P/VP={_f(r.get('pvp'))} | ROE={_f(r.get('roe'), 1, '%')} | ROIC={_f(r.get('roic'), 1, '%')} | Marg.Líq={_f(r.get('marg_liq'), 1, '%')} | Marg.EBIT={_f(r.get('marg_ebit'), 1, '%')} | EV/EBITDA={_f(r.get('ev_ebitda'))} | Liq.Corr={_f(r.get('liq_corr'))} | Dív.Líq/EBITDA={_f(r.get('div_liq_ebitda'))} | Dív.Brut/PL={_f(r.get('div_brut_patrim'))} | Cresc.Rec.5a={_f(r.get('cresc_rec_5a'), 1, '%')} | LPA={_f_rs(r.get('lpa'))} | VPA={_f_rs(r.get('vpa'))}",
-            f"- Dividendos & Valuation: DY 12m={_f(r.get('dy_12m'), 2, '%')} | DPA 12m={_f_rs(r.get('dpa_12m'))} | DPA Mediana 6a={_f_rs(r.get('dpa_med_6a'))} ({r.get('anos_hist', 0)}a, {r.get('anos_divs_consec', 0)} consec.) | DPA Proj={_f_rs(r.get('dpa_proj'))} | PT Mediana 6a={_f_rs(r.get('pt_med'))} | PT Proj={_f_rs(r.get('pt_proj'))} | PT Bazin={_f_rs(r.get('pt_bazin'))} | Graham Adj={_f_rs(r.get('graham'))} | PT Múlt. Justo={_f_rs(r.get('pt_mult_justo'))} | PT Justo Cons.={_f_rs(r.get('pt_justo_consolidado'))} | MS Cons.={_f(r.get('avg_ms'), 1, '%')}",
+            f"- Dividendos & Valuation: DY 12m={_f(r.get('dy_12m'), 2, '%')} | DPA 12m={_f_rs(r.get('dpa_12m'))} | DPA Média Aparada 5a={_f_rs(r.get('dpa_med_6a'))} ({r.get('anos_hist', 0)}a, {r.get('anos_divs_consec', 0)} consec.) | DPA Proj={_f_rs(r.get('dpa_proj'))} | PT Média Aparada 5a={_f_rs(r.get('pt_med'))} | PT Proj={_f_rs(r.get('pt_proj'))} | PT Bazin={_f_rs(r.get('pt_bazin'))} | Graham Adj={_f_rs(r.get('graham'))} | PT Múlt. Justo={_f_rs(r.get('pt_mult_justo'))} | PT Justo Cons.={_f_rs(r.get('pt_justo_consolidado'))} | MS Cons.={_f(r.get('avg_ms'), 1, '%')}",
             f"- Faixa de Preço do Modelo ({dfp['regra_sp_lbl']}): Desconto={dfp['z_desc']} | Neutra={dfp['z_neutro']} | Sobrepreço={dfp['z_sobre']} | Veredito={re.sub(r'[*]+', '', dfp['veredito_px'])}",
             f"- Técnicos: IFR(14)={_f(r.get('ifr_14'), 1)} | MM20={_f_rs(r.get('mm20'))} | MM50={_f_rs(r.get('mm50'))} (dist {_f(r.get('dist_mm50_pct'), 1, '%')}) | MM200={_f_rs(r.get('mm200'))} (dist {_f(r.get('dist_mm200_pct'), 1, '%')}) | Dist.Máx 52s={_f(r.get('dist_max_52s_pct'), 1, '%')} | Razão Vol 5d/60d={_f(r.get('razao_volume'), 2, 'x')} | Força Rel. IBOV 30d={_f(r.get('forca_rel_ibov_30d'), 1, ' p.p.')}",
             f"- Notícias (30d): Score={r.get('news_score', 0):+.1f} | Resumo={r.get('news_resumo', '')} | Qtd 7d={r.get('news_qtd_7d', 0)} / 30d={r.get('news_qtd_30d', 0)} | RJ={r.get('news_tem_rj', False)}"
@@ -6399,14 +6402,23 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         pts_prov = min(10.0, (min(anos_divs_consec, 6) / 6.0) * 10.0) if anos_divs_consec > 0 else 0.0
         cresc_b = cresc_rec_5a if cresc_rec_5a is not None else cresc_lucro_5a
         pts_cresc = max(0.0, min(10.0, ((cresc_b + 5.0) / 20.0) * 10.0)) if cresc_b is not None else 4.5
-        if roe is not None and roe > 0 and (pl is None or pl > 0):
-            pvp_justo_b = max(0.60, min(2.00, (roe - 5.0) / 9.0))
-            if pvp is not None and pvp > 0:
-                pts_solv = 10.0 if (roe >= 12.0 and pvp <= pvp_justo_b * 1.15) else (7.5 if pvp <= pvp_justo_b * 1.40 else 5.0)
-            else:
-                pts_solv = 7.5 if roe >= 12.0 else 5.5
-        else:
+        # Sustentabilidade do payout (evita contar P/VP vs ROE de novo: isso já está no valuation)
+        if lpa is None:
+            pts_solv = 5.0
+        elif lpa <= 0.0 or (roe is not None and roe <= 0.0):
             pts_solv = 0.0
+        elif dpa_12m_v <= 0.0:
+            pts_solv = 4.0
+        else:
+            payout_b = dpa_12m_v / float(lpa)
+            if 0.20 <= payout_b <= 0.90:
+                pts_solv = 10.0
+            elif payout_b < 0.20:
+                pts_solv = 7.0
+            elif payout_b <= 1.10:
+                pts_solv = 5.0
+            else:
+                pts_solv = 2.0
         pts_saude_lp = min(30.0, pts_prov + pts_cresc + pts_solv)
     elif eh_utilities:
         if div_liq_efetiva is not None:
@@ -6470,7 +6482,7 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         armadilha_motivos.append("patrimônio líquido negativo (VPA ≤ 0)")
     if roe is not None and roe <= 0:
         armadilha_motivos.append(f"destruição de capital (ROE {fmt_num(roe, 1)}%)")
-    if div_liq_efetiva is not None and div_liq_efetiva > 4.5 and trilha in ("CONCESSOES_UTILITIES", "GERAL_VAREJO_TECH_IND"):
+    if div_liq_efetiva is not None and div_liq_efetiva > 4.5 and trilha in ("CONCESSOES_UTILITIES", "GERAL_VAREJO_TECH_IND", "COMMODITIES_CICLICAS"):
         if not (eh_transmissora and div_liq_fco is not None and div_liq_fco <= 4.5):
             armadilha_motivos.append(f"alavancagem perigosa (Dív.Líq/EBITDA {fmt_num(div_liq_efetiva)}x > 4,5x)")
     if news_tem_rj:
@@ -6563,7 +6575,7 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         veredito = "🔴 Crítico (Destruição de Capital)"
     elif roe is not None and roe <= 0:
         veredito = "🔴 Crítico (Destruição de Capital)"
-    elif div_liq_efetiva is not None and div_liq_efetiva > 4.5 and trilha in ("CONCESSOES_UTILITIES", "GERAL_VAREJO_TECH_IND") and not (eh_transmissora and div_liq_fco is not None and div_liq_fco <= 4.5):
+    elif div_liq_efetiva is not None and div_liq_efetiva > 4.5 and trilha in ("CONCESSOES_UTILITIES", "GERAL_VAREJO_TECH_IND", "COMMODITIES_CICLICAS") and not (eh_transmissora and div_liq_fco is not None and div_liq_fco <= 4.5):
         veredito = "🔴 Crítico (Alavancagem Perigosa)"
     elif news_tem_rj:
         veredito = "🔴 Crítico (Risco de Falência/RJ)"
@@ -7430,11 +7442,11 @@ def montar_item_completo(a: dict) -> dict:
     pt_mult_justo = None
     if eh_banco_seg:
         if vpa is not None and float(vpa) > 0:
-            pvp_justo_gordon = max(0.60, min(2.00, (float(roe) - 5.0) / 9.0)) if roe is not None else 1.0
+            pvp_justo_gordon = max(0.40, min(2.00, (float(roe) - 5.0) / 9.0)) if roe is not None else 1.0
             pt_mult_justo = float(vpa) * pvp_justo_gordon
     elif trilha_t in ("CONCESSOES_UTILITIES", "COMMODITIES_CICLICAS"):
         if cot > 0 and ev_eb_val is not None and float(ev_eb_val) > 0:
-            mult_alvo = 7.0 if eh_utilities else 4.0
+            mult_alvo = (9.0 if eh_transmissora else 7.0) if eh_utilities else 4.0
             div_liq_acao = None
             if div_liq_mkt_ratio is not None:
                 div_liq_acao = cot * float(div_liq_mkt_ratio)

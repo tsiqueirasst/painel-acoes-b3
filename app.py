@@ -15,7 +15,7 @@ import threading
 import time
 import xml.etree.ElementTree as ET
 import zipfile
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
@@ -94,7 +94,7 @@ TTL_NOTICIAS = 3 * 3600
 
 
 @st.cache_resource(show_spinner=False)
-def _criar_estado_persistente(_v: int = 4) -> dict:
+def _criar_estado_persistente(_v: int = 5) -> dict:
     """Criado uma única vez por processo.
 
     O Streamlit executa o app.py em um módulo novo a cada rerun: variáveis globais comuns
@@ -105,7 +105,7 @@ def _criar_estado_persistente(_v: int = 4) -> dict:
         "yf": (1200, 900), "yf_leve": (1200, 900), "i10": (1200, 900), "news": (1200, 86400),
         "fund_det": (120, 3600), "divs_cart": (60, 1800), "divs_at": (80, 1800),
         "cambio": (8, 86400), "setores_id": (60, 86400), "i10_chart": (50, 300),
-        "ohlcv": (35, 180), "hist_fund": (25, 900), "selic": (2, 43200),
+        "ohlcv": (35, 180), "hist_fund": (25, 900), "selic": (8, 43200),
     }
     return {
         "miss": miss,
@@ -4284,6 +4284,680 @@ def buscar_historico_selic_bcb() -> tuple[pd.Series, float | None]:
     res = (serie, selic_aa)
     _CACHE_SELIC.set(cache_k, res)
     return res
+
+def _baixar_serie_sgs_bcb(cod_serie: int, anos: int = 16) -> pd.Series:
+    hoje_brt = datetime.now(BRT).date()
+    if anos > 8:
+        meio = anos // 2
+        janelas = [
+            (hoje_brt - timedelta(days=365 * anos + 30), hoje_brt - timedelta(days=365 * meio + 1)),
+            (hoje_brt - timedelta(days=365 * meio), hoje_brt),
+        ]
+    else:
+        janelas = [(hoje_brt - timedelta(days=365 * anos + 30), hoje_brt)]
+    regs = []
+    for d_ini, d_fim in janelas:
+        try:
+            url = (
+                f"https://api.bcb.gov.br/dados/serie/bcdata.sgs.{cod_serie}/dados"
+                f"?formato=json&dataInicial={d_ini.strftime('%d/%m/%Y')}&dataFinal={d_fim.strftime('%d/%m/%Y')}"
+            )
+            with requests.get(url, headers=HEADERS, timeout=12) as resp:
+                if resp.status_code == 200:
+                    js = resp.json()
+                    if isinstance(js, list):
+                        regs.extend(js)
+        except Exception:
+            continue
+    if not regs:
+        return pd.Series(dtype=float)
+    df_s = pd.DataFrame(regs)
+    if not {"data", "valor"}.issubset(df_s.columns):
+        return pd.Series(dtype=float)
+    df_s["dt"] = pd.to_datetime(df_s["data"], format="%d/%m/%Y", errors="coerce")
+    df_s["val"] = pd.to_numeric(df_s["valor"], errors="coerce")
+    df_s = df_s.dropna(subset=["dt", "val"]).drop_duplicates(subset=["dt"]).sort_values("dt")
+    if df_s.empty:
+        return pd.Series(dtype=float)
+    return pd.Series(df_s["val"].values, index=pd.DatetimeIndex(df_s["dt"]))
+
+def buscar_historico_cdi_bcb() -> tuple[pd.Series, float | None]:
+    """Retorna (serie_cdi_diaria_pct, cdi_anual_atual_pct) via API SGS do Banco Central."""
+    hoje_brt = datetime.now(BRT).date()
+    cache_k = ("cdi", hoje_brt.isoformat())
+    cached = _CACHE_SELIC.get(cache_k)
+    if cached is not _CACHE_MISS:
+        return cached
+
+    serie_cdi = _baixar_serie_sgs_bcb(12, anos=16)
+    cdi_aa = None
+    try:
+        url_aa = (
+            "https://api.bcb.gov.br/dados/serie/bcdata.sgs.4389/dados"
+            f"?formato=json&dataInicial={(hoje_brt - timedelta(days=30)).strftime('%d/%m/%Y')}&dataFinal={hoje_brt.strftime('%d/%m/%Y')}"
+        )
+        with requests.get(url_aa, headers=HEADERS, timeout=8) as resp_aa:
+            if resp_aa.status_code == 200:
+                arr_aa = resp_aa.json()
+                if isinstance(arr_aa, list) and arr_aa:
+                    v_aa = float(arr_aa[-1]["valor"])
+                    if v_aa > 0:
+                        cdi_aa = v_aa
+    except Exception:
+        pass
+
+    if serie_cdi.empty:
+        s_sel, sel_aa = buscar_historico_selic_bcb()
+        serie_cdi = s_sel
+        if cdi_aa is None and sel_aa:
+            cdi_aa = max(0.0, float(sel_aa) - 0.10)
+    elif cdi_aa is None:
+        r_ult = float(serie_cdi.iloc[-1]) / 100.0
+        if r_ult > 0:
+            cdi_aa = ((1.0 + r_ult) ** 252.0 - 1.0) * 100.0
+
+    res = (serie_cdi, cdi_aa)
+    _CACHE_SELIC.set(cache_k, res)
+    return res
+
+def buscar_historico_ipca_bcb() -> pd.Series:
+    """Retorna série mensal do IPCA (% a.m., SGS 433) do Banco Central."""
+    hoje_brt = datetime.now(BRT).date()
+    cache_k = ("ipca", hoje_brt.isoformat())
+    cached = _CACHE_SELIC.get(cache_k)
+    if cached is not _CACHE_MISS:
+        return cached
+    serie_ipca = _baixar_serie_sgs_bcb(433, anos=16)
+    _CACHE_SELIC.set(cache_k, serie_ipca)
+    return serie_ipca
+
+def _eh_renda_fixa(tipo_ativo: str) -> bool:
+    t_low = str(tipo_ativo or "").lower()
+    return any(k in t_low for k in ("renda fixa", "cdb", "lci", "lca", "tesouro", "rdb", "cri", "cra", "debent"))
+
+def _contar_dias_uteis_aprox(d_ini: date, d_fim: date, serie_cdi: pd.Series | None = None) -> int:
+    if d_fim <= d_ini:
+        return 0
+    if serie_cdi is not None and not serie_cdi.empty:
+        ts_i = pd.Timestamp(d_ini)
+        ts_f = pd.Timestamp(d_fim)
+        ts_max = serie_cdi.index.max()
+        if ts_i >= serie_cdi.index.min() and ts_f <= ts_max:
+            return int(((serie_cdi.index >= ts_i) & (serie_cdi.index < ts_f)).sum())
+    total_dias = (d_fim - d_ini).days
+    semanas, resto = divmod(total_dias, 7)
+    uteis = semanas * 5
+    wd = d_ini.weekday()
+    for off in range(resto):
+        if (wd + off) % 7 < 5:
+            uteis += 1
+    return max(0, uteis)
+
+def consolidar_lotes_rf(lancamentos: list[dict], dt_limite: pd.Timestamp | None = None) -> list[dict]:
+    """Consolida lançamentos de Renda Fixa em lotes ativos (FIFO) até dt_limite."""
+    ordenados = sorted(
+        [l for l in lancamentos if _eh_renda_fixa(l.get("tipo_ativo", ""))],
+        key=lambda x: str(x.get("data") or ""),
+    )
+    lotes_por_tk: dict[str, list[dict]] = {}
+    for l in ordenados:
+        dt_l = pd.to_datetime(l.get("data"), errors="coerce")
+        if pd.isna(dt_l):
+            dt_l = pd.Timestamp.now().tz_localize(None).normalize()
+        else:
+            dt_l = dt_l.normalize()
+        if dt_limite is not None and dt_l > dt_limite.normalize():
+            continue
+        tk = str(l.get("ticker") or "CDB").strip()
+        val_op = float(l.get("qtd") or 0.0) * float(l.get("preco") or 0.0)
+        custos = float(l.get("custos") or 0.0)
+        if l.get("tipo", "C") == "C":
+            val_tot = val_op + custos
+            if val_tot <= 0.0:
+                continue
+            lotes_por_tk.setdefault(tk, []).append({
+                "ticker": tk,
+                "tipo_ativo": l.get("tipo_ativo", "Renda Fixa (CDB)"),
+                "instituicao": str(l.get("instituicao") or "").strip(),
+                "indexador": str(l.get("indexador") or "CDI").strip(),
+                "taxa": float(l.get("taxa") if l.get("taxa") is not None else 100.0),
+                "vencimento": str(l.get("vencimento") or "").strip(),
+                "isento_ir": bool(l.get("isento_ir", "lci" in str(l.get("tipo_ativo", "")).lower() or "lca" in str(l.get("tipo_ativo", "")).lower())),
+                "data": dt_l,
+                "valor": val_tot,
+                "valor_atual_ref": float(l.get("valor_atual_ref") or 0.0),
+            })
+        else:
+            rest = val_op
+            for lt in lotes_por_tk.get(tk, []):
+                if rest <= 0.0:
+                    break
+                if lt["valor"] <= 0.0:
+                    continue
+                abate = min(lt["valor"], rest)
+                lt["valor"] -= abate
+                rest -= abate
+    ativos: list[dict] = []
+    for lista_l in lotes_por_tk.values():
+        for lt in lista_l:
+            if lt["valor"] > 0.01:
+                ativos.append(lt)
+    return ativos
+
+def _valorizar_lote_rf(
+    lote: dict,
+    dt_ref: pd.Timestamp,
+    serie_cdi: pd.Series,
+    cdi_aa: float | None,
+    serie_ipca: pd.Series | None = None,
+) -> dict:
+    val_ap = float(lote["valor"])
+    dt_ini = lote["data"].normalize()
+    dt_fim = dt_ref.normalize()
+    isento = bool(lote.get("isento_ir", False))
+    if dt_fim <= dt_ini:
+        return {
+            "valor_aplicado": val_ap,
+            "valor_bruto": val_ap,
+            "ganho_bruto": 0.0,
+            "iof": 0.0,
+            "ir": 0.0,
+            "aliq_iof": 0.0,
+            "aliq_ir": 0.0 if isento else 22.5,
+            "valor_liquido": val_ap,
+            "ganho_liquido": 0.0,
+            "rent_liq_pct": 0.0,
+            "dias_corridos": 0,
+        }
+
+    dias_corridos = int((dt_fim - dt_ini).days)
+    idx_code = str(lote.get("indexador") or "CDI").strip()
+    taxa = float(lote.get("taxa") if lote.get("taxa") is not None else 100.0)
+    fator = 1.0
+
+    if idx_code == "CDI":
+        pct_cdi = max(0.0, taxa) / 100.0
+        if not serie_cdi.empty:
+            sub = serie_cdi[(serie_cdi.index >= dt_ini) & (serie_cdi.index < dt_fim)]
+            if not sub.empty:
+                fator = float((1.0 + (sub / 100.0) * pct_cdi).prod())
+        elif cdi_aa and cdi_aa > 0:
+            du = _contar_dias_uteis_aprox(dt_ini.date(), dt_fim.date())
+            fator = (1.0 + (cdi_aa / 100.0) * pct_cdi) ** (du / 252.0)
+    elif idx_code == "CDI+":
+        spread_aa = max(0.0, taxa) / 100.0
+        fator_dia_sp = (1.0 + spread_aa) ** (1.0 / 252.0)
+        if not serie_cdi.empty:
+            sub = serie_cdi[(serie_cdi.index >= dt_ini) & (serie_cdi.index < dt_fim)]
+            if not sub.empty:
+                fator = float(((1.0 + (sub / 100.0)) * fator_dia_sp).prod())
+        elif cdi_aa and cdi_aa > 0:
+            du = _contar_dias_uteis_aprox(dt_ini.date(), dt_fim.date())
+            fator = ((1.0 + cdi_aa / 100.0) * (1.0 + spread_aa)) ** (du / 252.0)
+    elif idx_code == "Prefixado":
+        du = _contar_dias_uteis_aprox(dt_ini.date(), dt_fim.date(), serie_cdi)
+        fator = (1.0 + max(0.0, taxa) / 100.0) ** (du / 252.0)
+    elif idx_code == "IPCA+":
+        du = _contar_dias_uteis_aprox(dt_ini.date(), dt_fim.date(), serie_cdi)
+        fator_juros = (1.0 + max(0.0, taxa) / 100.0) ** (du / 252.0)
+        fator_ipca = 1.0
+        if serie_ipca is not None and not serie_ipca.empty:
+            for dt_m, val_m in serie_ipca.items():
+                ini_m = pd.Timestamp(year=dt_m.year, month=dt_m.month, day=1)
+                fim_m = ini_m + pd.offsets.MonthEnd(1) + pd.Timedelta(days=1)
+                ov_ini = max(dt_ini, ini_m)
+                ov_fim = min(dt_fim, fim_m)
+                if ov_fim > ov_ini:
+                    dias_tot_m = max(1, int((fim_m - ini_m).days))
+                    dias_ov = int((ov_fim - ov_ini).days)
+                    fator_ipca *= (1.0 + (float(val_m) / 100.0)) ** (dias_ov / dias_tot_m)
+        fator = fator_ipca * fator_juros
+
+    valor_bruto = val_ap * fator
+    if taxa <= 0.0 and float(lote.get("valor_atual_ref") or 0.0) > 0.0 and dt_fim >= pd.Timestamp.now().tz_localize(None).normalize():
+        valor_bruto = float(lote["valor_atual_ref"])
+
+    ganho_bruto = max(0.0, valor_bruto - val_ap)
+    if isento:
+        iof_v, ir_v, al_iof, al_ir, imp_tot = 0.0, 0.0, 0.0, 0.0, 0.0
+    else:
+        iof_v, ir_v, al_iof, al_ir, imp_tot = _calc_impostos_renda_fixa(ganho_bruto, dias_corridos)
+    valor_liq = max(0.0, valor_bruto - imp_tot)
+    ganho_liq = valor_liq - val_ap
+    rent_liq = ((valor_liq / val_ap) - 1.0) * 100.0 if val_ap > 0.0 else 0.0
+    return {
+        "valor_aplicado": val_ap,
+        "valor_bruto": valor_bruto,
+        "ganho_bruto": ganho_bruto,
+        "iof": iof_v,
+        "ir": ir_v,
+        "aliq_iof": al_iof,
+        "aliq_ir": al_ir,
+        "valor_liquido": valor_liq,
+        "ganho_liquido": ganho_liq,
+        "rent_liq_pct": rent_liq,
+        "dias_corridos": dias_corridos,
+    }
+
+def _parse_num_import(val) -> float | None:
+    if val is None:
+        return None
+    try:
+        if pd.isna(val):
+            return None
+    except Exception:
+        pass
+    if isinstance(val, (int, float)):
+        v = float(val)
+        return v if math.isfinite(v) else None
+    s = str(val).strip()
+    if not s or s in ("-", "--", "—", "N/D", "N/A", "nan", "None"):
+        return None
+    s = s.replace("R$", "").replace("US$", "").replace("%", "").replace("\xa0", "").strip()
+    m = re.search(r"[-+]?\d[\d.,]*", s)
+    if not m:
+        return None
+    num_s = m.group(0)
+    if "," in num_s and "." in num_s:
+        if num_s.rfind(",") > num_s.rfind("."):
+            num_s = num_s.replace(".", "").replace(",", ".")
+        else:
+            num_s = num_s.replace(",", "")
+    elif "," in num_s:
+        num_s = num_s.replace(",", ".")
+    elif "." in num_s and re.match(r"^[-+]?\d{1,3}(?:\.\d{3})+$", num_s):
+        num_s = num_s.replace(".", "")
+    try:
+        v = float(num_s)
+        return v if math.isfinite(v) else None
+    except ValueError:
+        return None
+
+def _parse_data_import(val) -> str | None:
+    if val is None:
+        return None
+    try:
+        if pd.isna(val):
+            return None
+    except Exception:
+        pass
+    if isinstance(val, (datetime, date, pd.Timestamp)):
+        return pd.Timestamp(val).strftime("%Y-%m-%d")
+    s = str(val).strip()
+    if not s or s in ("-", "—", "N/D"):
+        return None
+    m_br = re.match(r"^(\d{1,2})/(\d{1,2})/(\d{2,4})", s)
+    if m_br:
+        d_i, m_i, y_i = int(m_br.group(1)), int(m_br.group(2)), int(m_br.group(3))
+        if y_i < 100:
+            y_i += 2000
+        try:
+            return date(y_i, m_i, d_i).strftime("%Y-%m-%d")
+        except ValueError:
+            return None
+    dt = pd.to_datetime(s, dayfirst=False, errors="coerce")
+    if pd.notna(dt):
+        return dt.strftime("%Y-%m-%d")
+    return None
+
+_ETFS_B3_COMUNS = {
+    "BOVA11", "BOVV11", "BOVB11", "SMAL11", "IVVB11", "SPXI11", "HASH11", "QBTC11",
+    "NASD11", "DIVO11", "MATB11", "FIND11", "ISUS11", "ECOO11", "XINA11", "EURP11",
+    "ACWI11", "WRLD11", "USTK11", "TECK11", "GOLD11", "FIXA11", "IMAB11", "IRFM11",
+    "B5P211", "IB5M11", "LFTS11", "LFTB11", "DEBB11", "AUPO11", "SPXB11", "TRIG11",
+}
+
+def _inferir_tipo_ativo_b3(ticker: str, sheet_norm: str = "", produto_norm: str = "", set_acoes: set[str] | None = None) -> str:
+    tk = ticker.upper()
+    if "etf" in sheet_norm or tk in _ETFS_B3_COMUNS or "etf " in produto_norm:
+        return "ETFs"
+    if "bdr" in sheet_norm or tk.endswith(("32", "33", "34", "35")):
+        return "BDRs"
+    if "fundo" in sheet_norm or "fii" in sheet_norm or "imobiliario" in produto_norm:
+        return "FIIs"
+    if set_acoes and tk in set_acoes:
+        return "Ações"
+    if tk.endswith("11"):
+        return "FIIs"
+    return "Ações"
+
+def _extrair_ticker_b3(texto: str) -> str:
+    s = str(texto or "").strip().upper()
+    if not s:
+        return ""
+    parte_0 = re.split(r"\s+[-–]\s+", s, maxsplit=1)[0].strip()
+    m = re.search(r"\b([A-Z]{4}\d{1,2}F?)\b", parte_0) or re.search(r"\b([A-Z]{4}\d{1,2}F?)\b", s)
+    if not m:
+        return ""
+    tk = m.group(1)
+    if len(tk) >= 6 and tk.endswith("F"):
+        tk = tk[:-1]
+    return tk
+
+def _importar_arquivo_carteira(raw_bytes: bytes, nome_arquivo: str, set_acoes_b3: set[str]) -> tuple[list[dict], list[str]]:
+    nome_low = str(nome_arquivo or "").lower()
+    if nome_low.endswith(".csv"):
+        df_imp = pd.read_csv(io.BytesIO(raw_bytes))
+        if not {"ticker", "qtd"}.issubset(df_imp.columns):
+            raise ValueError("CSV inválido: são obrigatórias pelo menos as colunas 'ticker' e 'qtd'.")
+        lista_imp: list[dict] = []
+        hoje_iso = datetime.now(BRT).strftime("%Y-%m-%d")
+        for _, row in df_imp.iterrows():
+            ta_val = str(row["tipo_ativo"]).strip() if "tipo_ativo" in df_imp.columns and pd.notna(row["tipo_ativo"]) else "Ações"
+            eh_rf = _eh_renda_fixa(ta_val)
+            t_raw = str(row["ticker"]).strip()
+            t = t_raw if eh_rf else t_raw.upper().replace(".SA", "")
+            if not t:
+                continue
+            qtd_v = float(row["qtd"])
+            px_val = float(row["preco"]) if "preco" in df_imp.columns and pd.notna(row["preco"]) else float(row.get("pm", 0) or 0)
+            ct_val = float(row["custos"]) if "custos" in df_imp.columns and pd.notna(row["custos"]) else 0.0
+            dt_val = _parse_data_import(row["data"]) if "data" in df_imp.columns and pd.notna(row["data"]) else hoje_iso
+            tp_val = str(row["tipo"]).strip().upper() if "tipo" in df_imp.columns and str(row["tipo"]).strip().upper() in ("C", "V") else "C"
+            item = {
+                "ticker": t,
+                "tipo_ativo": ta_val,
+                "qtd": qtd_v,
+                "preco": px_val,
+                "custos": ct_val,
+                "data": dt_val or hoje_iso,
+                "tipo": tp_val,
+            }
+            if eh_rf:
+                item["instituicao"] = str(row["instituicao"]).strip() if "instituicao" in df_imp.columns and pd.notna(row["instituicao"]) else ""
+                item["indexador"] = str(row["indexador"]).strip() if "indexador" in df_imp.columns and pd.notna(row["indexador"]) else "CDI"
+                item["taxa"] = float(row["taxa"]) if "taxa" in df_imp.columns and pd.notna(row["taxa"]) else 100.0
+                item["vencimento"] = (_parse_data_import(row["vencimento"]) or "") if "vencimento" in df_imp.columns and pd.notna(row["vencimento"]) else ""
+                item["isento_ir"] = bool(row["isento_ir"]) if "isento_ir" in df_imp.columns and pd.notna(row["isento_ir"]) else ("lci" in ta_val.lower() or "lca" in ta_val.lower())
+            lista_imp.append(item)
+        return lista_imp, [f"CSV de backup: {len(lista_imp)} lançamento(s) lido(s)."]
+
+    if not nome_low.endswith((".xlsx", ".xls")):
+        raise ValueError("Formato não suportado. Envie um arquivo .xlsx (B3) ou .csv.")
+
+    xl = pd.ExcelFile(io.BytesIO(raw_bytes), engine="openpyxl")
+    hoje_iso = datetime.now(BRT).strftime("%Y-%m-%d")
+    importados: list[dict] = []
+    avisos: list[str] = []
+    cnt_rv_neg = 0
+    cnt_rv_pos = 0
+    cnt_rf = 0
+
+    for sh in xl.sheet_names:
+        sh_norm = _norm_txt(sh)
+        df_raw = pd.read_excel(xl, sheet_name=sh, header=None, dtype=object)
+        if df_raw is None or df_raw.empty:
+            continue
+
+        hdr_idx = None
+        cols_norm: list[str] = []
+        for r_i in range(min(15, len(df_raw))):
+            cand = [_norm_txt(" ".join(str(c if pd.notna(c) else "").split())) for c in df_raw.iloc[r_i].tolist()]
+            cand_set = set(cand)
+            if (
+                ("codigo de negociacao" in cand_set and "data do negocio" in cand_set)
+                or ("movimentacao" in cand_set and "produto" in cand_set and "data" in cand_set)
+                or ("produto" in cand_set and any("quantidade" in c or "valor aplicado" in c or "valor atualizado" in c for c in cand))
+                or ("codigo de negociacao" in cand_set and any("quantidade" in c for c in cand))
+            ):
+                hdr_idx = r_i
+                cols_norm = cand
+                break
+        if hdr_idx is None:
+            continue
+
+        df_sh = df_raw.iloc[hdr_idx + 1 :].copy()
+        df_sh.columns = cols_norm
+
+        def _col(*opcoes: str) -> str | None:
+            for op in opcoes:
+                for c in cols_norm:
+                    if c == op:
+                        return c
+            for op in opcoes:
+                for c in cols_norm:
+                    if op in c:
+                        return c
+            return None
+
+        c_dt_neg = _col("data do negocio")
+        c_tp_mov = _col("tipo de movimentacao")
+        c_cod = _col("codigo de negociacao", "codigo")
+        c_prod = _col("produto")
+        c_inst = _col("instituicao")
+        c_emissor = _col("emissor")
+        c_qtd = _col("quantidade", "quantidade total", "quantidade disponivel")
+        c_px = _col("preco unitario", "preco de fechamento", "preco")
+        c_val = _col("valor da operacao", "valor liquido", "valor atualizado", "valor bruto", "valor")
+        c_val_ap = _col("valor aplicado")
+        c_val_at = _col("valor atualizado", "valor bruto")
+        c_idx = _col("indexador")
+        c_taxa = _col("taxa", "remuneracao")
+        c_dt_em = _col("data de emissao", "data da aplicacao", "data de compra", "data compra")
+        c_venc = _col("data de vencimento", "vencimento")
+        c_mov = _col("movimentacao")
+        c_es = _col("entrada/saida")
+        c_dt_mov = _col("data")
+
+        # 1) B3 Negociação
+        if c_dt_neg and c_tp_mov and c_cod and c_qtd:
+            for _, row in df_sh.iterrows():
+                tk = _extrair_ticker_b3(row.get(c_cod))
+                if not tk:
+                    continue
+                tp_s = _norm_txt(str(row.get(c_tp_mov) or ""))
+                if "compra" in tp_s:
+                    tp = "C"
+                elif "venda" in tp_s:
+                    tp = "V"
+                else:
+                    continue
+                dt_s = _parse_data_import(row.get(c_dt_neg))
+                qtd_v = _parse_num_import(row.get(c_qtd))
+                px_v = _parse_num_import(row.get(c_px)) if c_px else None
+                if (px_v is None or px_v <= 0) and c_val and qtd_v and qtd_v > 0:
+                    val_v = _parse_num_import(row.get(c_val))
+                    if val_v and val_v > 0:
+                        px_v = val_v / qtd_v
+                if not dt_s or not qtd_v or qtd_v <= 0 or not px_v or px_v <= 0:
+                    continue
+                importados.append({
+                    "ticker": tk,
+                    "tipo_ativo": _inferir_tipo_ativo_b3(tk, sh_norm, "", set_acoes_b3),
+                    "qtd": float(qtd_v),
+                    "preco": float(px_v),
+                    "custos": 0.0,
+                    "data": dt_s,
+                    "tipo": tp,
+                })
+                cnt_rv_neg += 1
+            continue
+
+        # 2) B3 Movimentação (fallback para compras/vendas)
+        if c_mov and c_es and c_prod and c_dt_mov and c_qtd:
+            for _, row in df_sh.iterrows():
+                mov_s = _norm_txt(str(row.get(c_mov) or ""))
+                if not any(k in mov_s for k in ("compra", "venda", "transferencia - liquidacao", "bonificacao")):
+                    continue
+                prod_raw = str(row.get(c_prod) or "")
+                tk = _extrair_ticker_b3(prod_raw)
+                if not tk:
+                    continue
+                es_s = _norm_txt(str(row.get(c_es) or ""))
+                if "venda" in mov_s or "debito" in es_s:
+                    tp = "V"
+                elif "compra" in mov_s or "credito" in es_s:
+                    tp = "C"
+                else:
+                    continue
+                dt_s = _parse_data_import(row.get(c_dt_mov))
+                qtd_v = _parse_num_import(row.get(c_qtd))
+                px_v = _parse_num_import(row.get(c_px)) if c_px else None
+                if (px_v is None or px_v <= 0) and c_val and qtd_v and qtd_v > 0:
+                    val_v = _parse_num_import(row.get(c_val))
+                    if val_v and val_v > 0:
+                        px_v = val_v / qtd_v
+                if not dt_s or not qtd_v or qtd_v <= 0 or px_v is None or px_v <= 0:
+                    continue
+                importados.append({
+                    "ticker": tk,
+                    "tipo_ativo": _inferir_tipo_ativo_b3(tk, sh_norm, _norm_txt(prod_raw), set_acoes_b3),
+                    "qtd": float(qtd_v),
+                    "preco": float(px_v),
+                    "custos": 0.0,
+                    "data": dt_s,
+                    "tipo": tp,
+                })
+                cnt_rv_neg += 1
+            continue
+
+        # 3) B3 Posição - Renda Fixa / Tesouro Direto
+        eh_aba_rf = any(k in sh_norm for k in ("renda fixa", "tesouro")) or (c_emissor is not None) or (c_idx is not None)
+        if eh_aba_rf and c_prod:
+            eh_tesouro = "tesouro" in sh_norm
+            for _, row in df_sh.iterrows():
+                prod_raw = " ".join(str(row.get(c_prod) or "").split())
+                prod_n = _norm_txt(prod_raw)
+                if not prod_raw or prod_n in ("nan", "none") or prod_n.startswith("total"):
+                    continue
+                if not eh_tesouro and not any(k in prod_n for k in ("cdb", "lci", "lca", "rdb", "lc", "cri", "cra", "debent", "tesouro")):
+                    continue
+                inst_raw = " ".join(str(row.get(c_inst) or "").split()) if c_inst else ""
+                emiss_raw = " ".join(str(row.get(c_emissor) or "").split()) if c_emissor else ""
+                inst_clean = inst_raw if inst_raw and inst_raw.lower() != "nan" else (emiss_raw if emiss_raw.lower() != "nan" else "")
+                val_ap = _parse_num_import(row.get(c_val_ap)) if c_val_ap else None
+                val_at = _parse_num_import(row.get(c_val_at)) if c_val_at else None
+                if (val_ap is None or val_ap <= 0) and c_val:
+                    val_ap = _parse_num_import(row.get(c_val))
+                if (val_ap is None or val_ap <= 0) and val_at and val_at > 0:
+                    val_ap = val_at
+                if not val_ap or val_ap <= 0:
+                    continue
+
+                idx_raw = str(row.get(c_idx) or "") if c_idx else ""
+                taxa_raw = row.get(c_taxa) if c_taxa else None
+                idx_txt = _norm_txt(f"{idx_raw} {taxa_raw or ''} {prod_raw}")
+                if "ipca" in idx_txt:
+                    idx_code = "IPCA+"
+                elif "pre" in idx_txt:
+                    idx_code = "Prefixado"
+                elif "+" in str(taxa_raw or "") and any(k in idx_txt for k in ("cdi", "di", "selic")):
+                    idx_code = "CDI+"
+                else:
+                    idx_code = "CDI"
+
+                taxa_val = _parse_num_import(taxa_raw)
+                if taxa_val is None:
+                    m_tx_p = re.search(r"(\d+(?:[.,]\d+)?)\s*%", str(prod_raw))
+                    taxa_val = _parse_num_import(m_tx_p.group(1)) if m_tx_p else (100.0 if idx_code == "CDI" else 0.0)
+                elif isinstance(taxa_raw, (int, float)):
+                    if idx_code == "CDI" and 0.0 < taxa_val <= 3.0:
+                        taxa_val *= 100.0
+                    elif idx_code in ("Prefixado", "CDI+", "IPCA+") and 0.0 < taxa_val < 0.6:
+                        taxa_val *= 100.0
+
+                dt_s = (_parse_data_import(row.get(c_dt_em)) if c_dt_em else None) or hoje_iso
+                venc_s = (_parse_data_import(row.get(c_venc)) if c_venc else None) or ""
+                isento = any(k in prod_n for k in ("lci", "lca", "cri", "cra"))
+                tipo_at = "Renda Fixa (Tesouro)" if eh_tesouro else ("Renda Fixa (LCI/LCA)" if isento else "Renda Fixa (CDB)")
+                cod_rf = " ".join(str(row.get(c_cod) or "").split()) if c_cod else ""
+                if cod_rf.lower() in ("nan", "none", "-"):
+                    cod_rf = ""
+                taxa_lbl = (
+                    f"{fmt_num(taxa_val, 0)}% CDI" if idx_code == "CDI"
+                    else (f"CDI+{fmt_num(taxa_val, 1)}%" if idx_code == "CDI+" else (f"IPCA+{fmt_num(taxa_val, 1)}%" if idx_code == "IPCA+" else f"Pre {fmt_num(taxa_val, 1)}%"))
+                )
+                inst_curta = inst_clean.split(" - ")[0][:22] if inst_clean else ""
+                nome_rf = prod_raw if eh_tesouro else " ".join(p for p in (prod_raw.split()[0].upper(), inst_curta, taxa_lbl, cod_rf[:8]) if p)
+                importados.append({
+                    "ticker": nome_rf,
+                    "tipo_ativo": tipo_at,
+                    "qtd": float(val_ap),
+                    "preco": 1.0,
+                    "custos": 0.0,
+                    "data": dt_s,
+                    "tipo": "C",
+                    "instituicao": inst_clean,
+                    "indexador": idx_code,
+                    "taxa": float(taxa_val),
+                    "vencimento": venc_s,
+                    "isento_ir": isento,
+                    "valor_atual_ref": float(val_at) if (val_at and val_at > 0) else 0.0,
+                })
+                cnt_rf += 1
+            continue
+
+        # 4) B3 Posição - Renda Variável (Ações, FIIs, ETFs, BDRs)
+        c_ident = c_cod or c_prod
+        if c_ident and c_qtd:
+            for _, row in df_sh.iterrows():
+                ident_raw = str(row.get(c_ident) or "")
+                if _norm_txt(ident_raw).startswith("total"):
+                    continue
+                tk = _extrair_ticker_b3(ident_raw)
+                if not tk:
+                    continue
+                qtd_v = _parse_num_import(row.get(c_qtd))
+                if not qtd_v or qtd_v <= 0:
+                    continue
+                px_v = _parse_num_import(row.get(c_px)) if c_px else None
+                if (px_v is None or px_v <= 0) and c_val:
+                    val_v = _parse_num_import(row.get(c_val))
+                    if val_v and val_v > 0:
+                        px_v = val_v / qtd_v
+                if not px_v or px_v <= 0:
+                    continue
+                importados.append({
+                    "ticker": tk,
+                    "tipo_ativo": _inferir_tipo_ativo_b3(tk, sh_norm, _norm_txt(ident_raw), set_acoes_b3),
+                    "qtd": float(qtd_v),
+                    "preco": float(px_v),
+                    "custos": 0.0,
+                    "data": hoje_iso,
+                    "tipo": "C",
+                })
+                cnt_rv_pos += 1
+
+    if not importados:
+        raise ValueError(
+            "Não foram encontrados lançamentos reconhecíveis no Excel. "
+            "Na Área do Investidor da B3 (investidor.b3.com.br), baixe o 'Extrato de Negociação' ou 'Posição' em .xlsx."
+        )
+
+    if cnt_rv_neg > 0:
+        avisos.append(f"📈 {cnt_rv_neg} negociação(ões) de Renda Variável importadas com preço e data originais.")
+    if cnt_rv_pos > 0:
+        avisos.append(
+            f"📌 {cnt_rv_pos} posição(ões) de Renda Variável importadas pelo Extrato de Posição (usando preço de fechamento como referência; "
+            "para Preço Médio histórico exato, use o Extrato de Negociação)."
+        )
+    if cnt_rf > 0:
+        avisos.append(f"🏦 {cnt_rf} título(s) de Renda Fixa (CDB/LCI/LCA/Tesouro) importados.")
+    return importados, avisos
+
+def _mesclar_lancamentos(atuais: list[dict], novos: list[dict]) -> tuple[list[dict], int, int]:
+    def _chave_dedup(l: dict) -> tuple:
+        return (
+            str(l.get("ticker") or "").strip().upper(),
+            str(l.get("data") or ""),
+            str(l.get("tipo") or "C").upper(),
+            round(float(l.get("qtd") or 0.0), 4),
+            round(float(l.get("preco") or 0.0), 4),
+        )
+
+    cont_exist = Counter(_chave_dedup(x) for x in atuais)
+    resultado = list(atuais)
+    adicionados = 0
+    ignorados = 0
+    for item in novos:
+        ch = _chave_dedup(item)
+        if cont_exist[ch] > 0:
+            cont_exist[ch] -= 1
+            ignorados += 1
+        else:
+            resultado.append(item)
+            adicionados += 1
+    return resultado, adicionados, ignorados
 
 
 @st.cache_data(ttl=43200, show_spinner=False, max_entries=60)
@@ -9462,23 +10136,124 @@ def render_tela_login(key_prefix: str = "login", compacto: bool = False):
 
 @st.dialog("Adicionar Lançamento")
 def modal_adicionar_lancamento(tickers_acoes: list[str]):
-    op_tipo_op = ["🟢 Compra", "🔴 Venda"]
+    op_tipo_op = ["🟢 Compra / Aplicação", "🔴 Venda / Resgate"]
     if hasattr(st, "segmented_control"):
-        op_sel = st.segmented_control("Operação", op_tipo_op, default="🟢 Compra", label_visibility="collapsed", width="stretch")
+        op_sel = st.segmented_control("Operação", op_tipo_op, default="🟢 Compra / Aplicação", label_visibility="collapsed", width="stretch")
         if not op_sel:
-            op_sel = "🟢 Compra"
+            op_sel = "🟢 Compra / Aplicação"
     else:
         op_sel = st.radio("Operação", op_tipo_op, horizontal=True, label_visibility="collapsed")
     eh_compra = "Compra" in op_sel
 
-    c1, c2 = st.columns(2)
-    with c1:
-        tipo_ativo = st.selectbox("Tipo de ativo", ["Ações", "FIIs", "BDRs", "ETFs"], index=0)
-    with c2:
-        if tipo_ativo == "Ações":
-            ativo_sel = st.selectbox("Ativo", ["Selecionar"] + tickers_acoes, index=0)
-        else:
-            ativo_sel = st.text_input("Ativo (código B3)", placeholder="Ex: MXRF11, IVVB11, AAPL34").strip().upper().replace(".SA", "")
+    tipo_ativo = st.selectbox("Tipo de ativo", ["Ações", "FIIs", "BDRs", "ETFs", "Renda Fixa (CDB / LCI / LCA)"], index=0)
+
+    if tipo_ativo == "Renda Fixa (CDB / LCI / LCA)":
+        c_rf1, c_rf2 = st.columns(2)
+        with c_rf1:
+            inst_opcs = ["PicPay", "Banco BV", "Nubank", "Inter", "Itaú", "Bradesco", "Santander", "BTG Pactual", "XP", "C6 Bank", "Outro"]
+            inst_sel = st.selectbox("Instituição / Banco", inst_opcs, index=0)
+            if inst_sel == "Outro":
+                inst_final = st.text_input("Nome do Banco / Corretora", placeholder="Ex: Sofisa, PagBank").strip()
+            else:
+                inst_final = inst_sel
+        with c_rf2:
+            subtipo_rf = st.selectbox(
+                "Título / Tributação",
+                ["CDB (IR Regressivo)", "LCI / LCA (Isento de IR)", "RDB / LC (IR Regressivo)", "Tesouro Direto (IR Regressivo)"],
+                index=0,
+            )
+
+        c_rf3, c_rf4 = st.columns(2)
+        with c_rf3:
+            idx_opcs = ["% do CDI", "CDI + % a.a.", "Prefixado (% a.a.)", "IPCA + % a.a."]
+            idx_sel = st.selectbox("Indexador", idx_opcs, index=0)
+            idx_map = {"% do CDI": "CDI", "CDI + % a.a.": "CDI+", "Prefixado (% a.a.)": "Prefixado", "IPCA + % a.a.": "IPCA+"}
+            idx_code = idx_map[idx_sel]
+        with c_rf4:
+            taxa_padrao = 102.0 if idx_code == "CDI" else (12.0 if idx_code == "Prefixado" else (6.0 if idx_code == "IPCA+" else 1.5))
+            taxa_rf = st.number_input(
+                "Taxa contratada (%)",
+                min_value=0.0,
+                value=taxa_padrao,
+                step=0.5,
+                format="%.2f",
+                help="Para 102% do CDI informe 102,00. Para Prefixado 13,5% a.a. informe 13,50. Para IPCA+6% informe 6,00.",
+            )
+
+        c_rf5, c_rf6 = st.columns(2)
+        with c_rf5:
+            dt_l = st.date_input("Data da aplicação / resgate", value=datetime.now(BRT).date(), format="DD/MM/YYYY")
+        with c_rf6:
+            valor_rf = st.number_input("Valor aplicado / resgatado (R$)", min_value=0.0, value=0.0, step=100.0, format="%.2f")
+
+        c_rf7, c_rf8 = st.columns([1.5, 1.0])
+        taxa_lbl = (
+            f"{fmt_num(taxa_rf, 0)}% CDI" if idx_code == "CDI"
+            else (f"CDI+{fmt_num(taxa_rf, 1)}%" if idx_code == "CDI+" else (f"IPCA+{fmt_num(taxa_rf, 1)}%" if idx_code == "IPCA+" else f"Pre {fmt_num(taxa_rf, 1)}%"))
+        )
+        prefix_sub = "LCI/LCA" if "LCI" in subtipo_rf else ("Tesouro" if "Tesouro" in subtipo_rf else ("RDB" if "RDB" in subtipo_rf else "CDB"))
+        sugestao_nome = f"{prefix_sub} {inst_final or 'Banco'} {taxa_lbl}".strip()
+        with c_rf7:
+            rf_existentes = sorted({
+                str(lt["ticker"])
+                for lt in consolidar_lotes_rf(st.session_state.get("lancamentos", []))
+            })
+            if not eh_compra and rf_existentes:
+                nome_rf = st.selectbox("Título para resgatar", options=rf_existentes)
+            else:
+                nome_rf = st.text_input("Nome do título na carteira", value=sugestao_nome)
+        with c_rf8:
+            dt_venc_rf = st.date_input("Vencimento (opcional)", value=None, format="DD/MM/YYYY")
+
+        st.markdown(
+            f"<div style='background:rgba(128,128,128,0.16); padding:12px 16px; border-radius:8px; "
+            f"display:flex; justify-content:space-between; align-items:center; margin:10px 0 14px 0;'>"
+            f"<span style='font-weight:700; font-size:15px;'>Valor da {'aplicação' if eh_compra else 'operação de resgate'}</span>"
+            f"<span style='font-weight:700; font-size:17px;'>R$ {fmt_num(valor_rf)}</span>"
+            f"</div>",
+            unsafe_allow_html=True,
+        )
+
+        b1, b2 = st.columns([1, 1.4])
+        with b1:
+            if st.button("Cancelar", use_container_width=True):
+                st.rerun()
+        with b2:
+            if st.button("➕ Adicionar Lançamento", type="primary", use_container_width=True):
+                tem_erro = False
+                if not nome_rf or not nome_rf.strip():
+                    st.error("⚠️ Nome do título: Campo obrigatório")
+                    tem_erro = True
+                if valor_rf <= 0:
+                    st.error("⚠️ Valor: Informe um valor maior que R$ 0,00")
+                    tem_erro = True
+                if not tem_erro:
+                    isento_ir_rf = "Isento" in subtipo_rf
+                    tipo_rf_save = "Renda Fixa (LCI/LCA)" if isento_ir_rf else ("Renda Fixa (Tesouro)" if "Tesouro" in subtipo_rf else "Renda Fixa (CDB)")
+                    nova_lista = list(st.session_state["lancamentos"])
+                    nova_lista.append({
+                        "ticker": nome_rf.strip(),
+                        "tipo_ativo": tipo_rf_save,
+                        "qtd": float(valor_rf),
+                        "preco": 1.0,
+                        "custos": 0.0,
+                        "data": dt_l.strftime("%Y-%m-%d"),
+                        "tipo": "C" if eh_compra else "V",
+                        "instituicao": inst_final,
+                        "indexador": idx_code,
+                        "taxa": float(taxa_rf),
+                        "vencimento": dt_venc_rf.strftime("%Y-%m-%d") if dt_venc_rf else "",
+                        "isento_ir": isento_ir_rf,
+                    })
+                    st.session_state["lancamentos"] = nova_lista
+                    salvar_dados_usuario_nuvem()
+                    st.rerun()
+        return
+
+    if tipo_ativo == "Ações":
+        ativo_sel = st.selectbox("Ativo", ["Selecionar"] + tickers_acoes, index=0)
+    else:
+        ativo_sel = st.text_input("Ativo (código B3)", placeholder="Ex: MXRF11, IVVB11, AAPL34").strip().upper().replace(".SA", "")
 
     c3, c4 = st.columns(2)
     with c3:
@@ -10170,7 +10945,7 @@ tks_cache_ler = list(dict.fromkeys(
     + ([raiox_tk_ativo] if raiox_tk_ativo else [])
     + ([ativo_url] if ativo_url else [])
     + list(st.session_state.get("comp_selecionados", []))
-    + list(posicoes_carteira.keys())
+    + [t_pk for t_pk, p_pk in posicoes_carteira.items() if not _eh_renda_fixa(p_pk.get("tipo_ativo", ""))]
 ))
 def _ler_cache_lote(cache: _BoundedTTLCache, chaves: list[str]) -> dict:
     lidos = ((k, cache.get(k)) for k in chaves)
@@ -13041,35 +13816,49 @@ with tab3:
             if st.button("➕ Adicionar Lançamento", type="primary", use_container_width=True, key="btn_add_top"):
                 modal_adicionar_lancamento(tickers_b3)
 
-        if not posicoes_carteira:
-            st.info("Sua carteira ainda está vazia. Clique em **➕ Adicionar Lançamento** ali em cima para cadastrar seu primeiro ativo!")
+        posicoes_rv = {t: p for t, p in posicoes_carteira.items() if not _eh_renda_fixa(p.get("tipo_ativo", ""))}
+        lotes_rf_ativos = consolidar_lotes_rf(st.session_state["lancamentos"])
+        if not posicoes_rv and not lotes_rf_ativos:
+            st.info(
+                "Sua carteira ainda está vazia. Clique em **➕ Adicionar Lançamento** ou abra "
+                "**🧾 Lançamentos, Importar B3 (.xlsx) & Backup CSV** abaixo para subir seu extrato da B3!"
+            )
         else:
             mapa_todos = {a["ticker"]: a for a in todos_ativos}
-            tickers_cart = tuple(posicoes_carteira.keys())
-            faltantes_c = tuple(t for t in tickers_cart if t not in dados_yf)
-            if faltantes_c:
-                dados_yf.update(buscar_yahoo_lote(faltantes_c))
-            faltantes_cn = tuple(t for t in tickers_cart if t not in dados_news)
-            if faltantes_cn:
-                dados_news.update(_ler_sentimento_noticias_cache_lote(faltantes_cn))
-            faltantes_ci = tuple(t for t in tickers_cart if t not in dados_i10)
-            if faltantes_ci:
-                dados_i10.update(buscar_investidor10_lote(faltantes_ci))
-
-            hist_cart = buscar_divs_e_precos_carteira(tickers_cart)
-            mapa_setores_full = carregar_mapa_todos_setores()
+            tickers_cart = tuple(posicoes_rv.keys())
+            if tickers_cart:
+                faltantes_c = tuple(t for t in tickers_cart if t not in dados_yf)
+                if faltantes_c:
+                    dados_yf.update(buscar_yahoo_lote(faltantes_c))
+                faltantes_cn = tuple(t for t in tickers_cart if t not in dados_news)
+                if faltantes_cn:
+                    dados_news.update(_ler_sentimento_noticias_cache_lote(faltantes_cn))
+                faltantes_ci = tuple(t for t in tickers_cart if t not in dados_i10)
+                if faltantes_ci:
+                    dados_i10.update(buscar_investidor10_lote(faltantes_ci))
+                hist_cart = buscar_divs_e_precos_carteira(tickers_cart)
+                mapa_setores_full = carregar_mapa_todos_setores()
+            else:
+                hist_cart = {}
+                mapa_setores_full = {}
 
             hoje_dt = pd.Timestamp.now().tz_localize(None)
+            hoje_norm_dt = hoje_dt.normalize()
             inicio_12m_dt = hoje_dt - timedelta(days=365)
 
-            total_investido = 0.0
-            total_atual = 0.0
+            serie_cdi, cdi_aa = (buscar_historico_cdi_bcb() if lotes_rf_ativos else (pd.Series(dtype=float), None))
+            tem_ipca_rf = any(str(lt.get("indexador") or "") == "IPCA+" for lt in lotes_rf_ativos)
+            serie_ipca = buscar_historico_ipca_bcb() if tem_ipca_rf else pd.Series(dtype=float)
+
+            total_investido_rv = 0.0
+            total_atual_rv = 0.0
             divs_total_recebidos = 0.0
             divs_12m_recebidos = 0.0
             itens_tabela_cart = []
             valor_por_setor: dict[str, float] = {}
+            valor_por_ativo_pizza: dict[str, float] = {}
 
-            for t, pos in posicoes_carteira.items():
+            for t, pos in posicoes_rv.items():
                 base = mapa_todos.get(t)
                 if not base:
                     yf_b = dados_yf.get(t, {})
@@ -13107,13 +13896,14 @@ with tab3:
                 var_pct = ((cot / pm) - 1) * 100 if pm > 0 else 0.0
                 rent_pct = (((saldo + div_ativo_tot) / inv) - 1) * 100 if inv > 0 else 0.0
 
-                total_investido += inv
-                total_atual += saldo
+                total_investido_rv += inv
+                total_atual_rv += saldo
                 divs_total_recebidos += div_ativo_tot
                 divs_12m_recebidos += div_ativo_12m
 
                 setor_t = mapa_setores_full.get(t, pos.get("tipo_ativo", "Outros"))
                 valor_por_setor[setor_t] = valor_por_setor.get(setor_t, 0.0) + saldo
+                valor_por_ativo_pizza[t] = valor_por_ativo_pizza.get(t, 0.0) + saldo
 
                 itens_tabela_cart.append({
                     **item_val,
@@ -13122,19 +13912,44 @@ with tab3:
                     "var_pct": var_pct, "rent_pct": rent_pct, "setor_t": setor_t,
                 })
 
+            total_investido_rf = 0.0
+            total_bruto_rf = 0.0
+            total_liquido_rf = 0.0
+            total_imposto_rf = 0.0
+            itens_tabela_rf = []
+            for lt in lotes_rf_ativos:
+                val_r = _valorizar_lote_rf(lt, hoje_norm_dt, serie_cdi, cdi_aa, serie_ipca)
+                total_investido_rf += val_r["valor_aplicado"]
+                total_bruto_rf += val_r["valor_bruto"]
+                total_liquido_rf += val_r["valor_liquido"]
+                total_imposto_rf += val_r["iof"] + val_r["ir"]
+                valor_por_setor["Renda Fixa (CDB/LCI/LCA)"] = valor_por_setor.get("Renda Fixa (CDB/LCI/LCA)", 0.0) + val_r["valor_liquido"]
+                valor_por_ativo_pizza[lt["ticker"]] = valor_por_ativo_pizza.get(lt["ticker"], 0.0) + val_r["valor_liquido"]
+                itens_tabela_rf.append({**lt, **val_r})
+
+            total_investido = total_investido_rv + total_investido_rf
+            total_atual = total_atual_rv + total_liquido_rf
+            ganho_cap_rv = total_atual_rv - total_investido_rv
+            ganho_liq_rf = total_liquido_rf - total_investido_rf
+            ganho_cap_tot = total_atual - total_investido
+            lucro_total = ganho_cap_tot + divs_total_recebidos
+            var_cart_pct = ((total_atual / total_investido) - 1) * 100 if total_investido > 0 else 0.0
+            rent_total_pct = ((lucro_total / total_investido) * 100) if total_investido > 0 else 0.0
+
             meses = pd.date_range(end=hoje_dt, periods=12, freq="ME").tolist()
             if not meses or meses[-1].month != hoje_dt.month or meses[-1].year != hoje_dt.year:
                 meses = (meses + [hoje_dt])[-12:]
 
             labels_mes, vals_aplicado, vals_ganho = [], [], []
-            lanc_ord = sorted(st.session_state["lancamentos"], key=lambda x: x["data"])
+            lanc_ord_rv = sorted([l for l in st.session_state["lancamentos"] if not _eh_renda_fixa(l.get("tipo_ativo", ""))], key=lambda x: x["data"])
+            lanc_all_rf = [l for l in st.session_state["lancamentos"] if _eh_renda_fixa(l.get("tipo_ativo", ""))]
 
             for idx_m, dt_m in enumerate(meses):
                 eh_atual = (idx_m == len(meses) - 1)
                 labels_mes.append(dt_m.strftime("%m/%y"))
 
                 pos_m: dict[str, dict] = {}
-                for l in lanc_ord:
+                for l in lanc_ord_rv:
                     if pd.to_datetime(l["data"]) <= dt_m:
                         t = l["ticker"]
                         if t not in pos_m:
@@ -13162,13 +13977,15 @@ with tab3:
                         px_m = float(sub_px.iloc[-1]) if not sub_px.empty else v["pm"]
                     sal_m += v["qtd"] * px_m
 
+                if lanc_all_rf:
+                    dt_m_rf = hoje_norm_dt if eh_atual else dt_m.normalize()
+                    lotes_m_rf = consolidar_lotes_rf(lanc_all_rf, dt_limite=dt_m_rf)
+                    for lt_m in lotes_m_rf:
+                        ap_m += float(lt_m["valor"])
+                        sal_m += _valorizar_lote_rf(lt_m, dt_m_rf, serie_cdi, cdi_aa, serie_ipca)["valor_liquido"]
+
                 vals_aplicado.append(ap_m)
                 vals_ganho.append(sal_m - ap_m)
-
-            ganho_cap_tot = total_atual - total_investido
-            lucro_total = ganho_cap_tot + divs_total_recebidos
-            var_cart_pct = ((total_atual / total_investido) - 1) * 100 if total_investido > 0 else 0.0
-            rent_total_pct = ((lucro_total / total_investido) * 100) if total_investido > 0 else 0.0
 
             k1, k2, k3, k4 = st.columns(4)
             with k1:
@@ -13185,32 +14002,52 @@ with tab3:
             with k2:
                 with st.container(border=True):
                     cor_l = "#22c55e" if lucro_total >= 0 else "#ef4444"
+                    sub_k2 = (
+                        f"RV: <strong>R$ {fmt_num(ganho_cap_rv)}</strong> | Divs: <strong>R$ {fmt_num(divs_total_recebidos)}</strong> | RF Líq: <strong>R$ {fmt_num(ganho_liq_rf)}</strong>"
+                        if lotes_rf_ativos
+                        else f"Ganho Cap: <strong>R$ {fmt_num(ganho_cap_tot)}</strong> | Divs: <strong>R$ {fmt_num(divs_total_recebidos)}</strong>"
+                    )
                     st.markdown(
                         "<div style='min-height:92px; display:flex; flex-direction:column; justify-content:space-between;'>"
-                        "<div style='font-size:13px; opacity:0.78;'>💰 Lucro total</div>"
+                        "<div style='font-size:13px; opacity:0.78;'>💰 Lucro total líquido</div>"
                         f"<div style='font-size:23px; font-weight:700; color:{cor_l}; line-height:1.25;'>R$ {fmt_num(lucro_total)}</div>"
-                        f"<div style='font-size:12.5px; opacity:0.82;'>Ganho Cap: <strong>R$ {fmt_num(ganho_cap_tot)}</strong> | Divs: <strong>R$ {fmt_num(divs_total_recebidos)}</strong></div>"
+                        f"<div style='font-size:12px; opacity:0.82;'>{sub_k2}</div>"
                         "</div>",
                         unsafe_allow_html=True,
                     )
             with k3:
                 with st.container(border=True):
-                    st.markdown(
-                        "<div style='min-height:92px; display:flex; flex-direction:column; justify-content:space-between;'>"
-                        "<div style='font-size:13px; opacity:0.78;'>💵 Proventos Recebidos (12M)</div>"
-                        f"<div style='font-size:23px; font-weight:700; line-height:1.25;'>R$ {fmt_num(divs_12m_recebidos)}</div>"
-                        f"<div style='font-size:12.5px; opacity:0.82;'>Total recebido desde compras: <strong>R$ {fmt_num(divs_total_recebidos)}</strong></div>"
-                        "</div>",
-                        unsafe_allow_html=True,
-                    )
+                    if lotes_rf_ativos and not posicoes_rv:
+                        st.markdown(
+                            "<div style='min-height:92px; display:flex; flex-direction:column; justify-content:space-between;'>"
+                            "<div style='font-size:13px; opacity:0.78;'>🏦 Rendimento Renda Fixa (Líq.)</div>"
+                            f"<div style='font-size:23px; font-weight:700; color:#22c55e; line-height:1.25;'>R$ {fmt_num(ganho_liq_rf)}</div>"
+                            f"<div style='font-size:12px; opacity:0.82;'>Bruto: <strong>R$ {fmt_num(total_bruto_rf - total_investido_rf)}</strong> | IR/IOF: <strong>R$ {fmt_num(total_imposto_rf)}</strong></div>"
+                            "</div>",
+                            unsafe_allow_html=True,
+                        )
+                    else:
+                        sub_k3 = (
+                            f"Total Divs: <strong>R$ {fmt_num(divs_total_recebidos)}</strong> | RF Líq: <strong>R$ {fmt_num(ganho_liq_rf)}</strong>"
+                            if lotes_rf_ativos
+                            else f"Total recebido desde compras: <strong>R$ {fmt_num(divs_total_recebidos)}</strong>"
+                        )
+                        st.markdown(
+                            "<div style='min-height:92px; display:flex; flex-direction:column; justify-content:space-between;'>"
+                            "<div style='font-size:13px; opacity:0.78;'>💵 Proventos Recebidos (12M)</div>"
+                            f"<div style='font-size:23px; font-weight:700; line-height:1.25;'>R$ {fmt_num(divs_12m_recebidos)}</div>"
+                            f"<div style='font-size:12px; opacity:0.82;'>{sub_k3}</div>"
+                            "</div>",
+                            unsafe_allow_html=True,
+                        )
             with k4:
                 with st.container(border=True):
                     cor_r = "#22c55e" if rent_total_pct >= 0 else "#ef4444"
                     st.markdown(
                         "<div style='min-height:92px; display:flex; flex-direction:column; justify-content:space-between;'>"
-                        "<div style='font-size:13px; opacity:0.78;'>📈 Rentabilidade (c/ dividendos)</div>"
+                        "<div style='font-size:13px; opacity:0.78;'>📈 Rentabilidade (c/ proventos)</div>"
                         f"<div style='font-size:23px; font-weight:700; color:{cor_r}; line-height:1.25;'>{rent_total_pct:+.2f}%</div>"
-                        f"<div style='font-size:12.5px; opacity:0.82;'>Variação pura do preço: <strong>{var_cart_pct:+.2f}%</strong></div>"
+                        f"<div style='font-size:12.5px; opacity:0.82;'>Variação líquida s/ proventos: <strong>{var_cart_pct:+.2f}%</strong></div>"
                         "</div>",
                         unsafe_allow_html=True,
                     )
@@ -13225,9 +14062,9 @@ with tab3:
                         marker_color="#10b981", hovertemplate="Valor aplicado: R$ %{y:,.2f}<extra></extra>",
                     ))
                     fig_ev.add_trace(go.Bar(
-                        x=labels_mes, y=vals_ganho, name="Ganho de Capital",
+                        x=labels_mes, y=vals_ganho, name="Ganho Líquido",
                         marker_color=["#6ee7b7" if g >= 0 else "#fca5a5" for g in vals_ganho],
-                        hovertemplate="Ganho de Capital: R$ %{y:,.2f}<extra></extra>",
+                        hovertemplate="Ganho Líquido: R$ %{y:,.2f}<extra></extra>",
                     ))
                     fig_ev.update_layout(
                         barmode="relative", height=305, margin=dict(l=10, r=68, t=36, b=24),
@@ -13254,13 +14091,21 @@ with tab3:
 
             with g_dir:
                 with st.container(border=True):
-                    modo_pizza = st.selectbox("Ativos na Carteira:", ["Por Ativo", "Por Setor"], index=0, label_visibility="collapsed")
+                    modo_pizza = st.selectbox("Ativos na Carteira:", ["Por Ativo", "Por Setor / Classe", "RV vs Renda Fixa"], index=0, label_visibility="collapsed")
                     if modo_pizza == "Por Ativo":
-                        lbls = [x["ticker"] for x in itens_tabela_cart]
-                        vals = [x["saldo"] for x in itens_tabela_cart]
-                    else:
+                        lbls = list(valor_por_ativo_pizza.keys())
+                        vals = list(valor_por_ativo_pizza.values())
+                    elif modo_pizza == "Por Setor / Classe":
                         lbls = list(valor_por_setor.keys())
                         vals = list(valor_por_setor.values())
+                    else:
+                        lbls, vals = [], []
+                        if total_atual_rv > 0:
+                            lbls.append("Renda Variável")
+                            vals.append(total_atual_rv)
+                        if total_liquido_rf > 0:
+                            lbls.append("Renda Fixa (CDB/LCI/LCA)")
+                            vals.append(total_liquido_rf)
                     fig_pz = go.Figure(data=[go.Pie(labels=lbls, values=vals, hole=0.52, textinfo="label+percent")])
                     fig_pz.update_layout(
                         title=f"Ativos na Carteira ({modo_pizza})",
@@ -13268,52 +14113,6 @@ with tab3:
                         paper_bgcolor="rgba(0,0,0,0)", showlegend=False,
                     )
                     st.plotly_chart(fig_pz, use_container_width=True)
-
-            itens_tabela_cart.sort(key=lambda x: x["saldo"], reverse=True)
-            st.markdown(
-                f"#### 📋 Ações ({len(itens_tabela_cart)} ativos) — "
-                f"Valor total: **R$ {fmt_num(total_atual)}** | Variação: **{var_cart_pct:+.2f}%** | Rentabilidade: **{rent_total_pct:+.2f}%**"
-            )
-
-            rows_c = []
-            base_params_c = {"liq": liq_label}
-            if len(filtro_setores) == 1:
-                base_params_c["setor"] = filtro_setores[0]
-            for r in itens_tabela_cart:
-                cot = r["cotacao"]
-                pct_cart = (r["saldo"] / total_atual * 100) if total_atual > 0 else 0.0
-                cor_var = "#22c55e" if r["var_pct"] >= 0 else "#ef4444"
-                cor_rent = "#22c55e" if r["rent_pct"] >= 0 else "#ef4444"
-
-                pl_txt = fmt_num(r["pl"]) if r["pl"] is not None else "N/A"
-                if r["pvp"] is not None:
-                    cor_pvp = "#22c55e" if r["pvp"] < 1 else "#ef4444"
-                    pvp_html = f"<span style='color:{cor_pvp}; font-weight:600;'>{fmt_num(r['pvp'])} {'🟢' if r['pvp'] < 1 else '🔴'}</span>"
-                else:
-                    pvp_html = "N/A"
-                roe_txt = f"{fmt_num(r['roe'], 1)}%" if r["roe"] is not None else "N/A"
-                lpa_txt = f"R$ {fmt_num(r['lpa'])}" if r["lpa"] is not None else "N/A"
-                vpa_txt = f"R$ {fmt_num(r['vpa'])}" if r["vpa"] is not None else "N/A"
-                dpa6_txt = f"R$ {fmt_num(r['dpa_med_6a'])}" if r["dpa_med_6a"] is not None else "—"
-                dpap_txt = f"R$ {fmt_num(r['dpa_proj'])}" if r["dpa_proj"] is not None else "—"
-                sufixo_6a = "*" if 0 < r["anos_hist"] < 6 else ""
-
-                href_c = f"?{urlencode({**base_params_c, 'ativo': r['ticker']})}#raiox"
-                qtd_fmt = int(r["qtd"]) if float(r["qtd"]).is_integer() else r["qtd"]
-
-                rows_c.append(
-                    "<tr>"
-                    f"<td><a href='{href_c}' target='_self' style='color:#60a5fa; text-decoration:none; font-weight:700;'>🔎 {r['ticker']}</a><br><small style='opacity:0.75;'>{html.escape(r['setor_t'])}</small><br><small>Score: <strong>{r['score']}</strong></small></td>"
-                    f"<td>Qtd: <strong>{qtd_fmt}</strong><br>PM: R$ {fmt_num(r['pm'])}<br>Atual: <strong>R$ {fmt_num(cot)}</strong></td>"
-                    f"<td>Saldo: <strong>R$ {fmt_num(r['saldo'])}</strong><br>Peso: {fmt_num(pct_cart, 1)}%<br>Var: <span style='color:{cor_var}; font-weight:600;'>{r['var_pct']:+.2f}%</span> | Rent: <span style='color:{cor_rent}; font-weight:600;'>{r['rent_pct']:+.2f}%</span></td>"
-                    f"<td>P/L: {pl_txt}<br>P/VP: {pvp_html}<br>ROE: {roe_txt} | DY: {fmt_num(r['dy_12m'])}%</td>"
-                    f"<td>LPA: {lpa_txt} | VPA: {vpa_txt}<br>12m: R$ {fmt_num(r['dpa_12m'])} | 6a: {dpa6_txt}<br>Proj: {dpap_txt}</td>"
-                    f"<td>{html_preco_ms(r['pt_med'], cot, sufixo_6a)}</td>"
-                    f"<td>{html_preco_ms(r['pt_proj'], cot)}</td>"
-                    f"<td>{html_preco_ms(r['pt_bazin'], cot)}</td>"
-                    f"<td>{html_preco_ms(r['graham'], cot)}</td>"
-                    "</tr>"
-                )
 
             css_c = (
                 "<style>"
@@ -13324,17 +14123,110 @@ with tab3:
                 ".cart-table tr:hover td{background-color:rgba(128,128,128,0.08);}"
                 "</style>"
             )
-            html_c = (
-                f"{css_c}<div class='cart-wrap'><table class='cart-table'><thead><tr>"
-                "<th>Ativo / Setor</th><th>Posição<br><small>(Qtd | PM | Atual)</small></th>"
-                "<th>Saldo & Retorno<br><small>(Peso | Var. | Rent.)</small></th>"
-                "<th>Indicadores<br><small>(P/L | P/VP | ROE | DY)</small></th>"
-                "<th>Dados Base<br><small>(LPA | VPA | DPAs)</small></th>"
-                "<th>PT Médio (6a) & MS</th><th>PT Projetivo & MS</th>"
-                "<th>PT Bazin (12m) & MS</th><th>Graham & MS</th>"
-                f"</tr></thead><tbody>{''.join(rows_c)}</tbody></table></div>"
-            )
-            st.markdown(html_c, unsafe_allow_html=True)
+
+            if itens_tabela_cart:
+                itens_tabela_cart.sort(key=lambda x: x["saldo"], reverse=True)
+                var_rv_pct = ((total_atual_rv / total_investido_rv) - 1) * 100 if total_investido_rv > 0 else 0.0
+                rent_rv_pct = (((total_atual_rv + divs_total_recebidos - total_investido_rv) / total_investido_rv) * 100) if total_investido_rv > 0 else 0.0
+                st.markdown(
+                    f"#### 📋 Renda Variável ({len(itens_tabela_cart)} ativos) — "
+                    f"Valor total: **R$ {fmt_num(total_atual_rv)}** | Variação: **{var_rv_pct:+.2f}%** | Rentabilidade: **{rent_rv_pct:+.2f}%**"
+                )
+
+                rows_c = []
+                base_params_c = {"liq": liq_label}
+                if len(filtro_setores) == 1:
+                    base_params_c["setor"] = filtro_setores[0]
+                for r in itens_tabela_cart:
+                    cot = r["cotacao"]
+                    pct_cart = (r["saldo"] / total_atual * 100) if total_atual > 0 else 0.0
+                    cor_var = "#22c55e" if r["var_pct"] >= 0 else "#ef4444"
+                    cor_rent = "#22c55e" if r["rent_pct"] >= 0 else "#ef4444"
+
+                    pl_txt = fmt_num(r["pl"]) if r["pl"] is not None else "N/A"
+                    if r["pvp"] is not None:
+                        cor_pvp = "#22c55e" if r["pvp"] < 1 else "#ef4444"
+                        pvp_html = f"<span style='color:{cor_pvp}; font-weight:600;'>{fmt_num(r['pvp'])} {'🟢' if r['pvp'] < 1 else '🔴'}</span>"
+                    else:
+                        pvp_html = "N/A"
+                    roe_txt = f"{fmt_num(r['roe'], 1)}%" if r["roe"] is not None else "N/A"
+                    lpa_txt = f"R$ {fmt_num(r['lpa'])}" if r["lpa"] is not None else "N/A"
+                    vpa_txt = f"R$ {fmt_num(r['vpa'])}" if r["vpa"] is not None else "N/A"
+                    dpa6_txt = f"R$ {fmt_num(r['dpa_med_6a'])}" if r["dpa_med_6a"] is not None else "—"
+                    dpap_txt = f"R$ {fmt_num(r['dpa_proj'])}" if r["dpa_proj"] is not None else "—"
+                    sufixo_6a = "*" if 0 < r["anos_hist"] < 6 else ""
+
+                    href_c = f"?{urlencode({**base_params_c, 'ativo': r['ticker']})}#raiox"
+                    qtd_fmt = int(r["qtd"]) if float(r["qtd"]).is_integer() else r["qtd"]
+
+                    rows_c.append(
+                        "<tr>"
+                        f"<td><a href='{href_c}' target='_self' style='color:#60a5fa; text-decoration:none; font-weight:700;'>🔎 {r['ticker']}</a><br><small style='opacity:0.75;'>{html.escape(r['setor_t'])}</small><br><small>Score: <strong>{r['score']}</strong></small></td>"
+                        f"<td>Qtd: <strong>{qtd_fmt}</strong><br>PM: R$ {fmt_num(r['pm'])}<br>Atual: <strong>R$ {fmt_num(cot)}</strong></td>"
+                        f"<td>Saldo: <strong>R$ {fmt_num(r['saldo'])}</strong><br>Peso: {fmt_num(pct_cart, 1)}%<br>Var: <span style='color:{cor_var}; font-weight:600;'>{r['var_pct']:+.2f}%</span> | Rent: <span style='color:{cor_rent}; font-weight:600;'>{r['rent_pct']:+.2f}%</span></td>"
+                        f"<td>P/L: {pl_txt}<br>P/VP: {pvp_html}<br>ROE: {roe_txt} | DY: {fmt_num(r['dy_12m'])}%</td>"
+                        f"<td>LPA: {lpa_txt} | VPA: {vpa_txt}<br>12m: R$ {fmt_num(r['dpa_12m'])} | 6a: {dpa6_txt}<br>Proj: {dpap_txt}</td>"
+                        f"<td>{html_preco_ms(r['pt_med'], cot, sufixo_6a)}</td>"
+                        f"<td>{html_preco_ms(r['pt_proj'], cot)}</td>"
+                        f"<td>{html_preco_ms(r['pt_bazin'], cot)}</td>"
+                        f"<td>{html_preco_ms(r['graham'], cot)}</td>"
+                        "</tr>"
+                    )
+
+                html_c = (
+                    f"{css_c}<div class='cart-wrap'><table class='cart-table'><thead><tr>"
+                    "<th>Ativo / Setor</th><th>Posição<br><small>(Qtd | PM | Atual)</small></th>"
+                    "<th>Saldo & Retorno<br><small>(Peso | Var. | Rent.)</small></th>"
+                    "<th>Indicadores<br><small>(P/L | P/VP | ROE | DY)</small></th>"
+                    "<th>Dados Base<br><small>(LPA | VPA | DPAs)</small></th>"
+                    "<th>PT Médio (6a) & MS</th><th>PT Projetivo & MS</th>"
+                    "<th>PT Bazin (12m) & MS</th><th>Graham & MS</th>"
+                    f"</tr></thead><tbody>{''.join(rows_c)}</tbody></table></div>"
+                )
+                st.markdown(html_c, unsafe_allow_html=True)
+
+            if itens_tabela_rf:
+                itens_tabela_rf.sort(key=lambda x: x["valor_liquido"], reverse=True)
+                rent_rf_tot_pct = ((total_liquido_rf / total_investido_rf) - 1) * 100 if total_investido_rf > 0 else 0.0
+                cdi_info_txt = f" · CDI atual BCB: **{fmt_num(cdi_aa, 2)}% a.a.**" if cdi_aa else ""
+                st.markdown(
+                    f"#### 🏦 Renda Fixa — CDBs, LCI/LCA & Tesouro ({len(itens_tabela_rf)} título(s)) — "
+                    f"Líquido: **R$ {fmt_num(total_liquido_rf)}** | Rentabilidade Líq.: **{rent_rf_tot_pct:+.2f}%**{cdi_info_txt}"
+                )
+                rows_rf = []
+                for rf in itens_tabela_rf:
+                    pct_cart_rf = (rf["valor_liquido"] / total_atual * 100) if total_atual > 0 else 0.0
+                    idx_r = rf.get("indexador", "CDI")
+                    tx_r = float(rf.get("taxa") or 0.0)
+                    tx_str = (
+                        f"{fmt_num(tx_r, 1)}% do CDI" if idx_r == "CDI"
+                        else (f"CDI + {fmt_num(tx_r, 2)}% a.a." if idx_r == "CDI+" else (f"IPCA + {fmt_num(tx_r, 2)}% a.a." if idx_r == "IPCA+" else f"Prefixado {fmt_num(tx_r, 2)}% a.a."))
+                    )
+                    venc_str = pd.to_datetime(rf["vencimento"]).strftime("%d/%m/%Y") if rf.get("vencimento") else "Liquidez / N/D"
+                    dt_ap_str = rf["data"].strftime("%d/%m/%Y")
+                    ir_str = "Isento IR" if rf.get("isento_ir") else f"IR {fmt_num(rf['aliq_ir'], 1)}%" + (f" + IOF {fmt_num(rf['aliq_iof'], 0)}%" if rf["aliq_iof"] > 0 else "")
+                    inst_badge = f"<br><small style='opacity:0.78;'>🏦 {html.escape(rf['instituicao'])}</small>" if rf.get("instituicao") else ""
+                    imp_rf = rf["iof"] + rf["ir"]
+                    rows_rf.append(
+                        "<tr>"
+                        f"<td><strong style='color:#fbbf24;'>{html.escape(rf['ticker'])}</strong>{inst_badge}<br><small style='opacity:0.72;'>{html.escape(rf['tipo_ativo'])}</small></td>"
+                        f"<td><strong>{html.escape(tx_str)}</strong><br><small>Venc.: {venc_str}</small></td>"
+                        f"<td>Aplic.: {dt_ap_str}<br><small>{rf['dias_corridos']} dias · {ir_str}</small></td>"
+                        f"<td><strong>R$ {fmt_num(rf['valor_aplicado'])}</strong></td>"
+                        f"<td><strong>R$ {fmt_num(rf['valor_bruto'])}</strong><br><small style='color:#22c55e;'>+R$ {fmt_num(rf['ganho_bruto'])}</small></td>"
+                        f"<td>R$ {fmt_num(imp_rf)}</td>"
+                        f"<td><strong style='color:#22c55e;'>R$ {fmt_num(rf['valor_liquido'])}</strong><br><small style='color:#22c55e; font-weight:600;'>{rf['rent_liq_pct']:+.2f}%</small> · <small>Peso {fmt_num(pct_cart_rf, 1)}%</small></td>"
+                        "</tr>"
+                    )
+                html_rf = (
+                    f"{css_c}<div class='cart-wrap'><table class='cart-table'><thead><tr>"
+                    "<th>Título / Instituição</th><th>Rentabilidade & Vencimento</th>"
+                    "<th>Aplicação & Faixa IR</th><th>Valor Aplicado</th>"
+                    "<th>Valor Bruto & Rend.</th><th>IR / IOF Est.</th>"
+                    "<th>Valor Líquido & Rentab.</th>"
+                    f"</tr></thead><tbody>{''.join(rows_rf)}</tbody></table></div>"
+                )
+                st.markdown(html_rf, unsafe_allow_html=True)
 
             with st.expander("🧭 Assistente de Aporte Inteligente — Sugestão de Onde Aportar este Mês", expanded=False):
                 ca1, ca2 = st.columns([1.4, 2.2], vertical_alignment="bottom")
@@ -13394,7 +14286,9 @@ with tab3:
                     and not str(x.get("veredito", "")).startswith(("🔴 Crítico", "🟣 Esticado", "🟡 Regular (Acima"))
                 ]
 
-                if not elegiveis_ap:
+                if not pool_bruto:
+                    st.info("Adicione ações/FIIs à sua carteira ou marque **Permitir sugestões incluindo minhas Ações Favoritas** para receber sugestões de aporte em Renda Variável.")
+                elif not elegiveis_ap:
                     st.warning(
                         "⚠️ Nenhum ativo elegível para aporte seguro no momento: os ativos avaliados estão "
                         "classificados como **🔴 Crítico** ou **🟣 Esticado**. Considere aguardar melhores pontos de entrada."
@@ -13416,7 +14310,7 @@ with tab3:
                             pts_desc = max(0.0, min(100.0, (((desc_teto_pct or 0.0) + 20.0) / 70.0) * 100.0))
 
                         saldo_ap = float(c_ap.get("saldo") or 0.0)
-                        peso_atual_ap = (saldo_ap / total_atual * 100.0) if total_atual > 0.0 else 0.0
+                        peso_atual_ap = (saldo_ap / total_atual_rv * 100.0) if total_atual_rv > 0.0 else 0.0
                         gap_peso = max(0.0, peso_alvo_eq - peso_atual_ap)
                         pts_rebal = min(100.0, (gap_peso / max(5.0, peso_alvo_eq)) * 100.0)
 
@@ -13528,10 +14422,11 @@ with tab3:
                                         unsafe_allow_html=True,
                                     )
 
-            with st.expander("🔎 Abrir Gráfico & Histórico Fundamentalista de um ativo da carteira", expanded=False):
-                tk_c_sel = st.selectbox("Escolha o ativo da carteira:", options=[x["ticker"] for x in itens_tabela_cart], key="cart_raiox_sel")
-                it_c_sel = next(x for x in itens_tabela_cart if x["ticker"] == tk_c_sel)
-                render_grafico_e_tabela_ativo(tk_c_sel, it_c_sel["nome"], base_ativo=it_c_sel, key_prefix="cart_rx")
+            if itens_tabela_cart:
+                with st.expander("🔎 Abrir Gráfico & Histórico Fundamentalista de um ativo da carteira", expanded=False):
+                    tk_c_sel = st.selectbox("Escolha o ativo da carteira:", options=[x["ticker"] for x in itens_tabela_cart], key="cart_raiox_sel")
+                    it_c_sel = next(x for x in itens_tabela_cart if x["ticker"] == tk_c_sel)
+                    render_grafico_e_tabela_ativo(tk_c_sel, it_c_sel["nome"], base_ativo=it_c_sel, key_prefix="cart_rx")
 
         st.markdown("---")
         c_l1, c_l2 = st.columns([3.5, 1.3], vertical_alignment="top")
@@ -13540,16 +14435,20 @@ with tab3:
                 modal_adicionar_lancamento(tickers_b3)
 
         with c_l1:
-            with st.expander(f"🧾 Lançamentos ({len(st.session_state['lancamentos'])}) & Backup CSV", expanded=False):
+            with st.expander(f"🧾 Lançamentos ({len(st.session_state['lancamentos'])}), Importar B3 (.xlsx) & Backup CSV", expanded=False):
                 if st.session_state["lancamentos"]:
                     df_l = pd.DataFrame(st.session_state["lancamentos"])
                     st.dataframe(df_l, use_container_width=True)
                     c_del, c_limp, c_dl = st.columns([2, 1, 1.2], vertical_alignment="bottom")
                     with c_del:
-                        op_del = [
-                            f"{i}: {x['data']} | {'Compra' if x['tipo']=='C' else 'Venda'} {x['qtd']:g} {x['ticker']} @ R$ {x['preco']:.2f}"
-                            for i, x in enumerate(st.session_state["lancamentos"])
-                        ]
+                        op_del = []
+                        for i, x in enumerate(st.session_state["lancamentos"]):
+                            if _eh_renda_fixa(x.get("tipo_ativo", "")):
+                                acao_lbl = "Aplicação" if x.get("tipo", "C") == "C" else "Resgate"
+                                op_del.append(f"{i}: {x['data']} | {acao_lbl} R$ {fmt_num(float(x['qtd']) * float(x['preco']))} {x['ticker']}")
+                            else:
+                                acao_lbl = "Compra" if x.get("tipo", "C") == "C" else "Venda"
+                                op_del.append(f"{i}: {x['data']} | {acao_lbl} {x['qtd']:g} {x['ticker']} @ R$ {x['preco']:.2f}")
                         esc_del = st.selectbox("Excluir lançamento:", ["—"] + op_del)
                         if esc_del != "—" and st.button("🗑️ Excluir"):
                             idx_d = int(esc_del.split(":")[0])
@@ -13570,28 +14469,54 @@ with tab3:
                             use_container_width=True,
                         )
 
-                arq = st.file_uploader("📤 Importar Backup CSV (colunas: ticker, qtd, preco, data, tipo, custos):", type=["csv"])
-                if arq is not None:
-                    try:
-                        df_imp = pd.read_csv(io.BytesIO(arq.getvalue()))
-                        if {"ticker", "qtd"}.issubset(df_imp.columns):
-                            lista_imp = []
-                            hoje_iso = datetime.now(BRT).strftime("%Y-%m-%d")
-                            for _, row in df_imp.iterrows():
-                                t = str(row["ticker"]).strip().upper().replace(".SA", "")
-                                px_val = float(row["preco"]) if "preco" in df_imp.columns else float(row.get("pm", 0))
-                                ct_val = float(row["custos"]) if "custos" in df_imp.columns and pd.notna(row["custos"]) else 0.0
-                                dt_val = str(row["data"]) if "data" in df_imp.columns and pd.notna(row["data"]) else hoje_iso
-                                tp_val = str(row["tipo"]) if "tipo" in df_imp.columns and str(row["tipo"]) in ("C", "V") else "C"
-                                ta_val = str(row["tipo_ativo"]) if "tipo_ativo" in df_imp.columns and pd.notna(row["tipo_ativo"]) else "Ações"
-                                if t:
-                                    lista_imp.append({"ticker": t, "tipo_ativo": ta_val, "qtd": float(row["qtd"]), "preco": px_val, "custos": ct_val, "data": dt_val, "tipo": tp_val})
-                            st.session_state["lancamentos"] = lista_imp
+                st.markdown("##### 📥 Importar Extrato da B3 (.xlsx) ou Backup (.csv)")
+                st.caption(
+                    "💡 **Como baixar suas ações (Nubank e outras corretoras):** acesse **investidor.b3.com.br** → "
+                    "**Extratos** → **Negociação** (recomendado para Preço Médio exato) ou **Posição** (inclui Ações, FIIs, ETFs, BDRs e CDBs registrados na B3) e baixe em **Excel (.xlsx)**."
+                )
+                modo_imp = st.radio(
+                    "Modo de importação:",
+                    ["Mesclar com lançamentos atuais (evita duplicatas)", "Substituir toda a carteira"],
+                    index=0,
+                    horizontal=True,
+                    key="cart_modo_import",
+                )
+                arqs_imp = st.file_uploader(
+                    "📤 Enviar arquivo(s) da B3 (.xlsx) ou Backup (.csv):",
+                    type=["xlsx", "xls", "csv"],
+                    accept_multiple_files=True,
+                    key="cart_uploader_arquivos",
+                )
+                if arqs_imp:
+                    if st.button("⚡ Processar e Importar Arquivo(s)", type="primary", key="btn_processar_import"):
+                        try:
+                            set_acoes_b3 = {a["ticker"] for a in todos_ativos}
+                            novos_totais: list[dict] = []
+                            avisos_totais: list[str] = []
+                            for arq_u in arqs_imp:
+                                itens_a, av_a = _importar_arquivo_carteira(arq_u.getvalue(), arq_u.name, set_acoes_b3)
+                                novos_totais.extend(itens_a)
+                                avisos_totais.extend(f"[{arq_u.name}] {msg}" for msg in av_a)
+
+                            if modo_imp.startswith("Mesclar"):
+                                nova_cart, n_add, n_ign = _mesclar_lancamentos(st.session_state["lancamentos"], novos_totais)
+                                st.session_state["lancamentos"] = nova_cart
+                                resumo_msg = f"Importação concluída: **{n_add}** novo(s) lançamento(s) adicionado(s) e **{n_ign}** duplicata(s) ignorada(s)."
+                            else:
+                                st.session_state["lancamentos"] = novos_totais
+                                resumo_msg = f"Carteira substituída com **{len(novos_totais)}** lançamento(s) importado(s)."
+
                             salvar_dados_usuario_nuvem()
-                            st.success("Lançamentos importados e salvos na sua conta!")
+                            st.session_state["_cart_import_feedback"] = (resumo_msg, avisos_totais)
                             st.rerun()
-                    except Exception as exc:
-                        st.error(f"Arquivo inválido: {exc}")
+                        except Exception as exc:
+                            st.error(f"Erro ao importar arquivo: {exc}")
+
+                fb_imp = st.session_state.pop("_cart_import_feedback", None)
+                if fb_imp:
+                    st.success(fb_imp[0])
+                    for av_m in fb_imp[1]:
+                        st.info(av_m)
 
 st.markdown(
     "<style>"

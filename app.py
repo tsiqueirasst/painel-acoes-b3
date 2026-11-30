@@ -15072,23 +15072,48 @@ with tab3:
 
             css_c = (
                 "<style>"
-                ".cart-wrap{width:100%;overflow-x:auto;overflow-y:hidden;margin:12px 0;}"
-                ".cart-table{width:100%;border-collapse:collapse;font-size:13px;line-height:1.4;}"
-                ".cart-table th{background-color:rgba(128,128,128,0.18);text-align:left;padding:8px 6px;border-bottom:2px solid rgba(128,128,128,0.35);font-weight:600;font-size:12px;}"
-                ".cart-table td{padding:8px 6px;border-bottom:1px solid rgba(128,128,128,0.22);vertical-align:middle;}"
+                "div[data-testid='stVerticalBlock']:has(> div .cart-sec-card){gap:18px!important;}"
+                "div[data-testid='stVerticalBlock']:has(.cart-sec-card) div[data-testid='stHorizontalBlock']:has([data-testid='stVerticalBlockBorderWrapper']){"
+                "gap:18px!important;column-gap:18px!important;row-gap:18px!important;margin-bottom:2px!important;}"
+                "details.cart-sec-card{border:1px solid rgba(148,163,184,0.26);border-radius:14px;background:rgba(255,255,255,0.02);margin:0 0 16px 0;overflow:hidden;box-shadow:0 4px 16px rgba(0,0,0,0.22);box-sizing:border-box;width:100%;}"
+                "details.cart-sec-card>summary.cart-sec-summary{list-style:none;cursor:pointer;outline:none;user-select:none;padding:13px 18px;background:linear-gradient(90deg,rgba(255,255,255,0.04) 0%,rgba(15,23,42,0.50) 100%);display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;transition:background 0.15s ease;}"
+                "details.cart-sec-card>summary.cart-sec-summary:hover{background:linear-gradient(90deg,rgba(255,255,255,0.065) 0%,rgba(30,41,59,0.58) 100%);}"
+                "details.cart-sec-card[open]>summary.cart-sec-summary{border-bottom:1px solid rgba(148,163,184,0.22);}"
+                "details.cart-sec-card>summary.cart-sec-summary::-webkit-details-marker{display:none;}"
+                "details.cart-sec-card>summary.cart-sec-summary::marker{display:none;content:'';}"
+                ".cart-sec-left{display:flex;align-items:center;gap:12px;min-width:0;}"
+                ".cart-sec-grip{opacity:0.38;font-size:14px;letter-spacing:-2px;user-select:none;}"
+                ".cart-sec-icon{width:34px;height:34px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:15px;font-weight:800;flex-shrink:0;}"
+                ".cart-sec-title{font-size:16px;font-weight:700;color:#f8fafc;line-height:1.2;}"
+                ".cart-sec-right{display:flex;align-items:center;gap:22px;flex-wrap:wrap;margin-left:auto;}"
+                ".cart-sec-stat{display:flex;flex-direction:column;align-items:flex-end;gap:2px;min-width:64px;}"
+                ".cart-sec-stat-lbl{font-size:11px;color:rgba(203,213,225,0.68);line-height:1.15;white-space:nowrap;}"
+                ".cart-sec-stat-val{font-size:14.5px;font-weight:700;color:#f8fafc;line-height:1.2;white-space:nowrap;}"
+                ".cart-sec-pill{display:inline-flex;align-items:center;gap:4px;padding:2px 10px;border-radius:999px;font-size:13px;font-weight:700;line-height:1.3;white-space:nowrap;}"
+                ".cart-sec-chev{width:30px;height:30px;border-radius:50%;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.14);color:#cbd5e1;display:inline-flex;align-items:center;justify-content:center;font-size:14px;transition:transform 0.18s ease,background 0.15s ease;flex-shrink:0;}"
+                "details.cart-sec-card:not([open]) .cart-sec-chev{transform:rotate(180deg);}"
+                ".cart-wrap{width:100%;overflow-x:auto;overflow-y:hidden;margin:0;}"
+                ".cart-table{width:100%;border-collapse:collapse;font-size:13px;line-height:1.4;margin:0;}"
+                ".cart-table th{background-color:rgba(128,128,128,0.15);text-align:left;padding:9px 10px;border-bottom:1px solid rgba(148,163,184,0.28);font-weight:600;font-size:12px;}"
+                ".cart-table td{padding:9px 10px;border-bottom:1px solid rgba(128,128,128,0.18);vertical-align:middle;}"
+                ".cart-table tbody tr:last-child td{border-bottom:none;}"
                 ".cart-table tr:hover td{background-color:rgba(128,128,128,0.08);}"
                 "</style>"
             )
+            st.markdown(css_c, unsafe_allow_html=True)
+
+            itens_tabela_cart.sort(key=lambda x: x["saldo"], reverse=True)
+            var_rv_pct = ((total_atual_rv / total_investido_rv) - 1) * 100 if total_investido_rv > 0 else 0.0
+            rent_rv_pct = (((total_atual_rv + divs_atuais_rv - total_investido_rv) / total_investido_rv) * 100) if total_investido_rv > 0 else 0.0
+            pct_rv_cart = (total_atual_rv / total_atual * 100) if total_atual > 0 else 0.0
+            cor_var_rv = "#22c55e" if var_rv_pct >= 0 else "#ef4444"
+            seta_var_rv = "▲" if var_rv_pct >= 0 else "▼"
+            if rent_rv_pct >= 0:
+                rent_rv_bg, rent_rv_fg, rent_rv_bd, seta_rent_rv = "rgba(16,185,129,0.18)", "#34d399", "rgba(16,185,129,0.42)", "↗"
+            else:
+                rent_rv_bg, rent_rv_fg, rent_rv_bd, seta_rent_rv = "rgba(239,68,68,0.18)", "#f87171", "rgba(239,68,68,0.42)", "↘"
 
             if itens_tabela_cart:
-                itens_tabela_cart.sort(key=lambda x: x["saldo"], reverse=True)
-                var_rv_pct = ((total_atual_rv / total_investido_rv) - 1) * 100 if total_investido_rv > 0 else 0.0
-                rent_rv_pct = (((total_atual_rv + divs_atuais_rv - total_investido_rv) / total_investido_rv) * 100) if total_investido_rv > 0 else 0.0
-                titulo_acoes = (
-                    f"📋 Ações ({len(itens_tabela_cart)} ativos) — "
-                    f"Valor total: R$ {fmt_num(total_atual_rv)} | Variação: {var_rv_pct:+.2f}% | Rentabilidade: {rent_rv_pct:+.2f}%"
-                )
-
                 rows_c = []
                 base_params_c = {"liq": liq_label}
                 if len(filtro_setores) == 1:
@@ -15129,8 +15154,8 @@ with tab3:
                         "</tr>"
                     )
 
-                html_c = (
-                    f"{css_c}<div class='cart-wrap'><table class='cart-table'><thead><tr>"
+                corpo_rv_html = (
+                    "<div class='cart-wrap'><table class='cart-table'><thead><tr>"
                     "<th>Ativo / Setor</th><th>Posição<br><small>(Qtd | PM | Atual)</small></th>"
                     "<th>Saldo & Retorno<br><small>(Peso | Var. | Rent.)</small></th>"
                     "<th>Indicadores<br><small>(P/L | P/VP | ROE | DY)</small></th>"
@@ -15139,22 +15164,61 @@ with tab3:
                     "<th>PT Bazin (12m) & MS</th><th>Graham & MS</th>"
                     f"</tr></thead><tbody>{''.join(rows_c)}</tbody></table></div>"
                 )
-                st.markdown(html_secao_recolhivel("acoes", titulo_acoes, html_c.replace(css_c, "")), unsafe_allow_html=True)
-                st.markdown(css_c, unsafe_allow_html=True)
             else:
-                st.markdown(
-                    html_secao_recolhivel("acoes", "📋 Ações (0 ativos)", "<div class='cart-vazio'>Nenhuma ação na carteira.</div>"),
-                    unsafe_allow_html=True,
+                corpo_rv_html = (
+                    "<div style='padding:14px 18px; font-size:13px; color:rgba(203,213,225,0.78);'>"
+                    "Nenhuma ação na carteira."
+                    "</div>"
                 )
 
+            html_card_rv = (
+                "<details class='cart-sec-card' open>"
+                "<summary class='cart-sec-summary' title='Clique para minimizar ou maximizar'>"
+                "<div class='cart-sec-left'>"
+                "<span class='cart-sec-grip'>⋮⋮</span>"
+                "<span class='cart-sec-icon' style='background:rgba(245,158,11,0.14); border:1.5px solid rgba(245,158,11,0.55); color:#fbbf24;'>S</span>"
+                "<span class='cart-sec-title'>Ações</span>"
+                "</div>"
+                "<div class='cart-sec-right'>"
+                "<div class='cart-sec-stat'>"
+                "<span class='cart-sec-stat-lbl'>Ativos</span>"
+                f"<span class='cart-sec-stat-val'>{len(itens_tabela_cart)}</span>"
+                "</div>"
+                "<div class='cart-sec-stat'>"
+                "<span class='cart-sec-stat-lbl'>Valor total</span>"
+                f"<span class='cart-sec-stat-val'>R$ {fmt_num(total_atual_rv)}</span>"
+                "</div>"
+                "<div class='cart-sec-stat' title='Variação de preço sobre o valor investido'>"
+                "<span class='cart-sec-stat-lbl'>Variação ⓘ</span>"
+                f"<span class='cart-sec-stat-val' style='color:{cor_var_rv};'>{fmt_num(var_rv_pct, 2)}% {seta_var_rv}</span>"
+                "</div>"
+                "<div class='cart-sec-stat' title='Rentabilidade total incluindo proventos recebidos'>"
+                "<span class='cart-sec-stat-lbl'>Rentabilidade ⓘ</span>"
+                f"<span class='cart-sec-pill' style='background:{rent_rv_bg}; color:{rent_rv_fg}; border:1px solid {rent_rv_bd};'>{fmt_num(rent_rv_pct, 2)}% {seta_rent_rv}</span>"
+                "</div>"
+                "<div class='cart-sec-stat'>"
+                "<span class='cart-sec-stat-lbl'>% na carteira</span>"
+                f"<span class='cart-sec-stat-val'>◔ {fmt_num(pct_rv_cart, 1)}%</span>"
+                "</div>"
+                "<span class='cart-sec-chev'>⌃</span>"
+                "</div>"
+                "</summary>"
+                f"{corpo_rv_html}"
+                "</details>"
+            )
+            st.markdown(html_card_rv, unsafe_allow_html=True)
+
+            itens_tabela_rf.sort(key=lambda x: x["valor_liquido"], reverse=True)
+            rent_rf_tot_pct = ((total_liquido_rf / total_investido_rf) - 1) * 100 if total_investido_rf > 0 else 0.0
+            pct_rf_cart = (total_liquido_rf / total_atual * 100) if total_atual > 0 else 0.0
+            if rent_rf_tot_pct > 0:
+                rent_rf_bg, rent_rf_fg, rent_rf_bd, seta_rent_rf = "rgba(16,185,129,0.18)", "#34d399", "rgba(16,185,129,0.42)", "↗"
+            elif rent_rf_tot_pct < 0:
+                rent_rf_bg, rent_rf_fg, rent_rf_bd, seta_rent_rf = "rgba(239,68,68,0.18)", "#f87171", "rgba(239,68,68,0.42)", "↘"
+            else:
+                rent_rf_bg, rent_rf_fg, rent_rf_bd, seta_rent_rf = "rgba(148,163,184,0.14)", "#cbd5e1", "rgba(148,163,184,0.34)", "—"
+
             if itens_tabela_rf:
-                itens_tabela_rf.sort(key=lambda x: x["valor_liquido"], reverse=True)
-                rent_rf_tot_pct = ((total_liquido_rf / total_investido_rf) - 1) * 100 if total_investido_rf > 0 else 0.0
-                cdi_info_txt = f" · CDI atual (BCB): {fmt_num(cdi_aa, 2)}% a.a." if cdi_aa else ""
-                titulo_rf = (
-                    f"🏦 Renda Fixa ({len(itens_tabela_rf)} título(s)) — "
-                    f"Valor líquido: R$ {fmt_num(total_liquido_rf)} | Rentabilidade líq.: {rent_rf_tot_pct:+.2f}%{cdi_info_txt}"
-                )
                 rows_rf = []
                 for rf in itens_tabela_rf:
                     pct_cart_rf = (rf["valor_liquido"] / total_atual * 100) if total_atual > 0 else 0.0
@@ -15180,23 +15244,59 @@ with tab3:
                         f"<td><strong style='color:#22c55e;'>R$ {fmt_num(rf['valor_liquido'])}</strong><br><small style='color:#22c55e; font-weight:600;'>{rf['rent_liq_pct']:+.2f}%</small> · <small>Peso {fmt_num(pct_cart_rf, 1)}%</small></td>"
                         "</tr>"
                     )
-                html_rf = (
+                cdi_rodape_rf = (
+                    f"<div style='padding:8px 14px; font-size:11.5px; opacity:0.72; border-top:1px solid rgba(148,163,184,0.16);'>CDI atual (BCB): <strong>{fmt_num(cdi_aa, 2)}% a.a.</strong></div>"
+                    if cdi_aa
+                    else ""
+                )
+                corpo_rf_html = (
                     "<div class='cart-wrap'><table class='cart-table'><thead><tr>"
                     "<th>Título / Instituição</th><th>Rentabilidade & Vencimento</th>"
                     "<th>Aplicação & Faixa IR</th><th>Valor Aplicado</th>"
                     "<th>Valor Bruto & Rend.</th><th>IR / IOF Est.</th>"
                     "<th>Valor Líquido & Rentab.</th>"
-                    f"</tr></thead><tbody>{''.join(rows_rf)}</tbody></table></div>"
+                    f"</tr></thead><tbody>{''.join(rows_rf)}</tbody></table></div>{cdi_rodape_rf}"
                 )
-                st.markdown(html_secao_recolhivel("renda_fixa", titulo_rf, html_rf), unsafe_allow_html=True)
-                st.markdown(css_c, unsafe_allow_html=True)
             else:
-                st.markdown(
-                    html_secao_recolhivel(
-                        "renda_fixa", "🏦 Renda Fixa (0 títulos) — Valor líquido: R$ 0,00",
-                        "<div class='cart-vazio'>Nenhum título de Renda Fixa. Use <b>➕ Adicionar Lançamento</b> e escolha "
-                        "<b>Renda Fixa (CDB / LCI / LCA)</b>.</div>",
-                    ),
+                corpo_rf_html = (
+                    "<div style='padding:14px 18px; font-size:13px; color:rgba(203,213,225,0.78);'>"
+                    "Nenhum título de Renda Fixa. Use <b>➕ Adicionar Lançamento</b> e escolha <b>Renda Fixa (CDB / LCI / LCA)</b>."
+                    "</div>"
+                )
+
+            html_card_rf = (
+                "<details class='cart-sec-card' open>"
+                "<summary class='cart-sec-summary' title='Clique para minimizar ou maximizar'>"
+                "<div class='cart-sec-left'>"
+                "<span class='cart-sec-grip'>⋮⋮</span>"
+                "<span class='cart-sec-icon' style='background:rgba(59,130,246,0.15); border:1.5px solid rgba(59,130,246,0.55); color:#60a5fa;'>🏦</span>"
+                "<span class='cart-sec-title'>Renda Fixa</span>"
+                "</div>"
+                "<div class='cart-sec-right'>"
+                "<div class='cart-sec-stat'>"
+                "<span class='cart-sec-stat-lbl'>Títulos</span>"
+                f"<span class='cart-sec-stat-val'>{len(itens_tabela_rf)}</span>"
+                "</div>"
+                "<div class='cart-sec-stat'>"
+                "<span class='cart-sec-stat-lbl'>Valor líquido</span>"
+                f"<span class='cart-sec-stat-val'>R$ {fmt_num(total_liquido_rf)}</span>"
+                "</div>"
+                "<div class='cart-sec-stat' title='Rentabilidade líquida acumulada descontando IR/IOF'>"
+                "<span class='cart-sec-stat-lbl'>Rentabilidade ⓘ</span>"
+                f"<span class='cart-sec-pill' style='background:{rent_rf_bg}; color:{rent_rf_fg}; border:1px solid {rent_rf_bd};'>{fmt_num(rent_rf_tot_pct, 2)}% {seta_rent_rf}</span>"
+                "</div>"
+                "<div class='cart-sec-stat'>"
+                "<span class='cart-sec-stat-lbl'>% na carteira</span>"
+                f"<span class='cart-sec-stat-val'>◔ {fmt_num(pct_rf_cart, 1)}%</span>"
+                "</div>"
+                "<span class='cart-sec-chev'>⌃</span>"
+                "</div>"
+                "</summary>"
+                f"{corpo_rf_html}"
+                "</details>"
+            )
+            st.markdown(
+                html_card_rf,
                     unsafe_allow_html=True,
                 )
 

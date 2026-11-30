@@ -1308,10 +1308,33 @@ def _fmt_status_noticias(tickers: list[str] | None = None, compacto: bool = Fals
     return f"🕒 **Última atualização das notícias:** {dt_str} BRT (há **{idade_txt}** — mais de 3 horas atrás)."
 
 
+MAX_NOTICIAS_ATIVO = 30
+
+
+def _selecionar_noticias(itens: list[dict], limite: int) -> list[dict]:
+    """Manchetes com fato pontuável têm prioridade; as demais completam por data.
+    Sem isso, em ações muito noticiadas o balanço do mês some atrás de manchetes de pregão dos últimos dias."""
+    ordem = sorted(
+        itens,
+        key=lambda x: (abs(float(x.get("sentimento_pts") or 0.0)) > 0.0 or x.get("sentimento_cat") == "critico", float(x.get("ts") or 0.0)),
+        reverse=True,
+    )[:limite]
+    return sorted(ordem, key=lambda x: float(x.get("ts") or 0.0), reverse=True)
+
+
 def _fetch_noticias_worker(ticker: str, cancel_ev: threading.Event | None = None, agora_ts: float | None = None):
     houve_resposta = False
     agora = agora_ts if agora_ts is not None else time.time()
-    for q_str in (f'"{ticker}"', f"{ticker} ações"):
+    coletadas: dict[str, dict] = {}
+    consultas = (
+        f'"{ticker}" when:30d',
+        f'"{ticker}" (lucro OR prejuízo OR resultado OR dividendos OR dívida) when:30d',
+        f"{ticker} ações when:30d",
+    )
+    for i_q, q_str in enumerate(consultas):
+        # A terceira consulta é só reserva para quando as duas primeiras não trazem nada
+        if i_q == 2 and coletadas:
+            break
         if cancel_ev is not None and cancel_ev.is_set():
             return None
         try:
@@ -1368,13 +1391,14 @@ def _fetch_noticias_worker(ticker: str, cancel_ev: threading.Event | None = None
                     "ts": dt_obj.timestamp() if dt_obj else 0.0,
                 })
             root.clear()
-            if itens:
-                itens.sort(key=lambda x: x["ts"], reverse=True)
-                return ticker, itens[:12]
+            for it_n in itens:
+                coletadas.setdefault(_norm_txt(it_n["titulo"]), it_n)
         except Exception:
             continue
     if cancel_ev is not None and cancel_ev.is_set():
         return None
+    if coletadas:
+        return ticker, _selecionar_noticias(list(coletadas.values()), MAX_NOTICIAS_ATIVO)
     return ticker, [] if houve_resposta else _NoticiasIndisponiveis()
 
 
@@ -1491,7 +1515,7 @@ def _ler_sentimento_noticias_cache_lote(tickers_tuple: tuple[str, ...]) -> dict[
                 "sentimento_pts": pts_n,
                 "saldo_manchete": pts_n,
             }
-        itens_emp = sorted(vistos_tit.values(), key=lambda x: float(x.get("ts") or 0.0), reverse=True)[:16]
+        itens_emp = _selecionar_noticias(list(vistos_tit.values()), MAX_NOTICIAS_ATIVO)
         analise = analisar_sentimento_noticias(itens_emp, agora_ts=agora_ts)
         if not ok_emp.get(emp_k) and falhou_emp.get(emp_k):
             analise = {**analise, "news_resumo": "⚠️ Notícias indisponíveis", "indisponivel": True}
@@ -3306,6 +3330,11 @@ def _fetch_yf(ticker: str) -> tuple[str, dict]:
 
                 if "Volume" in hist_1y.columns:
                     vol_s = hist_1y["Volume"].dropna()
+                    # O candle de hoje é parcial durante o pregão e subestima a média de 5 dias
+                    if len(vol_s):
+                        _agora_v = datetime.now(BRT)
+                        if _idx_para_brt_naive(vol_s.index)[-1].date() == _agora_v.date() and _agora_v.hour < 18:
+                            vol_s = vol_s.iloc[:-1]
                     if len(vol_s) >= 60:
                         vol_5d = float(vol_s.tail(5).mean())
                         vol_60d = float(vol_s.tail(60).mean())
@@ -4956,7 +4985,7 @@ DICIONARIO_TERMOS = {
     "Score Geral": {
         "categoria": "🎯 Conceitos do Painel",
         "nome_completo": "Pontuação Combinada do Painel (0 a 100)",
-        "o_que_e": "Nota principal com foco em valuation e dividendos: 80% Score Longo Prazo + 20% Score Curto Prazo (com ajuste ×0,95 se trava MM200 ativa), além de trava de coerência (se LP < 55, Geral ≤ LP + 8; em value trap, Geral ≤ LP).",
+        "o_que_e": "Nota principal com foco em valuation e dividendos: 80% Score Longo Prazo + 20% Score Curto Prazo (com ajuste gradual até ×0,95 abaixo da MM200), além de trava de coerência (LP fraco limita o Geral a LP + 8, abrindo gradualmente entre LP 55 e 60; em value trap, Geral ≤ LP).",
         "como_interpretar": "Acima de 72 pontos (com LP ≥ 70, CP ≥ 50 e MS > 10%) indica forte alinhamento entre qualidade/desconto e bom momento. A trava impede que timing inflado mascare fundamentos fracos.",
     },
     "Score Longo Prazo (LP)": {
@@ -5678,7 +5707,7 @@ def gerar_relatorio_auditoria_ia_v2(itens: list[dict], ctx: dict) -> str:
         "1) Lista B3 e indicadores base: Fundamentus (resultado.php) — cotação, P/L, P/VP, ROE, DY, liquidez 2m, EV/EBITDA, ROIC, margens, Liq.Corr., Dív.Bruta/PL, Cresc.Rec.5a. Cache de 15 min.",
         "2) Setores: CVM (cad_cia_aberta + FCA) → Fundamentus por setor (em segundo plano) → detalhe individual (poucos ativos). Classes da mesma empresa herdam o setor (BBDC3→BBDC4). O setor define a TRILHA do score.",
         "3) Score preliminar (só Fundamentus) ordena a tabela antes do ranking; ativos não rankeados NÃO entram em Ranking/Radar.",
-        "4) Ao clicar em 🏆 Rankear (segundo plano): (a) Yahoo leve (preço 5a + dividendos) para não rankeados; (b) Yahoo completo: info/fast_info, histórico 1a (IFR14 de Wilder, MM20/50/200, volume 5d/60d, retornos 5d/30d, máxima 52s), dividendos (DPA 12m, média aparada 5a, anos consecutivos, meses), Dív.Líq/EBITDA e FCF; (c) Investidor10 (cotação, var. dia, P/L, P/VP, LPA, VPA, ROE, ROIC, DY, margens, EV/EBITDA, liquidez, dívida, CAGRs); (d) Google News RSS (2 consultas por ativo, até 12 manchetes) → classificador léxico (assunto × direção × intensidade) → News Score -10..+10 (janela 30d, peso 2x nos últimos 7d, ×0,7 por manchete repetida da mesma polaridade).",
+        "4) Ao clicar em 🏆 Rankear (segundo plano): (a) Yahoo leve (preço 5a + dividendos) para não rankeados; (b) Yahoo completo: info/fast_info, histórico 1a (IFR14 de Wilder, MM20/50/200, volume 5d/60d, retornos 5d/30d, máxima 52s), dividendos (DPA 12m, média aparada 5a, anos consecutivos, meses), Dív.Líq/EBITDA e FCF; (c) Investidor10 (cotação, var. dia, P/L, P/VP, LPA, VPA, ROE, ROIC, DY, margens, EV/EBITDA, liquidez, dívida, CAGRs); (d) Google News RSS (janela de 30d; 2 consultas por ativo + 1 reserva, até 30 manchetes, priorizando as pontuáveis) → classificador léxico (assunto × direção × intensidade) → News Score -10..+10 (janela 30d, peso 2x nos últimos 7d, ×0,7 por manchete repetida da mesma polaridade).",
         "5) Fusão por ativo (montar_item_completo). Prioridades: cotação = Yahoo > Investidor10 > Fundamentus; LPA/VPA/ROE = Investidor10 > Fundamentus > Yahoo; P/L e P/VP recalculados ao vivo (cotação ÷ LPA/VPA; vazio se ≤ 0); DY/DPA 12m = Investidor10 (DY × cotação) > Yahoo (se coerente com o Fundamentus, tolerância 40%) > Fundamentus; Dív.Líq/EBITDA = Investidor10 > Yahoo.",
         "6) Preço justo: tripé {Bazin dinâmico (DPA base ÷ yield exigido; exige 3+ anos de dividendos), Graham ajustado por ROE (Ke 14%; fora do tripé se ROE < 4%), Múltiplo Justo setorial (P/L justo ponderado pelo ROE; EV/EBITDA para utilities/commodities; P/VP Gordon para bancos)}; mediana → Preço Justo Consolidado → Margem de Segurança, Teto e Sobrepreço.",
         "7) calcular_score → LP / CP / Geral, travas (anti-armadilha, alertas, dispersão, cobertura × liquidez) → veredito (árvore de decisão) → ordenação (rankeados primeiro).",
@@ -5695,12 +5724,12 @@ def gerar_relatorio_auditoria_ia_v2(itens: list[dict], ctx: dict) -> str:
         f"- Filtro de vereditos: {', '.join(ctx.get('vereditos') or []) or 'Todos'}",
         f"- Busca código/tabela: {ctx.get('busca') or 'Nenhuma'}",
         "",
-        "## 3. METODOLOGIA, FÓRMULAS E REGRAS (modelo v4.1)",
-        "- Score Geral = 0,80 × LP + 0,20 × CP (×0,95 se trava MM200 ativa; se LP < 55: Geral ≤ LP + 8; se ValueTrap: Geral ≤ LP).",
-        "- LP (0–100): Valuation até 55 [MS pontuada 0–32 (MS -40%..+60%; cíclicas até +35%) × fator ROE × confiança (1 método 0,65; 2 métodos 0,85; 3 métodos 1,0; dispersão > 3x → 0,70; > 5x → 0,55; > 8x → 0,40) + Múltiplos 15 × fator ROE + Dividendos/FCF 8 (teto 3,2 se DY > 14%)] + Rentabilidade 30 + Saúde 30 + Notícias 5; soma bruta máx. 120, comprimida acima de 85.",
+        "## 3. METODOLOGIA, FÓRMULAS E REGRAS (modelo v4.2)",
+        "- Score Geral = 0,80 × LP + 0,20 × CP (ajuste gradual até ×0,95 abaixo da MM200; Geral ≤ LP + 8 se LP ≤ 55, abrindo até LP 60; se ValueTrap: Geral ≤ LP). Tetos por selo (Crítico 45, Esticado 64, Acima do justo 66, Indeciso 71) comprimem sem empatar.",
+        "- LP (0–100): Valuation até 55 [MS pontuada 0–32 (MS -40%..+60%; cíclicas até +35%) × confiança (1 método 0,65; 2 métodos 0,85; 3 métodos 1,0; dispersão > 3x → 0,70; > 5x → 0,55; > 8x → 0,40) + Múltiplos 15 × fator ROE + Dividendos/FCF 8 (teto 3,2 se DY > 14%)] + Rentabilidade 30 + Saúde 30 + Notícias 5; soma bruta máx. 120, comprimida acima de 85.",
         "- Rentabilidade por trilha: Financeiro (ROE 20 + estabilidade/crescimento 10); Utilities (ROIC 12, ROE 10, Marg.EBIT 8); Commodities (ROIC 16, Marg.EBIT 8, ROE 6); Real Estate (ROE 14, Marg.Bruta 8, ROIC/Marg.Líq 8); Geral (ROE 12, ROIC 10, Marg.Líq 8).",
         "- Saúde por trilha: Financeiro (proventos 0,7×10 + cresc. 1,15×10 + payout 0,85×10, ponderados por ROE/18); Utilities (Dív.Líq/EBITDA 14 [transmissoras -1,5x], Liq.Corr 4, Marg.EBIT/ROIC 7, crescimento 5); Commodities (Dív.Líq/EBITDA 16, FCF Yield 10, Liq.Corr 4); Real Estate (Dív/PL 15 com desconto se Dív.Líq/EBITDA > 2,5x, Liq.Corr 8, crescimento 7); Geral (Dív.Líq/EBITDA ou Dív/PL 12, Liq.Corr 8, crescimento 10).",
-        "- Higiene e robustez v4.1: anula ROE positivo se VPA ≤ 0 ou LPA ≤ 0; Dív.Brut/PL negativa sanitizada; Dív.Líq/EBITDA incompatível com EV/EBITDA usa teto estimado por estrutura de capital na trava; herança de histórico de dividendos entre classes da mesma empresa; concessões de transporte vs logística separadas na trilha; Múltiplo Justo EV/EBITDA com fallback para P/L justo; 2 métodos divergentes (>1,5x) usam média conservadora; notícias filtradas por atribuição ao ticker/empresa, clustering 21d com números e shrinkage.",
+        "- Higiene e robustez v4.2: regras de corte interpoladas (sem degraus; os limiares citados são o centro da transição); fator ROE só nos Múltiplos; tetos por veredito comprimem sem empatar; anula ROE positivo se VPA ≤ 0 ou LPA ≤ 0; Dív.Brut/PL negativa sanitizada; Dív.Líq/EBITDA incompatível com EV/EBITDA usa teto estimado por estrutura de capital na trava; herança de histórico de dividendos entre classes da mesma empresa; concessões de transporte vs logística separadas na trilha; Múltiplo Justo EV/EBITDA com fallback para P/L justo; 2 métodos divergentes (>1,5x) usam média conservadora; notícias filtradas por atribuição ao ticker/empresa, clustering 21d com números e shrinkage.",
         "- Trava anti-armadilha: LP ≤ 50 se Marg.Líq < 0 (não-bancos), ROE ≤ 0, VPA ≤ 0, Dív.Líq/EBITDA > 4,5x (ou Real Estate crítico, ou Dív/PL > 3x não-utilities) ou RJ/falência. Alertas graves: LP × 0,92 (um) ou × 0,85 (dois ou mais).",
         "- CP (0–100): IFR 14d 45 (trava contínua entre 0,95× e 0,85×MM200 até máx. 18) + Médias 20 (MM200 8, MM50 6, MM20 6) + Volume direcional 15 (limitado a 7,5 em follow-on) + News 15 + Força relativa vs IBOV 5. Cobertura (0,78 + 0,22 × cob.) × liquidez (log 100k..5M) multiplicam LP e CP.",
         "- Faixa de preço: Teto = 0,85 × Justo; Sobrepreço = 1,15 × Justo (cíclicas: 0,75 e 1,05).",
@@ -7217,6 +7246,25 @@ def mapear_trilha(setor: str, subsetor: str = "", segmento: str = "", ticker: st
 MIN_ANOS_DIVIDENDOS = 3
 
 
+def _interp(x, pontos) -> float:
+    """Interpolação linear por pontos (x, y) com x crescente. Substitui degraus: evita que o ranking salte por centavos."""
+    x = float(x)
+    if x <= pontos[0][0]:
+        return float(pontos[0][1])
+    for (x0, y0), (x1, y1) in zip(pontos, pontos[1:]):
+        if x <= x1:
+            return float(y0 + (y1 - y0) * (x - x0) / (x1 - x0))
+    return float(pontos[-1][1])
+
+
+def _teto_suave(score: float, teto: float, faixa: float = 8.0) -> float:
+    """Limita o score ao teto do selo sem criar empates: comprime [teto-faixa, 100] em [teto-faixa, teto]."""
+    piso = teto - faixa
+    if score <= piso:
+        return score
+    return piso + (score - piso) * faixa / (100.0 - piso)
+
+
 def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazin: float | None, graham: float | None) -> dict:
     cot = float(d.get("cotacao") or 0.0)
     setor_str = str(d.get("setor_oficial") or d.get("setor_nome") or d.get("setor") or "")
@@ -7333,12 +7381,10 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
     fator_confianca = 0.65 if n_metodos == 1 else (0.85 if n_metodos == 2 else 1.0)
     # Métodos muito divergentes indicam dado inconsistente (split, unidade, lucro ou provento atípico): reduz a confiança
     dispersao = (max(pts_tripe) / min(pts_tripe)) if n_metodos >= 2 else 1.0
-    if dispersao > 8.0:
-        fator_confianca = min(fator_confianca, 0.40)
-    elif dispersao > 5.0:
-        fator_confianca = min(fator_confianca, 0.55)
-    elif dispersao > 3.0:
-        fator_confianca = min(fator_confianca, 0.70)
+    fator_confianca = min(
+        fator_confianca,
+        _interp(dispersao, ((2.5, 1.0), (3.5, 0.70), (4.5, 0.70), (5.5, 0.55), (7.5, 0.55), (8.5, 0.40))),
+    )
 
     if pts_tripe and cot > 0:
         pts_ord = sorted(pts_tripe)
@@ -7346,10 +7392,9 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
             pt_justo_consolidado = pts_ord[1]
         elif len(pts_ord) == 2:
             m_lo, m_hi = pts_ord[0], pts_ord[1]
-            if m_hi > m_lo * 1.5:
-                pt_justo_consolidado = min(0.65 * m_lo + 0.35 * m_hi, 1.50 * m_lo)
-            else:
-                pt_justo_consolidado = (m_lo + m_hi) / 2.0
+            # Média simples até 1,5x; o peso do método maior cai gradualmente até 35% em 2x
+            peso_hi = _interp(m_hi / m_lo, ((1.5, 0.50), (2.0, 0.35)))
+            pt_justo_consolidado = min((1.0 - peso_hi) * m_lo + peso_hi * m_hi, 1.50 * m_lo)
         else:
             pt_justo_consolidado = pts_ord[0]
         if eh_ciclica and bazin_no_tripe:
@@ -7420,21 +7465,25 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
 
     if eh_ciclica and fcf_yield is not None:
         pts_div = min(8.0, min(4.8, (max(0.0, dy_rec) / 8.0) * 4.8) + max(0.0, min(3.2, (fcf_yield / 10.0) * 3.2)))
-    elif trilha == "GERAL_VAREJO_TECH_IND" and dy_12m < 3.0 and roe is not None and roe >= 16.0:
-        pts_div = min(8.0, (max(0.0, dy_rec) / 6.0) * 4.0 + (min(anos_hist, 5) / 5.0) * 2.4 + 2.4)
     elif dy_12m <= 0.0 and dpa_med_5a <= 0.0 and anos_hist <= 0:
         pts_div = 0.0
     else:
         pts_div = min(8.0, min(5.6, (max(0.0, dy_rec) / 8.0) * 5.6) + (min(2.4, (min(anos_hist, 5) / 5.0) * 2.4) if anos_hist > 0 else 0.0))
-    if dy_12m > 14.0:
-        # DY extremo costuma refletir lucro não recorrente ou preço em colapso: não é premiado como renda sustentável
-        pts_div = min(pts_div, 3.2)
+    # Empresa eficiente que reinveste (DY baixo, ROE alto): bônus com entrada gradual por ROE e DY
+    if trilha == "GERAL_VAREJO_TECH_IND" and roe is not None:
+        peso_reinv = _interp(roe, ((14.0, 0.0), (18.0, 1.0))) * _interp(dy_12m, ((2.5, 1.0), (3.5, 0.0)))
+        if peso_reinv > 0.0:
+            pts_reinv = min(8.0, (max(0.0, dy_rec) / 6.0) * 4.0 + (min(anos_hist, 5) / 5.0) * 2.4 + 2.4)
+            pts_div += peso_reinv * max(0.0, pts_reinv - pts_div)
+    # DY extremo costuma refletir lucro não recorrente ou preço em colapso: não é premiado como renda sustentável
+    pts_div = min(pts_div, _interp(dy_12m, ((13.0, 8.0), (15.0, 3.2))))
     # Retorno abaixo do custo de capital: P/VP baixo e margem de segurança alta são menos confiáveis
     roe_ref_val = roe
     if roic is not None and not eh_banco_seg and (roe_ref_val is None or roic > roe_ref_val):
         roe_ref_val = roic
     fator_roe_val = 1.0 if (roe_ref_val is None or roe_ref_val >= 12.0) else max(0.50, roe_ref_val / 12.0)
-    pts_val_lp = min(55.0, (pts_ms + pts_mult) * fator_roe_val + pts_div)
+    # O fator ROE incide só nos múltiplos: o preço justo (Graham e Múltiplo Justo) já é ajustado pelo ROE
+    pts_val_lp = min(55.0, pts_ms + pts_mult * fator_roe_val + pts_div)
 
     # 3.2 Rentabilidade (30 pts) pelas 5 Trilhas
     if eh_banco_seg:
@@ -7477,7 +7526,8 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
     # 3.3 Saúde & Solvência (30 pts) pelas 5 Trilhas
     if eh_banco_seg:
         pts_prov = min(10.0, (min(anos_divs_consec, 8) / 8.0) * 10.0) if anos_divs_consec > 0 else 0.0
-        cresc_b = cresc_rec_5a if cresc_rec_5a is not None else cresc_lucro_5a
+        # Só pontua receita aqui se o lucro já foi usado na estabilidade (a mesma série não conta duas vezes)
+        cresc_b = cresc_rec_5a if cresc_lucro_5a is not None else None
         pts_cresc = max(0.0, min(10.0, ((cresc_b + 5.0) / 22.0) * 10.0)) if cresc_b is not None else 4.0
         if lpa is None:
             pts_solv = 5.0
@@ -7574,8 +7624,8 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
     eh_value_trap = len(armadilha_motivos) > 0
     # Valuation instável (métodos divergindo > 5x) ou 2+ alertas graves: o LP não pode ocupar o topo do ranking
     teto_lp_instavel = None
-    if dispersao > 5.0:
-        teto_lp_instavel = 80.0
+    if dispersao > 4.5 and score_lp_bruto > 80.0:
+        teto_lp_instavel = _interp(dispersao, ((4.5, score_lp_bruto), (5.5, 80.0)))
     if split_susp:
         teto_lp_instavel = 45.0 if teto_lp_instavel is None else min(teto_lp_instavel, 45.0)
     if len(alertas_graves) >= 2:
@@ -7597,50 +7647,30 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
     else:
         if dist_mm200_pct is None:
             pts_mm200 = 2.5
-        elif 0.0 <= dist_mm200_pct <= 15.0:
-            pts_mm200 = 8.0
-        elif -5.0 <= dist_mm200_pct < 0.0:
-            pts_mm200 = 5.0
-        elif dist_mm200_pct > 15.0:
-            pts_mm200 = max(2.0, 8.0 - (dist_mm200_pct - 15.0) * 0.4)
-        elif dist_mm200_pct >= -10.0:
-            pts_mm200 = 2.5
         else:
-            pts_mm200 = 0.0
+            pts_mm200 = _interp(dist_mm200_pct, ((-12.0, 0.0), (-8.0, 2.5), (-3.0, 5.0), (1.0, 8.0), (15.0, 8.0), (30.0, 2.0)))
 
         d50_calc = dist_mm50_pct if dist_mm50_pct is not None else (((cot / mm50) - 1.0) * 100.0 if (mm50 is not None and mm50 > 0 and cot > 0) else None)
         if d50_calc is None:
             pts_mm50_al = 3.0
-        elif -3.0 <= d50_calc <= 8.0:
-            pts_mm50_al = 6.0
-        elif d50_calc > 8.0:
-            pts_mm50_al = max(1.5, 6.0 - (d50_calc - 8.0) * 0.4)
         else:
-            pts_mm50_al = 1.5
+            pts_mm50_al = _interp(d50_calc, ((-6.0, 1.5), (-2.0, 6.0), (8.0, 6.0), (19.25, 1.5)))
 
         if dist_mm20_pct is None:
             pts_mm20_tac = 3.0
-        elif -2.5 <= dist_mm20_pct <= 4.0 and (mm20_incl_pos is True or mm20_incl_pos is None):
-            pts_mm20_tac = 6.0
-        elif -5.0 <= dist_mm20_pct <= 6.5:
-            pts_mm20_tac = 3.0
         else:
-            pts_mm20_tac = 0.0
+            pts_mm20_tac = _interp(dist_mm20_pct, ((-5.5, 0.0), (-4.5, 3.0), (-3.0, 3.0), (-2.0, 6.0), (3.5, 6.0), (4.5, 3.0), (6.0, 3.0), (7.0, 0.0)))
+            if mm20_incl_pos is False:
+                pts_mm20_tac = min(3.0, pts_mm20_tac)
 
         pts_medias = min(20.0, pts_mm200 + pts_mm50_al + pts_mm20_tac)
 
     trava_ifr_mm200 = False
     if ifr_14 is not None:
-        if 38.0 <= ifr_14 <= 50.0:
-            pts_ifr = 30.0 - (abs(ifr_14 - 44.0) / 6.0) * 1.5
-        elif 30.0 <= ifr_14 < 38.0:
-            pts_ifr = 23.0 + ((ifr_14 - 30.0) / 8.0) * 5.5
-        elif ifr_14 < 30.0:
-            pts_ifr = max(14.0, 22.0 - (30.0 - ifr_14) * 0.7)
-        elif ifr_14 < 70.0:
-            pts_ifr = max(7.0, 28.5 - ((ifr_14 - 50.0) / 20.0) * 21.5)
-        else:
-            pts_ifr = max(0.0, 5.0 - ((ifr_14 - 70.0) / 15.0) * 5.0)
+        pts_ifr = _interp(ifr_14, (
+            (18.5, 14.0), (30.0, 22.5), (38.0, 28.5), (44.0, 30.0), (50.0, 28.5),
+            (68.0, 9.15), (72.0, 4.5), (85.0, 0.0),
+        ))
         if mm200 is not None and mm200 > 0 and cot > 0 and cot < (mm200 * 0.95):
             ratio_m200 = cot / mm200
             teto_ifr_raw = 12.0 if ratio_m200 <= 0.85 else (12.0 + ((ratio_m200 - 0.85) / 0.10) * 18.0)
@@ -7657,22 +7687,23 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
 
     trava_vol_dist = False
     if razao_volume is not None:
-        em_distribuicao = (
-            (razao_volume >= 1.2 and ret_5d_pct is not None and ret_5d_pct < -2.0)
-            or (var_dia_pct is not None and var_dia_pct < -2.0 and mm20 is not None and cot > 0 and cot < mm20)
-            or (mm20 is not None and cot > 0 and cot < mm20 * 0.97 and news_score < 0)
-        )
-        if em_distribuicao:
-            trava_vol_dist = True
-            pts_vol = 3.0
-        elif razao_volume >= 2.0 and tem_follow_on_news:
-            pts_vol = 7.5
-        elif razao_volume >= 1.2 and (ret_5d_pct is None or ret_5d_pct >= 0.0):
-            pts_vol = 15.0
-        elif razao_volume >= 1.2:
-            pts_vol = 9.0
-        else:
-            pts_vol = max(3.0, min(11.0, (razao_volume / 1.2) * 11.0))
+        # Intensidade da distribuição de 0 a 1 (gradual): maior sinal entre as três condições
+        sinais = [0.0]
+        if ret_5d_pct is not None:
+            sinais.append(_interp(razao_volume, ((1.1, 0.0), (1.3, 1.0))) * _interp(-ret_5d_pct, ((1.0, 0.0), (3.0, 1.0))))
+        if mm20 is not None and mm20 > 0 and cot > 0:
+            abaixo_mm20 = (1.0 - cot / mm20) * 100.0
+            if var_dia_pct is not None:
+                sinais.append(_interp(-var_dia_pct, ((1.5, 0.0), (2.5, 1.0))) * _interp(abaixo_mm20, ((0.0, 0.0), (1.0, 1.0))))
+            sinais.append(_interp(abaixo_mm20, ((2.0, 0.0), (4.0, 1.0))) * _interp(-news_score, ((0.0, 0.0), (1.0, 1.0))))
+        intensidade_dist = max(sinais)
+        trava_vol_dist = intensidade_dist >= 0.5
+
+        topo_vol = 15.0 if ret_5d_pct is None else _interp(ret_5d_pct, ((-1.0, 9.0), (0.5, 15.0)))
+        pts_vol = _interp(razao_volume, ((0.33, 3.0), (1.1, 10.1), (1.3, topo_vol)))
+        if razao_volume >= 2.0 and tem_follow_on_news:
+            pts_vol = min(pts_vol, 7.5)
+        pts_vol = pts_vol * (1.0 - intensidade_dist) + 3.0 * intensidade_dist
     else:
         pts_vol = 7.5
 
@@ -7715,18 +7746,17 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
     # Queda profunda frente à máxima de 52s: o lucro dos últimos 12m ainda não mostra a deterioração que o preço antecipa
     fator_queda = 1.0
     if (not eh_value_trap) and dist_max_52s_pct is not None:
-        if float(dist_max_52s_pct) <= -60.0:
-            fator_queda = 0.85
-        elif float(dist_max_52s_pct) <= -45.0:
-            fator_queda = 0.92
+        fator_queda = _interp(dist_max_52s_pct, ((-65.0, 0.85), (-55.0, 0.92), (-50.0, 0.92), (-40.0, 1.0)))
     score_lp = round(score_lp * fator_ajuste * fator_queda, 1)
     score_cp = round(score_cp * fator_ajuste, 1)
     score_geral_bruto = (0.80 * score_lp) + (0.20 * score_cp)
-    if trava_ifr_mm200:
-        score_geral_bruto *= 0.95
-    score_geral = round(min(score_geral_bruto, score_lp + 8.0) if score_lp < 55.0 else min(100.0, score_geral_bruto), 1)
+    if mm200 is not None and mm200 > 0 and cot > 0 and ifr_14 is not None:
+        score_geral_bruto *= _interp(cot / mm200, ((0.88, 0.95), (0.92, 1.0)))
+    # Fundamento fraco limita o Geral; o limite se abre gradualmente entre LP 55 e 60
+    score_geral = min(100.0, score_geral_bruto, score_lp + _interp(score_lp, ((55.0, 8.0), (60.0, 20.0))))
     if eh_value_trap:
-        score_geral = round(min(score_geral, score_lp), 1)
+        score_geral = min(score_geral, score_lp)
+    score_geral = round(score_geral, 1)
 
     # === 6) ÁRVORE DE DECISÃO DOS VEREDITOS (SEQUÊNCIA EXATA) ===
     if (marg_liq is not None and marg_liq < 0) and trilha != "FINANCEIRO":
@@ -7786,15 +7816,11 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
     else:
         veredito = "🟡 Regular (Aguardar Melhor Ponto)"
 
-    # O score que ordena o ranking não pode contradizer o selo (nenhum selo muda, só a posição)
-    if veredito.startswith("🔴 Crítico"):
-        score_geral = min(score_geral, 45.0)
-    elif veredito.startswith("🟣 Esticado"):
-        score_geral = min(score_geral, 64.0)
-    elif veredito.startswith("🟡 Regular (Acima"):
-        score_geral = min(score_geral, 66.0)
-    elif veredito.startswith("🟠 Indeciso"):
-        score_geral = min(score_geral, 71.0)
+    # O score que ordena o ranking não pode contradizer o selo. Compressão (não corte) preserva a ordem entre os ativos.
+    for prefixo, teto_selo in (("🔴 Crítico", 45.0), ("🟣 Esticado", 64.0), ("🟡 Regular (Acima", 66.0), ("🟠 Indeciso", 71.0)):
+        if veredito.startswith(prefixo):
+            score_geral = _teto_suave(score_geral, teto_selo)
+            break
     score_geral = round(score_geral, 1)
 
     # === 7) MOTIVOS EXPLICATIVOS ===
@@ -7885,7 +7911,7 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
             "pts_news_cp": round(pts_news_cp, 1),
             "trava_ifr_mm200": trava_ifr_mm200,
             "trava_vol_dist": trava_vol_dist,
-            "fator_confianca": fator_confianca,
+            "fator_confianca": round(fator_confianca, 3),
             "fator_cobertura": round(fator_cobertura, 3),
             "fator_liquidez": round(fator_liquidez, 3),
             "n_metodos": n_metodos,

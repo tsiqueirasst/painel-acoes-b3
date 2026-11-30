@@ -6636,21 +6636,25 @@ def render_grafico_e_tabela_ativo(
             if ganho_acao > 0.0 and valor_acao_bruto > 20_000.0:
                 ir_acao = ganho_acao * 0.15
                 valor_acao_liq = valor_acao_bruto - ir_acao
-                nota_ir_acao = f"IR (15% s/ ganho): -R$ {fmt_num(ir_acao)} (venda &gt; R$ 20k/mês) · Reinvestindo dividendos"
+                ir_acao_sub = "15% sobre o ganho (venda &gt; R$ 20k/mês) · com reinvestimento"
+                ir_acao_badge = f"-R$ {fmt_num(ir_acao)}"
+                ir_acao_badge_css = "background:rgba(239,68,68,0.18); color:#f87171; border:1px solid rgba(239,68,68,0.40);"
             elif ganho_acao > 0.0:
                 ir_acao = 0.0
                 valor_acao_liq = valor_acao_bruto
-                nota_ir_acao = "IR: Isento (venda ≤ R$ 20k/mês) · Reinvestindo dividendos"
+                ir_acao_sub = "Isento — venda ≤ R$ 20k/mês com reinvestimento"
+                ir_acao_badge = "Isento"
+                ir_acao_badge_css = "background:rgba(34,197,94,0.18); color:#4ade80; border:1px solid rgba(34,197,94,0.40);"
             else:
                 ir_acao = 0.0
                 valor_acao_liq = valor_acao_bruto
-                nota_ir_acao = "IR: Isento (sem lucro tributável) · Reinvestindo dividendos"
+                ir_acao_sub = "Isento — sem lucro tributável com reinvestimento"
+                ir_acao_badge = "Isento"
+                ir_acao_badge_css = "background:rgba(34,197,94,0.18); color:#4ade80; border:1px solid rgba(34,197,94,0.40);"
 
             ret_acao_pct = ((valor_acao_liq / valor_inv) - 1.0) * 100.0 if valor_inv > 0 else 0.0
-            ret_acao_bruto_pct = ((valor_acao_bruto / valor_inv) - 1.0) * 100.0 if valor_inv > 0 else 0.0
             s_acao_liq = f"{'+' if ret_acao_pct >= 0 else ''}{fmt_num(ret_acao_pct, 2)}%"
-            s_acao_bruto = f"{'+' if ret_acao_bruto_pct >= 0 else ''}{fmt_num(ret_acao_bruto_pct, 2)}%"
-            cor_sim = "#22c55e" if valor_acao_liq >= valor_inv else "#ef4444"
+            cor_acao_val = "#4ade80" if ret_acao_pct >= 0 else "#f87171"
 
             if not serie_sim_simples.empty:
                 sub_ss = serie_sim_simples[serie_sim_simples.index.normalize() >= dt_base_ts]
@@ -6661,8 +6665,16 @@ def render_grafico_e_tabela_ativo(
                 if not divs_sim_s.empty else pd.Series(dtype=float)
             )
 
-            bloco_sem_reinv_html = ""
+            tem_sem_reinv = False
+            valor_sem_reinv_liq = None
+            s_sem_reinv = "—"
+            cor_sem_reinv = "#94a3b8"
+            valor_so_acao = None
+            s_so_acao = "—"
+            cor_so_acao = "#94a3b8"
+            divs_caixa_sim = 0.0
             if not serie_sim_simples.empty and float(serie_sim_simples.iloc[0]) > 0:
+                tem_sem_reinv = True
                 p_base_s = float(serie_sim_simples.iloc[0])
                 p_hoje_s = float(serie_sim_simples.iloc[-1])
                 qtd_acoes_sim = valor_inv / p_base_s
@@ -6678,13 +6690,8 @@ def render_grafico_e_tabela_ativo(
                 ret_sem_reinv_pct = ((valor_sem_reinv_liq / valor_inv) - 1.0) * 100.0 if valor_inv > 0 else 0.0
                 s_so_acao = f"{'+' if ret_so_acao_pct >= 0 else ''}{fmt_num(ret_so_acao_pct, 2)}%"
                 s_sem_reinv = f"{'+' if ret_sem_reinv_pct >= 0 else ''}{fmt_num(ret_sem_reinv_pct, 2)}%"
-                cor_sem_reinv = "#22c55e" if valor_sem_reinv_liq >= valor_inv else "#ef4444"
-                bloco_sem_reinv_html = (
-                    "<div style='font-size:12px; opacity:0.92; margin-top:4px; padding-top:4px; border-top:1px dashed rgba(128,128,128,0.28); line-height:1.4;'>"
-                    f"Sem reinvestir div.: <strong style='color:{cor_sem_reinv};'>R$ {fmt_num(valor_sem_reinv_liq)} ({s_sem_reinv})</strong><br>"
-                    f"<span style='font-size:11px; opacity:0.84;'>Só ação: <strong>R$ {fmt_num(valor_so_acao)}</strong> ({s_so_acao}) + Divs em caixa: <strong>R$ {fmt_num(divs_caixa_sim)}</strong></span>"
-                    "</div>"
-                )
+                cor_sem_reinv = "#4ade80" if valor_sem_reinv_liq >= valor_inv else "#f87171"
+                cor_so_acao = "#4ade80" if valor_so_acao >= valor_inv else "#f87171"
 
             valor_selic_bruto = calcular_selic_calculadora_cidadao(data_efetiva, data_final_str, valor_inv)
             if valor_selic_bruto is None and not serie_selic_bcb.empty:
@@ -6692,6 +6699,27 @@ def render_grafico_e_tabela_ativo(
                 sub_selic = serie_selic_bcb[(serie_selic_bcb.index >= dt_base_ts) & (serie_selic_bcb.index < dt_fim_ts)]
                 fator_selic = float((1.0 + (sub_selic / 100.0)).prod()) if not sub_selic.empty else 1.0
                 valor_selic_bruto = valor_inv * fator_selic
+
+            card_win_style = (
+                "background:linear-gradient(145deg, rgba(16,185,129,0.16) 0%, rgba(10,29,21,0.96) 100%); "
+                "border:1px solid rgba(34,197,94,0.48); border-radius:12px; padding:16px 18px; "
+                "display:flex; flex-direction:column; justify-content:space-between; gap:12px; height:100%; box-sizing:border-box;"
+            )
+            card_lose_style = (
+                "background:linear-gradient(145deg, rgba(239,68,68,0.14) 0%, rgba(30,12,15,0.96) 100%); "
+                "border:1px solid rgba(239,68,68,0.46); border-radius:12px; padding:16px 18px; "
+                "display:flex; flex-direction:column; justify-content:space-between; gap:12px; height:100%; box-sizing:border-box;"
+            )
+            card_neutral_style = (
+                "background:rgba(128,128,128,0.10); border:1px solid rgba(128,128,128,0.28); border-radius:12px; padding:16px 18px; "
+                "display:flex; flex-direction:column; justify-content:space-between; gap:12px; height:100%; box-sizing:border-box;"
+            )
+            sub_box_style = "background:rgba(0,0,0,0.24); border:1px solid rgba(255,255,255,0.09); border-radius:8px; padding:10px 12px;"
+
+            acao_venceu = False
+            selic_venceu = False
+            vantagem_acao_html = ""
+            vantagem_selic_html = ""
 
             if valor_selic_bruto is not None:
                 ganho_selic_bruto = max(0.0, valor_selic_bruto - valor_inv)
@@ -6703,83 +6731,202 @@ def render_grafico_e_tabela_ativo(
                 ret_selic_bruto_pct = ((valor_selic_bruto / valor_inv) - 1.0) * 100.0 if valor_inv > 0 else 0.0
                 s_selic_liq = f"{'+' if ret_selic_pct >= 0 else ''}{fmt_num(ret_selic_pct, 2)}%"
                 s_selic_bruto = f"{'+' if ret_selic_bruto_pct >= 0 else ''}{fmt_num(ret_selic_bruto_pct, 2)}%"
+                cor_selic_val = "#4ade80" if ret_selic_pct >= 0 else "#f87171"
+                cor_selic_bruto = "#4ade80" if ret_selic_bruto_pct >= 0 else "#f87171"
 
-                partes_enc = []
-                if iof_selic > 0.0:
-                    partes_enc.append(f"IOF ({fmt_num(aliq_iof_selic, 0)}%): -R$ {fmt_num(iof_selic)}")
-                partes_enc.append(f"IR ({fmt_num(aliq_ir_selic, 1)}%): -R$ {fmt_num(ir_selic)}")
-                if custodia_b3 > 0.0:
-                    partes_enc.append(f"Custódia B3: -R$ {fmt_num(custodia_b3)}")
-                else:
-                    partes_enc.append("Custódia B3: Isento (≤ R$ 10k)")
-                txt_imp_selic = " · ".join(partes_enc)
-
-                card_selic_html = (
-                    "<div style='background:rgba(245,158,11,0.10); border:1px solid rgba(245,158,11,0.35); border-radius:8px; padding:12px 14px; "
-                    "display:flex; flex-direction:column; justify-content:space-between; align-items:center; text-align:center; min-height:126px;'>"
-                    "<div style='font-size:12px; font-weight:600; opacity:0.9; min-height:20px; display:flex; align-items:center; justify-content:center;'>"
-                    f"🏛️ No Tesouro Selic ({data_efetiva} → {data_final_str})"
-                    "</div>"
-                    "<div style='min-height:34px; display:flex; align-items:baseline; justify-content:center; gap:8px; flex-wrap:wrap; margin:4px 0;'>"
-                    f"<strong style='color:#fbbf24; font-size:21px;'>R$ {fmt_num(valor_selic_liq)}</strong>"
-                    f"<span style='font-size:13px; font-weight:600; color:#fbbf24;'>({s_selic_liq} líq.)</span>"
-                    "</div>"
-                    "<div style='font-size:12px; font-weight:600; opacity:0.92; margin-bottom:3px;'>"
-                    f"Calc. Cidadão (Bruto): R$ {fmt_num(valor_selic_bruto)} ({s_selic_bruto})"
-                    "</div>"
-                    f"<div style='font-size:11px; opacity:0.80; min-height:24px; display:flex; align-items:center; justify-content:center; line-height:1.35;'>{txt_imp_selic}</div>"
-                    "</div>"
-                )
                 diff_sim = valor_acao_liq - valor_selic_liq
                 diff_pp = ret_acao_pct - ret_selic_pct
-                s_diff_pp = f"{'+' if diff_pp >= 0 else ''}{fmt_num(diff_pp, 2)} p.p."
-                if diff_sim >= 0.0:
-                    resumo_sim_html = (
-                        f"<div style='margin-top:8px; padding:6px 10px; border-radius:6px; background:rgba(34,197,94,0.12); "
-                        f"border-left:3px solid #22c55e; font-size:12.5px;'>"
-                        f"🏆 <strong>{ticker}</strong> entregou <strong>R$ {fmt_num(diff_sim)}</strong> ({s_diff_pp}) a mais que o Tesouro Selic (Calculadora do Cidadão) "
-                        f"(já descontando impostos e custódia nos dois casos)."
-                        f"</div>"
+                acao_venceu = diff_sim >= 0.0
+                selic_venceu = not acao_venceu
+
+                if acao_venceu:
+                    vantagem_acao_html = (
+                        "<div style='background:rgba(16,185,129,0.18); border:1px solid rgba(52,211,153,0.45); border-radius:8px; padding:10px 12px;'>"
+                        "<div style='display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;'>"
+                        f"<span style='font-size:11px; font-weight:700; letter-spacing:0.4px; color:#4ade80;'>🏆 VANTAGEM DE {html.escape(ticker)}</span>"
+                        f"<span style='font-size:16px; font-weight:800; color:#4ade80;'>+ R$ {fmt_num(abs(diff_sim))}</span>"
+                        "</div>"
+                        f"<div style='font-size:12px; color:rgba(236,253,245,0.92); margin-top:4px; line-height:1.4;'>"
+                        f"<strong>{html.escape(ticker)}</strong> entregou <strong>R$ {fmt_num(abs(diff_sim))}</strong> ({fmt_num(abs(diff_pp), 2)} p.p.) a mais que o Tesouro Selic (Calculadora do Cidadão) no período (já descontando impostos e custódia nos dois casos)."
+                        "</div>"
+                        "</div>"
                     )
                 else:
-                    resumo_sim_html = (
-                        f"<div style='margin-top:8px; padding:6px 10px; border-radius:6px; background:rgba(245,158,11,0.12); "
-                        f"border-left:3px solid #f59e0b; font-size:12.5px;'>"
-                        f"🏛️ O <strong>Tesouro Selic (Calculadora do Cidadão)</strong> entregou <strong>R$ {fmt_num(abs(diff_sim))}</strong> ({fmt_num(abs(diff_pp), 2)} p.p.) a mais que {ticker} no período "
-                        f"(já descontando impostos e custódia nos dois casos)."
-                        f"</div>"
+                    vantagem_selic_html = (
+                        "<div style='background:rgba(16,185,129,0.18); border:1px solid rgba(52,211,153,0.45); border-radius:8px; padding:10px 12px;'>"
+                        "<div style='display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;'>"
+                        "<span style='font-size:11px; font-weight:700; letter-spacing:0.4px; color:#4ade80;'>🏆 VANTAGEM DO TESOURO SELIC</span>"
+                        f"<span style='font-size:16px; font-weight:800; color:#4ade80;'>+ R$ {fmt_num(abs(diff_sim))}</span>"
+                        "</div>"
+                        f"<div style='font-size:12px; color:rgba(236,253,245,0.92); margin-top:4px; line-height:1.4;'>"
+                        f"O <strong>Tesouro Selic (Calculadora do Cidadão)</strong> entregou <strong>R$ {fmt_num(abs(diff_sim))}</strong> ({fmt_num(abs(diff_pp), 2)} p.p.) a mais que {html.escape(ticker)} no período (já descontando impostos e custódia nos dois casos)."
+                        "</div>"
+                        "</div>"
                     )
-            else:
+
+                selic_badge_txt = "Rentabilidade positiva" if ret_selic_pct >= 0 else "Rentabilidade negativa"
+                selic_badge_css = (
+                    "background:rgba(34,197,94,0.18); color:#4ade80; border:1px solid rgba(34,197,94,0.42);"
+                    if ret_selic_pct >= 0
+                    else "background:rgba(239,68,68,0.18); color:#f87171; border:1px solid rgba(239,68,68,0.42);"
+                )
+                iof_selic_linha = (
+                    f"<div style='font-size:11px; opacity:0.80; margin-top:2px;'>IOF ({fmt_num(aliq_iof_selic, 0)}%): R$ {fmt_num(iof_selic)}</div>"
+                    if iof_selic > 0.0
+                    else ""
+                )
+                if custodia_b3 > 0.0:
+                    custodia_val_html = f"<div style='font-size:14.5px; font-weight:700; color:#f87171; margin-top:4px;'>R$ {fmt_num(custodia_b3)}</div>"
+                    custodia_sub_html = "<div style='font-size:11px; opacity:0.74; margin-top:2px;'>0,20% a.a. sobre excedente &gt; R$ 10 mil</div>"
+                else:
+                    custodia_val_html = "<div style='font-size:14.5px; font-weight:700; color:#f8fafc; margin-top:4px;'>Isento <span style='color:#4ade80;'>✓</span></div>"
+                    custodia_sub_html = "<div style='font-size:11px; opacity:0.74; margin-top:2px;'>Aplicação até R$ 10 mil</div>"
+
+                selic_card_style = card_win_style if selic_venceu else card_lose_style
                 card_selic_html = (
-                    "<div style='background:rgba(128,128,128,0.10); border:1px solid rgba(128,128,128,0.28); border-radius:8px; padding:12px 14px; "
-                    "display:flex; flex-direction:column; justify-content:space-between; align-items:center; text-align:center; min-height:126px;'>"
-                    "<div style='font-size:12px; font-weight:600; opacity:0.9;'>🏛️ No Tesouro Selic</div>"
-                    "<div style='font-size:13px; opacity:0.75;'>Indisponível no momento</div>"
-                    "<div style='font-size:11px; opacity:0.7;'>API do Banco Central temporariamente indisponível.</div>"
+                    f"<div style='{selic_card_style}'>"
+                    "<div>"
+                    "<div style='display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; padding-bottom:10px; border-bottom:1px solid rgba(255,255,255,0.10);'>"
+                    "<div style='display:flex; align-items:center; gap:10px;'>"
+                    "<div style='width:32px; height:32px; border-radius:8px; background:rgba(245,158,11,0.16); border:1px solid rgba(245,158,11,0.35); display:flex; align-items:center; justify-content:center; font-size:16px;'>🏛️</div>"
+                    "<div>"
+                    "<div style='font-size:14.5px; font-weight:700; color:#f8fafc; line-height:1.15;'>Tesouro Selic</div>"
+                    f"<div style='font-size:11.5px; opacity:0.72; margin-top:2px;'>{data_efetiva} — {data_final_str}</div>"
+                    "</div>"
+                    "</div>"
+                    f"<span style='padding:3px 10px; border-radius:999px; font-size:11px; font-weight:700; {selic_badge_css}'>{selic_badge_txt}</span>"
+                    "</div>"
+                    "<div style='padding:12px 0; border-bottom:1px solid rgba(255,255,255,0.10);'>"
+                    "<div style='font-size:10.5px; font-weight:700; letter-spacing:0.4px; opacity:0.74;'>VALOR FINAL LÍQUIDO</div>"
+                    "<div style='display:flex; align-items:baseline; gap:8px; flex-wrap:wrap; margin:4px 0 2px 0;'>"
+                    f"<span style='font-size:24px; font-weight:800; color:{cor_selic_val}; line-height:1.1;'>R$ {fmt_num(valor_selic_liq)}</span>"
+                    f"<span style='font-size:14px; font-weight:700; color:{cor_selic_val};'>{s_selic_liq}</span>"
+                    "</div>"
+                    "<div style='font-size:11.5px; opacity:0.74;'>Rentabilidade após impostos e custos (Calculadora do Cidadão)</div>"
+                    "</div>"
+                    "<div style='padding-top:12px;'>"
+                    "<div style='font-size:12.5px; font-weight:700; margin-bottom:8px; color:#f8fafc;'>Detalhamento do rendimento</div>"
+                    f"<div style='{sub_box_style} margin-bottom:8px;'>"
+                    "<div style='display:flex; justify-content:space-between; align-items:center; gap:8px;'>"
+                    "<span style='font-size:12px; opacity:0.78;'>Valor bruto</span>"
+                    f"<strong style='font-size:14px; color:#f8fafc;'>R$ {fmt_num(valor_selic_bruto)}</strong>"
+                    "</div>"
+                    "<div style='display:flex; justify-content:space-between; align-items:center; gap:8px; margin-top:6px;'>"
+                    "<span style='font-size:12px; opacity:0.78;'>Rentabilidade bruta</span>"
+                    f"<strong style='font-size:13.5px; color:{cor_selic_bruto};'>{s_selic_bruto}</strong>"
+                    "</div>"
+                    "</div>"
+                    "<div style='display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px;'>"
+                    f"<div style='{sub_box_style}'>"
+                    f"<div style='font-size:11.5px; opacity:0.78;'>Imposto de renda ({fmt_num(aliq_ir_selic, 1)}%)</div>"
+                    f"<div style='font-size:14.5px; font-weight:700; color:#f8fafc; margin-top:4px;'>R$ {fmt_num(ir_selic)}</div>"
+                    f"{iof_selic_linha}"
+                    "</div>"
+                    f"<div style='{sub_box_style}'>"
+                    "<div style='font-size:11.5px; opacity:0.78;'>Custódia B3</div>"
+                    f"{custodia_val_html}"
+                    f"{custodia_sub_html}"
+                    "</div>"
+                    "</div>"
+                    "</div>"
+                    "</div>"
+                    f"{vantagem_selic_html}"
                     "</div>"
                 )
-                resumo_sim_html = ""
+            else:
+                card_selic_html = (
+                    f"<div style='{card_neutral_style} justify-content:center; align-items:center; text-align:center;'>"
+                    "<div style='font-size:13px; font-weight:700;'>🏛️ Tesouro Selic</div>"
+                    "<div style='font-size:13px; opacity:0.75;'>Indisponível no momento</div>"
+                    "<div style='font-size:11.5px; opacity:0.7;'>API do Banco Central temporariamente indisponível.</div>"
+                    "</div>"
+                )
+
+            acao_badge_txt = "Rentabilidade positiva" if ret_acao_pct >= 0 else "Rentabilidade negativa"
+            acao_badge_css = (
+                "background:rgba(34,197,94,0.18); color:#4ade80; border:1px solid rgba(34,197,94,0.42);"
+                if ret_acao_pct >= 0
+                else "background:rgba(239,68,68,0.18); color:#f87171; border:1px solid rgba(239,68,68,0.42);"
+            )
+            sem_reinv_top_val = f"R$ {fmt_num(valor_sem_reinv_liq)}" if tem_sem_reinv else "—"
+            sem_reinv_top_pct = s_sem_reinv if tem_sem_reinv else ""
+            so_acao_box_val = f"R$ {fmt_num(valor_so_acao)}" if tem_sem_reinv else "—"
+            divs_cx_box_val = f"R$ {fmt_num(divs_caixa_sim)}" if tem_sem_reinv else "—"
+
+            acao_card_style = card_win_style if acao_venceu else (card_lose_style if selic_venceu else card_neutral_style)
+            card_acao_html = (
+                f"<div style='{acao_card_style}'>"
+                "<div>"
+                "<div style='display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; padding-bottom:10px; border-bottom:1px solid rgba(255,255,255,0.10);'>"
+                "<div style='display:flex; align-items:center; gap:10px;'>"
+                "<div style='width:32px; height:32px; border-radius:8px; background:rgba(148,163,184,0.16); border:1px solid rgba(148,163,184,0.32); display:flex; align-items:center; justify-content:center; font-size:16px;'>📈</div>"
+                "<div>"
+                f"<div style='font-size:14.5px; font-weight:700; color:#f8fafc; line-height:1.15;'>{html.escape(ticker)}</div>"
+                f"<div style='font-size:11.5px; opacity:0.72; margin-top:2px;'>{data_efetiva} — {data_final_str}</div>"
+                "</div>"
+                "</div>"
+                f"<span style='padding:3px 10px; border-radius:999px; font-size:11px; font-weight:700; {acao_badge_css}'>{acao_badge_txt}</span>"
+                "</div>"
+                "<div style='display:grid; grid-template-columns:repeat(auto-fit,minmax(185px,1fr)); gap:12px; padding:12px 0; border-bottom:1px solid rgba(255,255,255,0.10);'>"
+                "<div>"
+                "<div style='font-size:10.5px; font-weight:700; letter-spacing:0.4px; opacity:0.74;'>VALOR FINAL DO INVESTIMENTO COM REINVESTIMENTO</div>"
+                "<div style='display:flex; align-items:baseline; gap:8px; flex-wrap:wrap; margin:4px 0 2px 0;'>"
+                f"<span style='font-size:24px; font-weight:800; color:{cor_acao_val}; line-height:1.1;'>R$ {fmt_num(valor_acao_liq)}</span>"
+                f"<span style='font-size:14px; font-weight:700; color:{cor_acao_val};'>{s_acao_liq}</span>"
+                "</div>"
+                "<div style='font-size:11.5px; opacity:0.74;'>Com reinvestimento dos dividendos · Rentabilidade líquida</div>"
+                "</div>"
+                "<div>"
+                "<div style='font-size:10.5px; font-weight:700; letter-spacing:0.4px; opacity:0.74;'>VALOR FINAL DO INVESTIMENTO SEM REINVESTIMENTO</div>"
+                "<div style='display:flex; align-items:baseline; gap:8px; flex-wrap:wrap; margin:4px 0 2px 0;'>"
+                f"<span style='font-size:24px; font-weight:800; color:{cor_sem_reinv}; line-height:1.1;'>{sem_reinv_top_val}</span>"
+                f"<span style='font-size:14px; font-weight:700; color:{cor_sem_reinv};'>{sem_reinv_top_pct}</span>"
+                "</div>"
+                "<div style='font-size:11.5px; opacity:0.74;'>Sem reinvestimento dos dividendos</div>"
+                "</div>"
+                "</div>"
+                "<div style='padding-top:12px;'>"
+                "<div style='font-size:12.5px; font-weight:700; margin-bottom:8px; color:#f8fafc;'>Detalhamento do desempenho</div>"
+                "<div style='display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px;'>"
+                f"<div style='{sub_box_style}'>"
+                "<div style='font-size:11.5px; opacity:0.78;'>Com reinvestimento</div>"
+                f"<div style='font-size:14.5px; font-weight:700; color:#f8fafc; margin-top:4px;'>R$ {fmt_num(valor_acao_liq)}</div>"
+                f"<div style='font-size:11.5px; font-weight:600; color:{cor_acao_val}; margin-top:2px;'>{s_acao_liq}</div>"
+                "</div>"
+                f"<div style='{sub_box_style}'>"
+                "<div style='font-size:11.5px; opacity:0.78;'>Sem reinvestimento</div>"
+                f"<div style='font-size:14.5px; font-weight:700; color:#f8fafc; margin-top:4px;'>{sem_reinv_top_val}</div>"
+                f"<div style='font-size:11.5px; font-weight:600; color:{cor_sem_reinv}; margin-top:2px;'>{s_sem_reinv}</div>"
+                "</div>"
+                f"<div style='{sub_box_style}'>"
+                "<div style='font-size:11.5px; opacity:0.78;'>Somente ações</div>"
+                f"<div style='font-size:14.5px; font-weight:700; color:#f8fafc; margin-top:4px;'>{so_acao_box_val}</div>"
+                f"<div style='font-size:11.5px; font-weight:600; color:{cor_so_acao}; margin-top:2px;'>{s_so_acao}</div>"
+                "</div>"
+                f"<div style='{sub_box_style}'>"
+                "<div style='font-size:11.5px; opacity:0.78;'>Dividendos em caixa</div>"
+                f"<div style='font-size:14.5px; font-weight:700; color:#f8fafc; margin-top:4px;'>{divs_cx_box_val}</div>"
+                "<div style='font-size:11px; opacity:0.72; margin-top:2px;'>Recebidos no período</div>"
+                "</div>"
+                "</div>"
+                f"<div style='{sub_box_style} margin-top:8px; display:flex; justify-content:space-between; align-items:center; gap:10px;'>"
+                "<div>"
+                "<div style='font-size:12px; font-weight:700; color:#f8fafc;'>🛡️ Imposto de renda</div>"
+                f"<div style='font-size:11px; opacity:0.76; margin-top:2px;'>{ir_acao_sub}</div>"
+                "</div>"
+                f"<span style='padding:3px 10px; border-radius:999px; font-size:11px; font-weight:700; white-space:nowrap; {ir_acao_badge_css}'>{ir_acao_badge}</span>"
+                "</div>"
+                "</div>"
+                "</div>"
+                f"{vantagem_acao_html}"
+                "</div>"
+            )
 
             st.markdown(
-                "<div style='display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:12px; align-items:stretch; margin-top:6px;'>"
-                "<div style='background:rgba(128,128,128,0.10); border:1px solid rgba(128,128,128,0.28); border-radius:8px; padding:12px 14px; "
-                "display:flex; flex-direction:column; justify-content:space-between; align-items:center; text-align:center; min-height:126px;'>"
-                "<div style='font-size:12px; font-weight:600; opacity:0.9; min-height:20px; display:flex; align-items:center; justify-content:center;'>"
-                f"📈 Em {ticker} ({data_efetiva} → {data_final_str})"
-                "</div>"
-                "<div style='min-height:34px; display:flex; align-items:baseline; justify-content:center; gap:8px; flex-wrap:wrap; margin:4px 0;'>"
-                f"<strong style='color:{cor_sim}; font-size:21px;'>R$ {fmt_num(valor_acao_liq)}</strong>"
-                f"<span style='font-size:13px; font-weight:600; color:{cor_sim};'>({s_acao_liq} líq.)</span>"
-                "</div>"
-                "<div style='font-size:12px; font-weight:600; opacity:0.92; margin-bottom:3px;'>"
-                f"Bruto (reinvestindo div.): R$ {fmt_num(valor_acao_bruto)} ({s_acao_bruto})"
-                "</div>"
-                f"{bloco_sem_reinv_html}"
-                f"<div style='font-size:11px; opacity:0.80; min-height:24px; display:flex; align-items:center; justify-content:center; line-height:1.35; margin-top:4px;'>{nota_ir_acao}</div>"
-                "</div>"
+                "<div style='display:grid; grid-template-columns:repeat(auto-fit,minmax(340px,1fr)); gap:14px; align-items:stretch; margin-top:8px;'>"
+                f"{card_acao_html}"
                 f"{card_selic_html}"
-                "</div>"
-                f"{resumo_sim_html}",
+                "</div>",
                 unsafe_allow_html=True,
             )
 

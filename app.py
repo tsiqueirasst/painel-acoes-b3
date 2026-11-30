@@ -6560,7 +6560,7 @@ def render_grafico_e_tabela_ativo(
             st.caption(f"💡 DEXTools: Segure **Shift + Botão Esquerdo e arraste** (ou clique em **📏 Medir**) para medir a variação (%) · Role o mouse para zoom · Arraste para mover. · {fonte_graf_lbl}")
 
         st.markdown("<div style='margin:10px 0 12px 0; border-top:1px solid rgba(128,128,128,0.22);'></div>", unsafe_allow_html=True)
-        s1, s2 = st.columns([1.4, 1.2], vertical_alignment="bottom")
+        s1, s2 = st.columns(2, gap="small", vertical_alignment="bottom")
         with s1:
             valor_inv = st.number_input("Se você tivesse investido (R$):", min_value=10.0, value=1000.0, step=100.0, key=f"{key_prefix}_val_{ticker}")
         with s2:
@@ -6859,7 +6859,7 @@ def render_grafico_e_tabela_ativo(
                 "<div>"
                 "<div style='display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; padding-bottom:10px; border-bottom:1px solid rgba(255,255,255,0.10);'>"
                 "<div style='display:flex; align-items:center; gap:10px;'>"
-                "<div style='width:32px; height:32px; border-radius:8px; background:rgba(148,163,184,0.16); border:1px solid rgba(148,163,184,0.32); display:flex; align-items:center; justify-content:center; font-size:16px;'>📈</div>"
+                f"{html_logo_ativo(ticker, logo_fb_rx, size=32, radius=8)}"
                 "<div>"
                 f"<div style='font-size:14.5px; font-weight:700; color:#f8fafc; line-height:1.15;'>{html.escape(ticker)}</div>"
                 f"<div style='font-size:11.5px; opacity:0.72; margin-top:2px;'>{data_efetiva} — {data_final_str}</div>"
@@ -6923,7 +6923,7 @@ def render_grafico_e_tabela_ativo(
             )
 
             st.markdown(
-                "<div style='display:grid; grid-template-columns:repeat(auto-fit,minmax(340px,1fr)); gap:14px; align-items:stretch; margin-top:8px;'>"
+                "<div style='display:grid; grid-template-columns:repeat(auto-fit,minmax(340px,1fr)); gap:16px; align-items:stretch; margin:8px 0 16px 0;'>"
                 f"{card_acao_html}"
                 f"{card_selic_html}"
                 "</div>",

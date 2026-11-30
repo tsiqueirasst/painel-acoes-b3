@@ -6949,6 +6949,8 @@ def render_grafico_e_tabela_ativo(
 
             ret_acao_pct = ((valor_acao_liq / valor_inv) - 1.0) * 100.0 if valor_inv > 0 else 0.0
             s_acao_liq = f"{'+' if ret_acao_pct >= 0 else ''}{fmt_num(ret_acao_pct, 2)}%"
+            diff_acao_liq = valor_acao_liq - valor_inv
+            s_diff_acao_rs = f"({'+' if diff_acao_liq >= 0 else '-'}R$ {fmt_num(abs(diff_acao_liq))})"
             cor_acao_val = "#4ade80" if ret_acao_pct >= 0 else "#f87171"
 
             if not serie_sim_simples.empty:
@@ -6963,6 +6965,7 @@ def render_grafico_e_tabela_ativo(
             tem_sem_reinv = False
             valor_sem_reinv_liq = None
             s_sem_reinv = "—"
+            sem_reinv_top_rs = ""
             cor_sem_reinv = "#94a3b8"
             valor_so_acao = None
             s_so_acao = "—"
@@ -6983,8 +6986,10 @@ def render_grafico_e_tabela_ativo(
                 else:
                     valor_sem_reinv_liq = valor_sem_reinv_bruto
                 ret_sem_reinv_pct = ((valor_sem_reinv_liq / valor_inv) - 1.0) * 100.0 if valor_inv > 0 else 0.0
+                diff_sem_reinv_liq = valor_sem_reinv_liq - valor_inv
                 s_so_acao = f"{'+' if ret_so_acao_pct >= 0 else ''}{fmt_num(ret_so_acao_pct, 2)}%"
                 s_sem_reinv = f"{'+' if ret_sem_reinv_pct >= 0 else ''}{fmt_num(ret_sem_reinv_pct, 2)}%"
+                sem_reinv_top_rs = f"({'+' if diff_sem_reinv_liq >= 0 else '-'}R$ {fmt_num(abs(diff_sem_reinv_liq))})"
                 cor_sem_reinv = "#4ade80" if valor_sem_reinv_liq >= valor_inv else "#f87171"
                 cor_so_acao = "#4ade80" if valor_so_acao >= valor_inv else "#f87171"
 
@@ -7025,6 +7030,8 @@ def render_grafico_e_tabela_ativo(
                 ret_selic_pct = ((valor_selic_liq / valor_inv) - 1.0) * 100.0 if valor_inv > 0 else 0.0
                 ret_selic_bruto_pct = ((valor_selic_bruto / valor_inv) - 1.0) * 100.0 if valor_inv > 0 else 0.0
                 s_selic_liq = f"{'+' if ret_selic_pct >= 0 else ''}{fmt_num(ret_selic_pct, 2)}%"
+                diff_selic_liq = valor_selic_liq - valor_inv
+                s_diff_selic_rs = f"({'+' if diff_selic_liq >= 0 else '-'}R$ {fmt_num(abs(diff_selic_liq))})"
                 s_selic_bruto = f"{'+' if ret_selic_bruto_pct >= 0 else ''}{fmt_num(ret_selic_bruto_pct, 2)}%"
                 cor_selic_val = "#4ade80" if ret_selic_pct >= 0 else "#f87171"
                 cor_selic_bruto = "#4ade80" if ret_selic_bruto_pct >= 0 else "#f87171"
@@ -7095,7 +7102,7 @@ def render_grafico_e_tabela_ativo(
                     "<div style='font-size:10.5px; font-weight:700; letter-spacing:0.4px; opacity:0.74;'>VALOR FINAL LÍQUIDO</div>"
                     "<div style='display:flex; align-items:baseline; gap:8px; flex-wrap:wrap; margin:4px 0 2px 0;'>"
                     f"<span style='font-size:24px; font-weight:800; color:{cor_selic_val}; line-height:1.1;'>R$ {fmt_num(valor_selic_liq)}</span>"
-                    f"<span style='font-size:14px; font-weight:700; color:{cor_selic_val};'>{s_selic_liq}</span>"
+                    f"<span style='font-size:14px; font-weight:700; color:{cor_selic_val}; white-space:nowrap;'>{s_selic_liq} {s_diff_selic_rs}</span>"
                     "</div>"
                     "<div style='font-size:11.5px; opacity:0.74;'>Rentabilidade após impostos e custos (Calculadora do Cidadão)</div>"
                     "</div>"
@@ -7167,7 +7174,7 @@ def render_grafico_e_tabela_ativo(
                 "<div style='font-size:10.5px; font-weight:700; letter-spacing:0.4px; opacity:0.74;'>VALOR FINAL DO INVESTIMENTO COM REINVESTIMENTO</div>"
                 "<div style='display:flex; align-items:baseline; gap:8px; flex-wrap:wrap; margin:4px 0 2px 0;'>"
                 f"<span style='font-size:24px; font-weight:800; color:{cor_acao_val}; line-height:1.1;'>R$ {fmt_num(valor_acao_liq)}</span>"
-                f"<span style='font-size:14px; font-weight:700; color:{cor_acao_val};'>{s_acao_liq}</span>"
+                f"<span style='font-size:14px; font-weight:700; color:{cor_acao_val}; white-space:nowrap;'>{s_acao_liq} {s_diff_acao_rs}</span>"
                 "</div>"
                 "<div style='font-size:11.5px; opacity:0.74;'>Com reinvestimento dos dividendos · Rentabilidade líquida</div>"
                 "</div>"
@@ -7175,7 +7182,7 @@ def render_grafico_e_tabela_ativo(
                 "<div style='font-size:10.5px; font-weight:700; letter-spacing:0.4px; opacity:0.74;'>VALOR FINAL DO INVESTIMENTO SEM REINVESTIMENTO</div>"
                 "<div style='display:flex; align-items:baseline; gap:8px; flex-wrap:wrap; margin:4px 0 2px 0;'>"
                 f"<span style='font-size:24px; font-weight:800; color:{cor_sem_reinv}; line-height:1.1;'>{sem_reinv_top_val}</span>"
-                f"<span style='font-size:14px; font-weight:700; color:{cor_sem_reinv};'>{sem_reinv_top_pct}</span>"
+                f"<span style='font-size:14px; font-weight:700; color:{cor_sem_reinv}; white-space:nowrap;'>{sem_reinv_top_pct}{(' ' + sem_reinv_top_rs) if sem_reinv_top_rs else ''}</span>"
                 "</div>"
                 "<div style='font-size:11.5px; opacity:0.74;'>Sem reinvestimento dos dividendos</div>"
                 "</div>"

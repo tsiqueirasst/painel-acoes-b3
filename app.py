@@ -94,7 +94,7 @@ TTL_NOTICIAS = 3 * 3600
 
 
 @st.cache_resource(show_spinner=False)
-def _criar_estado_persistente(_v: int = 3) -> dict:
+def _criar_estado_persistente(_v: int = 4) -> dict:
     """Criado uma única vez por processo.
 
     O Streamlit executa o app.py em um módulo novo a cada rerun: variáveis globais comuns
@@ -1332,14 +1332,16 @@ def _fetch_noticias_worker(ticker: str, cancel_ev: threading.Event | None = None
     houve_resposta = False
     agora = agora_ts if agora_ts is not None else time.time()
     coletadas: dict[str, dict] = {}
+    rz_set, al_set, q_nome = _obter_identidade_empresa_noticias(ticker)
+    q_extra = f'intitle:"{q_nome}" when:30d' if q_nome else f'intitle:"{ticker}" ações when:30d'
     consultas = (
-        f'"{ticker}" when:30d',
-        f'"{ticker}" (lucro OR prejuízo OR resultado OR dividendos OR dívida) when:30d',
-        f"{ticker} ações when:30d",
+        f'intitle:"{ticker}" when:30d',
+        f'"{ticker}" (lucro OR prejuízo OR resultado OR dividendos OR dívida OR JCP) when:30d',
+        q_extra,
     )
     for i_q, q_str in enumerate(consultas):
-        # A terceira consulta é só reserva para quando as duas primeiras não trazem nada
-        if i_q == 2 and coletadas:
+        # A terceira consulta busca pelo nome da empresa quando as duas primeiras trazem poucas manchetes relevantes
+        if i_q == 2 and len(coletadas) >= 8:
             break
         if cancel_ev is not None and cancel_ev.is_set():
             return None
@@ -1374,7 +1376,12 @@ def _fetch_noticias_worker(ticker: str, cancel_ev: threading.Event | None = None
                 fonte = (fonte_el.text or "").strip() if fonte_el is not None else ""
                 if fonte and titulo.endswith(f" - {fonte}"):
                     titulo = titulo[: -len(f" - {fonte}")].strip()
-                if not titulo or not link or _eh_pagina_seo_ou_irrelevante(titulo, fonte=fonte, link=link):
+                if (
+                    not titulo
+                    or not link
+                    or _eh_pagina_seo_ou_irrelevante(titulo, fonte=fonte, link=link)
+                    or not _titulo_pertence_empresa(titulo, rz_set, al_set)
+                ):
                     continue
                 dt_obj = None
                 dt_str = ""
@@ -1411,6 +1418,7 @@ def _fetch_noticias_worker(ticker: str, cancel_ev: threading.Event | None = None
 def buscar_noticias_lote(tickers_tuple: tuple[str, ...], _v: int = 3, on_step=None) -> dict[str, list[dict]]:
     if not tickers_tuple:
         return {}
+    _garantir_indice_empresas_noticias()
     agora_ts = time.time()
 
     out: dict[str, list[dict]] = {}
@@ -1442,20 +1450,119 @@ def buscar_noticias_lote(tickers_tuple: tuple[str, ...], _v: int = 3, on_step=No
     return out
 
 
-def _ler_noticias_cache_lote(tickers_tuple: tuple[str, ...]) -> dict[str, list[dict]]:
-    out: dict[str, list[dict]] = {}
-    for tk in dict.fromkeys(tickers_tuple):
-        cached = _CACHE_NEWS.get(tk)
-        if cached is not _CACHE_MISS:
-            out[tk] = cached
+_STOP_EMP_NEWS = {
+    "brasil", "brasileiro", "brasileira", "brasileiros", "brasileiras",
+    "companhia", "cia", "empresa", "empresas", "participacoes", "participacao",
+    "holding", "holdings", "servicos", "servico", "comercio", "comercial",
+    "industria", "industrial", "industriais", "energia", "eletrica", "eletrico",
+    "eletricas", "energetica", "energetico", "transmissao", "transmissora",
+    "geracao", "distribuicao", "saneamento", "agua", "petroleo", "gas",
+    "banco", "bancos", "seguros", "seguro", "seguridade", "previdencia",
+    "capital", "credito", "financeira", "financeiro", "financeiros",
+    "gestao", "empreendimentos", "imobiliarios", "imobiliario", "imobiliaria",
+    "construcao", "incorporadora", "mineracao", "siderurgia", "metalurgia",
+    "alimentos", "bebidas", "logistica", "transporte", "transportes",
+    "tecnologia", "investimentos", "investimento", "grupo", "nacional",
+    "internacional", "global", "sul", "norte", "leste", "oeste", "centro",
+    "minas", "gerais", "paulo", "rio", "catarina", "parana", "brasilia",
+    "estado", "estadual", "federal", "novo", "nova", "grande", "rede", "redes",
+    "sistema", "sistemas", "solucoes", "saude", "educacao", "varejo",
+    "america", "latina", "central", "unidos", "estados", "para", "sobre",
+    "alianca", "porto", "azul", "gol", "lojas", "vale",
+}
+
+_ALIASES_EMP_EXTRA: dict[str, set[str]] = {
+    "PETR": {"petrobras"},
+    "CMIG": {"cemig"},
+    "ISAE": {"isa energia", "cteep", "trpl"},
+    "TAEE": {"taesa"},
+    "SANB": {"santander"},
+    "EGIE": {"engie", "tractebel"},
+    "SAPR": {"sanepar"},
+    "CSMG": {"copasa"},
+    "BBAS": {"banco do brasil"},
+    "ITUB": {"itau", "itau unibanco"},
+    "ITSA": {"itausa"},
+    "BBDC": {"bradesco"},
+    "ELET": {"eletrobras", "axia"},
+    "AXIA": {"axia", "eletrobras"},
+    "SBSP": {"sabesp"},
+    "CPLE": {"copel"},
+    "CPFE": {"cpfl"},
+    "EQTL": {"equatorial"},
+    "ENEV": {"eneva"},
+    "KLBN": {"klabin"},
+    "SUZB": {"suzano"},
+    "GGBR": {"gerdau"},
+    "CSNA": {"csn", "siderurgica nacional"},
+    "EMBR": {"embraer"},
+    "WEGE": {"weg"},
+    "RENT": {"localiza"},
+    "RADL": {"raia drogasil", "rd saude"},
+    "HAPV": {"hapvida"},
+    "ABEV": {"ambev"},
+    "JBSS": {"jbs"},
+    "BRFS": {"brf"},
+    "PRIO": {"prio", "petrorio"},
+    "BRAV": {"brava", "brava energia"},
+    "RECV": {"petroreconcavo"},
+    "UGPA": {"ultrapar", "ipiranga"},
+    "VBBR": {"vibra"},
+    "CSAN": {"cosan"},
+    "RAIL": {"rumo"},
+    "CCRO": {"ccr", "motiva"},
+    "MOTV": {"motiva", "ccr"},
+    "BPAC": {"btg", "btg pactual"},
+    "BRSR": {"banrisul"},
+    "PSSA": {"porto seguro"},
+    "BBSE": {"bb seguridade"},
+    "CXSE": {"caixa seguridade"},
+    "IRBR": {"irb", "irb brasil"},
+    "TOTS": {"totvs"},
+    "VIVT": {"vivo", "telefonica"},
+    "TIMS": {"tim brasil"},
+    "RDOR": {"rede dor"},
+    "FLRY": {"fleury"},
+    "CYRE": {"cyrela"},
+    "EZTC": {"eztec"},
+    "MRVE": {"mrv"},
+    "DIRR": {"direcional"},
+    "CURY": {"cury"},
+    "MULT": {"multiplan"},
+    "ALOS": {"allos"},
+    "IGTI": {"iguatemi"},
+    "MGLU": {"magalu", "magazine luiza"},
+    "LREN": {"renner", "lojas renner"},
+    "B3SA": {"b3"},
+    "AZUL": {"azul linhas aereas"},
+    "GOLL": {"gol linhas aereas"},
+    "VALE": {"vale s.a", "mineradora vale"},
+}
+
+
+def _extrair_aliases_nome(nome: str) -> set[str]:
+    out: set[str] = set()
+    if not nome:
+        return out
+    for parte in re.split(r"\s+[-–/()]\s+|\s*\(\s*|\s*\)\s*", nome):
+        p_norm = _norm_txt(" ".join(parte.split()))
+        if not p_norm:
+            continue
+        pals = [w for w in re.findall(r"[a-z0-9]+", p_norm) if len(w) >= 2]
+        if len(pals) >= 2:
+            frase = " ".join(pals)
+            if len(frase) >= 7:
+                out.add(frase)
+        for w in re.findall(r"[a-z]{4,}", p_norm):
+            if w not in _STOP_EMP_NEWS:
+                out.add(w)
     return out
 
 
-def _ler_sentimento_noticias_cache_lote(tickers_tuple: tuple[str, ...]) -> dict[str, dict]:
-    noticias_lote = _ler_noticias_cache_lote(tickers_tuple)
-    if not noticias_lote:
-        return {}
-    agora_ts = time.time()
+def _garantir_indice_empresas_noticias() -> dict:
+    idx_salvo = _ESTADO.get("news_emp_idx")
+    if idx_salvo:
+        return idx_salvo
     try:
         mapa_tk_cnpj, _ = carregar_mapa_cvm_tickers()
     except Exception:
@@ -1464,16 +1571,96 @@ def _ler_sentimento_noticias_cache_lote(tickers_tuple: tuple[str, ...]) -> dict[
         mapa_nomes_cvm = carregar_nomes_cvm_tickers()
     except Exception:
         mapa_nomes_cvm = {}
+    try:
+        mapa_pares_cvm = carregar_pares_nomes_cvm_cnpj()
+    except Exception:
+        mapa_pares_cvm = {}
 
-    _stop_emp = {
-        "brasil", "brasileiro", "brasileira", "companhia", "empresa", "empresas",
-        "participacoes", "participacao", "holding", "holdings", "servicos",
-        "comercio", "industria", "industrial", "energia", "eletrica", "banco",
-        "gestao", "empreendimentos", "imobiliarios", "imobiliario", "mineracao",
-        "siderurgia", "metalurgia", "alimentos", "logistica", "transporte",
-        "tecnologia", "investimentos", "grupo", "nacional", "sul", "norte",
-        "minas", "gerais", "paulo", "rio", "catarina", "parana", "brasilia",
-    }
+    raizes_emp: dict[str, set[str]] = {}
+    aliases_emp: dict[str, set[str]] = {}
+    for tk, cnpj in mapa_tk_cnpj.items():
+        emp_k = cnpj or tk[:4]
+        rz = tk[:4].upper()
+        raizes_emp.setdefault(emp_k, set()).add(rz)
+        al = aliases_emp.setdefault(emp_k, set())
+        al.update(_ALIASES_EMP_EXTRA.get(rz, set()))
+        if rz == "ISAE":
+            raizes_emp[emp_k].add("TRPL")
+        if cnpj in mapa_pares_cvm:
+            soc_c, com_c = mapa_pares_cvm[cnpj]
+            al.update(_extrair_aliases_nome(soc_c))
+            al.update(_extrair_aliases_nome(com_c))
+        if tk in mapa_nomes_cvm:
+            al.update(_extrair_aliases_nome(mapa_nomes_cvm[tk]))
+
+    idx_novo = {"mapa_tk_cnpj": mapa_tk_cnpj, "raizes_emp": raizes_emp, "aliases_emp": aliases_emp}
+    if mapa_tk_cnpj:
+        _ESTADO["news_emp_idx"] = idx_novo
+    return idx_novo
+
+
+def _obter_identidade_empresa_noticias(ticker: str) -> tuple[set[str], set[str], str]:
+    tk_up = str(ticker or "").strip().upper()
+    rz = tk_up[:4]
+    idx = _ESTADO.get("news_emp_idx") or {}
+    mapa_tk_cnpj = idx.get("mapa_tk_cnpj", {})
+    emp_k = mapa_tk_cnpj.get(tk_up) or rz
+    rz_set = set(idx.get("raizes_emp", {}).get(emp_k, set()))
+    rz_set.add(rz)
+    if rz == "ISAE":
+        rz_set.add("TRPL")
+    al_set = set(idx.get("aliases_emp", {}).get(emp_k, set()))
+    al_set.update(_ALIASES_EMP_EXTRA.get(rz, set()))
+
+    q_nome = ""
+    cands_q = sorted((a for a in al_set if len(a) >= 4), key=lambda x: (len(x.split()), len(x)))
+    if cands_q:
+        q_nome = cands_q[0]
+    return rz_set, al_set, q_nome
+
+
+def _titulo_pertence_empresa(titulo: str, rz_set: set[str], al_set: set[str]) -> bool:
+    tit_orig = (titulo or "").strip()
+    if not tit_orig:
+        return False
+    tit_up = tit_orig.upper()
+    tks_no_tit = {m[:4] for m in re.findall(r"\b[A-Z]{4}\d{1,2}\b", tit_up)}
+    if tks_no_tit & rz_set:
+        return True
+    tit_k = _norm_txt(tit_orig)
+    tit_k_limpo = re.sub(r"\bvale\s+a\s+pena\b|\bao\s+vivo\b", " ", tit_k)
+    if any(re.search(rf"\b{re.escape(al)}\b", tit_k_limpo) for al in al_set):
+        return True
+    if "VALE" in rz_set and re.search(r"\bVale\b(?!\s+a\s+pena)", tit_orig):
+        return True
+    if "BBAS" in rz_set and re.search(r"\bBB\b", tit_orig):
+        return True
+    if "TIMS" in rz_set and re.search(r"\bTIM\b", tit_orig):
+        return True
+    return False
+
+
+def _ler_noticias_cache_lote(tickers_tuple: tuple[str, ...]) -> dict[str, list[dict]]:
+    _garantir_indice_empresas_noticias()
+    out: dict[str, list[dict]] = {}
+    for tk in dict.fromkeys(tickers_tuple):
+        cached = _CACHE_NEWS.get(tk)
+        if cached is not _CACHE_MISS:
+            if getattr(cached, "falhou", False):
+                out[tk] = cached
+            else:
+                rz_set, al_set, _ = _obter_identidade_empresa_noticias(tk)
+                out[tk] = [it for it in cached if _titulo_pertence_empresa(it.get("titulo", ""), rz_set, al_set)]
+    return out
+
+
+def _ler_sentimento_noticias_cache_lote(tickers_tuple: tuple[str, ...]) -> dict[str, dict]:
+    noticias_lote = _ler_noticias_cache_lote(tickers_tuple)
+    if not noticias_lote:
+        return {}
+    agora_ts = time.time()
+    idx_emp = _garantir_indice_empresas_noticias()
+    mapa_tk_cnpj = idx_emp.get("mapa_tk_cnpj", {})
 
     por_empresa: dict[str, list[dict]] = {}
     raizes_emp: dict[str, set[str]] = {}
@@ -1482,11 +1669,9 @@ def _ler_sentimento_noticias_cache_lote(tickers_tuple: tuple[str, ...]) -> dict[
     ok_emp: dict[str, bool] = {}
     for tk, itens in noticias_lote.items():
         emp_k = mapa_tk_cnpj.get(tk) or tk[:4]
-        raizes_emp.setdefault(emp_k, set()).add(tk[:4].upper())
-        nm_tk = _norm_txt(mapa_nomes_cvm.get(tk, ""))
-        for w_nm in re.findall(r"[a-z]{4,}", nm_tk):
-            if w_nm not in _stop_emp:
-                aliases_emp.setdefault(emp_k, set()).add(w_nm)
+        rz_tk, al_tk, _ = _obter_identidade_empresa_noticias(tk)
+        raizes_emp.setdefault(emp_k, set()).update(rz_tk)
+        aliases_emp.setdefault(emp_k, set()).update(al_tk)
         if getattr(itens, "falhou", False):
             falhou_emp[emp_k] = True
             continue
@@ -1504,9 +1689,7 @@ def _ler_sentimento_noticias_cache_lote(tickers_tuple: tuple[str, ...]) -> dict[
             tit_k = _norm_txt(tit_orig)
             if not tit_k or tit_k in vistos_tit:
                 continue
-            # Valida atribuição: se cita outros tickers da B3 sem citar ticker ou nome desta empresa, descarta
-            tks_no_tit = {m[:4] for m in re.findall(r"\b[A-Z]{4}\d{1,2}\b", tit_orig.upper())}
-            if tks_no_tit and not (tks_no_tit & rz_set) and not any(re.search(rf"\b{re.escape(al)}\b", tit_k) for al in al_set):
+            if not _titulo_pertence_empresa(tit_orig, rz_set, al_set):
                 continue
             tag_n, cat_n, pts_n = _classificar_sentimento_noticia(
                 tit_orig, fonte=it.get("fonte", ""), link=it.get("link", "")
@@ -2689,11 +2872,12 @@ def _mapear_setor_cvm_para_fund(setor_ativ: str, denom_ref: str = "") -> str:
 
 
 @st.cache_data(ttl=86400, show_spinner=False, max_entries=2)
-def _carregar_cad_cia_aberta_completo() -> tuple[dict[str, str], dict[str, str], dict[str, str]]:
-    """Baixa cad_cia_aberta.csv uma única vez e retorna (cd_cvm->cnpj, cnpj->nome, cnpj->setor)."""
+def _carregar_cad_cia_aberta_completo() -> tuple[dict[str, str], dict[str, str], dict[str, str], dict[str, tuple[str, str]]]:
+    """Baixa cad_cia_aberta.csv uma única vez e retorna (cd_cvm->cnpj, cnpj->nome, cnpj->setor, cnpj->(soc,com))."""
     mapa_cod: dict[str, str] = {}
     mapa_cnpj_nome: dict[str, str] = {}
     mapa_cnpj_setor: dict[str, str] = {}
+    mapa_cnpj_pares: dict[str, tuple[str, str]] = {}
     try:
         with requests.get(
             "https://dados.cvm.gov.br/dados/CIA_ABERTA/CAD/DADOS/cad_cia_aberta.csv",
@@ -2701,7 +2885,7 @@ def _carregar_cad_cia_aberta_completo() -> tuple[dict[str, str], dict[str, str],
             timeout=20,
         ) as resp_cad:
             if resp_cad.status_code != 200:
-                return mapa_cod, mapa_cnpj_nome, mapa_cnpj_setor
+                return mapa_cod, mapa_cnpj_nome, mapa_cnpj_setor, mapa_cnpj_pares
             txt_cad = resp_cad.content.decode("latin-1", errors="replace")
         reader = csv.DictReader(io.StringIO(txt_cad, newline=""), delimiter=";")
         for row in reader:
@@ -2715,6 +2899,8 @@ def _carregar_cad_cia_aberta_completo() -> tuple[dict[str, str], dict[str, str],
             com_raw = str(row.get("DENOM_COMERC") or "")
             soc = formatar_nome_empresa_completo(soc_raw)
             com = formatar_nome_empresa_completo(com_raw)
+            if soc or com:
+                mapa_cnpj_pares[cnpj_c] = (soc, com)
             if soc and com:
                 soc_n = _norm_txt(soc)
                 com_n = _norm_txt(com)
@@ -2735,13 +2921,19 @@ def _carregar_cad_cia_aberta_completo() -> tuple[dict[str, str], dict[str, str],
     except Exception:
         pass
     gc.collect()
-    return mapa_cod, mapa_cnpj_nome, mapa_cnpj_setor
+    return mapa_cod, mapa_cnpj_nome, mapa_cnpj_setor, mapa_cnpj_pares
 
 
 def _carregar_cad_cia_aberta_cvm() -> tuple[dict[str, str], dict[str, str]]:
     """Retorna (mapa_cd_cvm_para_cnpj, mapa_cnpj_para_nome)."""
-    mapa_cod, mapa_cnpj_nome, _ = _carregar_cad_cia_aberta_completo()
+    mapa_cod, mapa_cnpj_nome, _, _ = _carregar_cad_cia_aberta_completo()
     return mapa_cod, mapa_cnpj_nome
+
+
+@st.cache_data(ttl=86400, show_spinner=False, max_entries=2)
+def carregar_pares_nomes_cvm_cnpj() -> dict[str, tuple[str, str]]:
+    _, _, _, mapa_cnpj_pares = _carregar_cad_cia_aberta_completo()
+    return mapa_cnpj_pares
 
 
 @st.cache_data(ttl=86400, show_spinner=False, max_entries=2)
@@ -2750,7 +2942,7 @@ def carregar_setores_cvm_tickers() -> dict[str, str]:
     mapa_tk, _ = carregar_mapa_cvm_tickers()
     if not mapa_tk:
         return {}
-    _, _, mapa_cnpj_setor = _carregar_cad_cia_aberta_completo()
+    _, _, mapa_cnpj_setor, _ = _carregar_cad_cia_aberta_completo()
     if not mapa_cnpj_setor:
         return {}
     return {tk: mapa_cnpj_setor[cnpj] for tk, cnpj in mapa_tk.items() if cnpj in mapa_cnpj_setor}

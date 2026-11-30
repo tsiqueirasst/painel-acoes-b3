@@ -5572,6 +5572,44 @@ def badge_veredito_html(veredito: str) -> str:
     )
 
 
+def _estilo_linha_veredito(veredito: str) -> tuple[str, str]:
+    v = str(veredito or "")
+    if v.startswith("🟢"):
+        return (
+            "linear-gradient(135deg, rgba(34,197,94,0.20) 0%, rgba(10,28,20,0.94) 60%, rgba(12,20,17,0.98) 100%)",
+            "rgba(34,197,94,0.46)",
+        )
+    if v.startswith("🔵"):
+        return (
+            "linear-gradient(135deg, rgba(59,130,246,0.20) 0%, rgba(12,22,42,0.94) 60%, rgba(11,17,32,0.98) 100%)",
+            "rgba(59,130,246,0.48)",
+        )
+    if v.startswith("🟣"):
+        return (
+            "linear-gradient(135deg, rgba(168,85,247,0.20) 0%, rgba(24,14,40,0.94) 60%, rgba(17,11,28,0.98) 100%)",
+            "rgba(168,85,247,0.48)",
+        )
+    if v.startswith("🟠"):
+        return (
+            "linear-gradient(135deg, rgba(249,115,22,0.20) 0%, rgba(34,19,10,0.94) 60%, rgba(24,15,10,0.98) 100%)",
+            "rgba(249,115,22,0.48)",
+        )
+    if v.startswith("🟡"):
+        return (
+            "linear-gradient(135deg, rgba(234,179,8,0.19) 0%, rgba(28,22,10,0.94) 60%, rgba(20,17,12,0.98) 100%)",
+            "rgba(234,179,8,0.46)",
+        )
+    if v.startswith("🔴"):
+        return (
+            "linear-gradient(135deg, rgba(239,68,68,0.20) 0%, rgba(30,12,15,0.94) 60%, rgba(22,13,15,0.98) 100%)",
+            "rgba(239,68,68,0.48)",
+        )
+    return (
+        "linear-gradient(135deg, rgba(148,163,184,0.14) 0%, rgba(15,23,42,0.92) 60%, rgba(17,24,39,0.98) 100%)",
+        "rgba(148,163,184,0.35)",
+    )
+
+
 def _dados_faixa_preco(r: dict) -> dict:
     cot = float(r.get("cotacao") or 0.0)
     teto_m = r.get("preco_teto_modelo")
@@ -7702,31 +7740,24 @@ def render_grafico_e_tabela_ativo(
             news_html_rx = partes_just_rx[1].strip() if len(partes_just_rx) > 1 else ""
             logo_hero_rx = html_logo_ativo(ticker, logo_fb_rx, size=48, radius=10)
             faixa_rx_html = fmt_faixa_preco_html(base_ativo, margin_css="0")
+            hero_bg, hero_bd = _estilo_linha_veredito(veredito_r)
             d_fp_hero = _dados_faixa_preco(base_ativo)
             if d_fp_hero["tem_dados"] and d_fp_hero["cor_ver"] == "#22c55e":
-                hero_bg = "linear-gradient(135deg, rgba(34,197,94,0.20) 0%, rgba(10,28,20,0.94) 60%, rgba(12,20,17,0.98) 100%)"
-                hero_bd = "rgba(34,197,94,0.46)"
                 hero_tag_lbl = "OPORTUNIDADE"
                 hero_tag_bg = "rgba(34,197,94,0.20)"
                 hero_tag_fg = "#4ade80"
                 hero_tag_bd = "rgba(34,197,94,0.46)"
             elif d_fp_hero["tem_dados"] and d_fp_hero["cor_ver"] == "#ef4444":
-                hero_bg = "linear-gradient(135deg, rgba(239,68,68,0.20) 0%, rgba(30,12,15,0.94) 60%, rgba(22,13,15,0.98) 100%)"
-                hero_bd = "rgba(239,68,68,0.48)"
                 hero_tag_lbl = "SOBREPREÇO"
                 hero_tag_bg = "rgba(239,68,68,0.20)"
                 hero_tag_fg = "#f87171"
                 hero_tag_bd = "rgba(239,68,68,0.48)"
             elif d_fp_hero["tem_dados"]:
-                hero_bg = "linear-gradient(135deg, rgba(234,179,8,0.19) 0%, rgba(28,22,10,0.94) 60%, rgba(20,17,12,0.98) 100%)"
-                hero_bd = "rgba(234,179,8,0.46)"
                 hero_tag_lbl = "ZONA NEUTRA"
                 hero_tag_bg = "rgba(234,179,8,0.20)"
                 hero_tag_fg = "#facc15"
                 hero_tag_bd = "rgba(234,179,8,0.46)"
             else:
-                hero_bg = "linear-gradient(135deg, rgba(148,163,184,0.14) 0%, rgba(15,23,42,0.92) 60%, rgba(17,24,39,0.98) 100%)"
-                hero_bd = "rgba(148,163,184,0.35)"
                 hero_tag_lbl = "INDISPONÍVEL"
                 hero_tag_bg = "rgba(148,163,184,0.16)"
                 hero_tag_fg = "#cbd5e1"
@@ -10636,10 +10667,15 @@ with tab1:
             elif "ver" in st.query_params:
                 del st.query_params["ver"]
 
+        def _marcar_ranking_ativo():
+            st.session_state["_scroll_to_ranking"] = True
+            st.session_state["_rank_expanded_once"] = True
+
         def _sync_ver_rank():
             val = list(st.session_state["tab1_filtro_ver_rank"])
             st.session_state["tab1_filtro_veredito_val"] = val
             st.session_state["tab1_filtro_ver_tab"] = val
+            _marcar_ranking_ativo()
             if val:
                 st.query_params["ver"] = val
             elif "ver" in st.query_params:
@@ -12119,14 +12155,24 @@ with tab1:
         if st.session_state.get("rank_uma_classe", True):
             lista_rank_base = deduplicar_por_empresa(lista_rank_base, _mapa_tk_cnpj_div)
         total_rank = len(lista_rank_base)
+        _base_rk_sv = resultados_tab_ord
+        if busca_tabela and busca_tabela.strip():
+            _termo_rk_sv = busca_tabela.strip().upper()
+            _base_rk_sv = [r for r in _base_rk_sv if _termo_rk_sv in r["ticker"] or _termo_rk_sv in r["nome"].upper()]
+        _lista_rk_sv = [r for r in _base_rk_sv if r.get("_rankeado")]
+        if st.session_state.get("rank_uma_classe", True):
+            _lista_rk_sv = deduplicar_por_empresa(_lista_rk_sv, _mapa_tk_cnpj_div)
+        total_rank_sem_ver = len(_lista_rk_sv)
         tit_rank_exp = (
-            f"🏆 Ranking de Atratividade (Tabela Rankeada — até {total_rank} ativos) — clique para minimizar/maximizar"
-            if total_rank > 0
+            f"🏆 Ranking de Atratividade (Tabela Rankeada — até {total_rank_sem_ver} ativos) — clique para minimizar/maximizar"
+            if total_rank_sem_ver > 0
             else "🏆 Ranking de Atratividade (sob demanda) — clique para minimizar/maximizar"
         )
-        with st.expander(tit_rank_exp, expanded=False):
+        _rk_exp_default = st.session_state.pop("_rank_expanded_once", False)
+        st.markdown("<div id='ranking-atratividade-anchor'></div>", unsafe_allow_html=True)
+        with st.expander(tit_rank_exp, expanded=_rk_exp_default):
             with st.container(border=True):
-                st.markdown("<span class='painel-analise-host' style='display:none;'></span>", unsafe_allow_html=True)
+                st.markdown("<span class='painel-analise-host rk-expander-host' style='display:none;'></span>", unsafe_allow_html=True)
                 c_rk_tit, c_rk_dic = st.columns([3.5, 1.0], vertical_alignment="center")
                 with c_rk_tit:
                     st.markdown("<div style='font-size:13.5px; font-weight:700; letter-spacing:0.5px; line-height:1.2;'>MODO DE ANÁLISE</div>", unsafe_allow_html=True)
@@ -12157,6 +12203,7 @@ with tab1:
                                 st.session_state["tab1_modo_score_tab"] = lbl_full_mrk
                                 st.session_state["tab1_modo_score_rank"] = lbl_full_mrk
                                 st.query_params["modo"] = lbl_full_mrk
+                                _marcar_ranking_ativo()
                                 st.rerun()
 
                 st.markdown("<div style='margin:2px 0; border-top:1px solid rgba(128,128,128,0.22);'></div>", unsafe_allow_html=True)
@@ -12168,6 +12215,7 @@ with tab1:
                         "Mostrar só a classe mais líquida de cada empresa (PETR3/PETR4, TAEE3/4/11...)",
                         value=True,
                         key="rank_uma_classe",
+                        on_change=_marcar_ranking_ativo,
                     )
                 with c_rk_ver:
                     st.multiselect(
@@ -12178,16 +12226,22 @@ with tab1:
                         on_change=_sync_ver_rank,
                     )
                 with c_rk_qtd:
-                    qtd_val_def = min(100, max(1, total_rank)) if total_rank > 0 else 50
-                    if "qtd_ranking_input" in st.session_state and total_rank > 0 and st.session_state["qtd_ranking_input"] > total_rank:
-                        st.session_state["qtd_ranking_input"] = total_rank
+                    if total_rank > 0:
+                        if st.session_state.get("_last_total_rank_rk") != total_rank or "qtd_ranking_input" not in st.session_state:
+                            st.session_state["qtd_ranking_input"] = total_rank
+                            st.session_state["_last_total_rank_rk"] = total_rank
+                        elif st.session_state["qtd_ranking_input"] > total_rank:
+                            st.session_state["qtd_ranking_input"] = total_rank
+                    else:
+                        st.session_state["qtd_ranking_input"] = 1
+                        st.session_state["_last_total_rank_rk"] = 0
                     qtd_ranking = st.number_input(
                         "Exibir",
                         min_value=1,
                         max_value=max(1, total_rank),
-                        value=min(qtd_val_def, max(1, total_rank)),
                         step=10,
                         key="qtd_ranking_input",
+                        on_change=_marcar_ranking_ativo,
                     )
 
                 opcoes_rank_busca = []
@@ -12208,6 +12262,7 @@ with tab1:
                     options=opcoes_rank_busca,
                     placeholder="Digite sigla ou nome (ex: PETR4, Petrobras, TAEE11, Taesa) — vazio mostra os Top N",
                     key="rank_filtro_ativos_esp",
+                    on_change=_marcar_ranking_ativo,
                 )
 
             if total_rank == 0:
@@ -12275,31 +12330,25 @@ with tab1:
                     logo_hero_item = html_logo_ativo(tk_item, logo_fb_item, size=48, radius=10)
                     faixa_item_html = fmt_faixa_preco_html(r, margin_css="0")
 
+                    hero_bg_rk, hero_bd_rk = _estilo_linha_veredito(veredito_item)
                     d_fp_item = _dados_faixa_preco(r)
                     if d_fp_item["tem_dados"] and d_fp_item["cor_ver"] == "#22c55e":
-                        hero_bg_rk = "linear-gradient(135deg, rgba(34,197,94,0.20) 0%, rgba(10,28,20,0.94) 60%, rgba(12,20,17,0.98) 100%)"
-                        hero_bd_rk = "rgba(34,197,94,0.46)"
                         hero_tag_lbl_rk = "OPORTUNIDADE"
                         hero_tag_bg_rk = "rgba(34,197,94,0.20)"
                         hero_tag_fg_rk = "#4ade80"
                         hero_tag_bd_rk = "rgba(34,197,94,0.46)"
                     elif d_fp_item["tem_dados"] and d_fp_item["cor_ver"] == "#ef4444":
-                        hero_bg_rk = "linear-gradient(135deg, rgba(239,68,68,0.20) 0%, rgba(30,12,15,0.94) 60%, rgba(22,13,15,0.98) 100%)"
-                        hero_bd_rk = "rgba(239,68,68,0.48)"
                         hero_tag_lbl_rk = "SOBREPREÇO"
                         hero_tag_bg_rk = "rgba(239,68,68,0.20)"
                         hero_tag_fg_rk = "#f87171"
                         hero_tag_bd_rk = "rgba(239,68,68,0.48)"
                     elif d_fp_item["tem_dados"]:
-                        hero_bg_rk = "linear-gradient(135deg, rgba(234,179,8,0.19) 0%, rgba(28,22,10,0.94) 60%, rgba(20,17,12,0.98) 100%)"
-                        hero_bd_rk = "rgba(234,179,8,0.46)"
                         hero_tag_lbl_rk = "ZONA NEUTRA"
                         hero_tag_bg_rk = "rgba(234,179,8,0.20)"
+                        hero_tag_fg = "#facc15"
                         hero_tag_fg_rk = "#facc15"
                         hero_tag_bd_rk = "rgba(234,179,8,0.46)"
                     else:
-                        hero_bg_rk = "linear-gradient(135deg, rgba(148,163,184,0.14) 0%, rgba(15,23,42,0.92) 60%, rgba(17,24,39,0.98) 100%)"
-                        hero_bd_rk = "rgba(148,163,184,0.35)"
                         hero_tag_lbl_rk = "INDISPONÍVEL"
                         hero_tag_bg_rk = "rgba(148,163,184,0.16)"
                         hero_tag_fg_rk = "#cbd5e1"
@@ -12323,7 +12372,7 @@ with tab1:
                     )
 
                     st.markdown(
-                        "<details class='rk-asset-card' open>"
+                        "<details class='rk-asset-card'>"
                         "<summary class='rk-asset-summary' title='Clique para minimizar ou maximizar'>"
                         f"<div style='background:{hero_bg_rk}; border:1px solid {hero_bd_rk}; border-radius:12px; padding:13px 18px; "
                         "display:flex; justify-content:space-between; align-items:center; gap:14px; flex-wrap:wrap; box-sizing:border-box;'>"
@@ -12435,6 +12484,34 @@ with tab1:
                         "</details>",
                         unsafe_allow_html=True,
                     )
+
+        if st.session_state.pop("_scroll_to_ranking", False):
+            _js_scroll_rk = """
+            <script>
+            /* scroll-rk-__NONCE__ */
+            (function() {
+                const pWin = __USE_PARENT__ ? window.parent : window;
+                const pDoc = pWin.document;
+                const runScroll = function() {
+                    const det = pDoc.querySelector('[data-testid="stExpander"]:has(.rk-expander-host) details');
+                    if (det && !det.open) {
+                        const sum = det.querySelector('summary');
+                        if (sum) sum.click(); else det.open = true;
+                    }
+                    const anc = pDoc.getElementById("ranking-atratividade-anchor");
+                    if (anc) {
+                        anc.scrollIntoView({ behavior: "instant", block: "start" });
+                    }
+                };
+                setTimeout(function() { pWin.requestAnimationFrame(runScroll); }, 60);
+                setTimeout(runScroll, 220);
+            })();
+            </script>
+            """.replace("__NONCE__", str(time.time_ns())).replace("__USE_PARENT__", "false" if _usa_st_html else "true")
+            if _usa_st_html:
+                st.html(_js_scroll_rk, unsafe_allow_javascript=True)
+            else:
+                components.html(_js_scroll_rk, height=0)
 
         # --- SETOR DE ÚLTIMAS NOTÍCIAS E FATOS RELEVANTES (ABAIXO DO RANKING) ---
         ativos_para_news = exibir if exibir else lista_rank_base

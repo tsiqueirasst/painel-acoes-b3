@@ -7120,9 +7120,50 @@ def render_grafico_e_tabela_ativo(
                     "</tr>"
                 )
 
+            logo_hf = html_logo_ativo(ticker, logo_fb_rx, size=44, radius=9)
+            setor_hf = (base_ativo or {}).get("setor_nome") or (base_ativo or {}).get("setor_oficial") or ""
+            sub_hf_parts = [p for p in (nome if (nome and nome != ticker) else "", setor_hf) if p]
+            sub_hf_txt = " · ".join(sub_hf_parts)
+            sub_hf_html = f"<div style='font-size:12px; opacity:0.72; margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;'>{html.escape(sub_hf_txt)}</div>" if sub_hf_txt else ""
+            cot_hf = float((base_ativo or {}).get("cotacao") or 0.0)
+            pl_hf = (base_ativo or {}).get("pl")
+            pvp_hf = (base_ativo or {}).get("pvp")
+            roe_hf = (base_ativo or {}).get("roe")
+            fonte_lbl_hf = "CVM (DFP/ITR)" if fonte_anual == "CVM" else "Yahoo Finance"
+            pills_hf = []
+            if pl_hf is not None:
+                pills_hf.append(f"<span style='padding:2px 8px; border-radius:999px; font-size:11.5px; background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.12);'>P/L: <strong>{fmt_num(pl_hf)}</strong></span>")
+            if pvp_hf is not None:
+                pills_hf.append(f"<span style='padding:2px 8px; border-radius:999px; font-size:11.5px; background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.12);'>P/VP: <strong>{fmt_num(pvp_hf)}</strong></span>")
+            if roe_hf is not None:
+                pills_hf.append(f"<span style='padding:2px 8px; border-radius:999px; font-size:11.5px; background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.12);'>ROE: <strong>{fmt_num(roe_hf, 1)}%</strong></span>")
+            cot_hf_html = f"<span style='font-size:22px; font-weight:800; color:#f8fafc; line-height:1.1;'>R$ {fmt_num(cot_hf)}</span>" if cot_hf > 0 else ""
+
+            hdr_hf_html = (
+                "<div style='display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:14px; margin:2px 0 12px 0;'>"
+                "<div style='display:flex; align-items:center; gap:16px; flex-wrap:wrap;'>"
+                "<div style='background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.11); border-radius:12px; "
+                "padding:10px 14px; display:flex; align-items:center; gap:12px; min-width:0;'>"
+                f"{logo_hf}"
+                "<div style='min-width:0;'>"
+                f"<div style='font-size:16px; font-weight:800; color:#f8fafc; line-height:1.15; white-space:nowrap;'>HISTÓRICO {html.escape(ticker)}</div>"
+                f"{sub_hf_html}"
+                "</div>"
+                "</div>"
+                "<div>"
+                f"<div style='font-size:11.5px; opacity:0.68; letter-spacing:0.4px;'>BVMF • {html.escape(ticker)} · Fonte: {html.escape(fonte_lbl_hf)}</div>"
+                "<div style='display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin-top:3px;'>"
+                f"{cot_hf_html}"
+                f"{''.join(pills_hf)}"
+                "</div>"
+                "</div>"
+                "</div>"
+                "</div>"
+            )
+
             css_h = (
                 "<style>"
-                ".hist-wrap{width:100%;overflow-x:auto;overflow-y:hidden;margin:12px 0;}"
+                ".hist-wrap{width:100%;overflow-x:auto;overflow-y:hidden;margin:0 0 10px 0;}"
                 ".hist-table{width:100%;border-collapse:collapse;font-size:13px;text-align:center;}"
                 ".hist-table th{background-color:rgba(128,128,128,0.18);padding:10px 8px;border-bottom:2px solid rgba(128,128,128,0.35);font-weight:600;white-space:nowrap;}"
                 ".hist-table td{padding:9px 8px;border-bottom:1px solid rgba(128,128,128,0.2);white-space:nowrap;}"
@@ -7130,7 +7171,7 @@ def render_grafico_e_tabela_ativo(
                 "</style>"
             )
             html_h = (
-                f"{css_h}<div class='hist-wrap'><table class='hist-table'><thead><tr>"
+                f"{css_h}{hdr_hf_html}<div class='hist-wrap'><table class='hist-table'><thead><tr>"
                 "<th title='Ano do exercício fiscal, ÚLT. 12M (acumulado 12 meses), MÉDIA histórica e ATUAL'>Ano</th>"
                 "<th title='Preço sobre Lucro: quantos anos o lucro do período levaria para pagar o valor de mercado'>P/L</th>"
                 "<th title='Preço sobre Valor Patrimonial: valor de mercado dividido pelo patrimônio líquido'>P/VP</th>"

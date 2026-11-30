@@ -7745,7 +7745,8 @@ def render_grafico_e_tabela_ativo(
             )
 
             st.markdown(
-                "<div style='display:flex; flex-direction:column; gap:12px; margin:2px 0 16px 0; width:100%; box-sizing:border-box;'>"
+                "<details class='rk-asset-card' open>"
+                "<summary class='rk-asset-summary' title='Clique para minimizar ou maximizar'>"
                 f"<div style='background:{hero_bg}; "
                 f"border:1px solid {hero_bd}; border-radius:12px; padding:13px 18px; "
                 "display:flex; justify-content:space-between; align-items:center; gap:14px; flex-wrap:wrap; box-sizing:border-box;'>"
@@ -7774,8 +7775,11 @@ def render_grafico_e_tabela_ativo(
                 "<div style='display:flex; align-items:center; gap:10px; flex-shrink:0;'>"
                 f"<span style='height:48px; box-sizing:border-box; display:inline-flex; align-items:center; justify-content:center; padding:0 16px; border-radius:10px; font-size:12px; font-weight:800; letter-spacing:0.5px; background:{hero_tag_bg}; color:{hero_tag_fg}; border:1px solid {hero_tag_bd}; white-space:nowrap;'>{hero_tag_lbl}</span>"
                 f"{logo_hero_rx}"
+                "<span class='rk-chev' style='font-size:14px; opacity:0.65; margin-left:2px;'>▾</span>"
                 "</div>"
                 "</div>"
+                "</summary>"
+                "<div style='display:flex; flex-direction:column; gap:12px; margin-top:12px; width:100%; box-sizing:border-box;'>"
                 "<div style='display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:12px; align-items:stretch;'>"
                 f"<div title='Score de Longo Prazo (0 a 100): avalia Valuation com trava de confiança, Rentabilidade, Saúde Financeira e Notícias.' "
                 "style='background:linear-gradient(145deg, rgba(59,130,246,0.16) 0%, rgba(13,21,38,0.95) 100%); border:1px solid rgba(59,130,246,0.42); "
@@ -7850,7 +7854,8 @@ def render_grafico_e_tabela_ativo(
                 "</div>"
                 "</div>"
                 f"{bloco_news_card_html}"
-                "</div>",
+                "</div>"
+                "</details>",
                 unsafe_allow_html=True,
             )
 
@@ -9414,6 +9419,23 @@ st.markdown(
     "[data-testid='stMainBlockContainer']{"
     "overflow:visible!important;height:auto!important;max-height:none!important;}"
     "div[data-testid='stExpander']{margin-bottom:10px;border-radius:8px;}"
+    "div[data-testid='stElementContainer']:has(.rk-filtros-host),"
+    "div.element-container:has(.rk-filtros-host){display:none!important;margin:0!important;padding:0!important;height:0!important;}"
+    "div[data-testid='stHorizontalBlock']:has(.rk-filtros-host){align-items:flex-end!important;}"
+    "div[data-testid='stHorizontalBlock']:has(.rk-filtros-host) [data-testid='stColumn']{margin-bottom:0!important;}"
+    "div[data-testid='stHorizontalBlock']:has(.rk-filtros-host) [data-testid='stCheckbox']{min-height:40px!important;display:flex!important;align-items:center!important;margin-bottom:0!important;padding-bottom:0!important;}"
+    "div[data-testid='stHorizontalBlock']:has(.rk-filtros-host) [data-testid='stCheckbox'] label{min-height:40px!important;display:flex!important;align-items:center!important;margin-bottom:0!important;}"
+    "div[data-testid='stHorizontalBlock']:has(.rk-filtros-host) [data-testid='stMultiSelect'],"
+    "div[data-testid='stHorizontalBlock']:has(.rk-filtros-host) [data-testid='stNumberInput']{margin-bottom:0!important;}"
+    "div[data-testid='stHorizontalBlock']:has(.rk-filtros-host) [data-testid='stMultiSelect'] [data-baseweb='select']>div,"
+    "div[data-testid='stHorizontalBlock']:has(.rk-filtros-host) [data-testid='stNumberInput'] div[data-baseweb='input']{min-height:40px!important;}"
+    "details.rk-asset-card{border:1px solid rgba(148,163,184,0.34);border-radius:14px;padding:14px;margin:8px 0 16px 0;background:rgba(255,255,255,0.018);box-shadow:0 4px 18px rgba(0,0,0,0.24);box-sizing:border-box;width:100%;}"
+    "details.rk-asset-card>summary.rk-asset-summary{list-style:none;cursor:pointer;outline:none;user-select:none;}"
+    "details.rk-asset-card>summary.rk-asset-summary::-webkit-details-marker{display:none;}"
+    "details.rk-asset-card>summary.rk-asset-summary::marker{display:none;content:'';}"
+    "details.rk-asset-card>summary.rk-asset-summary:hover>div{filter:brightness(1.07);}"
+    "details.rk-asset-card .rk-chev{transition:transform 0.18s ease;display:inline-block;}"
+    "details.rk-asset-card:not([open]) .rk-chev{transform:rotate(-90deg);}"
     "</style>",
     unsafe_allow_html=True,
 )
@@ -12104,13 +12126,14 @@ with tab1:
         )
         with st.expander(tit_rank_exp, expanded=False):
             with st.container(border=True):
-                st.markdown(
-                    "<span class='painel-analise-host' style='display:none;'></span>"
-                    "<div style='display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;'>"
-                    "<div style='font-size:13.5px; font-weight:700; letter-spacing:0.5px;'>MODO DE ANÁLISE / SCORE</div>"
-                    "</div>",
-                    unsafe_allow_html=True,
-                )
+                st.markdown("<span class='painel-analise-host' style='display:none;'></span>", unsafe_allow_html=True)
+                c_rk_tit, c_rk_dic = st.columns([3.5, 1.0], vertical_alignment="center")
+                with c_rk_tit:
+                    st.markdown("<div style='font-size:13.5px; font-weight:700; letter-spacing:0.5px; line-height:1.2;'>MODO DE ANÁLISE</div>", unsafe_allow_html=True)
+                with c_rk_dic:
+                    st.markdown("<span class='painel-link-host' style='display:none;'></span>", unsafe_allow_html=True)
+                    if st.button("📖 Dicionário", key="btn_dic_rank"):
+                        modal_dicionario()
 
                 modos_ui_rk = [
                     ("🏆 Geral", "🏆 Geral (Melhor Compra Equilibrada)"),
@@ -12120,6 +12143,8 @@ with tab1:
                 cols_m_rk = st.columns(3, gap="small")
                 for idx_mrk, (col_mrk, (lbl_curto_mrk, lbl_full_mrk)) in enumerate(zip(cols_m_rk, modos_ui_rk)):
                     with col_mrk:
+                        if idx_mrk == 0:
+                            st.markdown("<span class='painel-modo-host' style='display:none;'></span>", unsafe_allow_html=True)
                         eh_sel_mrk = (st.session_state["tab1_modo_score_val"] == lbl_full_mrk)
                         if st.button(
                             lbl_curto_mrk,
@@ -12134,10 +12159,11 @@ with tab1:
                                 st.query_params["modo"] = lbl_full_mrk
                                 st.rerun()
 
-                st.markdown("<div style='margin:8px 0 10px 0; border-top:1px solid rgba(128,128,128,0.22);'></div>", unsafe_allow_html=True)
+                st.markdown("<div style='margin:2px 0; border-top:1px solid rgba(128,128,128,0.22);'></div>", unsafe_allow_html=True)
 
                 c_rk_chk, c_rk_ver, c_rk_qtd = st.columns([1.6, 2.0, 0.8], vertical_alignment="bottom")
                 with c_rk_chk:
+                    st.markdown("<span class='rk-filtros-host' style='display:none;'></span>", unsafe_allow_html=True)
                     st.checkbox(
                         "Mostrar só a classe mais líquida de cada empresa (PETR3/PETR4, TAEE3/4/11...)",
                         value=True,
@@ -12297,7 +12323,8 @@ with tab1:
                     )
 
                     st.markdown(
-                        "<div style='display:flex; flex-direction:column; gap:12px; margin:6px 0 16px 0; width:100%; box-sizing:border-box;'>"
+                        "<details class='rk-asset-card' open>"
+                        "<summary class='rk-asset-summary' title='Clique para minimizar ou maximizar'>"
                         f"<div style='background:{hero_bg_rk}; border:1px solid {hero_bd_rk}; border-radius:12px; padding:13px 18px; "
                         "display:flex; justify-content:space-between; align-items:center; gap:14px; flex-wrap:wrap; box-sizing:border-box;'>"
                         "<div style='display:flex; align-items:center; gap:14px; min-width:0; flex:1 1 320px;'>"
@@ -12325,8 +12352,11 @@ with tab1:
                         "<div style='display:flex; align-items:center; gap:10px; flex-shrink:0;'>"
                         f"<span style='height:48px; box-sizing:border-box; display:inline-flex; align-items:center; justify-content:center; padding:0 16px; border-radius:10px; font-size:12px; font-weight:800; letter-spacing:0.5px; background:{hero_tag_bg_rk}; color:{hero_tag_fg_rk}; border:1px solid {hero_tag_bd_rk}; white-space:nowrap;'>{hero_tag_lbl_rk}</span>"
                         f"{logo_hero_item}"
+                        "<span class='rk-chev' style='font-size:14px; opacity:0.65; margin-left:2px;'>▾</span>"
                         "</div>"
                         "</div>"
+                        "</summary>"
+                        "<div style='display:flex; flex-direction:column; gap:12px; margin-top:12px; width:100%; box-sizing:border-box;'>"
                         "<div style='display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:12px; align-items:stretch;'>"
                         f"<div title='Score de Longo Prazo (0 a 100): avalia Valuation com trava de confiança, Rentabilidade, Saúde Financeira e Notícias.' "
                         "style='background:linear-gradient(145deg, rgba(59,130,246,0.16) 0%, rgba(13,21,38,0.95) 100%); border:1px solid rgba(59,130,246,0.42); "
@@ -12401,7 +12431,8 @@ with tab1:
                         "</div>"
                         "</div>"
                         f"{bloco_news_rk_html}"
-                        "</div>",
+                        "</div>"
+                        "</details>",
                         unsafe_allow_html=True,
                     )
 

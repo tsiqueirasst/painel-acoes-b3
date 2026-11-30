@@ -4667,8 +4667,8 @@ def render_widget_ibov_google():
             st.rerun()
 
         with st.container(border=True):
-            st.markdown("<span class='ibov-chart-inner-host' style='display:none;'></span>", unsafe_allow_html=True)
             st.markdown(
+                "<span class='ibov-chart-inner-host' style='display:none;'></span>"
                 "<div style='display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:2px;'>"
                 "<div style='display:flex; align-items:center; gap:9px;'>"
                 "<div style='width:30px; height:30px; border-radius:7px; background:rgba(148,163,184,0.12); border:1px solid rgba(148,163,184,0.24); "
@@ -4804,7 +4804,7 @@ def render_widget_ibov_google():
         b52_s = fmt_num(dados_ib["bai_52s"]) if dados_ib.get("bai_52s") is not None else "—"
 
         st.markdown(
-            "<div class='ibov-cards-bot' style='display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px;'>"
+            "<div class='ibov-cards-bot' style='display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; margin:0 0 6px 0;'>"
             "<div style='background:linear-gradient(145deg, rgba(59,130,246,0.12) 0%, rgba(13,20,36,0.94) 100%); border:1px solid rgba(59,130,246,0.34); border-radius:10px; padding:8px 10px; display:flex; align-items:center; gap:9px;'>"
             "<span style='width:26px; height:26px; border-radius:50%; background:rgba(59,130,246,0.20); border:1px solid rgba(96,165,250,0.55); color:#60a5fa; font-size:12px; font-weight:800; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;'>↗</span>"
             "<div style='min-width:0;'><div style='font-size:10.5px; opacity:0.72;'>Abertura</div>"

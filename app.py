@@ -12621,22 +12621,111 @@ with tab1:
                         with st.spinner(f"Buscando últimas notícias no Google News para {len(alvo_news)} ativo(s)..."):
                             noticias_dict = buscar_noticias_lote(tuple(alvo_news))
 
-                    mapa_nomes_tab = {r["ticker"]: r["nome"] for r in resultados}
+                    mapa_res_nw = {r["ticker"]: r for r in resultados}
+                    st.markdown(
+                        "<style>"
+                        "details.nw-asset-card{border:1px solid rgba(59,130,246,0.34);border-radius:12px;background:linear-gradient(145deg,rgba(16,28,54,0.36) 0%,rgba(10,16,28,0.96) 100%);margin:6px 0 12px 0;overflow:hidden;box-shadow:0 4px 16px rgba(0,0,0,0.22);box-sizing:border-box;width:100%;}"
+                        "details.nw-asset-card>summary.nw-asset-summary{list-style:none;cursor:pointer;outline:none;user-select:none;padding:11px 16px;background:linear-gradient(90deg,rgba(30,58,138,0.24) 0%,rgba(15,23,42,0.75) 100%);display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;}"
+                        "details.nw-asset-card[open]>summary.nw-asset-summary{border-bottom:1px solid rgba(59,130,246,0.24);}"
+                        "details.nw-asset-card>summary.nw-asset-summary:hover{background:linear-gradient(90deg,rgba(30,58,138,0.34) 0%,rgba(15,23,42,0.88) 100%);}"
+                        "details.nw-asset-card>summary.nw-asset-summary::-webkit-details-marker{display:none;}"
+                        "details.nw-asset-card>summary.nw-asset-summary::marker{display:none;content:'';}"
+                        "details.nw-asset-card .nw-chev{transition:transform 0.18s ease;display:inline-block;}"
+                        "details.nw-asset-card:not([open]) .nw-chev{transform:rotate(-90deg);}"
+                        ".nw-row{display:grid;grid-template-columns:172px minmax(200px,1fr) 185px 145px 20px;align-items:center;gap:12px;padding:9px 16px;border-bottom:1px solid rgba(255,255,255,0.06);font-size:13px;line-height:1.35;transition:background 0.14s ease;}"
+                        ".nw-row:hover{background:rgba(59,130,246,0.08);}"
+                        ".nw-row:last-child{border-bottom:none;}"
+                        ".nw-link{color:#60a5fa!important;font-weight:500;text-decoration:none!important;display:block;}"
+                        ".nw-link:hover{text-decoration:underline!important;color:#93c5fd!important;}"
+                        ".nw-arrow{color:#3b82f6!important;font-size:18px;font-weight:700;text-decoration:none!important;text-align:right;display:block;line-height:1;}"
+                        "@media(max-width:900px){.nw-row{grid-template-columns:1fr;gap:5px;padding:10px 14px;}}"
+                        "</style>",
+                        unsafe_allow_html=True,
+                    )
                     for t_n in alvo_news:
                         lista_n = noticias_dict.get(t_n, [])
-                        nome_n = mapa_nomes_tab.get(t_n, t_n)
-                        st.markdown(f"**🗞️ {t_n}** — _{nome_n}_")
-                        if not lista_n:
-                            if getattr(lista_n, "falhou", False):
-                                st.caption("⚠️ Não foi possível consultar o Google News para este código. Isso não significa que não há notícias.")
-                            else:
-                                st.caption("Nenhuma notícia recente encontrada no Google News para este código.")
+                        r_nw_info = mapa_res_nw.get(t_n) or {}
+                        nome_n = r_nw_info.get("nome", t_n)
+                        logo_nw_html = html_logo_ativo(t_n, r_nw_info.get("logo_i10", ""), size=34, radius=7)
+                        n_qtd_nw = len(lista_n)
+                        if not lista_n and getattr(lista_n, "falhou", False):
+                            cnt_badge_nw = "⚠️ Consulta indisponível"
+                            cnt_css_nw = "background:rgba(245,158,11,0.16);border:1px solid rgba(245,158,11,0.45);color:#fbbf24;"
                         else:
+                            cnt_badge_nw = f"📰 {n_qtd_nw} {'Notícia Encontrada' if n_qtd_nw == 1 else 'Notícias Encontradas'}"
+                            cnt_css_nw = "background:rgba(37,99,235,0.22);border:1px solid rgba(59,130,246,0.45);color:#e2e8f0;"
+
+                        if not lista_n:
+                            msg_vazia_nw = (
+                                "⚠️ Não foi possível consultar o Google News para este código. Isso não significa que não há notícias."
+                                if getattr(lista_n, "falhou", False)
+                                else "Nenhuma notícia recente encontrada no Google News para este código."
+                            )
+                            corpo_nw_html = f"<div style='padding:14px 16px;font-size:13px;color:rgba(203,213,225,0.82);'>{html.escape(msg_vazia_nw)}</div>"
+                        else:
+                            rows_nw = []
                             for n_it in lista_n:
-                                fonte_txt = f" · **{n_it['fonte']}**" if n_it["fonte"] else ""
-                                dt_txt = f" ({n_it['data_str']})" if n_it["data_str"] else ""
-                                st.markdown(f"- `{n_it['tag']}` [{n_it['titulo']}]({n_it['link']}){fonte_txt}{dt_txt}")
-                        st.markdown("---")
+                                tag_n = str(n_it.get("tag") or "📰 Notícia")
+                                if tag_n.startswith(("🚨", "🔴")):
+                                    bg_b, bd_b, fg_b = "rgba(239,68,68,0.16)", "rgba(239,68,68,0.45)", "#f87171"
+                                elif tag_n.startswith("🟠"):
+                                    bg_b, bd_b, fg_b = "rgba(245,158,11,0.16)", "rgba(245,158,11,0.45)", "#fbbf24"
+                                elif tag_n.startswith("🟢"):
+                                    bg_b, bd_b, fg_b = "rgba(34,197,94,0.16)", "rgba(34,197,94,0.45)", "#4ade80"
+                                elif tag_n.startswith("🏛️"):
+                                    bg_b, bd_b, fg_b = "rgba(59,130,246,0.16)", "rgba(59,130,246,0.42)", "#60a5fa"
+                                else:
+                                    bg_b, bd_b, fg_b = "rgba(148,163,184,0.14)", "rgba(148,163,184,0.34)", "#cbd5e1"
+                                link_raw = str(n_it.get("link") or "").strip()
+                                eh_http = link_raw.startswith(("http://", "https://"))
+                                link_esc = html.escape(link_raw, quote=True)
+                                tit_esc = html.escape(str(n_it.get("titulo") or ""))
+                                fonte_esc = html.escape(str(n_it.get("fonte") or "—"))
+                                dt_esc = html.escape(str(n_it.get("data_str") or "—"))
+                                tit_cell = (
+                                    f"<a href='{link_esc}' target='_blank' rel='noopener noreferrer' class='nw-link'>{tit_esc}</a>"
+                                    if eh_http
+                                    else f"<span style='color:#e2e8f0;'>{tit_esc}</span>"
+                                )
+                                arrow_cell = (
+                                    f"<a href='{link_esc}' target='_blank' rel='noopener noreferrer' class='nw-arrow' title='Abrir notícia'>›</a>"
+                                    if eh_http
+                                    else "<span style='opacity:0.35;'>›</span>"
+                                )
+                                rows_nw.append(
+                                    "<div class='nw-row'>"
+                                    f"<div><span style='display:inline-flex;align-items:center;padding:3px 10px;border-radius:999px;font-size:11.5px;font-weight:700;background:{bg_b};border:1px solid {bd_b};color:{fg_b};white-space:nowrap;'>{html.escape(tag_n)}</span></div>"
+                                    f"<div style='min-width:0;'>{tit_cell}</div>"
+                                    f"<div style='border-left:1px solid rgba(255,255,255,0.10);padding-left:12px;color:rgba(226,232,240,0.84);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;' title='{fonte_esc}'>{fonte_esc} <span style='opacity:0.65;font-size:11px;'>↗</span></div>"
+                                    f"<div style='border-left:1px solid rgba(255,255,255,0.10);padding-left:12px;color:rgba(148,163,184,0.92);font-size:12px;white-space:nowrap;'>🗓️ {dt_esc}</div>"
+                                    f"<div>{arrow_cell}</div>"
+                                    "</div>"
+                                )
+                            corpo_nw_html = "".join(rows_nw)
+
+                        sub_nome_nw = f" <span style='opacity:0.45;margin:0 4px;'>—</span> <span style='font-weight:400;font-style:italic;color:rgba(226,232,240,0.82);'>{html.escape(nome_n)}</span>" if (nome_n and nome_n != t_n) else ""
+                        rodape_nome_nw = f" ({html.escape(nome_n)})" if (nome_n and nome_n != t_n) else ""
+                        st.markdown(
+                            "<details class='nw-asset-card' open>"
+                            "<summary class='nw-asset-summary' title='Clique para minimizar ou maximizar'>"
+                            "<div style='display:flex;align-items:center;gap:12px;min-width:0;flex:1 1 240px;'>"
+                            f"{logo_nw_html}"
+                            "<span style='width:1px;height:24px;background:rgba(148,163,184,0.28);flex-shrink:0;'></span>"
+                            f"<div style='font-size:16px;font-weight:800;color:#f8fafc;line-height:1.2;min-width:0;'>{html.escape(t_n)}{sub_nome_nw}</div>"
+                            "</div>"
+                            "<div style='display:flex;align-items:center;gap:10px;flex-shrink:0;'>"
+                            f"<span style='padding:4px 12px;border-radius:999px;font-size:12px;font-weight:700;white-space:nowrap;{cnt_css_nw}'>{cnt_badge_nw}</span>"
+                            "<span class='nw-chev' style='font-size:14px;opacity:0.70;'>▾</span>"
+                            "</div>"
+                            "</summary>"
+                            f"<div>{corpo_nw_html}</div>"
+                            "<div style='padding:9px 16px;background:rgba(15,23,42,0.55);border-top:1px solid rgba(59,130,246,0.20);display:flex;align-items:center;gap:8px;font-size:12px;color:rgba(203,213,225,0.85);'>"
+                            "<span style='width:17px;height:17px;border-radius:50%;background:#2563eb;color:#ffffff;font-size:11px;font-weight:800;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;'>i</span>"
+                            f"<span>Resultados referentes ao ativo: <strong style='color:#93c5fd;'>{html.escape(t_n)}</strong>{rodape_nome_nw}</span>"
+                            "</div>"
+                            "</details>",
+                            unsafe_allow_html=True,
+                        )
 
 # ==================== ABA 2: COMPARAR ATIVOS ====================
 with tab2:

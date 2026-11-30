@@ -4171,87 +4171,223 @@ def _idx_para_brt_naive(idx) -> pd.DatetimeIndex:
     return dt_idx
 
 
+def _fetch_google_finance_ibov() -> dict:
+    """Lê cotação e resumo oficiais do Ibovespa diretamente do Google Finance."""
+    out: dict = {}
+    soup = None
+    try:
+        url_gf = "https://www.google.com/finance/quote/IBOV:INDEXBVMF?hl=pt"
+        hdrs_gf = {
+            **HEADERS,
+            "Accept-Language": "pt-BR,pt;q=0.9,en-US;q=0.8",
+        }
+        with requests.get(url_gf, headers=hdrs_gf, timeout=5) as resp:
+            if resp.status_code != 200:
+                return out
+            html_gf = resp.text
+        soup = BeautifulSoup(html_gf, "lxml")
+
+        el_px = soup.find(attrs={"data-last-price": True})
+        if el_px:
+            try:
+                lp = float(el_px["data-last-price"])
+                if lp > 1000.0:
+                    out["last_price"] = lp
+            except (TypeError, ValueError):
+                pass
+            ts_raw = el_px.get("data-last-normal-market-timestamp") or el_px.get("data-last-timestamp")
+            if ts_raw:
+                try:
+                    dt_u = datetime.fromtimestamp(float(ts_raw), tz=timezone.utc).astimezone(BRT).replace(tzinfo=None)
+                    out["dt_ult"] = dt_u
+                except Exception:
+                    pass
+            pc_attr = el_px.get("data-previous-close")
+            if pc_attr:
+                try:
+                    pc_v = float(pc_attr)
+                    if pc_v > 1000.0:
+                        out["prev_close"] = pc_v
+                except (TypeError, ValueError):
+                    pass
+
+        def _parse_gf_num(s_val: str) -> float | None:
+            s_c = re.sub(r"[^\d.,-]", "", (s_val or "").strip())
+            if not s_c:
+                return None
+            if "," in s_c and "." in s_c:
+                if s_c.rfind(",") > s_c.rfind("."):
+                    s_c = s_c.replace(".", "").replace(",", ".")
+                else:
+                    s_c = s_c.replace(",", "")
+            elif "," in s_c:
+                s_c = s_c.replace(",", ".")
+            try:
+                v = float(s_c)
+                return v if v > 100.0 else None
+            except ValueError:
+                return None
+
+        txts = [" ".join(s.split()) for s in soup.stripped_strings]
+        txts = [t for t in txts if t]
+        for idx, t in enumerate(txts):
+            if idx + 1 >= len(txts) or len(t) > 45:
+                continue
+            tn = _norm_txt(t)
+            nxt = txts[idx + 1]
+            if tn in ("fech. ant.", "fechamento anterior", "previous close", "prev close") and "prev_close" not in out:
+                v = _parse_gf_num(nxt)
+                if v:
+                    out["prev_close"] = v
+            elif tn in ("abertura", "open") and "abertura" not in out:
+                v = _parse_gf_num(nxt)
+                if v:
+                    out["abertura"] = v
+            elif tn in ("alta", "high") and "alta" not in out:
+                v = _parse_gf_num(nxt)
+                if v:
+                    out["alta"] = v
+            elif tn in ("baixa", "low") and "baixa" not in out:
+                v = _parse_gf_num(nxt)
+                if v:
+                    out["baixa"] = v
+            elif tn in ("alt 52 sem", "52-wk high", "52 wk high") and "alt_52s" not in out:
+                v = _parse_gf_num(nxt)
+                if v:
+                    out["alt_52s"] = v
+            elif tn in ("bai 52 sem", "52-wk low", "52 wk low") and "bai_52s" not in out:
+                v = _parse_gf_num(nxt)
+                if v:
+                    out["bai_52s"] = v
+            elif tn in ("intervalo do dia", "day range") and ("baixa" not in out or "alta" not in out):
+                partes = re.split(r"\s*[-–—]\s*", nxt)
+                if len(partes) == 2:
+                    v_lo, v_hi = _parse_gf_num(partes[0]), _parse_gf_num(partes[1])
+                    if v_lo and v_hi:
+                        out.setdefault("baixa", min(v_lo, v_hi))
+                        out.setdefault("alta", max(v_lo, v_hi))
+            elif tn in ("intervalo de 52 semanas", "year range", "52-week range", "52 week range") and ("bai_52s" not in out or "alt_52s" not in out):
+                partes = re.split(r"\s*[-–—]\s*", nxt)
+                if len(partes) == 2:
+                    v_lo, v_hi = _parse_gf_num(partes[0]), _parse_gf_num(partes[1])
+                    if v_lo and v_hi:
+                        out.setdefault("bai_52s", min(v_lo, v_hi))
+                        out.setdefault("alt_52s", max(v_lo, v_hi))
+    except Exception:
+        pass
+    finally:
+        if soup is not None:
+            soup.decompose()
+    return out
+
+
 @st.cache_data(ttl=120, show_spinner=False, max_entries=10)
-def buscar_dados_ibov_google(periodo: str) -> dict:
+def buscar_dados_ibov_google(periodo: str, _v: int = 2) -> dict:
     tk = yf.Ticker("^BVSP")
-    prev_close = None
-    abertura = None
-    alta = None
-    baixa = None
-    alt_52s = None
-    bai_52s = None
+    gf = _fetch_google_finance_ibov()
+    last_price = gf.get("last_price")
+    prev_close = gf.get("prev_close")
+    abertura = gf.get("abertura")
+    alta = gf.get("alta")
+    baixa = gf.get("baixa")
+    alt_52s = gf.get("alt_52s")
+    bai_52s = gf.get("bai_52s")
+    dt_ult = gf.get("dt_ult")
     serie = pd.Series(dtype=float)
-    dt_ult = None
 
     try:
         try:
             fi = tk.fast_info
             if fi:
-                prev_close = fi.get("previousClose") or fi.get("regularMarketPreviousClose")
-                alt_52s = fi.get("yearHigh")
-                bai_52s = fi.get("yearLow")
+                last_price = last_price or fi.get("lastPrice") or fi.get("regularMarketPrice")
+                prev_close = prev_close or fi.get("previousClose") or fi.get("regularMarketPreviousClose")
+                abertura = abertura or fi.get("open")
+                alta = alta or fi.get("dayHigh")
+                baixa = baixa or fi.get("dayLow")
+                alt_52s = alt_52s or fi.get("yearHigh")
+                bai_52s = bai_52s or fi.get("yearLow")
         except Exception:
             pass
+
+        if any(v is None for v in (last_price, prev_close, abertura, alta, baixa, alt_52s, bai_52s, dt_ult)):
+            try:
+                info_ib = tk.info or {}
+                last_price = last_price or info_ib.get("regularMarketPrice") or info_ib.get("currentPrice")
+                prev_close = prev_close or info_ib.get("previousClose") or info_ib.get("regularMarketPreviousClose")
+                abertura = abertura or info_ib.get("regularMarketOpen") or info_ib.get("open")
+                alta = alta or info_ib.get("regularMarketDayHigh") or info_ib.get("dayHigh")
+                baixa = baixa or info_ib.get("regularMarketDayLow") or info_ib.get("dayLow")
+                alt_52s = alt_52s or info_ib.get("fiftyTwoWeekHigh")
+                bai_52s = bai_52s or info_ib.get("fiftyTwoWeekLow")
+                if dt_ult is None and info_ib.get("regularMarketTime"):
+                    dt_ult = datetime.fromtimestamp(float(info_ib["regularMarketTime"]), tz=timezone.utc).astimezone(BRT).replace(tzinfo=None)
+            except Exception:
+                pass
 
         h1y = tk.history(period="1y", interval="1d", auto_adjust=False)
         if h1y is not None and not h1y.empty:
             h1y.index = _idx_para_brt_naive(h1y.index)
-        h5d = tk.history(period="5d", interval="5m", auto_adjust=False)
-        if h5d is not None and not h5d.empty:
-            h5d.index = _idx_para_brt_naive(h5d.index)
 
-        # Sincroniza resumo diário com o último pregão do intraday (caso o 1d esteja 1 dia atrás)
-        if h5d is not None and not h5d.empty and "Close" in h5d.columns:
-            c5 = h5d["Close"].dropna()
-            if not c5.empty:
-                ult_dia_intra = c5.index.normalize().max()
-                sub_intra = h5d[h5d.index.normalize() == ult_dia_intra].dropna(subset=["Close"])
-                if h1y is not None and not h1y.empty:
-                    ult_dia_1y = h1y.index.normalize().max()
-                    if ult_dia_intra > ult_dia_1y:
-                        prev_close = float(h1y["Close"].dropna().iloc[-1])
-                        abertura = float(sub_intra["Open"].iloc[0]) if "Open" in sub_intra.columns else float(sub_intra["Close"].iloc[0])
-                        alta = float(sub_intra["High"].max()) if "High" in sub_intra.columns else float(sub_intra["Close"].max())
-                        baixa = float(sub_intra["Low"].min()) if "Low" in sub_intra.columns else float(sub_intra["Close"].min())
-                    else:
-                        ult = h1y.iloc[-1]
-                        abertura = float(ult["Open"]) if pd.notna(ult.get("Open")) else None
-                        alta = float(ult["High"]) if pd.notna(ult.get("High")) else None
-                        baixa = float(ult["Low"]) if pd.notna(ult.get("Low")) else None
-                        if len(h1y) >= 2:
-                            prev_close = float(h1y["Close"].dropna().iloc[-2])
-        elif h1y is not None and not h1y.empty:
-            ult = h1y.iloc[-1]
-            abertura = float(ult["Open"]) if pd.notna(ult.get("Open")) else None
-            alta = float(ult["High"]) if pd.notna(ult.get("High")) else None
-            baixa = float(ult["Low"]) if pd.notna(ult.get("Low")) else None
-            if len(h1y) >= 2 and not prev_close:
-                prev_close = float(h1y["Close"].dropna().iloc[-2])
+        h5d = None
+        if periodo in ("1 D", "5 D") or h1y is None or h1y.empty:
+            h5d = tk.history(period="2d" if periodo == "1 D" else "5d", interval="1m" if periodo == "1 D" else "5m", auto_adjust=False)
+            if (h5d is None or h5d.empty) and periodo == "1 D":
+                h5d = tk.history(period="5d", interval="5m", auto_adjust=False)
+            if h5d is not None and not h5d.empty:
+                h5d.index = _idx_para_brt_naive(h5d.index)
 
         if h1y is not None and not h1y.empty:
-            if not alt_52s and "High" in h1y.columns:
+            ult = h1y.iloc[-1]
+            if abertura is None and pd.notna(ult.get("Open")):
+                abertura = float(ult["Open"])
+            if alta is None and pd.notna(ult.get("High")):
+                alta = float(ult["High"])
+            if baixa is None and pd.notna(ult.get("Low")):
+                baixa = float(ult["Low"])
+            if prev_close is None and len(h1y) >= 2:
+                prev_close = float(h1y["Close"].dropna().iloc[-2])
+            if alt_52s is None and "High" in h1y.columns:
                 alt_52s = float(h1y["High"].dropna().max())
-            if not bai_52s and "Low" in h1y.columns:
+            if bai_52s is None and "Low" in h1y.columns:
                 bai_52s = float(h1y["Low"].dropna().min())
             if alta and alt_52s:
-                alt_52s = max(float(alt_52s), alta)
+                alt_52s = max(float(alt_52s), float(alta))
             if baixa and bai_52s:
-                bai_52s = min(float(bai_52s), baixa)
+                bai_52s = min(float(bai_52s), float(baixa))
 
         if periodo == "1 D":
             if h5d is not None and not h5d.empty and "Close" in h5d.columns:
                 c5 = h5d["Close"].dropna()
                 if not c5.empty:
-                    ult_d = c5.index.date[-1]
-                    serie = c5[c5.index.date == ult_d]
+                    ult_d = dt_ult.date() if (dt_ult is not None and dt_ult.date() in set(c5.index.date)) else c5.index.date[-1]
+                    serie = c5[c5.index.date == ult_d].copy()
                     ant = c5[c5.index.date < ult_d]
                     if not ant.empty and not prev_close:
                         prev_close = float(ant.iloc[-1])
             elif h1y is not None and not h1y.empty:
-                serie = h1y["Close"].dropna().tail(1)
+                serie = h1y["Close"].dropna().tail(1).copy()
+            if last_price and float(last_price) > 0:
+                lp_f = float(last_price)
+                if serie.empty:
+                    ts_add = pd.Timestamp(dt_ult) if dt_ult is not None else pd.Timestamp.now(BRT).tz_localize(None)
+                    serie = pd.Series([lp_f], index=pd.DatetimeIndex([ts_add]))
+                else:
+                    ts_fim = pd.Timestamp(dt_ult) if (dt_ult is not None and dt_ult.date() == serie.index[-1].date()) else serie.index[-1]
+                    if ts_fim > serie.index[-1]:
+                        serie.loc[ts_fim] = lp_f
+                    else:
+                        serie.iloc[-1] = lp_f
+                    serie = serie.sort_index()
         elif periodo == "5 D":
             if h5d is not None and not h5d.empty and "Close" in h5d.columns:
-                serie = h5d["Close"].dropna()
+                serie = h5d["Close"].dropna().copy()
+                if last_price and float(last_price) > 0 and not serie.empty:
+                    ts_fim = pd.Timestamp(dt_ult) if (dt_ult is not None and dt_ult.date() == serie.index[-1].date()) else serie.index[-1]
+                    if ts_fim > serie.index[-1]:
+                        serie.loc[ts_fim] = float(last_price)
+                    else:
+                        serie.iloc[-1] = float(last_price)
+                    serie = serie.sort_index()
         else:
             mapa_per = {
                 "1 M": ("1mo", "1d"),
@@ -4267,16 +4403,16 @@ def buscar_dados_ibov_google(periodo: str) -> dict:
                 if periodo != "1 A":
                     df_p.index = _idx_para_brt_naive(df_p.index)
                 serie = df_p["Close"].dropna().copy()
-                if h5d is not None and not h5d.empty and "Close" in h5d.columns and not serie.empty:
-                    c5 = h5d["Close"].dropna()
-                    ult_d_p = serie.index.normalize().max()
-                    for d_n in sorted({d for d in c5.index.normalize() if d > ult_d_p}):
-                        sub_d = c5[c5.index.normalize() == d_n]
-                        if not sub_d.empty:
-                            serie.loc[d_n] = float(sub_d.iloc[-1])
+                if last_price and float(last_price) > 0 and not serie.empty:
+                    d_lp = dt_ult.date() if dt_ult is not None else serie.index[-1].date()
+                    ts_lp = pd.Timestamp(d_lp)
+                    if ts_lp > serie.index[-1].normalize():
+                        serie.loc[ts_lp] = float(last_price)
+                    elif ts_lp == serie.index[-1].normalize():
+                        serie.iloc[-1] = float(last_price)
                     serie = serie.sort_index()
 
-        if not serie.empty:
+        if dt_ult is None and not serie.empty:
             dt_ult = serie.index[-1].to_pydatetime()
     except Exception:
         pass
@@ -4287,9 +4423,9 @@ def buscar_dados_ibov_google(periodo: str) -> dict:
         "ref_px": ref_px,
         "dt_ult": dt_ult,
         "prev_close": float(prev_close) if prev_close else None,
-        "abertura": abertura,
-        "alta": alta,
-        "baixa": baixa,
+        "abertura": float(abertura) if abertura else None,
+        "alta": float(alta) if alta else None,
+        "baixa": float(baixa) if baixa else None,
         "alt_52s": float(alt_52s) if alt_52s else None,
         "bai_52s": float(bai_52s) if bai_52s else None,
     }
@@ -4301,13 +4437,30 @@ def render_widget_ibov_google():
         7: "jul.", 8: "ago.", 9: "set.", 10: "out.", 11: "nov.", 12: "dez.",
     }
     periodos_g = ["1 D", "5 D", "1 M", "6 M", "YTD", "1 A", "5 A", "Máx"]
+    mapa_sub_ib = {
+        "1 D": "Pregão de hoje",
+        "5 D": "Últimos 5 dias",
+        "1 M": "Últimos 30 dias",
+        "6 M": "Últimos 6 meses",
+        "YTD": "Acumulado no ano (YTD)",
+        "1 A": "Últimos 12 meses",
+        "5 A": "Últimos 5 anos",
+        "Máx": "Histórico completo",
+    }
 
     with st.container(border=True):
         st.markdown(
             "<span class='ibov-google-anchor' style='display:none;'></span>"
             "<style>"
+            "div[data-testid='stElementContainer']:has(.ibov-google-anchor),"
+            "div.element-container:has(.ibov-google-anchor),"
+            "div[data-testid='stElementContainer']:has(.ibov-per-host),"
+            "div.element-container:has(.ibov-per-host){display:none!important;margin:0!important;padding:0!important;height:0!important;}"
             "div[data-testid='stVerticalBlockBorderWrapper']:has(.ibov-google-anchor){"
-            "padding:10px 14px!important;}"
+            "padding:12px 14px!important;}"
+            "div[data-testid='stVerticalBlockBorderWrapper']:has(.ibov-google-anchor) [data-testid='stButtonGroup'] button,"
+            "div[data-testid='stVerticalBlockBorderWrapper']:has(.ibov-google-anchor) div[role='radiogroup'] label{"
+            "padding:4px 7px!important;min-height:32px!important;font-size:12px!important;}"
             "</style>",
             unsafe_allow_html=True,
         )
@@ -4324,10 +4477,10 @@ def render_widget_ibov_google():
 
         if serie.empty:
             st.markdown(
-                "<div style='display:flex; align-items:center; gap:8px; margin-bottom:6px;'>"
-                "<span style='display:inline-flex; align-items:center; justify-content:center; padding:0 7px; height:28px; "
-                "border-radius:6px; background:#1a73e8; color:#fff; font-weight:800; font-size:11px;'>IBOV</span>"
-                "<div><div style='font-size:14px; font-weight:700; line-height:1.1;'>Ibovespa</div>"
+                "<div style='display:flex; align-items:center; gap:10px; margin-bottom:6px;'>"
+                "<span style='display:inline-flex; align-items:center; justify-content:center; width:38px; height:38px; "
+                "border-radius:9px; background:#1a73e8; color:#fff; font-weight:800; font-size:11px;'>IBOV</span>"
+                "<div><div style='font-size:15px; font-weight:800; line-height:1.15;'>Ibovespa</div>"
                 "<div style='font-size:11px; opacity:0.7;'>INDEXBVMF: IBOV</div></div></div>",
                 unsafe_allow_html=True,
             )
@@ -4342,19 +4495,22 @@ def render_widget_ibov_google():
         if abs(diff_pct) < 0.005:
             cor_ln = "#9aa0a6"
             fill_ln = "rgba(154,160,166,0.15)"
-            pill_bg = "rgba(154,160,166,0.22)"
+            pill_bg = "rgba(154,160,166,0.20)"
+            pill_bd = "rgba(154,160,166,0.40)"
             pill_fg = "#e5e7eb"
             seta_txt = ""
         elif diff_val > 0:
             cor_ln = "#22c55e"
-            fill_ln = "rgba(34,197,94,0.18)"
-            pill_bg = "rgba(34,197,94,0.20)"
+            fill_ln = "rgba(34,197,94,0.17)"
+            pill_bg = "rgba(34,197,94,0.16)"
+            pill_bd = "rgba(34,197,94,0.42)"
             pill_fg = "#4ade80"
             seta_txt = "↑ "
         else:
             cor_ln = "#ef4444"
-            fill_ln = "rgba(239,68,68,0.18)"
-            pill_bg = "rgba(239,68,68,0.20)"
+            fill_ln = "rgba(239,68,68,0.19)"
+            pill_bg = "rgba(239,68,68,0.18)"
+            pill_bd = "rgba(239,68,68,0.44)"
             pill_fg = "#f87171"
             seta_txt = "↓ "
 
@@ -4366,24 +4522,25 @@ def render_widget_ibov_google():
             dt_str = datetime.now(BRT).strftime("%d/%m/%Y %H:%M BRT")
 
         st.markdown(
-            "<div style='display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:8px; margin-bottom:4px;'>"
-            "<div style='display:flex; align-items:center; gap:9px;'>"
-            "<span style='display:inline-flex; align-items:center; justify-content:center; padding:0 7px; height:30px; "
-            "border-radius:7px; background:#1a73e8; color:#ffffff; font-weight:800; font-size:11px; flex-shrink:0;'>IBOV</span>"
+            "<div style='display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:6px;'>"
+            "<div style='background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.11); border-radius:11px; "
+            "padding:8px 12px; display:flex; align-items:center; gap:11px;'>"
+            "<span style='display:inline-flex; align-items:center; justify-content:center; width:38px; height:38px; "
+            "border-radius:9px; background:#1a73e8; color:#ffffff; font-weight:800; font-size:11px; flex-shrink:0;'>IBOV</span>"
             "<div>"
-            "<div style='font-size:15px; font-weight:700; line-height:1.15;'>Ibovespa</div>"
-            "<div style='font-size:11px; opacity:0.72;'>INDEXBVMF: IBOV</div>"
+            "<div style='font-size:15.5px; font-weight:800; color:#f8fafc; line-height:1.15;'>Ibovespa</div>"
+            "<div style='font-size:11px; opacity:0.70; margin-top:2px;'>INDEXBVMF: IBOV</div>"
             "</div>"
             "</div>"
             "<div style='text-align:right;'>"
-            "<div style='display:flex; align-items:baseline; justify-content:flex-end; gap:6px; flex-wrap:wrap;'>"
-            f"<span style='font-size:21px; font-weight:700; line-height:1.1;'>{fmt_num(p_fim)}</span>"
-            "<span style='font-size:11px; opacity:0.72;'>pts</span>"
-            f"<span style='display:inline-block; padding:2px 7px; border-radius:6px; font-size:11px; font-weight:700; "
-            f"background:{pill_bg}; color:{pill_fg};'>{seta_txt}{fmt_num(abs(diff_pct) if diff_pct < 0 else diff_pct)}%</span>"
-            f"<span style='font-size:12px; font-weight:600; color:{pill_fg};'>{sinal_abs}{fmt_num(diff_val)} {lbl_jan}</span>"
+            f"<div style='font-size:11px; opacity:0.68; letter-spacing:0.3px;'>INDEXBVMF • IBOV · {html.escape(dt_str)}</div>"
+            "<div style='display:flex; align-items:center; justify-content:flex-end; gap:8px; flex-wrap:wrap; margin-top:2px;'>"
+            f"<span style='font-size:24px; font-weight:800; color:#f8fafc; line-height:1.1;'>{fmt_num(p_fim)}</span>"
+            "<span style='font-size:11px; opacity:0.70;'>pts</span>"
+            f"<span style='padding:2px 9px; border-radius:999px; font-size:11.5px; font-weight:700; "
+            f"background:{pill_bg}; color:{pill_fg}; border:1px solid {pill_bd};'>{seta_txt}{fmt_num(abs(diff_pct) if diff_pct < 0 else diff_pct)}%</span>"
+            f"<span style='font-size:12px; font-weight:700; color:{pill_fg};'>{sinal_abs}{fmt_num(diff_val)} {lbl_jan}</span>"
             "</div>"
-            f"<div style='font-size:10.5px; opacity:0.68; margin-top:2px;'>{html.escape(dt_str)}</div>"
             "</div>"
             "</div>",
             unsafe_allow_html=True,
@@ -4413,110 +4570,134 @@ def render_widget_ibov_google():
         if periodo_sel_new != periodo_sel:
             st.rerun()
 
-        fig_ib = go.Figure()
-        fmt_hv = "%{x|%d/%m %H:%M}" if periodo_sel in ("1 D", "5 D") else "%{x|%d/%m/%Y}"
-        fig_ib.add_trace(
-            go.Scatter(
-                x=serie.index,
-                y=serie.values,
-                mode="lines",
-                name="IBOV",
-                line=dict(color=cor_ln, width=2.0),
-                fill="tozeroy",
-                fillcolor=fill_ln,
-                hovertemplate=f"{fmt_hv}<br><b>%{{y:,.2f}} pts</b><extra></extra>",
+        with st.container(border=True):
+            st.markdown(
+                "<div style='display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:4px;'>"
+                "<div style='display:flex; align-items:center; gap:9px;'>"
+                "<div style='width:30px; height:30px; border-radius:7px; background:rgba(148,163,184,0.12); border:1px solid rgba(148,163,184,0.24); "
+                "display:flex; align-items:center; justify-content:center; font-size:14px; flex-shrink:0;'>📈</div>"
+                "<div>"
+                "<div style='font-size:13.5px; font-weight:700; color:#f8fafc; line-height:1.15;'>Desempenho no Período</div>"
+                f"<div style='font-size:11px; opacity:0.68;'>{mapa_sub_ib.get(periodo_sel, periodo_sel)}</div>"
+                "</div>"
+                "</div>"
+                "</div>",
+                unsafe_allow_html=True,
             )
-        )
-        fig_ib.add_trace(
-            go.Scatter(
-                x=[serie.index[-1]],
-                y=[p_fim],
-                mode="markers",
-                marker=dict(color=cor_ln, size=7),
-                hoverinfo="skip",
+
+            fig_ib = go.Figure()
+            fmt_hv = "%{x|%d/%m %H:%M}" if periodo_sel in ("1 D", "5 D") else "%{x|%d/%m/%Y}"
+            fig_ib.add_trace(
+                go.Scatter(
+                    x=serie.index,
+                    y=serie.values,
+                    mode="lines",
+                    name="IBOV",
+                    line=dict(color=cor_ln, width=2.2),
+                    fill="tozeroy",
+                    fillcolor=fill_ln,
+                    hovertemplate=f"{fmt_hv}<br><b>%{{y:,.2f}} pts</b><extra></extra>",
+                )
             )
-        )
+            fig_ib.add_trace(
+                go.Scatter(
+                    x=[serie.index[-1]],
+                    y=[p_fim],
+                    mode="markers",
+                    marker=dict(color=cor_ln, size=8, line=dict(color="#ffffff", width=2)),
+                    hoverinfo="skip",
+                )
+            )
 
-        y_vals_all = list(serie.values) + [ref_val]
-        y_min = min(y_vals_all)
-        y_max = max(y_vals_all)
-        pad_y = (y_max - y_min) * 0.14 if y_max > y_min else max(50.0, p_fim * 0.01)
-        ref_lbl = f"Pré-fech.<br><b>{fmt_num(ref_val, 0)}</b>" if periodo_sel == "1 D" else f"Início<br><b>{fmt_num(ref_val, 0)}</b>"
+            y_vals_all = list(serie.values) + [ref_val]
+            y_min = min(y_vals_all)
+            y_max = max(y_vals_all)
+            pad_y = (y_max - y_min) * 0.14 if y_max > y_min else max(50.0, p_fim * 0.01)
+            y_lo = max(0.0, y_min - pad_y)
+            y_hi = y_max + pad_y
+            ticks_ib = _calc_ticks_y_i10(y_lo, y_hi)
+            ref_lbl = f"Pré-fechamento<br><b>{fmt_num(ref_val)}</b>" if periodo_sel == "1 D" else f"Início<br><b>{fmt_num(ref_val)}</b>"
 
-        fig_ib.add_hline(
-            y=ref_val,
-            line_dash="dot",
-            line_width=1.3,
-            line_color="rgba(154,160,166,0.65)",
-        )
-        fig_ib.update_layout(
-            height=185,
-            margin=dict(l=4, r=72, t=28, b=24),
-            paper_bgcolor="rgba(0,0,0,0)",
-            plot_bgcolor="rgba(0,0,0,0)",
-            showlegend=False,
-            hovermode="x unified",
-            dragmode="pan",
-            xaxis=dict(
-                showgrid=False,
-                zeroline=False,
-                tickfont=dict(size=10),
-                tickformat="%H:%M" if periodo_sel == "1 D" else ("%d/%m" if periodo_sel in ("5 D", "1 M", "6 M", "YTD") else "%m/%Y"),
-                nticks=5,
-                showspikes=True,
-                spikemode="across",
-                spikesnap="cursor",
-                spikethickness=1,
-                spikecolor="rgba(148,163,184,0.55)",
-                spikedash="dash",
-            ),
-            yaxis=dict(
-                side="right",
-                showgrid=True,
-                gridcolor="rgba(128,128,128,0.20)",
-                zeroline=False,
-                tickfont=dict(size=10),
-                range=[max(0.0, y_min - pad_y), y_max + pad_y],
-                nticks=4,
-                showspikes=True,
-                spikemode="across",
-                spikesnap="cursor",
-                spikethickness=1,
-                spikecolor="rgba(148,163,184,0.55)",
-                spikedash="dash",
-            ),
-            annotations=[
-                dict(
-                    xref="paper",
-                    x=0.01,
-                    y=ref_val,
-                    xanchor="left",
-                    yanchor="bottom",
-                    text=ref_lbl,
-                    showarrow=False,
-                    align="left",
-                    font=dict(size=10, color="rgba(200,205,213,0.9)"),
+            fig_ib.add_hline(
+                y=ref_val,
+                line_dash="dot",
+                line_width=1.3,
+                line_color="rgba(154,160,166,0.65)",
+            )
+            fig_ib.update_layout(
+                height=195,
+                margin=dict(l=62, r=70, t=12, b=24),
+                paper_bgcolor="rgba(0,0,0,0)",
+                plot_bgcolor="rgba(0,0,0,0)",
+                separators=",.",
+                showlegend=False,
+                hovermode="x unified",
+                dragmode="pan",
+                xaxis=dict(
+                    showgrid=False,
+                    zeroline=False,
+                    showline=True,
+                    linecolor="rgba(148,163,184,0.28)",
+                    tickfont=dict(size=10),
+                    tickformat="%H:%M" if periodo_sel == "1 D" else ("%d/%m" if periodo_sel in ("5 D", "1 M", "6 M", "YTD") else "%m/%Y"),
+                    nticks=5,
+                    showspikes=True,
+                    spikemode="across",
+                    spikesnap="cursor",
+                    spikethickness=1,
+                    spikecolor="rgba(148,163,184,0.55)",
+                    spikedash="dash",
                 ),
-                dict(
-                    xref="paper",
-                    x=1.01,
-                    y=p_fim,
-                    xanchor="left",
-                    yanchor="middle",
-                    text=f"<b>{fmt_num(p_fim, 0)}</b>",
-                    showarrow=False,
-                    font=dict(color="white", size=10.5),
-                    bgcolor=cor_ln,
-                    borderpad=3,
+                yaxis=dict(
+                    side="left",
+                    showgrid=True,
+                    gridcolor="rgba(255,255,255,0.08)",
+                    zeroline=False,
+                    tickfont=dict(size=10),
+                    range=[y_lo, y_hi],
+                    tickmode="array",
+                    tickvals=ticks_ib,
+                    ticktext=[fmt_num(tv, 0) for tv in ticks_ib],
+                    showspikes=True,
+                    spikemode="across",
+                    spikesnap="cursor",
+                    spikethickness=1,
+                    spikecolor="rgba(148,163,184,0.55)",
+                    spikedash="dash",
                 ),
-            ],
-        )
-        st.plotly_chart(
-            fig_ib,
-            use_container_width=True,
-            config={"scrollZoom": True, "displaylogo": False, "modeBarButtonsToRemove": ["zoom2d", "zoomIn2d", "zoomOut2d", "lasso2d", "select2d"]},
-            key="ibov_google_chart",
-        )
+                annotations=[
+                    dict(
+                        xref="paper",
+                        x=0.99,
+                        y=ref_val,
+                        xanchor="right",
+                        yanchor="bottom",
+                        text=ref_lbl,
+                        showarrow=False,
+                        align="right",
+                        font=dict(size=9.5, color="rgba(200,205,213,0.88)"),
+                    ),
+                    dict(
+                        xref="paper",
+                        x=1.01,
+                        y=p_fim,
+                        xanchor="left",
+                        yanchor="middle",
+                        text=f"<b>{fmt_num(p_fim)}</b>",
+                        showarrow=False,
+                        font=dict(color="white", size=10),
+                        bgcolor=cor_ln,
+                        borderpad=3,
+                    ),
+                ],
+            )
+            st.plotly_chart(
+                fig_ib,
+                use_container_width=True,
+                config={"scrollZoom": True, "displaylogo": False, "modeBarButtonsToRemove": ["zoom2d", "zoomIn2d", "zoomOut2d", "lasso2d", "select2d"]},
+                key="ibov_google_chart",
+            )
+            st.caption("💡 DEXTools: Segure **Shift + Botão Esquerdo e arraste** (ou clique em **📏 Medir**) para medir % · Scroll para zoom")
 
         pf_s = fmt_num(dados_ib["prev_close"]) if dados_ib.get("prev_close") is not None else "—"
         ab_s = fmt_num(dados_ib["abertura"]) if dados_ib.get("abertura") is not None else "—"
@@ -4526,17 +4707,31 @@ def render_widget_ibov_google():
         b52_s = fmt_num(dados_ib["bai_52s"]) if dados_ib.get("bai_52s") is not None else "—"
 
         st.markdown(
-            "<div style='display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px 12px; "
-            "font-size:11px; line-height:1.45; border-top:1px solid rgba(128,128,128,0.20); padding-top:6px; margin-top:2px;'>"
-            f"<div style='display:flex; justify-content:space-between;'><span style='opacity:0.7;'>Pré-fech.</span><strong>{pf_s}</strong></div>"
-            f"<div style='display:flex; justify-content:space-between;'><span style='opacity:0.7;'>Alta</span><strong>{al_s}</strong></div>"
-            f"<div style='display:flex; justify-content:space-between;'><span style='opacity:0.7;'>Alt 52s</span><strong>{a52_s}</strong></div>"
-            f"<div style='display:flex; justify-content:space-between;'><span style='opacity:0.7;'>Abertura</span><strong>{ab_s}</strong></div>"
-            f"<div style='display:flex; justify-content:space-between;'><span style='opacity:0.7;'>Baixa</span><strong>{bx_s}</strong></div>"
-            f"<div style='display:flex; justify-content:space-between;'><span style='opacity:0.7;'>Bai 52s</span><strong>{b52_s}</strong></div>"
+            "<div style='display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; margin-top:4px;'>"
+            "<div style='background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.09); border-left:3px solid #3b82f6; border-radius:8px; padding:7px 10px;'>"
+            "<div style='font-size:10.5px; opacity:0.70;'>Abertura</div>"
+            f"<div style='font-size:13.5px; font-weight:800; color:#f8fafc; margin-top:2px;'>{ab_s}</div>"
             "</div>"
-            "<div style='font-size:10px; opacity:0.65; margin-top:4px; text-align:right;'>"
-            "💡 DEXTools/TradingView: Shift + Arrastar (ou 📏 Medir) para medir % · Scroll para zoom"
+            "<div style='background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.09); border-left:3px solid #ef4444; border-radius:8px; padding:7px 10px;'>"
+            "<div style='font-size:10.5px; opacity:0.70;'>Baixa</div>"
+            f"<div style='font-size:13.5px; font-weight:800; color:#f8fafc; margin-top:2px;'>{bx_s}</div>"
+            "</div>"
+            "<div style='background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.09); border-left:3px solid #a855f7; border-radius:8px; padding:7px 10px;'>"
+            "<div style='font-size:10.5px; opacity:0.70;'>Alt 52 sem</div>"
+            f"<div style='font-size:13.5px; font-weight:800; color:#f8fafc; margin-top:2px;'>{a52_s}</div>"
+            "</div>"
+            "<div style='background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.09); border-left:3px solid #22c55e; border-radius:8px; padding:7px 10px;'>"
+            "<div style='font-size:10.5px; opacity:0.70;'>Alta</div>"
+            f"<div style='font-size:13.5px; font-weight:800; color:#f8fafc; margin-top:2px;'>{al_s}</div>"
+            "</div>"
+            "<div style='background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.09); border-left:3px solid #94a3b8; border-radius:8px; padding:7px 10px;'>"
+            "<div style='font-size:10.5px; opacity:0.70;'>Fech. ant.</div>"
+            f"<div style='font-size:13.5px; font-weight:800; color:#f8fafc; margin-top:2px;'>{pf_s}</div>"
+            "</div>"
+            "<div style='background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.09); border-left:3px solid #f59e0b; border-radius:8px; padding:7px 10px;'>"
+            "<div style='font-size:10.5px; opacity:0.70;'>Bai 52 sem</div>"
+            f"<div style='font-size:13.5px; font-weight:800; color:#f8fafc; margin-top:2px;'>{b52_s}</div>"
+            "</div>"
             "</div>",
             unsafe_allow_html=True,
         )
@@ -9037,7 +9232,7 @@ usuario_atual = st.session_state.get("usuario_email")
 
 
 # --- INTERFACE PRINCIPAL ---
-c_hdr_esq, c_hdr_dir = st.columns([1.22, 1.0], vertical_alignment="top")
+c_hdr_esq, c_hdr_dir = st.columns([1.0, 1.0], vertical_alignment="top")
 with c_hdr_esq:
     st.title("📊 Painel Completo da B3 — Valuation, Raio-X & Carteira")
     st.caption("Busca ao vivo, Setor BESST, Favoritos por usuário, gráfico interativo, balanço anual CVM, notícias e carteira protegida por login.")
@@ -10843,7 +11038,7 @@ with tab1:
                     )
 
                 st.markdown(
-                    "<div style='display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:14px; align-items:stretch; margin:2px 0 6px 0;'>"
+                    "<div style='display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:14px; align-items:stretch; margin:6px 0 0 0;'>"
                     f"{card_r1}{card_r2}{card_r3}{card_r4}"
                     "</div>",
                     unsafe_allow_html=True,

@@ -5217,39 +5217,78 @@ def fmt_faixa_preco_modelo(r: dict) -> str:
     )
 
 
-def fmt_faixa_preco_html(r: dict) -> str:
+def fmt_faixa_preco_html(r: dict, margin_css: str = "8px 0 10px 0") -> str:
     d_fp = _dados_faixa_preco(r)
     if not d_fp["tem_dados"]:
         return (
-            "<div style='background:rgba(128,128,128,0.08); border:1px solid rgba(128,128,128,0.22); "
-            "border-radius:8px; padding:10px 12px; margin:8px 0; font-size:13px;'>"
+            "<div style='background:rgba(255,255,255,0.03); border:1px solid rgba(148,163,184,0.24); "
+            f"border-radius:12px; padding:12px 16px; margin:{margin_css}; font-size:13px; box-sizing:border-box;'>"
             "🎯 <strong>Faixa de Preço do Modelo:</strong> "
             "<span style='opacity:0.8;'>Indisponível (sem lucro positivo ou histórico suficiente de dividendos).</span>"
             "</div>"
         )
+    cor_v = d_fp["cor_ver"]
+    if cor_v == "#22c55e":
+        ver_bg = "linear-gradient(90deg, rgba(34,197,94,0.22) 0%, rgba(16,185,129,0.08) 100%)"
+        ver_bd = "rgba(34,197,94,0.46)"
+        ver_tag = "OPORTUNIDADE"
+        ver_tag_bg = "rgba(34,197,94,0.22)"
+        ver_tag_fg = "#4ade80"
+    elif cor_v == "#ef4444":
+        ver_bg = "linear-gradient(90deg, rgba(239,68,68,0.22) 0%, rgba(239,68,68,0.08) 100%)"
+        ver_bd = "rgba(239,68,68,0.48)"
+        ver_tag = "SOBREPREÇO"
+        ver_tag_bg = "rgba(239,68,68,0.22)"
+        ver_tag_fg = "#f87171"
+    else:
+        ver_bg = "linear-gradient(90deg, rgba(234,179,8,0.20) 0%, rgba(234,179,8,0.07) 100%)"
+        ver_bd = "rgba(234,179,8,0.46)"
+        ver_tag = "ZONA NEUTRA"
+        ver_tag_bg = "rgba(234,179,8,0.22)"
+        ver_tag_fg = "#facc15"
+
     return (
-        "<div style='background:rgba(128,128,128,0.07); border:1px solid rgba(128,128,128,0.24); "
-        "border-radius:8px; padding:10px 12px; margin:8px 0 10px 0;'>"
-        "<div style='font-weight:700; font-size:13px; margin-bottom:8px;'>🎯 Faixa de Preço do Modelo</div>"
-        "<div style='display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:10px; align-items:stretch; margin-bottom:10px;'>"
-        "<div style='background:rgba(34,197,94,0.12); border-left:4px solid #22c55e; border-radius:6px; padding:9px 11px; display:flex; flex-direction:column; justify-content:space-between; min-height:84px;'>"
-        "<div style='font-size:11px; font-weight:700; color:#22c55e; line-height:1.3;'>🟢 Zona de Desconto / Oportunidade</div>"
-        f"<div style='font-size:15px; font-weight:700; margin:4px 0; line-height:1.25;'>{html.escape(d_fp['z_desc'])}</div>"
-        "<div style='font-size:11px; opacity:0.8; line-height:1.3;'>Preço sugerido de entrada com margem de segurança</div>"
+        "<div style='background:rgba(255,255,255,0.03); border:1px solid rgba(148,163,184,0.24); "
+        f"border-radius:12px; padding:14px 16px; margin:{margin_css}; box-sizing:border-box;'>"
+        "<div style='display:flex; align-items:center; gap:8px; font-weight:700; font-size:14px; color:#f8fafc; margin-bottom:10px;'>"
+        "<span>🎯</span><span>Faixa de Preço do Modelo</span>"
         "</div>"
-        "<div style='background:rgba(234,179,8,0.12); border-left:4px solid #eab308; border-radius:6px; padding:9px 11px; display:flex; flex-direction:column; justify-content:space-between; min-height:84px;'>"
-        "<div style='font-size:11px; font-weight:700; color:#eab308; line-height:1.3;'>🟡 Zona Neutra / Preço Justo</div>"
-        f"<div style='font-size:15px; font-weight:700; margin:4px 0; line-height:1.25;'>{html.escape(d_fp['z_neutro'])}</div>"
-        "<div style='font-size:11px; opacity:0.8; line-height:1.3;'>Faixa intermediária próxima ao valor justo</div>"
+        "<div style='display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:12px; align-items:stretch; margin-bottom:10px;'>"
+        "<div style='background:linear-gradient(145deg, rgba(34,197,94,0.16) 0%, rgba(10,28,20,0.92) 100%); "
+        "border:1px solid rgba(34,197,94,0.44); border-left:4px solid #22c55e; border-radius:10px; padding:11px 13px; "
+        "display:flex; flex-direction:column; justify-content:space-between; min-height:92px; box-sizing:border-box;'>"
+        "<div style='display:flex; justify-content:space-between; align-items:center; gap:6px;'>"
+        "<span style='font-size:11.5px; font-weight:700; color:#4ade80; line-height:1.3;'>🟢 Zona de Desconto / Oportunidade</span>"
+        "<span style='font-size:14px; opacity:0.8;'>↗️</span>"
         "</div>"
-        "<div style='background:rgba(239,68,68,0.12); border-left:4px solid #ef4444; border-radius:6px; padding:9px 11px; display:flex; flex-direction:column; justify-content:space-between; min-height:84px;'>"
-        "<div style='font-size:11px; font-weight:700; color:#ef4444; line-height:1.3;'>🔴 Zona de Sobrepreço / Alerta</div>"
-        f"<div style='font-size:15px; font-weight:700; margin:4px 0; line-height:1.25;'>{html.escape(d_fp['z_sobre'])}</div>"
-        f"<div style='font-size:11px; opacity:0.8; line-height:1.3;'>Região de esticamento ({html.escape(d_fp['regra_sp_lbl'])})</div>"
+        f"<div style='font-size:17px; font-weight:800; color:#f8fafc; margin:5px 0; line-height:1.2;'>{html.escape(d_fp['z_desc'])}</div>"
+        "<div style='font-size:11px; opacity:0.78; line-height:1.3;'>Preço sugerido de entrada com margem de segurança</div>"
+        "</div>"
+        "<div style='background:linear-gradient(145deg, rgba(234,179,8,0.15) 0%, rgba(28,22,10,0.92) 100%); "
+        "border:1px solid rgba(234,179,8,0.44); border-left:4px solid #eab308; border-radius:10px; padding:11px 13px; "
+        "display:flex; flex-direction:column; justify-content:space-between; min-height:92px; box-sizing:border-box;'>"
+        "<div style='display:flex; justify-content:space-between; align-items:center; gap:6px;'>"
+        "<span style='font-size:11.5px; font-weight:700; color:#facc15; line-height:1.3;'>🟡 Zona Neutra / Preço Justo</span>"
+        "<span style='font-size:14px; opacity:0.8;'>⚖️</span>"
+        "</div>"
+        f"<div style='font-size:17px; font-weight:800; color:#f8fafc; margin:5px 0; line-height:1.2;'>{html.escape(d_fp['z_neutro'])}</div>"
+        "<div style='font-size:11px; opacity:0.78; line-height:1.3;'>Faixa intermediária próxima ao valor justo</div>"
+        "</div>"
+        "<div style='background:linear-gradient(145deg, rgba(239,68,68,0.16) 0%, rgba(30,12,15,0.92) 100%); "
+        "border:1px solid rgba(239,68,68,0.44); border-left:4px solid #ef4444; border-radius:10px; padding:11px 13px; "
+        "display:flex; flex-direction:column; justify-content:space-between; min-height:92px; box-sizing:border-box;'>"
+        "<div style='display:flex; justify-content:space-between; align-items:center; gap:6px;'>"
+        "<span style='font-size:11.5px; font-weight:700; color:#f87171; line-height:1.3;'>🔴 Zona de Sobrepreço / Alerta</span>"
+        "<span style='font-size:14px; opacity:0.8;'>⚠️</span>"
+        "</div>"
+        f"<div style='font-size:17px; font-weight:800; color:#f8fafc; margin:5px 0; line-height:1.2;'>{html.escape(d_fp['z_sobre'])}</div>"
+        f"<div style='font-size:11px; opacity:0.78; line-height:1.3;'>Região de esticamento ({html.escape(d_fp['regra_sp_lbl'])})</div>"
         "</div>"
         "</div>"
-        f"<div style='font-size:13px; padding:6px 10px; border-radius:6px; background:rgba(128,128,128,0.10); border-left:3px solid {d_fp['cor_ver']};'>"
-        f"📌 <strong>Veredito do Preço:</strong> {d_fp['veredito_px_html']}"
+        f"<div style='display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; "
+        f"font-size:13.5px; padding:10px 14px; border-radius:9px; background:{ver_bg}; border:1px solid {ver_bd}; border-left:4px solid {cor_v}; box-shadow:0 2px 10px rgba(0,0,0,0.18);'>"
+        f"<div style='color:#f8fafc; line-height:1.4;'>📌 <strong>Veredito do Preço:</strong> {d_fp['veredito_px_html']}</div>"
+        f"<span style='padding:3px 10px; border-radius:999px; font-size:10.5px; font-weight:800; letter-spacing:0.4px; background:{ver_tag_bg}; color:{ver_tag_fg}; border:1px solid {ver_bd}; white-space:nowrap;'>{ver_tag}</span>"
         "</div>"
         "</div>"
     )
@@ -7149,57 +7188,146 @@ def render_grafico_e_tabela_ativo(
         bz_txt_r = f"R$ {fmt_num(bazin_r)}" if (bazin_r and bazin_r > 0) else "—"
 
         with st.expander(f"📊 :blue-background[**{ticker}**] — Score, Faixa de Preço & Diagnóstico · clique para minimizar/maximizar", expanded=expandir_padrao):
-            st.markdown(
-                f"**{pos_lbl_r}{ticker}** ({nome or ticker}) | "
-                f"Cotação: **R$ {fmt_num(cot_r)}** | "
-                f"Score Ativo: **{score_at_r}/100** "
-                f"(LP: **{score_lp_r}** | CP: **{score_cp_r}** | News: **{news_sc_r:+.1f}**) | {veredito_r}"
+            lp_pct_rx = max(0.0, min(100.0, float(score_lp_r or 0.0)))
+            cp_pct_rx = max(0.0, min(100.0, float(score_cp_r or 0.0)))
+            _ver_estilos = {
+                "🟢": ("rgba(34,197,94,0.18)", "#4ade80", "rgba(34,197,94,0.45)"),
+                "🔵": ("rgba(59,130,246,0.18)", "#60a5fa", "rgba(59,130,246,0.45)"),
+                "🟣": ("rgba(168,85,247,0.18)", "#c084fc", "rgba(168,85,247,0.45)"),
+                "🟠": ("rgba(249,115,22,0.18)", "#fb923c", "rgba(249,115,22,0.45)"),
+                "🟡": ("rgba(234,179,8,0.18)", "#facc15", "rgba(234,179,8,0.45)"),
+                "🔴": ("rgba(239,68,68,0.18)", "#f87171", "rgba(239,68,68,0.45)"),
+            }
+            v_bg, v_fg, v_bd = ("rgba(148,163,184,0.18)", "#cbd5e1", "rgba(148,163,184,0.40)")
+            for _ic_v, _cfg_v in _ver_estilos.items():
+                if veredito_r.startswith(_ic_v):
+                    v_bg, v_fg, v_bd = _cfg_v
+                    break
+
+            partes_just_rx = just_r.split("\n\n", 1)
+            diag_txt_rx = re.sub(r"^📝\s*\*\*Diagnóstico Técnico & Fundamentalista:\*\*\s*", "", partes_just_rx[0].strip()).strip()
+            news_html_rx = partes_just_rx[1].strip() if len(partes_just_rx) > 1 else ""
+            logo_hero_rx = html_logo_ativo(ticker, logo_fb_rx, size=48, radius=10)
+            faixa_rx_html = fmt_faixa_preco_html(base_ativo, margin_css="0")
+
+            bloco_news_card_html = (
+                "<div style='background:rgba(255,255,255,0.03); border:1px solid rgba(148,163,184,0.22); "
+                "border-radius:12px; padding:13px 16px; box-sizing:border-box;'>"
+                "<div style='display:flex; align-items:center; gap:8px; font-size:13.5px; font-weight:700; color:#f8fafc; margin-bottom:7px;'>"
+                "<span>🔔</span><span>Notícias</span>"
+                "</div>"
+                f"<div style='font-size:13px; line-height:1.55;'>{news_html_rx}</div>"
+                "</div>"
+                if news_html_rx
+                else ""
             )
+
             st.markdown(
-                "<div style='display:grid; grid-template-columns:repeat(auto-fit,minmax(145px,1fr)); gap:8px; align-items:stretch; margin:8px 0 10px 0;'>"
-                f"<div title='Score de Longo Prazo (0 a 100): avalia Valuation com trava de confiança, Rentabilidade, Saúde Financeira e Notícias.' style='background:rgba(128,128,128,0.10); border:1px solid rgba(128,128,128,0.25); border-radius:8px; padding:9px 11px; cursor:help; display:flex; flex-direction:column; justify-content:space-between; min-height:84px;'>"
-                f"<div style='font-size:12px; opacity:0.8; line-height:1.3;'>🏛️ Longo Prazo (LP) ⓘ</div>"
-                f"<div style='font-size:20px; font-weight:700; line-height:1.25; margin:2px 0;'>{score_lp_r}/100</div>"
-                "<div style='font-size:11px; opacity:0.75; line-height:1.3;'>Fundamentos &amp; Valuation</div></div>"
-                f"<div title='Score de Curto Prazo (0 a 100): avalia ponto técnico (IFR), Médias Móveis, Volume e Notícias recentes.' style='background:rgba(128,128,128,0.10); border:1px solid rgba(128,128,128,0.25); border-radius:8px; padding:9px 11px; cursor:help; display:flex; flex-direction:column; justify-content:space-between; min-height:84px;'>"
-                f"<div style='font-size:12px; opacity:0.8; line-height:1.3;'>⚡ Curto Prazo (CP) ⓘ</div>"
-                f"<div style='font-size:20px; font-weight:700; line-height:1.25; margin:2px 0;'>{score_cp_r}/100</div>"
-                "<div style='font-size:11px; opacity:0.75; line-height:1.3;'>Timing &amp; Catalisadores</div></div>"
-                f"<div title='News Score (-10 a +10): sentimento das manchetes dos últimos 30 dias com peso dobrado nos últimos 7 dias.' style='background:rgba(128,128,128,0.10); border:1px solid rgba(128,128,128,0.25); border-radius:8px; padding:9px 11px; cursor:help; display:flex; flex-direction:column; justify-content:space-between; min-height:84px;'>"
-                f"<div style='font-size:12px; opacity:0.8; line-height:1.3;'>📰 Notícias (30d) ⓘ</div>"
-                f"<div style='font-size:20px; font-weight:700; line-height:1.25; margin:2px 0;'>{news_sc_r:+.1f}</div>"
-                f"<div style='font-size:11px; opacity:0.85; line-height:1.3;'>{html.escape(news_res_r)}</div></div>"
-                f"<div title='IFR 14 dias (RSI): mede força compradora/vendedora (0 a 100). Entre 30 e 48 indica bom ponto de entrada; acima de 70 indica sobrecompra.' style='background:rgba(128,128,128,0.10); border:1px solid rgba(128,128,128,0.25); border-radius:8px; padding:9px 11px; cursor:help; display:flex; flex-direction:column; justify-content:space-between; min-height:84px;'>"
-                f"<div style='font-size:12px; opacity:0.8; line-height:1.3;'>📊 IFR (14d) ⓘ</div>"
-                f"<div style='font-size:20px; font-weight:700; line-height:1.25; margin:2px 0;'>{ifr_txt_r}</div>"
-                f"<div style='font-size:11px; opacity:0.85; line-height:1.3;'>"
+                "<div style='display:flex; flex-direction:column; gap:12px; margin:2px 0 16px 0; width:100%; box-sizing:border-box;'>"
+                "<div style='background:linear-gradient(135deg, rgba(30,58,138,0.22) 0%, rgba(15,23,42,0.92) 60%, rgba(17,24,39,0.98) 100%); "
+                "border:1px solid rgba(59,130,246,0.36); border-radius:12px; padding:13px 18px; "
+                "display:flex; justify-content:space-between; align-items:center; gap:14px; flex-wrap:wrap; box-sizing:border-box;'>"
+                "<div style='display:flex; align-items:center; gap:14px; min-width:0; flex:1 1 320px;'>"
+                "<div style='width:42px; height:42px; border-radius:10px; background:rgba(250,204,21,0.14); border:1px solid rgba(250,204,21,0.35); "
+                "display:flex; align-items:center; justify-content:center; font-size:21px; flex-shrink:0;'>🏆</div>"
+                "<div style='min-width:0;'>"
+                "<div style='font-size:18px; font-weight:800; color:#f8fafc; line-height:1.2;'>"
+                f"{html.escape(pos_lbl_r)}<span style='color:#facc15;'>{html.escape(ticker)}</span> "
+                f"<span style='font-weight:500; opacity:0.85;'>({html.escape(nome or ticker)})</span>"
+                "</div>"
+                "<div style='display:flex; align-items:center; flex-wrap:wrap; gap:8px 14px; font-size:12.5px; color:rgba(226,232,240,0.88); margin-top:6px;'>"
+                f"<span>🏷️ Cotação: <strong style='color:#f8fafc;'>R$ {fmt_num(cot_r)}</strong></span>"
+                "<span style='opacity:0.35;'>|</span>"
+                f"<span>⭐ Score Ativo: <strong style='color:#f8fafc;'>{score_at_r}/100</strong></span>"
+                "<span style='opacity:0.35;'>|</span>"
+                f"<span>🏛️ LP: <strong style='color:#60a5fa;'>{score_lp_r}</strong></span>"
+                "<span style='opacity:0.35;'>|</span>"
+                f"<span>⚡ CP: <strong style='color:#c084fc;'>{score_cp_r}</strong></span>"
+                "<span style='opacity:0.35;'>|</span>"
+                f"<span>📰 News: <strong style='color:#f8fafc;'>{news_sc_r:+.1f}</strong></span>"
+                f"<span style='padding:2px 10px; border-radius:999px; font-size:11.5px; font-weight:700; background:{v_bg}; color:{v_fg}; border:1px solid {v_bd}; white-space:nowrap;'>{html.escape(veredito_r)}</span>"
+                "</div>"
+                "</div>"
+                "</div>"
+                f"<div style='flex-shrink:0;'>{logo_hero_rx}</div>"
+                "</div>"
+                "<div style='display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:12px; align-items:stretch;'>"
+                f"<div title='Score de Longo Prazo (0 a 100): avalia Valuation com trava de confiança, Rentabilidade, Saúde Financeira e Notícias.' "
+                "style='background:linear-gradient(145deg, rgba(59,130,246,0.16) 0%, rgba(13,21,38,0.95) 100%); border:1px solid rgba(59,130,246,0.42); "
+                "border-radius:12px; padding:13px 15px; cursor:help; display:flex; flex-direction:column; justify-content:space-between; min-height:112px; box-sizing:border-box;'>"
+                "<div style='display:flex; align-items:center; gap:7px; font-size:12.5px; font-weight:600; color:rgba(226,232,240,0.88);'>"
+                "<span>🏛️</span><span>Longo Prazo (LP) ⓘ</span>"
+                "</div>"
+                f"<div style='font-size:26px; font-weight:800; color:#f8fafc; line-height:1.15; margin:6px 0;'>{score_lp_r}<span style='font-size:14px; font-weight:600; opacity:0.65;'>/100</span></div>"
+                "<div style='width:100%; height:6px; border-radius:999px; background:rgba(255,255,255,0.10); overflow:hidden; margin-bottom:6px;'>"
+                f"<div style='width:{lp_pct_rx:.1f}%; height:100%; background:linear-gradient(90deg,#2563eb,#60a5fa); border-radius:999px;'></div>"
+                "</div>"
+                "<div style='font-size:11.5px; opacity:0.74;'>Fundamentos &amp; Valuation</div>"
+                "</div>"
+                f"<div title='Score de Curto Prazo (0 a 100): avalia ponto técnico (IFR), Médias Móveis, Volume e Notícias recentes.' "
+                "style='background:linear-gradient(145deg, rgba(168,85,247,0.16) 0%, rgba(20,14,36,0.95) 100%); border:1px solid rgba(168,85,247,0.42); "
+                "border-radius:12px; padding:13px 15px; cursor:help; display:flex; flex-direction:column; justify-content:space-between; min-height:112px; box-sizing:border-box;'>"
+                "<div style='display:flex; align-items:center; gap:7px; font-size:12.5px; font-weight:600; color:rgba(226,232,240,0.88);'>"
+                "<span>⏱️</span><span>Curto Prazo (CP) ⓘ</span>"
+                "</div>"
+                f"<div style='font-size:26px; font-weight:800; color:#f8fafc; line-height:1.15; margin:6px 0;'>{score_cp_r}<span style='font-size:14px; font-weight:600; opacity:0.65;'>/100</span></div>"
+                "<div style='width:100%; height:6px; border-radius:999px; background:rgba(255,255,255,0.10); overflow:hidden; margin-bottom:6px;'>"
+                f"<div style='width:{cp_pct_rx:.1f}%; height:100%; background:linear-gradient(90deg,#7c3aed,#c084fc); border-radius:999px;'></div>"
+                "</div>"
+                "<div style='font-size:11.5px; opacity:0.74;'>Timing &amp; Catalisadores</div>"
+                "</div>"
+                f"<div title='News Score (-10 a +10): sentimento das manchetes dos últimos 30 dias com peso dobrado nos últimos 7 dias.' "
+                "style='background:linear-gradient(145deg, rgba(20,184,166,0.15) 0%, rgba(11,26,28,0.95) 100%); border:1px solid rgba(20,184,166,0.40); "
+                "border-radius:12px; padding:13px 15px; cursor:help; display:flex; flex-direction:column; justify-content:space-between; min-height:112px; box-sizing:border-box;'>"
+                "<div style='display:flex; align-items:center; gap:7px; font-size:12.5px; font-weight:600; color:rgba(226,232,240,0.88);'>"
+                "<span>📰</span><span>Notícias (30d) ⓘ</span>"
+                "</div>"
+                f"<div style='font-size:26px; font-weight:800; color:#f8fafc; line-height:1.15; margin:6px 0;'>{news_sc_r:+.1f}</div>"
+                "<div style='background:rgba(0,0,0,0.28); border:1px solid rgba(255,255,255,0.10); border-radius:8px; padding:5px 9px; font-size:11.5px; color:rgba(241,245,249,0.90);'>"
+                f"{html.escape(news_res_r)}"
+                "</div>"
+                "</div>"
+                f"<div title='IFR 14 dias (RSI): mede força compradora/vendedora (0 a 100). Entre 30 e 48 indica bom ponto de entrada; acima de 70 indica sobrecompra.' "
+                "style='background:linear-gradient(145deg, rgba(245,158,11,0.13) 0%, rgba(24,20,14,0.95) 100%); border:1px solid rgba(245,158,11,0.38); "
+                "border-radius:12px; padding:13px 15px; cursor:help; display:flex; flex-direction:column; justify-content:space-between; min-height:112px; box-sizing:border-box;'>"
+                "<div style='display:flex; align-items:center; gap:7px; font-size:12.5px; font-weight:600; color:rgba(226,232,240,0.88);'>"
+                "<span>📊</span><span>IFR (14d) ⓘ</span>"
+                "</div>"
+                f"<div style='font-size:26px; font-weight:800; color:#f8fafc; line-height:1.15; margin:6px 0;'>{ifr_txt_r}</div>"
+                "<div style='background:rgba(0,0,0,0.28); border:1px solid rgba(255,255,255,0.10); border-radius:8px; padding:5px 9px; font-size:11.5px; color:rgba(241,245,249,0.90);'>"
                 f"<span title='Distância da Média Móvel de 200 dias: indica tendência principal de longo prazo.'>MM200: {d200_txt_r}</span> | "
                 f"<span title='Distância da Máxima de 52 semanas: quanto o preço atual está abaixo do topo de 1 ano.'>52s: {d52_txt_r}</span>"
-                f"</div></div>"
                 "</div>"
-                "<div style='display:flex; flex-wrap:wrap; gap:14px; font-size:13px; padding:6px 10px; background:rgba(128,128,128,0.07); border-radius:6px; margin-bottom:8px;'>"
-                f"<span title='Preço sobre Lucro: quantos anos o lucro atual levaria para pagar o investimento.' style='cursor:help; border-bottom:1px dotted rgba(128,128,128,0.6);'><strong>P/L:</strong> {pl_txt_r}</span>"
-                f"<span title='Preço sobre Valor Patrimonial: compara preço de tela com o patrimônio contábil. Abaixo de 1,0 indica desconto.' style='cursor:help; border-bottom:1px dotted rgba(128,128,128,0.6);'><strong>P/VP:</strong> {pvp_txt_r}</span>"
-                f"<span title='Retorno sobre Patrimônio Líquido: eficiência da empresa em gerar lucro com capital próprio.' style='cursor:help; border-bottom:1px dotted rgba(128,128,128,0.6);'><strong>ROE:</strong> {roe_txt_r}</span>"
-                f"<span title='Dividend Yield (12m): percentual pago em dividendos e JCP sobre a cotação atual.' style='cursor:help; border-bottom:1px dotted rgba(128,128,128,0.6);'><strong>DY 12m:</strong> {dy_txt_r}</span>"
-                f"<span title='Preço-Teto Bazin (12m): DPA de 12 meses dividido por 6%, referência para renda passiva.' style='cursor:help; border-bottom:1px dotted rgba(128,128,128,0.6);'><strong>Bazin:</strong> {bz_txt_r}</span>"
-                f"<span title='Preço Justo de Benjamin Graham: valor intrínseco estimado por √(22,5 × LPA × VPA).' style='cursor:help; border-bottom:1px dotted rgba(128,128,128,0.6);'><strong>Graham:</strong> {gr_txt_r}</span>"
+                "</div>"
+                "</div>"
+                "<div style='background:rgba(255,255,255,0.035); border:1px solid rgba(148,163,184,0.22); border-radius:10px; "
+                "padding:10px 18px; display:flex; justify-content:space-around; align-items:center; flex-wrap:wrap; gap:8px 16px; font-size:13.5px; box-sizing:border-box;'>"
+                f"<span title='Preço sobre Lucro: quantos anos o lucro atual levaria para pagar o investimento.' style='cursor:help;'>P/L: <strong style='color:#f8fafc;'>{pl_txt_r}</strong></span>"
+                "<span style='opacity:0.28;'>|</span>"
+                f"<span title='Preço sobre Valor Patrimonial: compara preço de tela com o patrimônio contábil. Abaixo de 1,0 indica desconto.' style='cursor:help;'>P/VP: <strong style='color:#f8fafc;'>{pvp_txt_r}</strong></span>"
+                "<span style='opacity:0.28;'>|</span>"
+                f"<span title='Retorno sobre Patrimônio Líquido: eficiência da empresa em gerar lucro com capital próprio.' style='cursor:help;'>ROE: <strong style='color:#f8fafc;'>{roe_txt_r}</strong></span>"
+                "<span style='opacity:0.28;'>|</span>"
+                f"<span title='Dividend Yield (12m): percentual pago em dividendos e JCP sobre a cotação atual.' style='cursor:help;'>DY 12m: <strong style='color:#f8fafc;'>{dy_txt_r}</strong></span>"
+                "<span style='opacity:0.28;'>|</span>"
+                f"<span title='Preço-Teto Bazin (12m): DPA de 12 meses dividido por 6%, referência para renda passiva.' style='cursor:help;'>Bazin: <strong style='color:#f8fafc;'>{bz_txt_r}</strong></span>"
+                "<span style='opacity:0.28;'>|</span>"
+                f"<span title='Preço Justo de Benjamin Graham: valor intrínseco estimado por √(22,5 × LPA × VPA).' style='cursor:help;'>Graham: <strong style='color:#f8fafc;'>{gr_txt_r}</strong></span>"
+                "</div>"
+                f"{faixa_rx_html}"
+                "<div style='background:linear-gradient(135deg, rgba(59,130,246,0.13) 0%, rgba(15,23,42,0.92) 100%); "
+                "border:1px solid rgba(59,130,246,0.36); border-radius:12px; padding:13px 16px; display:flex; align-items:flex-start; gap:13px; box-sizing:border-box;'>"
+                "<div style='width:40px; height:40px; border-radius:10px; background:rgba(59,130,246,0.16); border:1px solid rgba(59,130,246,0.35); "
+                "display:flex; align-items:center; justify-content:center; font-size:18px; flex-shrink:0;'>📈</div>"
+                "<div style='min-width:0;'>"
+                "<div style='font-size:13.5px; font-weight:700; color:#f8fafc; margin-bottom:4px;'>💡 Diagnóstico Técnico &amp; Fundamentalista</div>"
+                f"<div style='font-size:13px; line-height:1.5; color:rgba(226,232,240,0.92);'>{html.escape(diag_txt_rx)}</div>"
+                "</div>"
+                "</div>"
+                f"{bloco_news_card_html}"
                 "</div>",
                 unsafe_allow_html=True,
             )
-            st.markdown(fmt_faixa_preco_html(base_ativo), unsafe_allow_html=True)
-            partes_just_rx = just_r.split("\n\n", 1)
-            st.markdown(
-                "<div style='margin:10px 0 8px 0; border-top:1px solid rgba(128,128,128,0.22);'></div>",
-                unsafe_allow_html=True,
-            )
-            st.markdown(partes_just_rx[0])
-            if len(partes_just_rx) > 1 and partes_just_rx[1].strip():
-                st.markdown(
-                    "<div style='margin:10px 0 8px 0; border-top:1px solid rgba(128,128,128,0.20);'></div>",
-                    unsafe_allow_html=True,
-                )
-                st.markdown(partes_just_rx[1], unsafe_allow_html=True)
 
     # --- BLOCO 4 E 5: SIMULADOR DE RENDA PASSIVA, SAZONALIDADE DE DIVIDENDOS & CHECKLIST BUY & HOLD ---
     if base_ativo:

@@ -10248,6 +10248,367 @@ def modal_adicionar_lancamento(tickers_acoes: list[str]):
                     st.session_state["lancamentos"] = nova_lista
                     salvar_dados_usuario_nuvem()
                     st.rerun()
+
+
+def _obter_credenciais_pluggy() -> tuple[str, str]:
+    cid = str(get_secret("PLUGGY_CLIENT_ID", "") or "").strip()
+    csec = str(get_secret("PLUGGY_CLIENT_SECRET", "") or "").strip()
+    if cid and csec:
+        return cid, csec
+    em = st.session_state.get("usuario_email", "").lower()
+    if em and gist_configurado():
+        try:
+            db, _ = ler_db_gist()
+            u_cfg = db.get("usuarios", {}).get(em, {}).get("pluggy", {})
+            if u_cfg.get("client_id") and u_cfg.get("client_secret"):
+                return str(u_cfg["client_id"]).strip(), str(u_cfg["client_secret"]).strip()
+        except Exception:
+            pass
+    cid_ss = str(st.session_state.get("pluggy_client_id", "") or "").strip()
+    csec_ss = str(st.session_state.get("pluggy_client_secret", "") or "").strip()
+    return cid_ss, csec_ss
+
+
+def _salvar_credenciais_pluggy(client_id: str, client_secret: str):
+    cid = str(client_id or "").strip()
+    csec = str(client_secret or "").strip()
+    st.session_state["pluggy_client_id"] = cid
+    st.session_state["pluggy_client_secret"] = csec
+    em = st.session_state.get("usuario_email", "").lower()
+    if em and gist_configurado():
+        try:
+            db, filename = ler_db_gist()
+            u = db.setdefault("usuarios", {}).setdefault(em, {})
+            u["pluggy"] = {"client_id": cid, "client_secret": csec}
+            salvar_db_gist(db, filename)
+        except Exception:
+            pass
+
+
+def _pluggy_autenticar(client_id: str, client_secret: str) -> tuple[str | None, str | None]:
+    try:
+        url = "https://api.pluggy.ai/auth"
+        payload = {"clientId": client_id, "clientSecret": client_secret}
+        resp = requests.post(url, json=payload, headers={"Content-Type": "application/json"}, timeout=12)
+        if resp.status_code == 200:
+            js = resp.json()
+            api_key = js.get("apiKey")
+            if api_key:
+                return api_key, None
+        return None, f"HTTP {resp.status_code}: {resp.text[:140]}"
+    except Exception as exc:
+        return None, str(exc)
+
+
+def _pluggy_gerar_connect_token(api_key: str, client_user_id: str = "") -> tuple[str | None, str | None]:
+    try:
+        url = "https://api.pluggy.ai/connect_token"
+        headers = {"Content-Type": "application/json", "X-API-KEY": api_key}
+        payload = {"options": {"clientUserId": client_user_id}} if client_user_id else {}
+        resp = requests.post(url, json=payload, headers=headers, timeout=12)
+        if resp.status_code in (200, 201):
+            js = resp.json()
+            tok = js.get("accessToken")
+            if tok:
+                return tok, None
+        return None, f"HTTP {resp.status_code}: {resp.text[:140]}"
+    except Exception as exc:
+        return None, str(exc)
+
+
+def _pluggy_listar_items(api_key: str) -> list[dict]:
+    try:
+        url = "https://api.pluggy.ai/items"
+        headers = {"X-API-KEY": api_key}
+        resp = requests.get(url, headers=headers, timeout=14)
+        if resp.status_code == 200:
+            js = resp.json()
+            return js.get("results") or []
+        return []
+    except Exception:
+        return []
+
+
+def _pluggy_listar_investimentos(api_key: str, item_ids: list[str] | None = None) -> list[dict]:
+    headers = {"X-API-KEY": api_key}
+    todos: list[dict] = []
+    if item_ids:
+        for it_id in item_ids:
+            try:
+                url = f"https://api.pluggy.ai/investments?itemId={it_id}"
+                resp = requests.get(url, headers=headers, timeout=14)
+                if resp.status_code == 200:
+                    js = resp.json()
+                    todos.extend(js.get("results") or [])
+            except Exception:
+                continue
+    else:
+        try:
+            url = "https://api.pluggy.ai/investments"
+            resp = requests.get(url, headers=headers, timeout=16)
+            if resp.status_code == 200:
+                js = resp.json()
+                todos.extend(js.get("results") or [])
+        except Exception:
+            pass
+    return todos
+
+
+def _converter_investimentos_pluggy(investimentos: list[dict], set_acoes: set[str]) -> list[dict]:
+    hoje_iso = datetime.now(BRT).strftime("%Y-%m-%d")
+    convertidos: list[dict] = []
+    for inv in investimentos:
+        name_raw = str(inv.get("name") or "").strip()
+        code_raw = str(inv.get("code") or "").strip()
+        type_s = str(inv.get("type") or "").upper()
+        subtype_s = str(inv.get("subtype") or "").upper()
+        balance = float(inv.get("balance") or inv.get("amount") or 0.0)
+        inst_dict = inv.get("institution") or {}
+        inst_nome = str(inst_dict.get("name") or inv.get("institutionName") or "").strip()
+
+        eh_rf_pluggy = (
+            type_s in ("FIXED_INCOME", "TREASURY")
+            or any(k in subtype_s for k in ("CDB", "LCI", "LCA", "LC", "RDB", "CRI", "CRA", "DEBENTURE", "TREASURY"))
+            or any(k in name_raw.lower() for k in ("cdb", "lci", "lca", "rdb", "caixinha", "cofrinho", "tesouro"))
+        )
+
+        if eh_rf_pluggy:
+            txt_all = f"{name_raw} {code_raw} {subtype_s}".lower()
+            if "ipca" in txt_all:
+                idx_code = "IPCA+"
+            elif "pre" in txt_all:
+                idx_code = "Prefixado"
+            elif "+" in txt_all and any(k in txt_all for k in ("cdi", "di", "selic")):
+                idx_code = "CDI+"
+            else:
+                idx_code = "CDI"
+
+            taxa_raw = inv.get("rate") or inv.get("fixedAnnualRate") or inv.get("annualRate")
+            taxa_val = _parse_num_import(taxa_raw)
+            if taxa_val is None:
+                m_tx = re.search(r"(\d+(?:[.,]\d+)?)\s*%", name_raw)
+                taxa_val = _parse_num_import(m_tx.group(1)) if m_tx else (100.0 if idx_code == "CDI" else 0.0)
+            elif idx_code == "CDI" and 0.0 < taxa_val <= 3.0:
+                taxa_val *= 100.0
+
+            val_ap = float(inv.get("amountOriginal") or inv.get("amount") or balance)
+            if val_ap <= 0.0:
+                val_ap = balance
+            if val_ap <= 0.0:
+                continue
+
+            dt_em = _parse_data_import(inv.get("issueDate") or inv.get("date")) or hoje_iso
+            dt_vc = _parse_data_import(inv.get("dueDate")) or ""
+            isento = any(k in txt_all for k in ("lci", "lca", "cri", "cra"))
+            eh_tes = "TREASURY" in type_s or "tesouro" in txt_all
+            tipo_at = "Renda Fixa (Tesouro)" if eh_tes else ("Renda Fixa (LCI/LCA)" if isento else "Renda Fixa (CDB)")
+
+            taxa_lbl = (
+                f"{fmt_num(taxa_val, 0)}% CDI" if idx_code == "CDI"
+                else (f"CDI+{fmt_num(taxa_val, 1)}%" if idx_code == "CDI+" else (f"IPCA+{fmt_num(taxa_val, 1)}%" if idx_code == "IPCA+" else f"Pre {fmt_num(taxa_val, 1)}%"))
+            )
+            inst_curta = inst_nome.split(" - ")[0][:20] if inst_nome else ""
+            prefix_sub = "LCI/LCA" if isento else ("Tesouro" if eh_tes else "CDB")
+            rotulo_rf = name_raw if eh_tes else " ".join(p for p in (prefix_sub, inst_curta, taxa_lbl) if p)
+
+            convertidos.append({
+                "ticker": rotulo_rf,
+                "tipo_ativo": tipo_at,
+                "qtd": val_ap,
+                "preco": 1.0,
+                "custos": 0.0,
+                "data": dt_em,
+                "tipo": "C",
+                "instituicao": inst_nome,
+                "indexador": idx_code,
+                "taxa": float(taxa_val),
+                "vencimento": dt_vc,
+                "isento_ir": isento,
+                "valor_atual_ref": balance,
+            })
+        else:
+            cand_tk = _extrair_ticker_b3(code_raw) or _extrair_ticker_b3(name_raw)
+            if not cand_tk:
+                continue
+            qtd_v = _parse_num_import(inv.get("quantity")) or _parse_num_import(inv.get("amount"))
+            px_v = _parse_num_import(inv.get("value"))
+            if (px_v is None or px_v <= 0) and qtd_v and qtd_v > 0 and balance > 0:
+                px_v = balance / qtd_v
+            if (qtd_v is None or qtd_v <= 0) and px_v and px_v > 0 and balance > 0:
+                qtd_v = balance / px_v
+            if not qtd_v or qtd_v <= 0 or not px_v or px_v <= 0:
+                continue
+
+            dt_cand = _parse_data_import(inv.get("date") or inv.get("issueDate")) or hoje_iso
+            tipo_rv = _inferir_tipo_ativo_b3(cand_tk, subtype_s.lower(), name_raw.lower(), set_acoes)
+            convertidos.append({
+                "ticker": cand_tk,
+                "tipo_ativo": tipo_rv,
+                "qtd": float(qtd_v),
+                "preco": float(px_v),
+                "custos": 0.0,
+                "data": dt_cand,
+                "tipo": "C",
+            })
+    return convertidos
+
+
+@st.dialog("🔄 Sincronizar via Open Finance (Pluggy)", width="large")
+def modal_sincronizar_pluggy(tickers_acoes: list[str]):
+    st.caption(
+        "Conecte e sincronize automaticamente seus investimentos do **Nubank**, **PicPay**, **Banco BV** e outros bancos "
+        "usando o Open Finance oficial via Pluggy (gratuito para uso pessoal)."
+    )
+
+    client_id, client_secret = _obter_credenciais_pluggy()
+
+    if not client_id or not client_secret:
+        st.markdown(
+            "<div style='background:rgba(59,130,246,0.12); border:1px solid rgba(59,130,246,0.35); border-radius:10px; padding:12px 14px; margin-bottom:12px; font-size:13px; line-height:1.45;'>"
+            "<strong>🔑 Como obter suas chaves gratuitas em 2 minutos:</strong><br>"
+            "1. Crie uma conta grátis em <a href='https://dashboard.pluggy.ai' target='_blank' style='color:#60a5fa;'>dashboard.pluggy.ai ↗</a>.<br>"
+            "2. No menu lateral, clique em <strong>Applications</strong> e copie seu <strong>Client ID</strong> e <strong>Client Secret</strong>.<br>"
+            "3. Cole abaixo (elas ficarão salvas com segurança na sua conta)."
+            "</div>",
+            unsafe_allow_html=True,
+        )
+        with st.form("form_pluggy_creds"):
+            cid_in = st.text_input("Client ID:", value=client_id, placeholder="Ex: 4a2b9c8d-...").strip()
+            csec_in = st.text_input("Client Secret:", value=client_secret, type="password", placeholder="Ex: 9f8e7d6c-...").strip()
+            salvar_nuvem = st.checkbox("Salvar credenciais na minha conta na nuvem", value=True)
+            if st.form_submit_button("💾 Salvar e Conectar", type="primary", use_container_width=True):
+                if not cid_in or not csec_in:
+                    st.error("Preencha Client ID e Client Secret.")
+                else:
+                    _salvar_credenciais_pluggy(cid_in, csec_in)
+                    st.success("Credenciais salvas!")
+                    st.rerun()
+        return
+
+    with st.spinner("Autenticando na Pluggy..."):
+        api_key, err_auth = _pluggy_autenticar(client_id, client_secret)
+
+    if not api_key:
+        st.error(f"Erro ao autenticar na Pluggy: {err_auth}")
+        st.caption("Verifique se seu Client ID e Client Secret estão corretos em dashboard.pluggy.ai.")
+        if st.button("✏️ Alterar Credenciais da Pluggy", use_container_width=True):
+            st.session_state["pluggy_client_id"] = ""
+            st.session_state["pluggy_client_secret"] = ""
+            st.rerun()
+        return
+
+    items_pluggy = _pluggy_listar_items(api_key)
+
+    st.markdown("##### 🏦 Bancos e Corretoras Conectados")
+    if items_pluggy:
+        cards_bancos = []
+        for it in items_pluggy:
+            conn = it.get("connector") or {}
+            banco_nm = conn.get("name") or "Instituição"
+            banco_status = str(it.get("status") or "").upper()
+            status_cor = "#22c55e" if banco_status in ("UPDATED", "COMPLETED") else "#f59e0b"
+            cards_bancos.append(
+                f"<span style='display:inline-flex; align-items:center; gap:6px; padding:4px 10px; border-radius:8px; "
+                f"background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.12); font-size:12.5px;'>"
+                f"<span style='width:8px; height:8px; border-radius:50%; background:{status_cor};'></span>"
+                f"<strong>{html.escape(banco_nm)}</strong> ({html.escape(banco_status)})"
+                f"</span>"
+            )
+        st.markdown(
+            f"<div style='display:flex; flex-wrap:wrap; gap:8px; margin-bottom:12px;'>{''.join(cards_bancos)}</div>",
+            unsafe_allow_html=True,
+        )
+    else:
+        st.info("Nenhuma conta bancária conectada ainda na sua aplicação da Pluggy.")
+
+    c_btn_conn, c_btn_sync = st.columns([1.2, 1.0])
+    with c_btn_conn:
+        em_user = st.session_state.get("usuario_email", "")
+        tok_widget, _ = _pluggy_gerar_connect_token(api_key, client_user_id=em_user)
+        if tok_widget:
+            url_widget = f"https://connect.pluggy.ai/?connectToken={tok_widget}"
+            st.markdown(
+                f"<a href='{url_widget}' target='_blank' rel='noopener noreferrer' style='text-decoration:none;'>"
+                "<button type='button' style='width:100%; min-height:38px; border-radius:8px; background:#2563eb; "
+                "color:#ffffff; font-weight:700; font-size:13px; border:none; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:6px;'>"
+                "🔗 Conectar Nubank / PicPay / BV ↗</button></a>",
+                unsafe_allow_html=True,
+            )
+        else:
+            st.caption("Conecte suas contas em meu.pluggy.ai ou configure o Connect Token.")
+    with c_btn_sync:
+        disparar_sync = st.button("⚡ Puxar Investimentos", type="primary", use_container_width=True)
+
+    if disparar_sync or st.session_state.get("_pluggy_preview_investimentos"):
+        with st.spinner("Buscando investimentos no Open Finance..."):
+            if disparar_sync:
+                raw_invs = _pluggy_listar_investimentos(api_key)
+                st.session_state["_pluggy_preview_investimentos"] = raw_invs
+            else:
+                raw_invs = st.session_state.get("_pluggy_preview_investimentos", [])
+
+        if not raw_invs:
+            st.warning("Nenhum investimento retornado pelas conexões da Pluggy. Verifique se o consentimento de investimentos foi marcado ao autorizar seu banco.")
+        else:
+            set_acoes_b3 = set(tickers_acoes)
+            novos_itens = _converter_investimentos_pluggy(raw_invs, set_acoes_b3)
+            n_rv = sum(1 for x in novos_itens if not _eh_renda_fixa(x.get("tipo_ativo", "")))
+            n_rf = sum(1 for x in novos_itens if _eh_renda_fixa(x.get("tipo_ativo", "")))
+
+            st.markdown(f"##### 📋 {len(novos_itens)} Investimento(s) Encontrado(s) — {n_rv} Renda Variável · {n_rf} Renda Fixa")
+            df_prev = pd.DataFrame([
+                {
+                    "Ativo": x["ticker"],
+                    "Tipo": x["tipo_ativo"],
+                    "Instituição": x.get("instituicao") or "—",
+                    "Valor/Qtd": f"{x['qtd']:,.2f}",
+                    "Saldo Ref": f"R$ {x['valor_atual_ref']:,.2f}" if x.get("valor_atual_ref") else "—",
+                }
+                for x in novos_itens
+            ])
+            st.dataframe(df_prev, use_container_width=True, height=210)
+
+            modo_mescla = st.radio(
+                "Como deseja atualizar sua carteira:",
+                [
+                    "Adicionar / Atualizar apenas Renda Fixa (CDBs) — preserva Preço Médio histórico das ações da B3",
+                    "Mesclar tudo com a carteira atual (evitando duplicatas exatas)",
+                    "Substituir todos os lançamentos da carteira",
+                ],
+                index=0,
+            )
+
+            if st.button("✅ Confirmar e Salvar na Minha Carteira", type="primary", use_container_width=True):
+                cart_atual = list(st.session_state.get("lancamentos", []))
+                if modo_mescla.startswith("Adicionar / Atualizar apenas Renda Fixa"):
+                    # Mantém todas as ações/FIIs/ETFs intactas e mescla os CDBs/Renda Fixa
+                    cart_rv = [x for x in cart_atual if not _eh_renda_fixa(x.get("tipo_ativo", ""))]
+                    itens_rf = [x for x in novos_itens if _eh_renda_fixa(x.get("tipo_ativo", ""))]
+                    cart_rf_ant = [x for x in cart_atual if _eh_renda_fixa(x.get("tipo_ativo", ""))]
+                    rf_mesclado, _, _ = _mesclar_lancamentos(cart_rf_ant, itens_rf)
+                    st.session_state["lancamentos"] = cart_rv + rf_mesclado
+                elif modo_mescla.startswith("Mesclar tudo"):
+                    st.session_state["lancamentos"], _, _ = _mesclar_lancamentos(cart_atual, novos_itens)
+                else:
+                    st.session_state["lancamentos"] = novos_itens
+
+                salvar_dados_usuario_nuvem()
+                st.session_state.pop("_pluggy_preview_investimentos", None)
+                st.success("Carteira atualizada com sucesso via Open Finance!")
+                st.rerun()
+
+    st.markdown("---")
+    c_m_fechar, c_m_reset = st.columns([2.0, 1.0])
+    with c_m_fechar:
+        if st.button("Fechar", use_container_width=True):
+            st.session_state.pop("_pluggy_preview_investimentos", None)
+            st.rerun()
+    with c_m_reset:
+        if st.button("Trocar Chaves da Pluggy", use_container_width=True):
+            st.session_state["pluggy_client_id"] = ""
+            st.session_state["pluggy_client_secret"] = ""
+            st.session_state.pop("_pluggy_preview_investimentos", None)
+            st.rerun()
         return
 
     if tipo_ativo == "Ações":
@@ -13809,9 +14170,12 @@ with tab3:
     if not usuario_atual:
         render_tela_login(key_prefix="tab_cart")
     else:
-        c_head, c_btn_top = st.columns([3.5, 1.3], vertical_alignment="center")
+        c_head, c_btn_sync, c_btn_top = st.columns([2.4, 1.3, 1.3], vertical_alignment="center")
         with c_head:
             st.subheader(f"💼 Minha Carteira — {usuario_atual}")
+        with c_btn_sync:
+            if st.button("🔄 Sincronizar (Open Finance)", use_container_width=True, key="btn_sync_top", help="Sincronizar investimentos via Open Finance (Pluggy / Nubank, PicPay, Banco BV...)"):
+                modal_sincronizar_pluggy(tickers_b3)
         with c_btn_top:
             if st.button("➕ Adicionar Lançamento", type="primary", use_container_width=True, key="btn_add_top"):
                 modal_adicionar_lancamento(tickers_b3)
@@ -14431,6 +14795,8 @@ with tab3:
         st.markdown("---")
         c_l1, c_l2 = st.columns([3.5, 1.3], vertical_alignment="top")
         with c_l2:
+            if st.button("🔄 Sincronizar (Open Finance)", use_container_width=True, key="btn_sync_bot"):
+                modal_sincronizar_pluggy(tickers_b3)
             if st.button("➕ Adicionar Lançamento", type="primary", use_container_width=True, key="btn_add_bot"):
                 modal_adicionar_lancamento(tickers_b3)
 

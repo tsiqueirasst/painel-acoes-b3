@@ -7918,92 +7918,154 @@ def render_grafico_e_tabela_ativo(
                     )
 
         with st.expander(f"📅 :blue-background[**{ticker}**] — Sazonalidade de Proventos & 🛡️ Checklist Buy & Hold · clique para minimizar/maximizar", expanded=expandir_padrao):
-            col_saz, col_bh = st.columns([1.05, 1.15], gap="large")
-            with col_saz:
-                st.markdown(f"#### 📅 Sazonalidade de Proventos — {ticker}")
-                meses_nomes = ["JAN", "FEV", "MAR", "ABR", "MAI", "JUN", "JUL", "AGO", "SET", "OUT", "NOV", "DEZ"]
-                meses_pag = set(base_ativo.get("meses_dividendos") or [])
-                pilulas_meses = []
-                for idx_m, nome_m in enumerate(meses_nomes, start=1):
-                    if idx_m in meses_pag:
-                        pilulas_meses.append(
-                            f"<div style='text-align:center; padding:6px 4px; border-radius:6px; font-size:12px; font-weight:700; "
-                            f"background:rgba(34,197,94,0.18); border:1px solid rgba(34,197,94,0.50); color:#22c55e;'>🟢 {nome_m}</div>"
-                        )
-                    else:
-                        pilulas_meses.append(
-                            f"<div style='text-align:center; padding:6px 4px; border-radius:6px; font-size:12px; font-weight:500; "
-                            f"background:rgba(128,128,128,0.08); border:1px solid rgba(128,128,128,0.20); opacity:0.60;'>⚪ {nome_m}</div>"
-                        )
-                st.markdown(
-                    "<div style='display:grid; grid-template-columns:repeat(4,1fr); gap:6px; margin:8px 0 10px 0;'>"
-                    + "".join(pilulas_meses)
-                    + "</div>",
-                    unsafe_allow_html=True,
-                )
-                if meses_pag:
-                    st.caption("Meses em que a empresa historicamente costuma pagar proventos (últimos 4 anos).")
-                else:
-                    st.caption("Meses em que a empresa historicamente costuma pagar proventos (sem registros recentes no Yahoo Finance).")
-
-            with col_bh:
-                st.markdown(f"#### 🛡️ Checklist Buy & Hold — {ticker}")
-                eh_bco_bh = bool(base_ativo.get("eh_banco_seg", False))
-                roe_bh = base_ativo.get("roe")
-                ml_bh = base_ativo.get("marg_liq")
-                div_bh = base_ativo.get("div_brut_patrim")
-                pl_bh = base_ativo.get("pl")
-                liq2m_bh = float(base_ativo.get("liq_2m") or 0.0)
-                consec_bh = int(base_ativo.get("anos_divs_consec") or base_ativo.get("anos_hist") or 0)
-                graham_bh = base_ativo.get("graham")
-                bazin_bh = base_ativo.get("pt_bazin")
-
-                c1_ok = (roe_bh is not None and roe_bh >= 10.0) if eh_bco_bh else (roe_bh is not None and roe_bh >= 12.0)
-                c1_det = f"ROE: {fmt_num(roe_bh, 1)}%" if roe_bh is not None else "ROE indisponível"
-
-                c2_ok = (
-                    (ml_bh is not None and ml_bh >= 10.0)
-                    or (eh_bco_bh and (ml_bh is None or ml_bh == 0.0 or ml_bh >= 5.0) and (roe_bh is not None and roe_bh >= 10.0) and (pl_bh is None or pl_bh > 0.0) and liq2m_bh >= 1_000_000)
-                )
-                c2_det = "Banco de grande porte / lucrativo" if (eh_bco_bh and (ml_bh is None or ml_bh == 0.0)) else (f"Margem Líq.: {fmt_num(ml_bh, 1)}%" if ml_bh is not None else "Margem indisponível")
-
-                c3_ok = True if eh_bco_bh else (div_bh is not None and div_bh <= 1.5)
-                c3_det = "Intermediário Financeiro / Seguradora" if eh_bco_bh else (f"Dív.Brut/Patrim: {fmt_num(div_bh)}x" if div_bh is not None else "Dívida indisponível")
-
-                c4_ok = consec_bh > 3
-                c4_det = f"{consec_bh} ano(s) consecutivo(s) recente(s)"
-
-                abaixo_gr = cot_sim > 0 and graham_bh is not None and graham_bh > 0 and cot_sim < float(graham_bh)
-                abaixo_bz = cot_sim > 0 and bazin_bh is not None and bazin_bh > 0 and cot_sim < float(bazin_bh)
-                c5_ok = abaixo_gr or abaixo_bz
-                tetos_ok = [x for x in ("Graham" if abaixo_gr else "", "Bazin" if abaixo_bz else "") if x]
-                c5_det = f"Abaixo de {', '.join(tetos_ok)}" if tetos_ok else "Acima dos tetos de Graham e Bazin"
-
-                criterios_bh = [
-                    ("Lucratividade (ROE ≥ 12% ou ≥ 10% bancos)", c1_ok, c1_det),
-                    ("Margem Líquida Saudável (≥ 10% ou Banco grande)", c2_ok, c2_det),
-                    ("Dívida Sob Controle (Dív/PL ≤ 1,5x ou Banco)", c3_ok, c3_det),
-                    ("Histórico de Dividendos (> 3 anos consecutivos)", c4_ok, c4_det),
-                    ("Margem de Segurança (< Graham ou Bazin)", c5_ok, c5_det),
-                ]
-                nota_bh = sum(1 for _, ok_c, _ in criterios_bh if ok_c)
-                estrelas_str = ("⭐️" * nota_bh) + ("☆" * (5 - nota_bh))
-                selos_bh = {
-                    5: "Empresa Fortaleza / Grau de Investimento",
-                    4: "Ótima Qualidade Buy & Hold",
-                    3: "Qualidade Intermediária (Acompanhar)",
-                    2: "Atenção aos Fundamentos",
-                    1: "Perfil Frágil para Buy & Hold",
-                    0: "Alto Risco / Fora dos Critérios",
-                }
-                st.markdown(f"**{estrelas_str} {nota_bh}/5 — {selos_bh[nota_bh]}**")
-                linhas_bh_html = []
-                for tit_c, ok_c, det_c in criterios_bh:
-                    ic_c = "<span style='color:#22c55e; font-weight:700;'>[✓]</span>" if ok_c else "<span style='color:#ef4444; font-weight:700;'>[✗]</span>"
-                    linhas_bh_html.append(
-                        f"<div style='font-size:13px; margin:4px 0;'>{ic_c} <strong>{tit_c}</strong> <span style='opacity:0.78;'>({html.escape(det_c)})</span></div>"
+            meses_nomes = ["JAN", "FEV", "MAR", "ABR", "MAI", "JUN", "JUL", "AGO", "SET", "OUT", "NOV", "DEZ"]
+            meses_pag = set(base_ativo.get("meses_dividendos") or [])
+            pilulas_meses = []
+            for idx_m, nome_m in enumerate(meses_nomes, start=1):
+                if idx_m in meses_pag:
+                    pilulas_meses.append(
+                        "<div style='padding:9px 6px; border-radius:8px; font-size:12.5px; font-weight:700; "
+                        "background:linear-gradient(145deg, rgba(22,163,74,0.28) 0%, rgba(11,34,21,0.92) 100%); "
+                        "border:1px solid rgba(34,197,94,0.55); color:#e2e8f0; display:flex; align-items:center; justify-content:center; gap:7px;'>"
+                        "<span style='width:8px; height:8px; border-radius:50%; background:#22c55e; box-shadow:0 0 6px #22c55e; flex-shrink:0;'></span>"
+                        f"<span>{nome_m}</span>"
+                        "</div>"
                     )
-                st.markdown("".join(linhas_bh_html), unsafe_allow_html=True)
+                else:
+                    pilulas_meses.append(
+                        "<div style='padding:9px 6px; border-radius:8px; font-size:12.5px; font-weight:600; "
+                        "background:rgba(255,255,255,0.035); border:1px solid rgba(148,163,184,0.16); color:rgba(203,213,225,0.72); "
+                        "display:flex; align-items:center; justify-content:center; gap:7px;'>"
+                        "<span style='width:8px; height:8px; border-radius:50%; background:rgba(148,163,184,0.55); flex-shrink:0;'></span>"
+                        f"<span>{nome_m}</span>"
+                        "</div>"
+                    )
+            saz_nota_txt = (
+                "Meses em que a empresa historicamente costuma pagar proventos (últimos 4 anos)."
+                if meses_pag
+                else "Meses em que a empresa historicamente costuma pagar proventos (sem registros recentes no Yahoo Finance)."
+            )
+            logo_saz_bh = html_logo_ativo(ticker, logo_fb_rx, size=34, radius=8)
+
+            eh_bco_bh = bool(base_ativo.get("eh_banco_seg", False))
+            roe_bh = base_ativo.get("roe")
+            ml_bh = base_ativo.get("marg_liq")
+            div_bh = base_ativo.get("div_brut_patrim")
+            pl_bh = base_ativo.get("pl")
+            liq2m_bh = float(base_ativo.get("liq_2m") or 0.0)
+            consec_bh = int(base_ativo.get("anos_divs_consec") or base_ativo.get("anos_hist") or 0)
+            graham_bh = base_ativo.get("graham")
+            bazin_bh = base_ativo.get("pt_bazin")
+
+            c1_ok = (roe_bh is not None and roe_bh >= 10.0) if eh_bco_bh else (roe_bh is not None and roe_bh >= 12.0)
+            c1_det = f"ROE: {fmt_num(roe_bh, 1)}%" if roe_bh is not None else "ROE: N/D"
+
+            c2_ok = (
+                (ml_bh is not None and ml_bh >= 10.0)
+                or (eh_bco_bh and (ml_bh is None or ml_bh == 0.0 or ml_bh >= 5.0) and (roe_bh is not None and roe_bh >= 10.0) and (pl_bh is None or pl_bh > 0.0) and liq2m_bh >= 1_000_000)
+            )
+            c2_det = "Banco grande" if (eh_bco_bh and (ml_bh is None or ml_bh == 0.0)) else (f"Margem Líq: {fmt_num(ml_bh, 1)}%" if ml_bh is not None else "Margem: N/D")
+
+            c3_ok = True if eh_bco_bh else (div_bh is not None and div_bh <= 1.5)
+            c3_det = "OK" if eh_bco_bh else (f"Dív/PL: {fmt_num(div_bh)}x" if div_bh is not None else "Dívida: N/D")
+
+            c4_ok = consec_bh > 3
+            c4_det = f"{consec_bh} ano" if consec_bh == 1 else f"{consec_bh} anos"
+
+            abaixo_gr = cot_sim > 0 and graham_bh is not None and graham_bh > 0 and cot_sim < float(graham_bh)
+            abaixo_bz = cot_sim > 0 and bazin_bh is not None and bazin_bh > 0 and cot_sim < float(bazin_bh)
+            c5_ok = abaixo_gr or abaixo_bz
+            tetos_ok = [x for x in ("Graham" if abaixo_gr else "", "Bazin" if abaixo_bz else "") if x]
+            c5_det = f"Abaixo de {', '.join(tetos_ok)}" if tetos_ok else "Acima dos tetos"
+
+            criterios_bh = [
+                ("Lucratividade", "ROE ≥ 12% ou ≥ 10% bancos", c1_ok, c1_det),
+                ("Margem Líquida Saudável", "≥ 10% ou Banco grande", c2_ok, c2_det),
+                ("Dívida Sob Controle", "Dív/PL ≤ 1,5x ou Banco", c3_ok, c3_det),
+                ("Histórico de Dividendos", "> 3 anos consecutivos", c4_ok, c4_det),
+                ("Margem de Segurança", "< Graham ou Bazin", c5_ok, c5_det),
+            ]
+            nota_bh = sum(1 for _, _, ok_c, _ in criterios_bh if ok_c)
+            stars_html = (
+                "<span style='display:inline-flex; align-items:center; gap:2px; font-size:19px; line-height:1;'>"
+                + ("<span style='color:#fbbf24; text-shadow:0 0 8px rgba(251,191,36,0.35);'>★</span>" * nota_bh)
+                + ("<span style='color:rgba(148,163,184,0.45);'>☆</span>" * (5 - nota_bh))
+                + "</span>"
+            )
+            selos_bh = {
+                5: "Empresa Fortaleza / Grau de Investimento",
+                4: "Ótima Qualidade Buy & Hold",
+                3: "Qualidade Intermediária (Acompanhar)",
+                2: "Atenção aos Fundamentos",
+                1: "Perfil Frágil para Buy & Hold",
+                0: "Alto Risco / Fora dos Critérios",
+            }
+            linhas_bh_html = []
+            for idx_bh, (tit_c, regra_c, ok_c, det_c) in enumerate(criterios_bh):
+                ic_bg = "#16a34a" if ok_c else "#dc2626"
+                ic_sym = "✓" if ok_c else "✕"
+                pill_css = (
+                    "background:rgba(34,197,94,0.18); color:#4ade80; border:1px solid rgba(34,197,94,0.38);"
+                    if ok_c
+                    else "background:rgba(239,68,68,0.18); color:#f87171; border:1px solid rgba(239,68,68,0.38);"
+                )
+                row_bd = "border-bottom:1px solid rgba(255,255,255,0.06);" if idx_bh < len(criterios_bh) - 1 else ""
+                linhas_bh_html.append(
+                    f"<div style='display:flex; justify-content:space-between; align-items:center; gap:10px; padding:7px 0; {row_bd}'>"
+                    "<div style='display:flex; align-items:center; gap:9px; min-width:0; font-size:13px; line-height:1.3;'>"
+                    f"<span style='width:20px; height:20px; border-radius:50%; background:{ic_bg}; color:#ffffff; font-size:11.5px; font-weight:800; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;'>{ic_sym}</span>"
+                    f"<span style='color:#f1f5f9;'><strong>{html.escape(tit_c)}</strong> <span style='opacity:0.72; font-size:12px;'>({html.escape(regra_c)})</span></span>"
+                    "</div>"
+                    f"<span style='padding:3px 10px; border-radius:6px; font-size:11.5px; font-weight:700; white-space:nowrap; flex-shrink:0; {pill_css}'>{html.escape(det_c)}</span>"
+                    "</div>"
+                )
+
+            card_bh_saz_style = (
+                "background:linear-gradient(145deg, rgba(30,58,138,0.16) 0%, rgba(12,19,34,0.95) 100%); "
+                "border:1px solid rgba(59,130,246,0.36); border-radius:12px; padding:16px 18px; "
+                "display:flex; flex-direction:column; justify-content:space-between; height:100%; box-sizing:border-box;"
+            )
+            st.markdown(
+                "<div style='display:grid; grid-template-columns:repeat(auto-fit,minmax(320px,1fr)); gap:16px; align-items:stretch; margin:2px 0 14px 0;'>"
+                f"<div style='{card_bh_saz_style}'>"
+                "<div>"
+                "<div style='display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:14px;'>"
+                "<div style='display:flex; align-items:center; gap:10px; min-width:0;'>"
+                f"{logo_saz_bh}"
+                f"<div style='font-size:16.5px; font-weight:800; color:#f8fafc; line-height:1.2;'>Sazonalidade de Proventos — <span style='color:#facc15;'>{html.escape(ticker)}</span></div>"
+                "</div>"
+                "<span style='font-size:20px; opacity:0.85; flex-shrink:0;'>📅</span>"
+                "</div>"
+                "<div style='display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px; margin-bottom:14px;'>"
+                + "".join(pilulas_meses)
+                + "</div>"
+                "</div>"
+                "<div style='background:rgba(30,58,138,0.15); border:1px solid rgba(59,130,246,0.30); border-radius:9px; padding:9px 12px; "
+                "display:flex; align-items:center; gap:10px; font-size:12px; color:rgba(226,232,240,0.90); line-height:1.35;'>"
+                "<span style='width:20px; height:20px; border-radius:50%; background:#2563eb; color:#ffffff; font-size:11.5px; font-weight:800; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;'>i</span>"
+                f"<span>{html.escape(saz_nota_txt)}</span>"
+                "</div>"
+                "</div>"
+                f"<div style='{card_bh_saz_style}'>"
+                "<div>"
+                "<div style='display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:10px;'>"
+                "<div style='display:flex; align-items:center; gap:9px; min-width:0;'>"
+                "<span style='font-size:20px; flex-shrink:0;'>🛡️</span>"
+                f"<div style='font-size:16.5px; font-weight:800; color:#f8fafc; line-height:1.2;'>Checklist Buy &amp; Hold — <span style='color:#facc15;'>{html.escape(ticker)}</span></div>"
+                "</div>"
+                "<span style='font-size:18px; opacity:0.85; flex-shrink:0;'>📈</span>"
+                "</div>"
+                "<div style='display:flex; align-items:center; flex-wrap:wrap; gap:10px; padding-bottom:10px; margin-bottom:6px; border-bottom:1px solid rgba(255,255,255,0.10);'>"
+                f"{stars_html}"
+                "<span style='opacity:0.28;'>|</span>"
+                f"<span style='font-size:14px; color:#f1f5f9;'><strong>{nota_bh}/5</strong> — <span style='opacity:0.90;'>{html.escape(selos_bh[nota_bh])}</span></span>"
+                "</div>"
+                + "".join(linhas_bh_html)
+                + "</div>"
+                "</div>"
+                "</div>",
+                unsafe_allow_html=True,
+            )
 
 
 def calcular_graham(lpa, vpa, roe, eh_ciclica: bool = False) -> float | None:
@@ -10560,45 +10622,41 @@ with tab1:
 
         if len(resultados_rankeados_tab) >= 2:
             with st.expander("📡 Radar de Destaques Rápidos — clique para minimizar/maximizar", expanded=True):
-                rc1, rc2, rc3, rc4 = st.columns(4)
-
                 # Card 1: Líder de Atratividade
                 lider_atr = resultados_rankeados_tab[0]
-                with rc1:
-                    logo_c1 = html_logo_ativo(lider_atr["ticker"], lider_atr.get("logo_i10", ""), size=46, radius=9, bg_monogram="rgba(16,185,129,0.22)")
-                    st.markdown(
-                        "<div style='min-height:164px; border-radius:12px; padding:14px 16px; "
-                        "border:1px solid rgba(16,185,129,0.55); "
-                        "background:linear-gradient(145deg, rgba(16,185,129,0.16) 0%, rgba(10,22,18,0.90) 58%, rgba(7,14,11,0.96) 100%); "
-                        "display:flex; flex-direction:column; justify-content:space-between; gap:10px;'>"
-                        "<div style='display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:nowrap;'>"
-                        "<div style='display:flex; align-items:center; gap:7px; min-width:0;'>"
-                        "<span style='font-size:16px; line-height:1;'>🏆</span>"
-                        "<span style='background:rgba(16,185,129,0.22); border:1px solid rgba(16,185,129,0.45); color:#34d399; "
-                        "border-radius:999px; padding:2px 9px; font-size:11px; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;'>Líder de Atratividade</span>"
-                        "</div>"
-                        f"<div style='flex-shrink:0;'>{badge_veredito_html(lider_atr.get('veredito', ''))}</div>"
-                        "</div>"
-                        "<div style='display:flex; justify-content:space-between; align-items:center; gap:10px;'>"
-                        "<div style='min-width:0;'>"
-                        f"<div style='font-size:21px; font-weight:800; color:#f8fafc; line-height:1.15;'>{lider_atr['ticker']}</div>"
-                        f"<div style='font-size:12px; color:rgba(226,232,240,0.75); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:2px;' title='{html.escape(lider_atr['nome'])}'>{html.escape(lider_atr['nome'])}</div>"
-                        "</div>"
-                        f"{logo_c1}"
-                        "</div>"
-                        "<div style='display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); padding-top:4px;'>"
-                        "<div style='border-right:1px solid rgba(255,255,255,0.12); padding-right:10px;'>"
-                        "<div style='font-size:11px; color:rgba(226,232,240,0.68);'>📈 Cotação</div>"
-                        f"<div style='font-size:16px; font-weight:800; color:#f8fafc; margin-top:2px;'>R$ {fmt_num(lider_atr['cotacao'])}</div>"
-                        "</div>"
-                        "<div style='padding-left:12px;'>"
-                        "<div style='font-size:11px; color:rgba(226,232,240,0.68);'>⭐ Score Ativo</div>"
-                        f"<div style='font-size:16px; font-weight:800; color:#34d399; margin-top:2px;'>{fmt_num(lider_atr['score_ativo'], 1)}/100</div>"
-                        "</div>"
-                        "</div>"
-                        "</div>",
-                        unsafe_allow_html=True,
-                    )
+                logo_c1 = html_logo_ativo(lider_atr["ticker"], lider_atr.get("logo_i10", ""), size=46, radius=9, bg_monogram="rgba(16,185,129,0.22)")
+                card_r1 = (
+                    "<div style='height:100%; box-sizing:border-box; border-radius:12px; padding:14px 16px; "
+                    "border:1px solid rgba(16,185,129,0.55); "
+                    "background:linear-gradient(145deg, rgba(16,185,129,0.16) 0%, rgba(10,22,18,0.90) 58%, rgba(7,14,11,0.96) 100%); "
+                    "display:flex; flex-direction:column; justify-content:space-between; gap:10px;'>"
+                    "<div style='min-height:26px; display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:nowrap;'>"
+                    "<div style='display:flex; align-items:center; gap:7px; min-width:0;'>"
+                    "<span style='font-size:16px; line-height:1;'>🏆</span>"
+                    "<span style='background:rgba(16,185,129,0.22); border:1px solid rgba(16,185,129,0.45); color:#34d399; "
+                    "border-radius:999px; padding:2px 9px; font-size:11px; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;'>Líder de Atratividade</span>"
+                    "</div>"
+                    f"<div style='flex-shrink:0; display:flex; align-items:center;'>{badge_veredito_html(lider_atr.get('veredito', ''))}</div>"
+                    "</div>"
+                    "<div style='min-height:48px; display:flex; justify-content:space-between; align-items:center; gap:10px;'>"
+                    "<div style='min-width:0;'>"
+                    f"<div style='font-size:21px; font-weight:800; color:#f8fafc; line-height:1.15;'>{lider_atr['ticker']}</div>"
+                    f"<div style='font-size:12px; color:rgba(226,232,240,0.75); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:2px;' title='{html.escape(lider_atr['nome'])}'>{html.escape(lider_atr['nome'])}</div>"
+                    "</div>"
+                    f"{logo_c1}"
+                    "</div>"
+                    "<div style='min-height:42px; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); padding-top:8px; border-top:1px solid rgba(255,255,255,0.08); align-items:center;'>"
+                    "<div style='border-right:1px solid rgba(255,255,255,0.12); padding-right:10px;'>"
+                    "<div style='font-size:11px; color:rgba(226,232,240,0.68); white-space:nowrap;'>📈 Cotação</div>"
+                    f"<div style='font-size:14.5px; font-weight:800; color:#f8fafc; margin-top:2px; white-space:nowrap;'>R$ {fmt_num(lider_atr['cotacao'])}</div>"
+                    "</div>"
+                    "<div style='padding-left:12px;'>"
+                    "<div style='font-size:11px; color:rgba(226,232,240,0.68); white-space:nowrap;'>⭐ Score Ativo</div>"
+                    f"<div style='font-size:14.5px; font-weight:800; color:#34d399; margin-top:2px; white-space:nowrap;'>{fmt_num(lider_atr['score_ativo'], 1)}/100</div>"
+                    "</div>"
+                    "</div>"
+                    "</div>"
+                )
 
                 # Card 2: Maior DY Sustentável
                 cands_dy = [
@@ -10611,58 +10669,55 @@ with tab1:
                         or (r.get("eh_banco_seg") and (r.get("marg_liq") is None or float(r["marg_liq"]) == 0.0) and (r.get("pl") is None or float(r["pl"]) > 0.0))
                     )
                 ]
-                with rc2:
-                    if cands_dy:
-                        top_dy = max(cands_dy, key=lambda x: float(x["dy_12m"]))
-                        bz_dy = top_dy.get("pt_bazin")
-                        bz_txt = f"R$ {fmt_num(bz_dy)}" if (bz_dy and bz_dy > 0) else "—"
-                        logo_c2 = html_logo_ativo(top_dy["ticker"], top_dy.get("logo_i10", ""), size=46, radius=9, bg_monogram="rgba(245,158,11,0.22)")
-                        st.markdown(
-                            "<div style='min-height:164px; border-radius:12px; padding:14px 16px; "
-                            "border:1px solid rgba(245,158,11,0.55); "
-                            "background:linear-gradient(145deg, rgba(245,158,11,0.16) 0%, rgba(24,18,8,0.90) 58%, rgba(15,11,6,0.96) 100%); "
-                            "display:flex; flex-direction:column; justify-content:space-between; gap:10px;'>"
-                            "<div style='display:flex; align-items:center; gap:7px;'>"
-                            "<span style='font-size:16px; line-height:1;'>🪙</span>"
-                            "<span style='background:rgba(245,158,11,0.22); border:1px solid rgba(245,158,11,0.45); color:#fbbf24; "
-                            "border-radius:999px; padding:2px 9px; font-size:11px; font-weight:700; white-space:nowrap;'>Maior DY Sustentável</span>"
-                            "</div>"
-                            "<div style='display:flex; justify-content:space-between; align-items:center; gap:10px;'>"
-                            "<div style='min-width:0;'>"
-                            f"<div style='font-size:21px; font-weight:800; color:#f8fafc; line-height:1.15;'>{top_dy['ticker']}</div>"
-                            f"<div style='font-size:12px; color:rgba(226,232,240,0.75); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:2px;' title='{html.escape(top_dy['nome'])}'>{html.escape(top_dy['nome'])}</div>"
-                            "</div>"
-                            f"{logo_c2}"
-                            "</div>"
-                            "<div style='display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); padding-top:4px;'>"
-                            "<div style='border-right:1px solid rgba(255,255,255,0.12); padding-right:6px;'>"
-                            "<div style='font-size:11px; color:rgba(226,232,240,0.68); white-space:nowrap;'>📈 Cotação</div>"
-                            f"<div style='font-size:14.5px; font-weight:800; color:#f8fafc; margin-top:2px; white-space:nowrap;'>R$ {fmt_num(top_dy['cotacao'])}</div>"
-                            "</div>"
-                            "<div style='border-right:1px solid rgba(255,255,255,0.12); padding:0 6px;'>"
-                            "<div style='font-size:11px; color:rgba(226,232,240,0.68); white-space:nowrap;'>DY 12 meses</div>"
-                            f"<div style='font-size:14.5px; font-weight:800; color:#fbbf24; margin-top:2px; white-space:nowrap;'>{fmt_num(top_dy['dy_12m'], 2)}%</div>"
-                            "</div>"
-                            "<div style='padding-left:6px;'>"
-                            "<div style='font-size:11px; color:rgba(226,232,240,0.68); white-space:nowrap;'>🎯 Teto Bazin</div>"
-                            f"<div style='font-size:14.5px; font-weight:800; color:#f8fafc; margin-top:2px; white-space:nowrap;'>{bz_txt}</div>"
-                            "</div>"
-                            "</div>"
-                            "</div>",
-                            unsafe_allow_html=True,
-                        )
-                    else:
-                        st.markdown(
-                            "<div style='min-height:164px; border-radius:12px; padding:14px 16px; "
-                            "border:1px solid rgba(245,158,11,0.45); "
-                            "background:linear-gradient(145deg, rgba(245,158,11,0.12) 0%, rgba(24,18,8,0.90) 60%, rgba(15,11,6,0.96) 100%); "
-                            "display:flex; flex-direction:column; justify-content:space-between;'>"
-                            "<div style='display:flex; align-items:center; gap:7px;'><span style='font-size:16px;'>🪙</span>"
-                            "<span style='background:rgba(245,158,11,0.22); border:1px solid rgba(245,158,11,0.45); color:#fbbf24; border-radius:999px; padding:2px 9px; font-size:11px; font-weight:700;'>Maior DY Sustentável</span></div>"
-                            "<div style='font-size:12px; opacity:0.78;'>Sem ativo elegível com ROE &gt; 10% e DY &gt; 0% neste filtro.</div>"
-                            "<div></div></div>",
-                            unsafe_allow_html=True,
-                        )
+                if cands_dy:
+                    top_dy = max(cands_dy, key=lambda x: float(x["dy_12m"]))
+                    bz_dy = top_dy.get("pt_bazin")
+                    bz_txt = f"R$ {fmt_num(bz_dy)}" if (bz_dy and bz_dy > 0) else "—"
+                    logo_c2 = html_logo_ativo(top_dy["ticker"], top_dy.get("logo_i10", ""), size=46, radius=9, bg_monogram="rgba(245,158,11,0.22)")
+                    card_r2 = (
+                        "<div style='height:100%; box-sizing:border-box; border-radius:12px; padding:14px 16px; "
+                        "border:1px solid rgba(245,158,11,0.55); "
+                        "background:linear-gradient(145deg, rgba(245,158,11,0.16) 0%, rgba(24,18,8,0.90) 58%, rgba(15,11,6,0.96) 100%); "
+                        "display:flex; flex-direction:column; justify-content:space-between; gap:10px;'>"
+                        "<div style='min-height:26px; display:flex; align-items:center; gap:7px;'>"
+                        "<span style='font-size:16px; line-height:1;'>🪙</span>"
+                        "<span style='background:rgba(245,158,11,0.22); border:1px solid rgba(245,158,11,0.45); color:#fbbf24; "
+                        "border-radius:999px; padding:2px 9px; font-size:11px; font-weight:700; white-space:nowrap;'>Maior DY Sustentável</span>"
+                        "</div>"
+                        "<div style='min-height:48px; display:flex; justify-content:space-between; align-items:center; gap:10px;'>"
+                        "<div style='min-width:0;'>"
+                        f"<div style='font-size:21px; font-weight:800; color:#f8fafc; line-height:1.15;'>{top_dy['ticker']}</div>"
+                        f"<div style='font-size:12px; color:rgba(226,232,240,0.75); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:2px;' title='{html.escape(top_dy['nome'])}'>{html.escape(top_dy['nome'])}</div>"
+                        "</div>"
+                        f"{logo_c2}"
+                        "</div>"
+                        "<div style='min-height:42px; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); padding-top:8px; border-top:1px solid rgba(255,255,255,0.08); align-items:center;'>"
+                        "<div style='border-right:1px solid rgba(255,255,255,0.12); padding-right:6px;'>"
+                        "<div style='font-size:11px; color:rgba(226,232,240,0.68); white-space:nowrap;'>📈 Cotação</div>"
+                        f"<div style='font-size:14.5px; font-weight:800; color:#f8fafc; margin-top:2px; white-space:nowrap;'>R$ {fmt_num(top_dy['cotacao'])}</div>"
+                        "</div>"
+                        "<div style='border-right:1px solid rgba(255,255,255,0.12); padding:0 6px;'>"
+                        "<div style='font-size:11px; color:rgba(226,232,240,0.68); white-space:nowrap;'>DY 12 meses</div>"
+                        f"<div style='font-size:14.5px; font-weight:800; color:#fbbf24; margin-top:2px; white-space:nowrap;'>{fmt_num(top_dy['dy_12m'], 2)}%</div>"
+                        "</div>"
+                        "<div style='padding-left:6px;'>"
+                        "<div style='font-size:11px; color:rgba(226,232,240,0.68); white-space:nowrap;'>🎯 Teto Bazin</div>"
+                        f"<div style='font-size:14.5px; font-weight:800; color:#f8fafc; margin-top:2px; white-space:nowrap;'>{bz_txt}</div>"
+                        "</div>"
+                        "</div>"
+                        "</div>"
+                    )
+                else:
+                    card_r2 = (
+                        "<div style='height:100%; box-sizing:border-box; border-radius:12px; padding:14px 16px; "
+                        "border:1px solid rgba(245,158,11,0.45); "
+                        "background:linear-gradient(145deg, rgba(245,158,11,0.12) 0%, rgba(24,18,8,0.90) 60%, rgba(15,11,6,0.96) 100%); "
+                        "display:flex; flex-direction:column; justify-content:space-between;'>"
+                        "<div style='min-height:26px; display:flex; align-items:center; gap:7px;'><span style='font-size:16px;'>🪙</span>"
+                        "<span style='background:rgba(245,158,11,0.22); border:1px solid rgba(245,158,11,0.45); color:#fbbf24; border-radius:999px; padding:2px 9px; font-size:11px; font-weight:700;'>Maior DY Sustentável</span></div>"
+                        "<div style='font-size:12px; opacity:0.78;'>Sem ativo elegível com ROE &gt; 10% e DY &gt; 0% neste filtro.</div>"
+                        "<div></div></div>"
+                    )
 
                 # Card 3: Oportunidade Técnica (Sobrevendida)
                 cands_ifr = [
@@ -10680,59 +10735,56 @@ with tab1:
                         and not r.get("eh_value_trap")
                         and (r.get("roe") is None or float(r["roe"]) > 0.0)
                     ]
-                with rc3:
-                    if cands_ifr:
-                        top_ifr = min(cands_ifr, key=lambda x: float(x["ifr_14"]))
-                        d200_i = top_ifr.get("dist_mm200_pct")
-                        d200_s = f"{d200_i:+.1f}%" if d200_i is not None else "—"
-                        cor_d200 = "#4ade80" if (d200_i is not None and d200_i >= 0) else "#fb923c"
-                        logo_c3 = html_logo_ativo(top_ifr["ticker"], top_ifr.get("logo_i10", ""), size=46, radius=9, bg_monogram="rgba(168,85,247,0.22)")
-                        st.markdown(
-                            "<div style='min-height:164px; border-radius:12px; padding:14px 16px; "
-                            "border:1px solid rgba(168,85,247,0.58); "
-                            "background:linear-gradient(145deg, rgba(168,85,247,0.16) 0%, rgba(20,12,28,0.90) 58%, rgba(13,9,19,0.96) 100%); "
-                            "display:flex; flex-direction:column; justify-content:space-between; gap:10px;'>"
-                            "<div style='display:flex; align-items:center; gap:7px;'>"
-                            "<span style='font-size:16px; line-height:1;'>⚡</span>"
-                            "<span style='background:rgba(168,85,247,0.22); border:1px solid rgba(168,85,247,0.48); color:#c084fc; "
-                            "border-radius:999px; padding:2px 9px; font-size:11px; font-weight:700; white-space:nowrap;'>Oportunidade Técnica</span>"
-                            "</div>"
-                            "<div style='display:flex; justify-content:space-between; align-items:center; gap:10px;'>"
-                            "<div style='min-width:0;'>"
-                            f"<div style='font-size:21px; font-weight:800; color:#f8fafc; line-height:1.15;'>{top_ifr['ticker']}</div>"
-                            f"<div style='font-size:12px; color:rgba(226,232,240,0.75); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:2px;' title='{html.escape(top_ifr['nome'])}'>{html.escape(top_ifr['nome'])}</div>"
-                            "</div>"
-                            f"{logo_c3}"
-                            "</div>"
-                            "<div style='display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); padding-top:4px;'>"
-                            "<div style='border-right:1px solid rgba(255,255,255,0.12); padding-right:6px;'>"
-                            "<div style='font-size:11px; color:rgba(226,232,240,0.68); white-space:nowrap;'>📈 Cotação</div>"
-                            f"<div style='font-size:14.5px; font-weight:800; color:#f8fafc; margin-top:2px; white-space:nowrap;'>R$ {fmt_num(top_ifr['cotacao'])}</div>"
-                            "</div>"
-                            "<div style='border-right:1px solid rgba(255,255,255,0.12); padding:0 6px;'>"
-                            "<div style='font-size:11px; color:rgba(226,232,240,0.68); white-space:nowrap;'>📊 IFR (14d)</div>"
-                            f"<div style='font-size:14.5px; font-weight:800; color:#f8fafc; margin-top:2px; white-space:nowrap;'>{fmt_num(top_ifr['ifr_14'], 1)}</div>"
-                            "</div>"
-                            "<div style='padding-left:6px;'>"
-                            "<div style='font-size:11px; color:rgba(226,232,240,0.68); white-space:nowrap;'>📉 Dist. MM200</div>"
-                            f"<div style='font-size:14.5px; font-weight:800; color:{cor_d200}; margin-top:2px; white-space:nowrap;'>{d200_s}</div>"
-                            "</div>"
-                            "</div>"
-                            "</div>",
-                            unsafe_allow_html=True,
-                        )
-                    else:
-                        st.markdown(
-                            "<div style='min-height:164px; border-radius:12px; padding:14px 16px; "
-                            "border:1px solid rgba(168,85,247,0.45); "
-                            "background:linear-gradient(145deg, rgba(168,85,247,0.12) 0%, rgba(20,12,28,0.90) 60%, rgba(13,9,19,0.96) 100%); "
-                            "display:flex; flex-direction:column; justify-content:space-between;'>"
-                            "<div style='display:flex; align-items:center; gap:7px;'><span style='font-size:16px;'>⚡</span>"
-                            "<span style='background:rgba(168,85,247,0.22); border:1px solid rgba(168,85,247,0.48); color:#c084fc; border-radius:999px; padding:2px 9px; font-size:11px; font-weight:700;'>Oportunidade Técnica</span></div>"
-                            "<div style='font-size:12px; opacity:0.78;'>Indicadores técnicos não carregados para este filtro.</div>"
-                            "<div></div></div>",
-                            unsafe_allow_html=True,
-                        )
+                if cands_ifr:
+                    top_ifr = min(cands_ifr, key=lambda x: float(x["ifr_14"]))
+                    d200_i = top_ifr.get("dist_mm200_pct")
+                    d200_s = f"{d200_i:+.1f}%" if d200_i is not None else "—"
+                    cor_d200 = "#4ade80" if (d200_i is not None and d200_i >= 0) else "#fb923c"
+                    logo_c3 = html_logo_ativo(top_ifr["ticker"], top_ifr.get("logo_i10", ""), size=46, radius=9, bg_monogram="rgba(168,85,247,0.22)")
+                    card_r3 = (
+                        "<div style='height:100%; box-sizing:border-box; border-radius:12px; padding:14px 16px; "
+                        "border:1px solid rgba(168,85,247,0.58); "
+                        "background:linear-gradient(145deg, rgba(168,85,247,0.16) 0%, rgba(20,12,28,0.90) 58%, rgba(13,9,19,0.96) 100%); "
+                        "display:flex; flex-direction:column; justify-content:space-between; gap:10px;'>"
+                        "<div style='min-height:26px; display:flex; align-items:center; gap:7px;'>"
+                        "<span style='font-size:16px; line-height:1;'>⚡</span>"
+                        "<span style='background:rgba(168,85,247,0.22); border:1px solid rgba(168,85,247,0.48); color:#c084fc; "
+                        "border-radius:999px; padding:2px 9px; font-size:11px; font-weight:700; white-space:nowrap;'>Oportunidade Técnica</span>"
+                        "</div>"
+                        "<div style='min-height:48px; display:flex; justify-content:space-between; align-items:center; gap:10px;'>"
+                        "<div style='min-width:0;'>"
+                        f"<div style='font-size:21px; font-weight:800; color:#f8fafc; line-height:1.15;'>{top_ifr['ticker']}</div>"
+                        f"<div style='font-size:12px; color:rgba(226,232,240,0.75); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:2px;' title='{html.escape(top_ifr['nome'])}'>{html.escape(top_ifr['nome'])}</div>"
+                        "</div>"
+                        f"{logo_c3}"
+                        "</div>"
+                        "<div style='min-height:42px; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); padding-top:8px; border-top:1px solid rgba(255,255,255,0.08); align-items:center;'>"
+                        "<div style='border-right:1px solid rgba(255,255,255,0.12); padding-right:6px;'>"
+                        "<div style='font-size:11px; color:rgba(226,232,240,0.68); white-space:nowrap;'>📈 Cotação</div>"
+                        f"<div style='font-size:14.5px; font-weight:800; color:#f8fafc; margin-top:2px; white-space:nowrap;'>R$ {fmt_num(top_ifr['cotacao'])}</div>"
+                        "</div>"
+                        "<div style='border-right:1px solid rgba(255,255,255,0.12); padding:0 6px;'>"
+                        "<div style='font-size:11px; color:rgba(226,232,240,0.68); white-space:nowrap;'>📊 IFR (14d)</div>"
+                        f"<div style='font-size:14.5px; font-weight:800; color:#f8fafc; margin-top:2px; white-space:nowrap;'>{fmt_num(top_ifr['ifr_14'], 1)}</div>"
+                        "</div>"
+                        "<div style='padding-left:6px;'>"
+                        "<div style='font-size:11px; color:rgba(226,232,240,0.68); white-space:nowrap;'>📉 Dist. MM200</div>"
+                        f"<div style='font-size:14.5px; font-weight:800; color:{cor_d200}; margin-top:2px; white-space:nowrap;'>{d200_s}</div>"
+                        "</div>"
+                        "</div>"
+                        "</div>"
+                    )
+                else:
+                    card_r3 = (
+                        "<div style='height:100%; box-sizing:border-box; border-radius:12px; padding:14px 16px; "
+                        "border:1px solid rgba(168,85,247,0.45); "
+                        "background:linear-gradient(145deg, rgba(168,85,247,0.12) 0%, rgba(20,12,28,0.90) 60%, rgba(13,9,19,0.96) 100%); "
+                        "display:flex; flex-direction:column; justify-content:space-between;'>"
+                        "<div style='min-height:26px; display:flex; align-items:center; gap:7px;'><span style='font-size:16px;'>⚡</span>"
+                        "<span style='background:rgba(168,85,247,0.22); border:1px solid rgba(168,85,247,0.48); color:#c084fc; border-radius:999px; padding:2px 9px; font-size:11px; font-weight:700;'>Oportunidade Técnica</span></div>"
+                        "<div style='font-size:12px; opacity:0.78;'>Indicadores técnicos não carregados para este filtro.</div>"
+                        "<div></div></div>"
+                    )
 
                 # Card 4: Maior Desconto Graham
                 cands_gr = []
@@ -10742,56 +10794,60 @@ with tab1:
                     ms_g = calc_ms(r_g.get("graham"), r_g["cotacao"])
                     if ms_g is not None and ms_g > 0.0:
                         cands_gr.append((ms_g, r_g))
-                with rc4:
-                    if cands_gr:
-                        ms_best, top_gr = max(cands_gr, key=lambda pair: pair[0])
-                        logo_c4 = html_logo_ativo(top_gr["ticker"], top_gr.get("logo_i10", ""), size=46, radius=9, bg_monogram="rgba(56,189,248,0.22)")
-                        st.markdown(
-                            "<div style='min-height:164px; border-radius:12px; padding:14px 16px; "
-                            "border:1px solid rgba(56,189,248,0.58); "
-                            "background:linear-gradient(145deg, rgba(56,189,248,0.16) 0%, rgba(10,20,30,0.90) 58%, rgba(7,13,20,0.96) 100%); "
-                            "display:flex; flex-direction:column; justify-content:space-between; gap:10px;'>"
-                            "<div style='display:flex; align-items:center; gap:7px;'>"
-                            "<span style='font-size:16px; line-height:1;'>💎</span>"
-                            "<span style='background:rgba(56,189,248,0.20); border:1px solid rgba(56,189,248,0.45); color:#38bdf8; "
-                            "border-radius:999px; padding:2px 9px; font-size:11px; font-weight:700; white-space:nowrap;'>Maior Desconto Graham</span>"
-                            "</div>"
-                            "<div style='display:flex; justify-content:space-between; align-items:center; gap:10px;'>"
-                            "<div style='min-width:0;'>"
-                            f"<div style='font-size:21px; font-weight:800; color:#f8fafc; line-height:1.15;'>{top_gr['ticker']}</div>"
-                            f"<div style='font-size:12px; color:rgba(226,232,240,0.75); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:2px;' title='{html.escape(top_gr['nome'])}'>{html.escape(top_gr['nome'])}</div>"
-                            "</div>"
-                            f"{logo_c4}"
-                            "</div>"
-                            "<div style='display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); padding-top:4px;'>"
-                            "<div style='border-right:1px solid rgba(255,255,255,0.12); padding-right:6px;'>"
-                            "<div style='font-size:11px; color:rgba(226,232,240,0.68); white-space:nowrap;'>📈 Cotação</div>"
-                            f"<div style='font-size:14.5px; font-weight:800; color:#f8fafc; margin-top:2px; white-space:nowrap;'>R$ {fmt_num(top_gr['cotacao'])}</div>"
-                            "</div>"
-                            "<div style='border-right:1px solid rgba(255,255,255,0.12); padding:0 6px;'>"
-                            "<div style='font-size:11px; color:rgba(226,232,240,0.68); white-space:nowrap;'>🏛️ Graham</div>"
-                            f"<div style='font-size:14.5px; font-weight:800; color:#f8fafc; margin-top:2px; white-space:nowrap;'>R$ {fmt_num(top_gr['graham'])}</div>"
-                            "</div>"
-                            "<div style='padding-left:6px;'>"
-                            "<div style='font-size:11px; color:rgba(226,232,240,0.68); white-space:nowrap;'>✳️ Margem</div>"
-                            f"<div style='font-size:14.5px; font-weight:800; color:#4ade80; margin-top:2px; white-space:nowrap;'>+{fmt_num(ms_best, 1)}%</div>"
-                            "</div>"
-                            "</div>"
-                            "</div>",
-                            unsafe_allow_html=True,
-                        )
-                    else:
-                        st.markdown(
-                            "<div style='min-height:164px; border-radius:12px; padding:14px 16px; "
-                            "border:1px solid rgba(56,189,248,0.45); "
-                            "background:linear-gradient(145deg, rgba(56,189,248,0.12) 0%, rgba(10,20,30,0.90) 60%, rgba(7,13,20,0.96) 100%); "
-                            "display:flex; flex-direction:column; justify-content:space-between;'>"
-                            "<div style='display:flex; align-items:center; gap:7px;'><span style='font-size:16px;'>💎</span>"
-                            "<span style='background:rgba(56,189,248,0.20); border:1px solid rgba(56,189,248,0.45); color:#38bdf8; border-radius:999px; padding:2px 9px; font-size:11px; font-weight:700;'>Maior Desconto Graham</span></div>"
-                            "<div style='font-size:12px; opacity:0.78;'>Nenhum ativo abaixo do valor de Graham neste filtro.</div>"
-                            "<div></div></div>",
-                            unsafe_allow_html=True,
-                        )
+                if cands_gr:
+                    ms_best, top_gr = max(cands_gr, key=lambda pair: pair[0])
+                    logo_c4 = html_logo_ativo(top_gr["ticker"], top_gr.get("logo_i10", ""), size=46, radius=9, bg_monogram="rgba(56,189,248,0.22)")
+                    card_r4 = (
+                        "<div style='height:100%; box-sizing:border-box; border-radius:12px; padding:14px 16px; "
+                        "border:1px solid rgba(56,189,248,0.58); "
+                        "background:linear-gradient(145deg, rgba(56,189,248,0.16) 0%, rgba(10,20,30,0.90) 58%, rgba(7,13,20,0.96) 100%); "
+                        "display:flex; flex-direction:column; justify-content:space-between; gap:10px;'>"
+                        "<div style='min-height:26px; display:flex; align-items:center; gap:7px;'>"
+                        "<span style='font-size:16px; line-height:1;'>💎</span>"
+                        "<span style='background:rgba(56,189,248,0.20); border:1px solid rgba(56,189,248,0.45); color:#38bdf8; "
+                        "border-radius:999px; padding:2px 9px; font-size:11px; font-weight:700; white-space:nowrap;'>Maior Desconto Graham</span>"
+                        "</div>"
+                        "<div style='min-height:48px; display:flex; justify-content:space-between; align-items:center; gap:10px;'>"
+                        "<div style='min-width:0;'>"
+                        f"<div style='font-size:21px; font-weight:800; color:#f8fafc; line-height:1.15;'>{top_gr['ticker']}</div>"
+                        f"<div style='font-size:12px; color:rgba(226,232,240,0.75); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:2px;' title='{html.escape(top_gr['nome'])}'>{html.escape(top_gr['nome'])}</div>"
+                        "</div>"
+                        f"{logo_c4}"
+                        "</div>"
+                        "<div style='min-height:42px; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); padding-top:8px; border-top:1px solid rgba(255,255,255,0.08); align-items:center;'>"
+                        "<div style='border-right:1px solid rgba(255,255,255,0.12); padding-right:6px;'>"
+                        "<div style='font-size:11px; color:rgba(226,232,240,0.68); white-space:nowrap;'>📈 Cotação</div>"
+                        f"<div style='font-size:14.5px; font-weight:800; color:#f8fafc; margin-top:2px; white-space:nowrap;'>R$ {fmt_num(top_gr['cotacao'])}</div>"
+                        "</div>"
+                        "<div style='border-right:1px solid rgba(255,255,255,0.12); padding:0 6px;'>"
+                        "<div style='font-size:11px; color:rgba(226,232,240,0.68); white-space:nowrap;'>🏛️ Graham</div>"
+                        f"<div style='font-size:14.5px; font-weight:800; color:#f8fafc; margin-top:2px; white-space:nowrap;'>R$ {fmt_num(top_gr['graham'])}</div>"
+                        "</div>"
+                        "<div style='padding-left:6px;'>"
+                        "<div style='font-size:11px; color:rgba(226,232,240,0.68); white-space:nowrap;'>✳️ Margem</div>"
+                        f"<div style='font-size:14.5px; font-weight:800; color:#4ade80; margin-top:2px; white-space:nowrap;'>+{fmt_num(ms_best, 1)}%</div>"
+                        "</div>"
+                        "</div>"
+                        "</div>"
+                    )
+                else:
+                    card_r4 = (
+                        "<div style='height:100%; box-sizing:border-box; border-radius:12px; padding:14px 16px; "
+                        "border:1px solid rgba(56,189,248,0.45); "
+                        "background:linear-gradient(145deg, rgba(56,189,248,0.12) 0%, rgba(10,20,30,0.90) 60%, rgba(7,13,20,0.96) 100%); "
+                        "display:flex; flex-direction:column; justify-content:space-between;'>"
+                        "<div style='min-height:26px; display:flex; align-items:center; gap:7px;'><span style='font-size:16px;'>💎</span>"
+                        "<span style='background:rgba(56,189,248,0.20); border:1px solid rgba(56,189,248,0.45); color:#38bdf8; border-radius:999px; padding:2px 9px; font-size:11px; font-weight:700;'>Maior Desconto Graham</span></div>"
+                        "<div style='font-size:12px; opacity:0.78;'>Nenhum ativo abaixo do valor de Graham neste filtro.</div>"
+                        "<div></div></div>"
+                    )
+
+                st.markdown(
+                    "<div style='display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:14px; align-items:stretch; margin:2px 0 6px 0;'>"
+                    f"{card_r1}{card_r2}{card_r3}{card_r4}"
+                    "</div>",
+                    unsafe_allow_html=True,
+                )
             st.markdown("<div style='height:8px;'></div>", unsafe_allow_html=True)
 
         with st.expander(f"📋 Tabela Comparativa ({len(resultados_tab)} ativos no filtro) — clique para minimizar/maximizar | clique em qualquer linha para abrir/fechar o Raio-X", expanded=True):

@@ -520,9 +520,11 @@ def _frag_progresso_bg():
                 st.session_state["bg_paused_sig"] = job_f.sig
                 st.session_state["bg_aviso_parado_oculto"] = False
                 if st.session_state.get("rankear_tickers"):
+                    _sem_nw_stop = st.session_state.get("rankear_sem_news_tickers", set())
                     st.session_state["rankear_tickers"] = {
                         t for t in st.session_state["rankear_tickers"]
-                        if _CACHE_YF.get(t) is not _CACHE_MISS and _CACHE_NEWS.get(t) is not _CACHE_MISS
+                        if _CACHE_YF.get(t) is not _CACHE_MISS
+                        and (_CACHE_NEWS.get(t) is not _CACHE_MISS or t in _sem_nw_stop)
                     }
                 st.rerun(scope="app")
         with c_b3:
@@ -8113,6 +8115,8 @@ if "raiox_visivel" not in st.session_state:
     st.session_state["raiox_visivel"] = False
 if "rankear_tickers" not in st.session_state:
     st.session_state["rankear_tickers"] = set()
+if "rankear_sem_news_tickers" not in st.session_state:
+    st.session_state["rankear_sem_news_tickers"] = set()
 
 try:
     if getattr(st.user, "is_logged_in", False) and getattr(st.user, "email", None):
@@ -8445,6 +8449,7 @@ with st.sidebar:
         if st.session_state.get("_cob_setor_baixa"):
             _ESTADO["setores"]["proxima_tentativa"] = 0.0
         st.session_state["rankear_tickers"] = set()
+        st.session_state["rankear_sem_news_tickers"] = set()
         st.session_state["bg_estado"] = "running"
         st.session_state.pop("bg_paused_sig", None)
         st.session_state.pop("_bg_applied_job_id", None)
@@ -9083,7 +9088,8 @@ def montar_item_completo(a: dict) -> dict:
     item["preco_sobrepreco"] = res_score["preco_sobrepreco"]
     item["alertas"] = res_score["alertas"]
     item["detalhes_score"] = res_score["detalhes"]
-    item["_rankeado"] = (t in rankear_tickers) and (t in dados_yf) and (_CACHE_NEWS.get(t) is not _CACHE_MISS)
+    _sem_nw_set = st.session_state.get("rankear_sem_news_tickers", set())
+    item["_rankeado"] = (t in rankear_tickers) and (t in dados_yf) and ((_CACHE_NEWS.get(t) is not _CACHE_MISS) or (t in _sem_nw_set))
     pre = scores_preliminares.get(t)
     if pre and not item["_rankeado"]:
         for k_sc in ("score_geral", "score_lp", "score_cp"):
@@ -9195,7 +9201,9 @@ if resultados:
 
     exibir_tks_bg = list(dict.fromkeys(r["ticker"] for r in _exibir_pre))
     # Sem Rankear: só a carga leve (1 requisição por ativo). Com Rankear: completa + notícias + Investidor10.
+    _sem_nw_bg = st.session_state.get("rankear_sem_news_tickers", set())
     tks_rk_bg = [t for t in exibir_tks_bg if t in rankear_tickers]
+    tks_nw_bg = [t for t in tks_rk_bg if t not in _sem_nw_bg]
     tks_leve_bg = [t for t in exibir_tks_bg if t not in rankear_tickers]
 
     n_miss_leve = sum(
@@ -9203,11 +9211,11 @@ if resultados:
         if _CACHE_YF_LEVE.get(t) is _CACHE_MISS and _CACHE_YF.get(t) is _CACHE_MISS
     )
     n_miss_yf = sum(1 for t in tks_rk_bg if _CACHE_YF.get(t) is _CACHE_MISS)
-    n_miss_nw = sum(1 for t in tks_rk_bg if _CACHE_NEWS.get(t) is _CACHE_MISS)
+    n_miss_nw = sum(1 for t in tks_nw_bg if _CACHE_NEWS.get(t) is _CACHE_MISS)
     n_miss_i10 = sum(1 for t in tks_rk_bg if _CACHE_I10.get(t) is _CACHE_MISS)
     n_miss_total = n_miss_leve + n_miss_yf + n_miss_nw + n_miss_i10
 
-    req_sig_bg = (tuple(tks_leve_bg), tuple(tks_rk_bg))
+    req_sig_bg = (tuple(tks_leve_bg), tuple(tks_rk_bg), tuple(tks_nw_bg))
     bg_estado = st.session_state.get("bg_estado", "idle")
     bg_paused_sig = st.session_state.get("bg_paused_sig")
     cur_job_bg = st.session_state.get("_bg_job")
@@ -9222,7 +9230,7 @@ if resultados:
         if cur_job_bg is not None and not cur_job_bg.done:
             cur_job_bg.stop()
         if bg_estado == "pausado":
-            total_etp_p = len(tks_leve_bg) + (len(tks_rk_bg) * 3)
+            total_etp_p = len(tks_leve_bg) + (len(tks_rk_bg) * 2) + len(tks_nw_bg)
             feitos_etp_p = total_etp_p - n_miss_total
             with st.container(border=True):
                 c_ps1, c_ps2, c_ps3 = st.columns([3.0, 1.0, 1.0], vertical_alignment="center")
@@ -9238,9 +9246,11 @@ if resultados:
                         st.session_state["bg_estado"] = "parado"
                         st.session_state["bg_aviso_parado_oculto"] = False
                         if st.session_state.get("rankear_tickers"):
+                            _sem_nw_sp = st.session_state.get("rankear_sem_news_tickers", set())
                             st.session_state["rankear_tickers"] = {
                                 t for t in st.session_state["rankear_tickers"]
-                                if _CACHE_YF.get(t) is not _CACHE_MISS and _CACHE_NEWS.get(t) is not _CACHE_MISS
+                                if _CACHE_YF.get(t) is not _CACHE_MISS
+                                and (_CACHE_NEWS.get(t) is not _CACHE_MISS or t in _sem_nw_sp)
                             }
                         st.rerun()
         elif not st.session_state.get("bg_aviso_parado_oculto"):
@@ -9270,7 +9280,7 @@ if resultados:
         if precisa_novo:
             if cur_job_bg is not None:
                 cur_job_bg.stop()
-            cur_job_bg = _BackgroundLoader(req_sig_bg, tks_rk_bg, tks_rk_bg, tks_rk_bg, tks_leve_bg)
+            cur_job_bg = _BackgroundLoader(req_sig_bg, tks_rk_bg, tks_nw_bg, tks_rk_bg, tks_leve_bg)
             cur_job_bg.start()
             st.session_state["_bg_job"] = cur_job_bg
             st.session_state["_bg_rendered_itens"] = 0
@@ -9526,11 +9536,7 @@ with tab1:
             st.session_state["comp_selecionados"] = sel_c
             st.session_state["ms_comp"] = sel_c
 
-        def _ao_clicar_rankear_tabela():
-            raw_rk = st.session_state.get("rank_bridge", "").strip()
-            st.session_state["rank_bridge"] = ""
-            if not raw_rk:
-                return
+        def _executar_rankear(atualizar_noticias: bool):
             exibir_tks = list(st.session_state.get("_tab1_exibir_tickers", []))
             estava_interrompido = st.session_state.get("bg_estado") in ("pausado", "parado")
             st.session_state["bg_estado"] = "running"
@@ -9539,30 +9545,24 @@ with tab1:
             st.session_state["news_pausado"] = False
             st.session_state["news_parado"] = False
             st.session_state["news_aviso_parado_oculto"] = False
+            st.session_state.pop("news_aviso_recente", None)
 
-            agora_nw = time.time()
             meta_nw = _ESTADO["news_meta"]
-            tks_nw_atualizar: list[str] = []
-            tks_nw_recentes: list[str] = []
-            ts_recentes: list[float] = []
-            with meta_nw["lock"]:
+            sem_news_set = set(st.session_state.get("rankear_sem_news_tickers", set()))
+            if atualizar_noticias:
+                sem_news_set.difference_update(exibir_tks)
+                if exibir_tks:
+                    _CACHE_NEWS.delete_keys(exibir_tks)
+                    with meta_nw["lock"]:
+                        for t_nw in exibir_tks:
+                            meta_nw["ts_por_ticker"].pop(t_nw, None)
+            else:
                 for t_nw in exibir_tks:
-                    cached_nw = _CACHE_NEWS.get(t_nw)
-                    ts_nw = meta_nw["ts_por_ticker"].get(t_nw)
-                    if (
-                        cached_nw is _CACHE_MISS
-                        or getattr(cached_nw, "falhou", False)
-                        or ts_nw is None
-                        or (agora_nw - float(ts_nw)) >= TTL_NOTICIAS
-                    ):
-                        tks_nw_atualizar.append(t_nw)
-                        meta_nw["ts_por_ticker"].pop(t_nw, None)
+                    if _CACHE_NEWS.get(t_nw) is _CACHE_MISS:
+                        sem_news_set.add(t_nw)
                     else:
-                        tks_nw_recentes.append(t_nw)
-                        ts_recentes.append(float(ts_nw))
-
-            if tks_nw_atualizar:
-                _CACHE_NEWS.delete_keys(tks_nw_atualizar)
+                        sem_news_set.discard(t_nw)
+            st.session_state["rankear_sem_news_tickers"] = sem_news_set
 
             if not estava_interrompido and exibir_tks:
                 prev_job_rk = st.session_state.pop("_bg_job", None)
@@ -9580,15 +9580,67 @@ with tab1:
                     pass
                 gc.collect()
 
-            if tks_nw_recentes:
-                st.session_state["news_aviso_recente"] = {
-                    "ts": max(ts_recentes),
-                    "tickers": tks_nw_recentes,
-                }
-            else:
-                st.session_state.pop("news_aviso_recente", None)
-
             st.session_state["rankear_tickers"] = set(exibir_tks)
+
+        @st.dialog("📰 Atualizar Notícias ao Rankear?")
+        def modal_confirmar_rankear(exibir_tks: list[str]):
+            meta_nw = _ESTADO["news_meta"]
+            with meta_nw["lock"]:
+                ts_tks = [
+                    float(meta_nw["ts_por_ticker"][t])
+                    for t in exibir_tks
+                    if t in meta_nw["ts_por_ticker"] and _CACHE_NEWS.get(t) is not _CACHE_MISS
+                ]
+                ts_global = meta_nw.get("ultima_atualizacao")
+            n_tot = len(exibir_tks)
+            n_com_cache = len(ts_tks)
+
+            if ts_tks:
+                ts_ref = max(ts_tks)
+                dt_str = datetime.fromtimestamp(ts_ref, tz=BRT).strftime("%d/%m/%Y às %H:%M:%S")
+                idade_min = max(0, int((time.time() - ts_ref) // 60))
+                h_id, m_id = divmod(idade_min, 60)
+                idade_txt = f"{h_id}h {m_id:02d}min" if h_id else f"{m_id}min"
+                msg_status = (
+                    f"🕒 **Última atualização das notícias:** **{dt_str} BRT** (há **{idade_txt}**).\n\n"
+                    f"📊 **{n_com_cache} de {n_tot}** ativo(s) desta tabela já possuem notícias em cache."
+                )
+            elif ts_global:
+                dt_str = datetime.fromtimestamp(float(ts_global), tz=BRT).strftime("%d/%m/%Y às %H:%M:%S")
+                idade_min = max(0, int((time.time() - float(ts_global)) // 60))
+                h_id, m_id = divmod(idade_min, 60)
+                idade_txt = f"{h_id}h {m_id:02d}min" if h_id else f"{m_id}min"
+                msg_status = (
+                    f"🕒 **Última atualização das notícias (na sessão):** **{dt_str} BRT** (há **{idade_txt}**).\n\n"
+                    f"📊 **0 de {n_tot}** ativo(s) desta tabela possuem notícias em cache no momento."
+                )
+            else:
+                msg_status = (
+                    "🕒 **Última atualização das notícias:** **ainda não realizada** nesta sessão.\n\n"
+                    f"📊 Nenhum dos **{n_tot}** ativo(s) desta tabela possui notícias carregadas."
+                )
+
+            st.info(msg_status)
+            st.markdown("Deseja **atualizar as notícias** agora?")
+
+            c_sim, c_nao = st.columns(2)
+            with c_sim:
+                if st.button("🔄 Sim, atualizar notícias", type="primary", use_container_width=True, key="btn_rk_modal_sim"):
+                    _executar_rankear(atualizar_noticias=True)
+                    st.rerun()
+            with c_nao:
+                if st.button("⏭️ Não atualizar notícias", use_container_width=True, key="btn_rk_modal_nao"):
+                    _executar_rankear(atualizar_noticias=False)
+                    st.rerun()
+            if st.button("Cancelar", use_container_width=True, key="btn_rk_modal_cancel"):
+                st.rerun()
+
+        def _ao_clicar_rankear_tabela():
+            raw_rk = st.session_state.get("rank_bridge", "").strip()
+            st.session_state["rank_bridge"] = ""
+            if not raw_rk:
+                return
+            st.session_state["_abrir_modal_rankear"] = True
 
         st.text_input(
             "comp_bridge_input",
@@ -9602,6 +9654,8 @@ with tab1:
             label_visibility="collapsed",
             on_change=_ao_clicar_rankear_tabela,
         )
+        if st.session_state.pop("_abrir_modal_rankear", False):
+            modal_confirmar_rankear(list(st.session_state.get("_tab1_exibir_tickers", [])))
         st.markdown(
             "<style>"
             "div[data-testid='stElementContainer']:has(input[aria-label='raiox_bridge_input']),"
@@ -10189,6 +10243,8 @@ with tab1:
                         news_sc_r = float(r.get("news_score") or 0.0)
                         if r.get("news_indisponivel"):
                             news_ic = "📰⚠️ s/ dados"
+                        elif not r.get("tem_news") and r.get("_rankeado"):
+                            news_ic = "📰— s/ busca"
                         elif "🚨" in news_res_r:
                             news_ic = f"🚨 {news_sc_r:+.0f}"
                         elif "🔴" in news_res_r:
@@ -10693,24 +10749,18 @@ with tab1:
             /* rank-action-v8 */
             pDoc.querySelectorAll(".rank-action-btn").forEach(function(b) {
                 b.disabled = false;
-                if (b.classList.contains("active")) {
-                    b.textContent = "✅ Rankeado";
-                }
+                b.textContent = b.classList.contains("active") ? "✅ Rankeado" : "🏆 Rankear";
             });
 
             pWin.__onRankBtnClick = function(rankBtn) {
                 if (!rankBtn) return;
                 rankBtn.disabled = true;
-                if (rankBtn.classList.contains("active")) {
-                    rankBtn.textContent = "✅ Rankeado";
-                } else {
-                    rankBtn.textContent = "⏳ Rankeando...";
-                }
                 setTimeout(function() {
                     if (rankBtn && rankBtn.isConnected) {
                         rankBtn.disabled = false;
+                        rankBtn.textContent = rankBtn.classList.contains("active") ? "✅ Rankeado" : "🏆 Rankear";
                     }
-                }, 8000);
+                }, 1500);
                 if (pWin.__rankSyncBridge) {
                     pWin.__rankSyncBridge();
                 }

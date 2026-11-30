@@ -10306,14 +10306,15 @@ def _pluggy_gerar_connect_token(api_key: str, client_user_id: str = "") -> tuple
         headers = {"Content-Type": "application/json", "X-API-KEY": api_key}
         payload = {}
         if client_user_id:
-            payload["options"] = {"clientUserId": client_user_id}
+            safe_uid = hashlib.sha256(client_user_id.encode("utf-8")).hexdigest()[:24]
+            payload["options"] = {"clientUserId": safe_uid}
         resp = requests.post(url, json=payload, headers=headers, timeout=12)
         if resp.status_code in (200, 201):
             js = resp.json()
             tok = js.get("accessToken")
             if tok:
                 return tok, None
-        return None, f"HTTP {resp.status_code}: {resp.text[:140]}"
+        return None, f"HTTP {resp.status_code}: {resp.text[:180]}"
     except Exception as exc:
         return None, str(exc)
 
@@ -10534,7 +10535,7 @@ def modal_sincronizar_pluggy(tickers_acoes: list[str]):
         em_user = st.session_state.get("usuario_email", "")
         tok_widget, err_tok = _pluggy_gerar_connect_token(api_key, client_user_id=em_user)
         if not tok_widget:
-            st.error(f"Erro ao gerar token de conexão com a Pluggy: {err_tok}")
+            st.error(f"⚠️ Erro ao gerar token de conexão com a Pluggy: {err_tok}")
         else:
             tok_esc = html.escape(tok_widget, quote=True)
             html_widget = f"""
@@ -10543,52 +10544,79 @@ def modal_sincronizar_pluggy(tickers_acoes: list[str]):
             <head>
               <meta charset="utf-8">
               <meta name="viewport" content="width=device-width, initial-scale=1">
-              <script src="https://cdn.pluggy.ai/pluggy-connect/v1/pluggy-connect.js"></script>
+              <script src="https://cdn.pluggy.ai/pluggy-connect/v2.8.2/pluggy-connect.js"></script>
               <style>
-                body {{
+                html, body {{
                   margin: 0;
-                  padding: 8px 0;
+                  padding: 0;
+                  width: 100%;
+                  height: 100%;
                   background: #111114;
                   color: #e4e4e7;
                   font-family: system-ui, -apple-system, sans-serif;
-                  display: flex;
-                  flex-direction: column;
-                  align-items: center;
-                }}
-                #pluggy-container {{
-                  width: 100%;
-                  min-height: 540px;
-                  border-radius: 12px;
                   overflow: hidden;
-                  border: 1px solid rgba(255, 255, 255, 0.12);
+                }}
+                #pluggy-status {{
+                  padding: 12px 16px;
+                  font-size: 13px;
+                  color: #94a3b8;
+                  text-align: center;
                 }}
               </style>
             </head>
             <body>
-              <div id="pluggy-container"></div>
+              <div id="pluggy-status">Carregando conector seguro de bancos...</div>
               <script>
+                window.onerror = function(msg, url, line) {{
+                  const st = document.getElementById("pluggy-status");
+                  if (st) st.innerHTML = "<span style='color:#f87171;'>Erro ao carregar conector: " + msg + "</span>";
+                }};
+
                 (function() {{
-                  const connectToken = "{tok_esc}";
-                  const pluggyConnect = new PluggyConnect({{
-                    connectToken: connectToken,
-                    includeSandbox: false,
-                    onSuccess: function(itemData) {{
-                      console.log("Conectado com sucesso:", itemData);
-                    }},
-                    onError: function(error) {{
-                      console.error("Erro na conexão:", error);
-                    }},
-                    onClose: function() {{
-                      console.log("Pluggy Connect fechado pelo usuário");
-                    }}
-                  }});
-                  pluggyConnect.init('#pluggy-container');
+                  const token = "{tok_esc}";
+                  if (!token) {{
+                    document.getElementById("pluggy-status").innerHTML = "<span style='color:#f87171;'>Token de conexão inválido.</span>";
+                    return;
+                  }}
+                  if (typeof PluggyConnect === "undefined") {{
+                    document.getElementById("pluggy-status").innerHTML = "<span style='color:#f87171;'>Falha ao carregar script da Pluggy. Verifique sua conexão com a internet.</span>";
+                    return;
+                  }}
+
+                  try {{
+                    const pluggyConnect = new PluggyConnect({{
+                      connectToken: token,
+                      includeSandbox: false,
+                      onSuccess: function(itemData) {{
+                        const st = document.getElementById("pluggy-status");
+                        if (st) {{
+                          st.innerHTML = "<span style='color:#4ade80;font-weight:700;'>✓ Banco conectado com sucesso! Clique em 'Fechar Conector' e depois em 'Puxar Investimentos'.</span>";
+                        }}
+                      }},
+                      onError: function(err) {{
+                        console.error("Pluggy Connect erro:", err);
+                      }},
+                      onClose: function() {{
+                        const st = document.getElementById("pluggy-status");
+                        if (st) st.textContent = "Conector fechado. Se já conectou o banco, clique em 'Puxar Investimentos'.";
+                      }}
+                    }});
+                    pluggyConnect.init();
+                    setTimeout(function() {{
+                      const st = document.getElementById("pluggy-status");
+                      if (st && st.textContent.indexOf("Carregando") !== -1) {{
+                        st.style.display = "none";
+                      }}
+                    }}, 2500);
+                  }} catch (e) {{
+                    document.getElementById("pluggy-status").innerHTML = "<span style='color:#f87171;'>Erro ao iniciar: " + e.message + "</span>";
+                  }}
                 }})();
               </script>
             </body>
             </html>
             """
-            components.html(html_widget, height=580)
+            components.html(html_widget, height=620)
             if st.button("✖️ Fechar Conector de Bancos", use_container_width=True):
                 st.session_state["_pluggy_widget_ativo"] = False
                 st.rerun()

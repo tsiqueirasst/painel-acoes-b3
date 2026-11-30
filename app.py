@@ -7605,10 +7605,10 @@ def render_grafico_e_tabela_ativo(
                 unsafe_allow_html=True,
             )
 
-            sr_in1, sr_in2 = st.columns([1.35, 2.65], vertical_alignment="bottom")
+            sr_in1, sr_in2, sr_in3 = st.columns(3, gap="small", vertical_alignment="bottom")
             with sr_in1:
                 meta_mensal = st.number_input(
-                    "Meta de Proventos Mensal desejada com este ativo (R$):",
+                    "🎯 Meta de Proventos Mensal desejada com este ativo (R$):",
                     min_value=10.0,
                     value=1000.0,
                     step=100.0,
@@ -7626,36 +7626,50 @@ def render_grafico_e_tabela_ativo(
             aplica_ir_div_50k = (frac_div > 0.0) and ((bruto_mensal_est * frac_div) > 50_000.0)
             fator_liq_eff = ((frac_jcp * (1.0 - 0.175)) + (frac_div * 0.90)) if aplica_ir_div_50k else fator_liq_isento
 
+            selic_badge_txt = f"Taxa DI / Selic Efetiva (BCB): {fmt_num(selic_aa_atual, 2)}% a.a." if selic_aa_atual else "Taxa DI / Selic: indisponível"
+            if frac_jcp >= 0.995:
+                regra_div_txt = "100% JCP: sempre 17,5% IRRF na fonte (LC 224/2025)"
+            elif frac_jcp > 0.005:
+                regra_div_txt = (
+                    f"Misto: {fmt_num(frac_jcp * 100.0, 0)}% JCP (17,5% IRRF) · "
+                    f"{fmt_num(frac_div * 100.0, 0)}% Div. ({'10% IRRF > R$50k/mês' if aplica_ir_div_50k else 'isento ≤ R$50k/mês'})"
+                )
+            elif tem_jcp_det:
+                regra_div_txt = (
+                    "100% Dividendos: 10% IRRF (> R$ 50 mil/mês, Lei 15.270/2025)"
+                    if aplica_ir_div_50k
+                    else "100% Dividendos: isento de IR até R$ 50 mil/mês por empresa"
+                )
+            else:
+                regra_div_txt = (
+                    "Acima de R$ 50 mil/mês por empresa aplica 10% IRRF (Lei 15.270/2025)"
+                    if aplica_ir_div_50k
+                    else "Dividendos isentos de IR até R$ 50 mil/mês por empresa"
+                )
+
             with sr_in2:
-                selic_badge_txt = f"Taxa DI / Selic Efetiva (BCB): {fmt_num(selic_aa_atual, 2)}% a.a." if selic_aa_atual else "Taxa DI / Selic: indisponível"
-                if frac_jcp >= 0.995:
-                    regra_div_txt = "100% JCP: sempre 17,5% IRRF na fonte (LC 224/2025)"
-                elif frac_jcp > 0.005:
-                    regra_div_txt = (
-                        f"Misto: {fmt_num(frac_jcp * 100.0, 0)}% JCP (17,5% IRRF) · "
-                        f"{fmt_num(frac_div * 100.0, 0)}% Div. ({'10% IRRF > R$50k/mês' if aplica_ir_div_50k else 'isento ≤ R$50k/mês'})"
-                    )
-                elif tem_jcp_det:
-                    regra_div_txt = (
-                        "100% Dividendos: 10% IRRF (> R$ 50 mil/mês, Lei 15.270/2025)"
-                        if aplica_ir_div_50k
-                        else "100% Dividendos: isento de IR até R$ 50 mil/mês por empresa"
-                    )
-                else:
-                    regra_div_txt = (
-                        "Acima de R$ 50 mil/mês por empresa aplica 10% IRRF (Lei 15.270/2025)"
-                        if aplica_ir_div_50k
-                        else "Dividendos isentos de IR até R$ 50 mil/mês por empresa"
-                    )
                 st.markdown(
                     "<style>"
                     "div[data-testid='stElementContainer']:has(.selic-info-pill),"
                     "div[data-testid='stMarkdownContainer']:has(.selic-info-pill){margin:0!important;padding:0!important;}"
                     "</style>"
-                    "<div class='selic-info-pill' style='background:rgba(128,128,128,0.09); border:1px solid rgba(128,128,128,0.24); border-radius:8px; "
-                    "padding:10px 14px; min-height:44px; box-sizing:border-box; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; font-size:12px;'>"
-                    f"<span>🏛️ <strong>{selic_badge_txt}</strong></span>"
-                    f"<span style='opacity:0.85;'>⚖️ {regra_div_txt}</span>"
+                    "<div class='selic-info-pill' title='Taxa básica DI/Selic anualizada obtida do Banco Central (BCB) usada como referência para o CDB 100% DI.' "
+                    "style='background:linear-gradient(135deg, rgba(30,58,138,0.18) 0%, rgba(15,23,42,0.92) 100%); "
+                    "border:1px solid rgba(59,130,246,0.34); border-radius:10px; padding:8px 12px; min-height:42px; box-sizing:border-box; "
+                    "display:flex; align-items:center; justify-content:space-between; gap:8px; font-size:12px; cursor:help;'>"
+                    f"<span style='display:flex; align-items:center; gap:8px; color:#e2e8f0;'><span>🧮</span><span><strong>{html.escape(selic_badge_txt)}</strong></span></span>"
+                    "<span style='opacity:0.68; font-size:12px; flex-shrink:0;'>ⓘ</span>"
+                    "</div>",
+                    unsafe_allow_html=True,
+                )
+            with sr_in3:
+                st.markdown(
+                    "<div class='selic-info-pill' title='Regra tributária aplicada: JCP sofre 17,5% de IRRF na fonte (LC 224/2025) e Dividendos são isentos até R$ 50 mil/mês por empresa (10% IRRF acima disso, Lei 15.270/2025).' "
+                    "style='background:linear-gradient(135deg, rgba(30,58,138,0.18) 0%, rgba(15,23,42,0.92) 100%); "
+                    "border:1px solid rgba(59,130,246,0.34); border-radius:10px; padding:8px 12px; min-height:42px; box-sizing:border-box; "
+                    "display:flex; align-items:center; justify-content:space-between; gap:8px; font-size:12px; cursor:help;'>"
+                    f"<span style='display:flex; align-items:center; gap:8px; color:#e2e8f0;'><span>🪙</span><span><strong>{html.escape(regra_div_txt)}</strong></span></span>"
+                    "<span style='opacity:0.68; font-size:12px; flex-shrink:0;'>ⓘ</span>"
                     "</div>",
                     unsafe_allow_html=True,
                 )
@@ -7672,8 +7686,14 @@ def render_grafico_e_tabela_ativo(
             else:
                 dpa_base_sim = 0.0
 
-            acao_inv_bg, acao_inv_bd, acao_inv_fg = "rgba(34,197,94,0.12)", "rgba(34,197,94,0.35)", "#22c55e"
-            cdb_bg, cdb_bd, cdb_fg = "rgba(245,158,11,0.10)", "rgba(245,158,11,0.35)", "#fbbf24"
+            acao_inv_bg = "linear-gradient(145deg, rgba(34,197,94,0.20) 0%, rgba(10,29,20,0.95) 100%)"
+            acao_inv_bd, acao_inv_fg = "rgba(34,197,94,0.52)", "#4ade80"
+            acao_ic_bg, acao_ic_bd, acao_ic_sh = "rgba(34,197,94,0.18)", "rgba(74,222,128,0.65)", "rgba(34,197,94,0.26)"
+
+            cdb_bg = "linear-gradient(145deg, rgba(245,158,11,0.18) 0%, rgba(28,20,9,0.95) 100%)"
+            cdb_bd, cdb_fg = "rgba(245,158,11,0.48)", "#fbbf24"
+            cdb_ic_bg, cdb_ic_bd, cdb_ic_sh = "rgba(245,158,11,0.18)", "rgba(251,191,36,0.65)", "rgba(245,158,11,0.24)"
+
             if selic_aa_atual and selic_aa_atual > 0:
                 cap_cdb_225 = _calc_cdb_di_capital_mensal(meta_mensal, selic_aa_atual, 0.225)
                 cap_cdb_15 = _calc_cdb_di_capital_mensal(meta_mensal, selic_aa_atual, 0.15)
@@ -7683,21 +7703,32 @@ def render_grafico_e_tabela_ativo(
                     if _dpa_liq_cmp > 0.0:
                         _custo_acao_cmp = math.ceil((meta_mensal * 12.0) / _dpa_liq_cmp) * cot_sim
                         if _custo_acao_cmp <= cap_cdb_225:
-                            acao_inv_bg, acao_inv_bd, acao_inv_fg = "rgba(34,197,94,0.14)", "rgba(34,197,94,0.48)", "#4ade80"
-                            cdb_bg, cdb_bd, cdb_fg = "rgba(239,68,68,0.14)", "rgba(239,68,68,0.48)", "#f87171"
+                            acao_inv_bg = "linear-gradient(145deg, rgba(34,197,94,0.20) 0%, rgba(10,29,20,0.95) 100%)"
+                            acao_inv_bd, acao_inv_fg = "rgba(34,197,94,0.52)", "#4ade80"
+                            acao_ic_bg, acao_ic_bd, acao_ic_sh = "rgba(34,197,94,0.18)", "rgba(74,222,128,0.65)", "rgba(34,197,94,0.26)"
+                            cdb_bg = "linear-gradient(145deg, rgba(239,68,68,0.20) 0%, rgba(32,12,15,0.95) 100%)"
+                            cdb_bd, cdb_fg = "rgba(239,68,68,0.52)", "#f87171"
+                            cdb_ic_bg, cdb_ic_bd, cdb_ic_sh = "rgba(239,68,68,0.18)", "rgba(248,113,113,0.65)", "rgba(239,68,68,0.26)"
                         else:
-                            acao_inv_bg, acao_inv_bd, acao_inv_fg = "rgba(239,68,68,0.14)", "rgba(239,68,68,0.48)", "#f87171"
-                            cdb_bg, cdb_bd, cdb_fg = "rgba(34,197,94,0.14)", "rgba(34,197,94,0.48)", "#4ade80"
+                            acao_inv_bg = "linear-gradient(145deg, rgba(239,68,68,0.20) 0%, rgba(32,12,15,0.95) 100%)"
+                            acao_inv_bd, acao_inv_fg = "rgba(239,68,68,0.52)", "#f87171"
+                            acao_ic_bg, acao_ic_bd, acao_ic_sh = "rgba(239,68,68,0.18)", "rgba(248,113,113,0.65)", "rgba(239,68,68,0.26)"
+                            cdb_bg = "linear-gradient(145deg, rgba(34,197,94,0.20) 0%, rgba(10,29,20,0.95) 100%)"
+                            cdb_bd, cdb_fg = "rgba(34,197,94,0.52)", "#4ade80"
+                            cdb_ic_bg, cdb_ic_bd, cdb_ic_sh = "rgba(34,197,94,0.18)", "rgba(74,222,128,0.65)", "rgba(34,197,94,0.26)"
                 card_selic_rp = (
-                    f"<div style='background:{cdb_bg}; border:1px solid {cdb_bd}; border-radius:8px; padding:12px 14px; "
-                    "display:flex; flex-direction:column; justify-content:space-between; align-items:center; text-align:center; min-height:112px;'>"
-                    "<div style='font-size:12px; opacity:0.88; min-height:22px; display:flex; align-items:center; justify-content:center;'>"
-                    "🏦 Capital em CDB 100% DI Hoje"
+                    f"<div style='background:{cdb_bg}; border:1px solid {cdb_bd}; border-radius:12px; padding:15px 17px; "
+                    "display:flex; flex-direction:column; justify-content:space-between; height:100%; box-sizing:border-box;'>"
+                    "<div style='display:flex; align-items:center; gap:14px;'>"
+                    f"<div style='width:52px; height:52px; border-radius:50%; background:{cdb_ic_bg}; border:1.5px solid {cdb_ic_bd}; "
+                    f"box-shadow:0 0 14px {cdb_ic_sh}; display:flex; align-items:center; justify-content:center; font-size:24px; flex-shrink:0;'>💰</div>"
+                    "<div style='min-width:0;'>"
+                    "<div style='font-size:13px; font-weight:600; color:rgba(226,232,240,0.88);'>Capital em CDB 100% DI Hoje</div>"
+                    f"<div style='font-size:26px; font-weight:800; color:{cdb_fg}; line-height:1.15; margin-top:2px;'>R$ {fmt_num(cap_cdb_225)}</div>"
                     "</div>"
-                    "<div style='min-height:36px; display:flex; align-items:center; justify-content:center; margin:4px 0;'>"
-                    f"<span style='font-size:21px; font-weight:700; color:{cdb_fg};'>R$ {fmt_num(cap_cdb_225)}</span>"
                     "</div>"
-                    "<div style='font-size:11px; opacity:0.82; min-height:32px; display:flex; align-items:center; justify-content:center; line-height:1.35;'>"
+                    "<div style='border-top:1px solid rgba(255,255,255,0.10); margin:10px 0 8px 0;'></div>"
+                    "<div style='font-size:11.5px; opacity:0.84; text-align:center; line-height:1.35;'>"
                     f"Total líq. no mês: R$ {fmt_num(total_mes_225)} (22,5% IR · 30/365d) · c/ 15% IR (&gt;2a): R$ {fmt_num(cap_cdb_15)}"
                     "</div>"
                     "</div>"
@@ -7705,23 +7736,23 @@ def render_grafico_e_tabela_ativo(
             else:
                 cap_cdb_225 = None
                 card_selic_rp = (
-                    "<div style='background:rgba(128,128,128,0.10); border:1px solid rgba(128,128,128,0.28); border-radius:8px; padding:12px 14px; "
-                    "display:flex; flex-direction:column; justify-content:space-between; align-items:center; text-align:center; min-height:112px;'>"
-                    "<div style='font-size:12px; opacity:0.88; min-height:22px; display:flex; align-items:center; justify-content:center;'>🏦 Capital em CDB 100% DI Hoje</div>"
-                    "<div style='font-size:14px; opacity:0.75; min-height:36px; display:flex; align-items:center; justify-content:center;'>Indisponível</div>"
-                    "<div style='font-size:11px; opacity:0.7; min-height:32px; display:flex; align-items:center; justify-content:center;'>Taxa DI/Selic do BCB indisponível.</div>"
+                    "<div style='background:rgba(128,128,128,0.10); border:1px solid rgba(128,128,128,0.28); border-radius:12px; padding:15px 17px; "
+                    "display:flex; flex-direction:column; justify-content:center; align-items:center; text-align:center; height:100%; box-sizing:border-box;'>"
+                    "<div style='font-size:13px; font-weight:600; opacity:0.88;'>🏦 Capital em CDB 100% DI Hoje</div>"
+                    "<div style='font-size:16px; font-weight:700; opacity:0.75; margin:6px 0;'>Indisponível</div>"
+                    "<div style='font-size:11.5px; opacity:0.7;'>Taxa DI/Selic do BCB indisponível.</div>"
                     "</div>"
                 )
 
             if dpa_base_sim <= 0.0 or cot_sim <= 0.0:
                 qtd_acoes_nec = 0
                 st.markdown(
-                    "<div style='display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:12px; align-items:stretch; margin-top:8px;'>"
-                    "<div style='background:rgba(59,130,246,0.10); border:1px solid rgba(59,130,246,0.30); border-radius:8px; padding:12px 14px; "
-                    "display:flex; flex-direction:column; justify-content:space-between; align-items:center; text-align:center; min-height:112px;'>"
-                    f"<div style='font-size:12px; opacity:0.88; min-height:22px; display:flex; align-items:center; justify-content:center;'>📌 Em {ticker}</div>"
-                    "<div style='font-size:14px; opacity:0.8; min-height:36px; display:flex; align-items:center; justify-content:center;'>Sem proventos base</div>"
-                    f"<div style='font-size:11px; opacity:0.75; min-height:32px; display:flex; align-items:center; justify-content:center;'>{ticker} não possui histórico ou projeção de proventos positivos.</div>"
+                    "<div style='display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:16px; align-items:stretch; margin:4px 0 14px 0;'>"
+                    "<div style='background:linear-gradient(145deg, rgba(37,99,235,0.20) 0%, rgba(11,22,46,0.95) 100%); border:1px solid rgba(59,130,246,0.48); border-radius:12px; padding:15px 17px; "
+                    "display:flex; flex-direction:column; justify-content:center; align-items:center; text-align:center; height:100%; box-sizing:border-box;'>"
+                    f"<div style='font-size:13px; font-weight:600; color:#e2e8f0;'>📌 Em {html.escape(ticker)}</div>"
+                    "<div style='font-size:16px; font-weight:700; opacity:0.85; margin:6px 0;'>Sem proventos base</div>"
+                    f"<div style='font-size:11.5px; opacity:0.75;'>{html.escape(ticker)} não possui histórico ou projeção de proventos positivos.</div>"
                     "</div>"
                     f"{card_selic_rp}"
                     "</div>",
@@ -7752,114 +7783,127 @@ def render_grafico_e_tabela_ativo(
                     nota_ir_acao_rp = "Já c/ 10% IRRF (&gt;R$50k/mês)" if aplica_ir_div_50k else "Isento IR (≤R$50k/mês)"
                     yield_rp_txt = f"Yield: {fmt_num(dy_liq_sim, 2)}%"
 
-                st.markdown(
-                    "<div style='display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:12px; align-items:stretch; margin-top:8px;'>"
-                    "<div style='background:rgba(59,130,246,0.12); border:1px solid rgba(59,130,246,0.35); border-radius:8px; padding:12px 14px; "
-                    "display:flex; flex-direction:column; justify-content:space-between; align-items:center; text-align:center; min-height:112px;'>"
-                    "<div style='font-size:12px; opacity:0.88; min-height:22px; display:flex; align-items:center; justify-content:center;'>📌 Ações Necessárias</div>"
-                    "<div style='min-height:36px; display:flex; align-items:center; justify-content:center; margin:4px 0;'>"
-                    f"<span style='font-size:21px; font-weight:700; color:#60a5fa;'>{fmt_num(qtd_acoes_nec, 0)} ações</span>"
-                    "</div>"
-                    "<div style='font-size:11px; opacity:0.82; min-height:32px; display:flex; align-items:center; justify-content:center; line-height:1.35;'>"
-                    f"{sub_acoes_rp}"
-                    "</div>"
-                    "</div>"
-                    f"<div style='background:{acao_inv_bg}; border:1px solid {acao_inv_bd}; border-radius:8px; padding:12px 14px; "
-                    "display:flex; flex-direction:column; justify-content:space-between; align-items:center; text-align:center; min-height:112px;'>"
-                    "<div style='font-size:12px; opacity:0.88; min-height:22px; display:flex; align-items:center; justify-content:center;'>💵 Total a Investir na Ação</div>"
-                    "<div style='min-height:36px; display:flex; align-items:center; justify-content:center; margin:4px 0;'>"
-                    f"<span style='font-size:21px; font-weight:700; color:{acao_inv_fg};'>R$ {fmt_num(custo_total_nec)}</span>"
-                    "</div>"
-                    "<div style='font-size:11px; opacity:0.82; min-height:32px; display:flex; align-items:center; justify-content:center; line-height:1.35;'>"
-                    f"Cotação: R$ {fmt_num(cot_sim)} · {yield_rp_txt} · {nota_ir_acao_rp}"
-                    "</div>"
-                    "</div>"
-                    f"{card_selic_rp}"
-                    "</div>",
-                    unsafe_allow_html=True,
-                )
-
                 bruto_jcp_ano = bruto_anual_sim * frac_jcp
                 bruto_div_ano = bruto_anual_sim * frac_div
                 liq_jcp_ano = bruto_jcp_ano - ir_jcp_anual_sim
                 liq_div_ano = bruto_div_ano - ir_div_anual_sim
 
                 if frac_jcp >= 0.995:
-                    perfil_badge_lbl = "🔵 100% JCP (17,5% IRRF)"
-                    perfil_badge_css = "background:rgba(59,130,246,0.18); color:#60a5fa; border:1px solid rgba(59,130,246,0.42);"
+                    perfil_badge_lbl = "✓ 100% JCP (17,5% IRRF)"
+                    perfil_badge_css = "background:rgba(59,130,246,0.18); color:#60a5fa; border:1px solid rgba(59,130,246,0.45);"
                 elif frac_jcp > 0.005:
-                    perfil_badge_lbl = f"🟣 Misto ({fmt_num(frac_jcp * 100.0, 0)}% JCP · {fmt_num(frac_div * 100.0, 0)}% Div.)"
-                    perfil_badge_css = "background:rgba(168,85,247,0.18); color:#c084fc; border:1px solid rgba(168,85,247,0.42);"
+                    perfil_badge_lbl = f"✓ Misto ({fmt_num(frac_jcp * 100.0, 0)}% JCP · {fmt_num(frac_div * 100.0, 0)}% Div.)"
+                    perfil_badge_css = "background:rgba(168,85,247,0.18); color:#c084fc; border:1px solid rgba(168,85,247,0.45);"
                 elif tem_jcp_det:
-                    perfil_badge_lbl = "🟢 100% Dividendos"
-                    perfil_badge_css = "background:rgba(34,197,94,0.18); color:#4ade80; border:1px solid rgba(34,197,94,0.42);"
+                    perfil_badge_lbl = "✓ 100% Dividendos"
+                    perfil_badge_css = "background:rgba(34,197,94,0.18); color:#4ade80; border:1px solid rgba(34,197,94,0.45);"
                 else:
-                    perfil_badge_lbl = "⚪ Composição detalhada indisponível"
+                    perfil_badge_lbl = "Composição detalhada indisponível"
                     perfil_badge_css = "background:rgba(148,163,184,0.16); color:#cbd5e1; border:1px solid rgba(148,163,184,0.38);"
 
                 fonte_det_txt = f" · Fonte: {html.escape(fonte_jcp_det)} ({n_evs_jcp} proventos)" if tem_jcp_det else ""
-                box_jcp_det = (
-                    "<div style='background:rgba(0,0,0,0.22); border:1px solid rgba(255,255,255,0.08); border-radius:7px; padding:8px 10px;'>"
-                    f"<div style='font-size:11px; opacity:0.76;'>JCP ({fmt_num(frac_jcp * 100.0, 1)}%) · 17,5% IRRF</div>"
-                    f"<div style='font-size:13px; font-weight:700; color:#f8fafc; margin-top:2px;'>Líq. R$ {fmt_num(liq_jcp_ano)}/ano</div>"
-                    f"<div style='font-size:11px; opacity:0.78; margin-top:1px;'>Bruto R$ {fmt_num(bruto_jcp_ano)} − IR R$ {fmt_num(ir_jcp_anual_sim)}</div>"
+                col_jcp_det = (
+                    "<div style='padding:2px 14px; border-right:1px solid rgba(255,255,255,0.09);'>"
+                    f"<div style='font-size:12px; font-weight:600; color:rgba(226,232,240,0.85); display:flex; align-items:center; gap:6px;'><span style='color:#a855f7;'>●</span><span>JCP ({fmt_num(frac_jcp * 100.0, 1)}%) · 17,5% IRRF</span></div>"
+                    f"<div style='font-size:17px; font-weight:800; color:#f8fafc; margin-top:4px;'>Líq. R$ {fmt_num(liq_jcp_ano)}/ano</div>"
+                    f"<div style='font-size:11.5px; opacity:0.75; margin-top:3px;'>Bruto: R$ {fmt_num(bruto_jcp_ano)} · IR: R$ {fmt_num(ir_jcp_anual_sim)}</div>"
                     "</div>"
                     if frac_jcp > 0.005
                     else ""
                 )
-                div_ir_desc = f"− IR 10% R$ {fmt_num(ir_div_anual_sim)}" if aplica_ir_div_50k else "Isento de IR (≤ R$ 50k/mês)"
-                box_div_det = (
-                    "<div style='background:rgba(0,0,0,0.22); border:1px solid rgba(255,255,255,0.08); border-radius:7px; padding:8px 10px;'>"
-                    f"<div style='font-size:11px; opacity:0.76;'>Dividendos ({fmt_num(frac_div * 100.0, 1)}%)</div>"
-                    f"<div style='font-size:13px; font-weight:700; color:#4ade80; margin-top:2px;'>Líq. R$ {fmt_num(liq_div_ano)}/ano</div>"
-                    f"<div style='font-size:11px; opacity:0.78; margin-top:1px;'>Bruto R$ {fmt_num(bruto_div_ano)} · {div_ir_desc}</div>"
+                div_ir_desc = f"IR 10%: R$ {fmt_num(ir_div_anual_sim)}" if aplica_ir_div_50k else "Isento (≤ R$ 50k/mês)"
+                col_div_det = (
+                    "<div style='padding:2px 14px; border-right:1px solid rgba(255,255,255,0.09);'>"
+                    f"<div style='font-size:12px; font-weight:600; color:rgba(226,232,240,0.85); display:flex; align-items:center; gap:6px;'><span style='color:#22c55e;'>●</span><span>Dividendos ({fmt_num(frac_div * 100.0, 1)}%)</span></div>"
+                    f"<div style='font-size:17px; font-weight:800; color:#4ade80; margin-top:4px;'>Líq. R$ {fmt_num(liq_div_ano)}/ano</div>"
+                    f"<div style='font-size:11.5px; opacity:0.75; margin-top:3px;'>Bruto: R$ {fmt_num(bruto_div_ano)} · {div_ir_desc}</div>"
                     "</div>"
                     if frac_div > 0.005
                     else ""
                 )
 
-                st.markdown(
-                    "<div style='margin-top:10px; background:rgba(255,255,255,0.03); border:1px solid rgba(148,163,184,0.22); border-radius:9px; padding:10px 13px;'>"
-                    "<div style='display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;'>"
-                    f"<div style='font-size:12px; font-weight:700; color:#f8fafc;'>🧾 Detalhamento Tributário — {html.escape(ticker)}<span style='font-weight:500; opacity:0.68;'>{fonte_det_txt}</span></div>"
-                    f"<span style='padding:2px 9px; border-radius:999px; font-size:11px; font-weight:700; {perfil_badge_css}'>{perfil_badge_lbl}</span>"
-                    "</div>"
-                    "<div style='display:grid; grid-template-columns:repeat(auto-fit,minmax(175px,1fr)); gap:8px;'>"
-                    "<div style='background:rgba(0,0,0,0.22); border:1px solid rgba(255,255,255,0.08); border-radius:7px; padding:8px 10px;'>"
-                    "<div style='font-size:11px; opacity:0.76;'>Bruto no ano</div>"
-                    f"<div style='font-size:13px; font-weight:700; color:#f8fafc; margin-top:2px;'>R$ {fmt_num(bruto_anual_sim)}/ano</div>"
-                    f"<div style='font-size:11px; opacity:0.78; margin-top:1px;'>{fmt_num(qtd_acoes_nec, 0)} ações × R$ {fmt_num(dpa_base_sim, 4)}</div>"
-                    "</div>"
-                    f"{box_jcp_det}"
-                    f"{box_div_det}"
-                    "<div style='background:rgba(34,197,94,0.10); border:1px solid rgba(34,197,94,0.32); border-radius:7px; padding:8px 10px;'>"
-                    "<div style='font-size:11px; opacity:0.84; color:#4ade80;'>Líquido que cai na conta</div>"
-                    f"<div style='font-size:13px; font-weight:800; color:#4ade80; margin-top:2px;'>R$ {fmt_num(liq_anual_sim / 12.0)}/mês</div>"
-                    f"<div style='font-size:11px; opacity:0.82; margin-top:1px;'>R$ {fmt_num(liq_anual_sim)}/ano · IR total: R$ {fmt_num(ir_total_anual_sim)}</div>"
-                    "</div>"
-                    "</div>"
-                    "</div>",
-                    unsafe_allow_html=True,
-                )
-
+                banner_cdb_rp = ""
                 if cap_cdb_225 and cap_cdb_225 > 0:
                     diff_cap_rp = custo_total_nec - cap_cdb_225
                     if diff_cap_rp <= 0:
-                        st.markdown(
-                            f"<div style='margin-top:8px; padding:6px 10px; border-radius:6px; background:rgba(34,197,94,0.12); "
-                            f"border-left:3px solid #22c55e; font-size:12.5px;'>"
-                            f"💡 Pelo yield líquido atual de <strong>{ticker}</strong>, você precisa de <strong>R$ {fmt_num(abs(diff_cap_rp))}</strong> a menos que em um CDB 100% DI (1 mês, IR de 22,5%, base 30/365d) para receber R$ {fmt_num(meta_mensal)}/mês líquidos."
-                            f"</div>",
-                            unsafe_allow_html=True,
+                        banner_cdb_rp = (
+                            "<div style='background:linear-gradient(90deg, rgba(34,197,94,0.18) 0%, rgba(11,29,21,0.94) 65%, rgba(34,197,94,0.14) 100%); "
+                            "border:1px solid rgba(34,197,94,0.46); border-radius:12px; padding:12px 16px; display:flex; align-items:center; gap:14px; box-sizing:border-box;'>"
+                            "<div style='width:38px; height:38px; border-radius:50%; background:rgba(34,197,94,0.18); border:1px solid rgba(74,222,128,0.50); "
+                            "display:flex; align-items:center; justify-content:center; font-size:18px; flex-shrink:0;'>💡</div>"
+                            "<div style='width:2px; height:24px; background:rgba(74,222,128,0.55); border-radius:2px; flex-shrink:0;'></div>"
+                            f"<div style='font-size:13px; line-height:1.45; color:#ecfdf5;'>Pelo yield líquido atual de <strong>{html.escape(ticker)}</strong>, você precisa de "
+                            f"<strong style='color:#4ade80;'>R$ {fmt_num(abs(diff_cap_rp))} a menos</strong> que em um CDB 100% DI (1 mês, IR de 22,5%, base 30/365d) para receber R$ {fmt_num(meta_mensal)}/mês líquidos.</div>"
+                            "</div>"
                         )
                     else:
-                        st.markdown(
-                            f"<div style='margin-top:8px; padding:6px 10px; border-radius:6px; background:rgba(245,158,11,0.12); "
-                            f"border-left:3px solid #f59e0b; font-size:12.5px;'>"
-                            f"💡 Hoje, um <strong>CDB 100% DI</strong> exige <strong>R$ {fmt_num(diff_cap_rp)}</strong> a menos de capital inicial que <strong>{ticker}</strong> (1 mês, já descontando 22,5% de IR, base 30/365d); porém ações tendem a reajustar proventos pela inflação no longo prazo."
-                            f"</div>",
-                            unsafe_allow_html=True,
+                        banner_cdb_rp = (
+                            "<div style='background:linear-gradient(90deg, rgba(245,158,11,0.18) 0%, rgba(28,20,8,0.94) 65%, rgba(245,158,11,0.14) 100%); "
+                            "border:1px solid rgba(245,158,11,0.48); border-radius:12px; padding:12px 16px; display:flex; align-items:center; gap:14px; box-sizing:border-box;'>"
+                            "<div style='width:38px; height:38px; border-radius:50%; background:rgba(245,158,11,0.18); border:1px solid rgba(251,191,36,0.50); "
+                            "display:flex; align-items:center; justify-content:center; font-size:18px; flex-shrink:0;'>💡</div>"
+                            "<div style='width:2px; height:24px; background:rgba(251,191,36,0.55); border-radius:2px; flex-shrink:0;'></div>"
+                            f"<div style='font-size:13px; line-height:1.45; color:#fef3c7;'>Hoje, um <strong>CDB 100% DI</strong> exige "
+                            f"<strong style='color:#fbbf24;'>R$ {fmt_num(diff_cap_rp)} a menos</strong> de capital inicial que <strong>{html.escape(ticker)}</strong> "
+                            "(1 mês, já descontando 22,5% de IR, base 30/365d); porém ações tendem a reajustar proventos pela inflação no longo prazo.</div>"
+                            "</div>"
                         )
+
+                st.markdown(
+                    "<div style='display:flex; flex-direction:column; gap:12px; margin:4px 0 14px 0; width:100%; box-sizing:border-box;'>"
+                    "<div style='display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:16px; align-items:stretch;'>"
+                    "<div style='background:linear-gradient(145deg, rgba(37,99,235,0.22) 0%, rgba(11,22,46,0.95) 100%); border:1px solid rgba(59,130,246,0.52); "
+                    "border-radius:12px; padding:15px 17px; box-shadow:0 4px 16px rgba(37,99,235,0.10); display:flex; flex-direction:column; justify-content:space-between; height:100%; box-sizing:border-box;'>"
+                    "<div style='display:flex; align-items:center; gap:14px;'>"
+                    "<div style='width:52px; height:52px; border-radius:50%; background:rgba(59,130,246,0.18); border:1.5px solid rgba(96,165,250,0.65); "
+                    "box-shadow:0 0 14px rgba(59,130,246,0.25); display:flex; align-items:center; justify-content:center; font-size:24px; flex-shrink:0;'>📈</div>"
+                    "<div style='min-width:0;'>"
+                    "<div style='font-size:13px; font-weight:600; color:rgba(226,232,240,0.88);'>Ações Necessárias</div>"
+                    f"<div style='font-size:26px; font-weight:800; color:#38bdf8; line-height:1.15; margin-top:2px;'>{fmt_num(qtd_acoes_nec, 0)} ações</div>"
+                    "</div>"
+                    "</div>"
+                    "<div style='border-top:1px solid rgba(255,255,255,0.10); margin:10px 0 8px 0;'></div>"
+                    f"<div style='font-size:11.5px; opacity:0.84; text-align:center; line-height:1.35;'>{sub_acoes_rp}</div>"
+                    "</div>"
+                    f"<div style='background:{acao_inv_bg}; border:1px solid {acao_inv_bd}; border-radius:12px; padding:15px 17px; "
+                    "display:flex; flex-direction:column; justify-content:space-between; height:100%; box-sizing:border-box;'>"
+                    "<div style='display:flex; align-items:center; gap:14px;'>"
+                    f"<div style='width:52px; height:52px; border-radius:50%; background:{acao_ic_bg}; border:1.5px solid {acao_ic_bd}; "
+                    f"box-shadow:0 0 14px {acao_ic_sh}; display:flex; align-items:center; justify-content:center; font-size:24px; flex-shrink:0;'>🪙</div>"
+                    "<div style='min-width:0;'>"
+                    "<div style='font-size:13px; font-weight:600; color:rgba(226,232,240,0.88);'>Total a Investir na Ação</div>"
+                    f"<div style='font-size:26px; font-weight:800; color:{acao_inv_fg}; line-height:1.15; margin-top:2px;'>R$ {fmt_num(custo_total_nec)}</div>"
+                    "</div>"
+                    "</div>"
+                    "<div style='border-top:1px solid rgba(255,255,255,0.10); margin:10px 0 8px 0;'></div>"
+                    f"<div style='font-size:11.5px; opacity:0.84; text-align:center; line-height:1.35;'>Cotação: R$ {fmt_num(cot_sim)} · {yield_rp_txt} · {nota_ir_acao_rp}</div>"
+                    "</div>"
+                    f"{card_selic_rp}"
+                    "</div>"
+                    "<div style='background:linear-gradient(135deg, rgba(30,58,138,0.15) 0%, rgba(13,20,36,0.95) 100%); border:1px solid rgba(59,130,246,0.34); border-radius:12px; padding:14px 18px; box-sizing:border-box;'>"
+                    "<div style='display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; padding-bottom:10px; border-bottom:1px solid rgba(255,255,255,0.09); margin-bottom:12px;'>"
+                    f"<div style='font-size:13.5px; font-weight:700; color:#f8fafc;'>⚖️ Detalhamento Tributário — {html.escape(ticker)}<span style='font-size:12px; font-weight:500; opacity:0.68;'>{fonte_det_txt}</span></div>"
+                    f"<span style='padding:3px 11px; border-radius:999px; font-size:11.5px; font-weight:700; {perfil_badge_css}'>{perfil_badge_lbl}</span>"
+                    "</div>"
+                    "<div style='display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:8px; align-items:center;'>"
+                    "<div style='padding:2px 14px 2px 2px; border-right:1px solid rgba(255,255,255,0.09);'>"
+                    "<div style='font-size:12px; font-weight:600; color:rgba(226,232,240,0.85); display:flex; align-items:center; gap:6px;'><span style='color:#3b82f6;'>●</span><span>Bruto no ano</span></div>"
+                    f"<div style='font-size:17px; font-weight:800; color:#f8fafc; margin-top:4px;'>R$ {fmt_num(bruto_anual_sim)}/ano</div>"
+                    f"<div style='font-size:11.5px; opacity:0.75; margin-top:3px;'>{fmt_num(qtd_acoes_nec, 0)} ações × R$ {fmt_num(dpa_base_sim, 4)}</div>"
+                    "</div>"
+                    f"{col_jcp_det}"
+                    f"{col_div_det}"
+                    "<div style='padding:2px 2px 2px 14px;'>"
+                    "<div style='font-size:12px; font-weight:600; color:#4ade80; display:flex; align-items:center; gap:6px;'><span>✅</span><span>Líquido que cai na conta</span></div>"
+                    f"<div style='font-size:18px; font-weight:800; color:#4ade80; margin-top:4px;'>R$ {fmt_num(liq_anual_sim / 12.0)}/mês</div>"
+                    f"<div style='font-size:11.5px; opacity:0.80; margin-top:3px;'>R$ {fmt_num(liq_anual_sim)}/ano · IR total: R$ {fmt_num(ir_total_anual_sim)}</div>"
+                    "</div>"
+                    "</div>"
+                    "</div>"
+                    f"{banner_cdb_rp}"
+                    "</div>",
+                    unsafe_allow_html=True,
+                )
 
             if dpa_base_sim > 0.0 and st.session_state.get("usuario_email") and st.session_state.get("lancamentos"):
                 pos_usr_rx = consolidar_carteira_por_ativo(st.session_state["lancamentos"])

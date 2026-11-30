@@ -5988,15 +5988,34 @@ def render_grafico_e_tabela_ativo(
 
     @st.fragment
     def _frag_cotacao_sim():
-        c_i10_hdr1, c_i10_hdr2, c_i10_hdr3 = st.columns([1.3, 2.7, 0.35], vertical_alignment="center")
-        with c_i10_hdr1:
-            logo_hdr_g = html_logo_ativo(ticker, logo_fb_rx, size=24, radius=5)
+        st.markdown(
+            "<span class='cot-hdr-host' style='display:none;'></span>"
+            "<style>"
+            "div[data-testid='stElementContainer']:has(.cot-hdr-host),"
+            "div.element-container:has(.cot-hdr-host){display:none!important;margin:0!important;padding:0!important;height:0!important;}"
+            "div[data-testid='stHorizontalBlock']:has(.cot-hdr-host) [data-testid='stButtonGroup'] button,"
+            "div[data-testid='stHorizontalBlock']:has(.cot-hdr-host) div[role='radiogroup'] label{"
+            "padding:4px 7px!important;min-height:34px!important;font-size:12px!important;}"
+            "</style>",
+            unsafe_allow_html=True,
+        )
+        c_hdr_card, c_hdr_px, c_hdr_per, c_hdr_cal = st.columns([1.35, 1.45, 2.75, 0.35], vertical_alignment="center")
+        with c_hdr_card:
+            st.markdown("<span class='cot-hdr-host' style='display:none;'></span>", unsafe_allow_html=True)
+            logo_hdr_g = html_logo_ativo(ticker, logo_fb_rx, size=40, radius=8)
+            sub_emp_hdr = f"<div style='font-size:11.5px; opacity:0.70; margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;'>{html.escape(nome)}</div>" if (nome and nome != ticker) else ""
             st.markdown(
-                f"<div style='display:flex; align-items:center; gap:8px; font-weight:700; font-size:15px;'>"
-                f"{logo_hdr_g}<span>COTAÇÃO {html.escape(ticker)}</span></div>",
+                "<div style='background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.10); border-radius:10px; "
+                "padding:8px 12px; display:flex; align-items:center; gap:11px; min-width:0;'>"
+                f"{logo_hdr_g}"
+                "<div style='min-width:0;'>"
+                f"<div style='font-size:15px; font-weight:800; color:#f8fafc; line-height:1.15; white-space:nowrap;'>COTAÇÃO {html.escape(ticker)}</div>"
+                f"{sub_emp_hdr}"
+                "</div>"
+                "</div>",
                 unsafe_allow_html=True,
             )
-        with c_i10_hdr2:
+        with c_hdr_per:
             if hasattr(st, "segmented_control"):
                 periodo = st.segmented_control(
                     "Período:",
@@ -6019,7 +6038,7 @@ def render_grafico_e_tabela_ativo(
                     key=f"{key_prefix}_per_{ticker}",
                     on_change=_marcar_chart_aberto,
                 )
-        with c_i10_hdr3:
+        with c_hdr_cal:
             dt_custom_ini = None
             dt_custom_fim = None
             if hasattr(st, "popover"):
@@ -6030,41 +6049,71 @@ def render_grafico_e_tabela_ativo(
                         dt_custom_ini = st.date_input("De:", value=hoje_d_i10 - timedelta(days=365), format="DD/MM/YYYY", key=f"{key_prefix}_dt_i_{ticker}")
                         dt_custom_fim = st.date_input("Até:", value=hoje_d_i10, format="DD/MM/YYYY", key=f"{key_prefix}_dt_f_{ticker}")
 
+        usar_custom_range = (dt_custom_ini is not None and dt_custom_fim is not None and dt_custom_ini < dt_custom_fim)
+        mapa_sub_per = {
+            "1 D": ("Pregão de hoje", "no dia"),
+            "7 D": ("Últimos 7 dias", "em 7 dias"),
+            "30 D": ("Últimos 30 dias", "em 30 dias"),
+            "6 M": ("Últimos 6 meses", "em 6 meses"),
+            "YTD": ("Acumulado no ano (YTD)", "no ano"),
+            "1 A": ("Últimos 12 meses", "em 12 meses"),
+            "5 A": ("Últimos 5 anos", "em 5 anos"),
+            "10 A": ("Últimos 10 anos", "em 10 anos"),
+            "15 A": ("Últimos 15 anos", "em 15 anos"),
+        }
+        if usar_custom_range:
+            sub_per_desc = f"De {dt_custom_ini.strftime('%d/%m/%Y')} a {dt_custom_fim.strftime('%d/%m/%Y')}"
+            span_kpi_lbl = "no período"
+        else:
+            sub_per_desc, span_kpi_lbl = mapa_sub_per.get(periodo, (f"Período {periodo}", "no período"))
+
         cot_ref_live = float(base_ativo.get("cotacao") or 0.0) if base_ativo else None
-        c_tb_px, c_tb_b1, c_tb_b2, c_tb_b3, c_tb_moeda, c_tb_tipo, c_tb_cmp = st.columns(
-            [1.95, 0.42, 0.42, 0.42, 0.85, 1.25, 0.95],
-            vertical_alignment="center",
-        )
-        with c_tb_b1:
-            if st.button("🎯", key=f"{key_prefix}_btn_m_{ticker}", type="primary" if st.session_state[k_marcos] else "secondary", help="Mostrar/ocultar Máxima, Mínima do período e seu Preço Médio", use_container_width=True):
-                st.session_state[k_chart_open] = True
-                st.session_state[k_marcos] = not st.session_state[k_marcos]
-                st.rerun()
-        with c_tb_b2:
-            if st.button("🕯️", key=f"{key_prefix}_btn_c_{ticker}", type="primary" if st.session_state[k_candles] else "secondary", help="Alternar entre Área e Candles (DEXTools)", use_container_width=True):
-                st.session_state[k_chart_open] = True
-                st.session_state[k_candles] = not st.session_state[k_candles]
-                st.rerun()
-        with c_tb_b3:
-            if st.button("🐷", key=f"{key_prefix}_btn_p_{ticker}", type="primary" if st.session_state[k_provs] else "secondary", help="Mostrar/ocultar dividendos e JCP pagos no período", use_container_width=True):
-                st.session_state[k_chart_open] = True
-                st.session_state[k_provs] = not st.session_state[k_provs]
-                st.rerun()
-        with c_tb_moeda:
-            moeda_graf = st.selectbox("Moeda:", ["Real", "Dólar"], index=0, label_visibility="collapsed", key=f"{key_prefix}_moeda_{ticker}", on_change=_marcar_chart_aberto)
-        with c_tb_tipo:
-            tipo_cot = st.selectbox("Tipo:", ["Cotação ajustada", "Cotação simples"], index=0, label_visibility="collapsed", key=f"{key_prefix}_tipo_{ticker}", on_change=_marcar_chart_aberto)
-        with c_tb_cmp:
-            if hasattr(st, "popover"):
-                with st.popover("⇄ Comparar", use_container_width=True):
-                    st.checkbox("IBOV (Ibovespa)", key=k_comp_ibov)
-                    st.checkbox("Tesouro Selic", key=k_comp_selic)
-                    opcs_cmp_i10 = sorted({t_c for t_c in ([ticker] + st.session_state.get("favoritos", []) + ["BBAS3", "BBDC3", "ITUB4", "PETR4", "VALE3", "WEGE3", "TAEE11", "SANB11"]) if t_c != ticker})
-                    st.multiselect("Outros ativos B3:", options=opcs_cmp_i10, key=k_comp_ativos, placeholder="Ex: PETR4, ITUB4")
+        chart_box = st.container(border=True)
+        with chart_box:
+            c_ch_tit, c_tb_b1, c_tb_b2, c_tb_b3, c_tb_moeda, c_tb_tipo, c_tb_cmp = st.columns(
+                [2.05, 0.42, 0.42, 0.42, 0.85, 1.25, 0.95],
+                vertical_alignment="center",
+            )
+            with c_ch_tit:
+                st.markdown(
+                    "<div style='display:flex; align-items:center; gap:10px;'>"
+                    "<div style='width:34px; height:34px; border-radius:8px; background:rgba(148,163,184,0.12); border:1px solid rgba(148,163,184,0.24); display:flex; align-items:center; justify-content:center; font-size:16px; flex-shrink:0;'>📈</div>"
+                    "<div>"
+                    "<div style='font-size:15px; font-weight:700; color:#f8fafc; line-height:1.15;'>Desempenho no Período</div>"
+                    f"<div style='font-size:11.5px; opacity:0.68; margin-top:2px;'>{html.escape(sub_per_desc)}</div>"
+                    "</div>"
+                    "</div>",
+                    unsafe_allow_html=True,
+                )
+            with c_tb_b1:
+                if st.button("🎯", key=f"{key_prefix}_btn_m_{ticker}", type="primary" if st.session_state[k_marcos] else "secondary", help="Mostrar/ocultar Máxima, Mínima do período e seu Preço Médio", use_container_width=True):
+                    st.session_state[k_chart_open] = True
+                    st.session_state[k_marcos] = not st.session_state[k_marcos]
+                    st.rerun()
+            with c_tb_b2:
+                if st.button("🕯️", key=f"{key_prefix}_btn_c_{ticker}", type="primary" if st.session_state[k_candles] else "secondary", help="Alternar entre Área e Candles (DEXTools)", use_container_width=True):
+                    st.session_state[k_chart_open] = True
+                    st.session_state[k_candles] = not st.session_state[k_candles]
+                    st.rerun()
+            with c_tb_b3:
+                if st.button("🐷", key=f"{key_prefix}_btn_p_{ticker}", type="primary" if st.session_state[k_provs] else "secondary", help="Mostrar/ocultar dividendos e JCP pagos no período", use_container_width=True):
+                    st.session_state[k_chart_open] = True
+                    st.session_state[k_provs] = not st.session_state[k_provs]
+                    st.rerun()
+            with c_tb_moeda:
+                moeda_graf = st.selectbox("Moeda:", ["Real", "Dólar"], index=0, label_visibility="collapsed", key=f"{key_prefix}_moeda_{ticker}", on_change=_marcar_chart_aberto)
+            with c_tb_tipo:
+                tipo_cot = st.selectbox("Tipo:", ["Cotação ajustada", "Cotação simples"], index=0, label_visibility="collapsed", key=f"{key_prefix}_tipo_{ticker}", on_change=_marcar_chart_aberto)
+            with c_tb_cmp:
+                if hasattr(st, "popover"):
+                    with st.popover("⇄ Comparar", use_container_width=True):
+                        st.checkbox("IBOV (Ibovespa)", key=k_comp_ibov)
+                        st.checkbox("Tesouro Selic", key=k_comp_selic)
+                        opcs_cmp_i10 = sorted({t_c for t_c in ([ticker] + st.session_state.get("favoritos", []) + ["BBAS3", "BBDC3", "ITUB4", "PETR4", "VALE3", "WEGE3", "TAEE11", "SANB11"]) if t_c != ticker})
+                        st.multiselect("Outros ativos B3:", options=opcs_cmp_i10, key=k_comp_ativos, placeholder="Ex: PETR4, ITUB4")
 
         ajustada = tipo_cot == "Cotação ajustada"
         eh_candles_req = bool(st.session_state[k_candles])
-        usar_custom_range = (dt_custom_ini is not None and dt_custom_fim is not None and dt_custom_ini < dt_custom_fim)
 
         usou_i10_graf = False
         diag_i10_graf = ""
@@ -6154,9 +6203,10 @@ def render_grafico_e_tabela_ativo(
         modo_comparar = (comp_ibov_on or comp_selic_on or len(comp_tks) > 0) and not serie.empty
 
         if serie.empty:
-            with c_tb_px:
+            with c_hdr_px:
                 st.markdown(f"<div style='font-size:11px; opacity:0.65;'>BVMF • {ticker}</div><strong>Indisponível</strong>", unsafe_allow_html=True)
-            st.warning(f"Não foi possível carregar o gráfico de {ticker} para o período {lbl_per_exib}.")
+            with chart_box:
+                st.warning(f"Não foi possível carregar o gráfico de {ticker} para o período {lbl_per_exib}.")
         else:
             p_ini, p_fim = float(serie.iloc[0]), float(serie.iloc[-1])
             p_ref_var = p_ini
@@ -6207,8 +6257,10 @@ def render_grafico_e_tabela_ativo(
                     var_1d_tabela = dados_i10.get(ticker, {}).get("var_dia_i10")
                 if var_1d_tabela is not None:
                     var_pct = float(var_1d_tabela)
-            cor = "#22c55e" if var_pct >= 0 else "#dc2626"
-            fill_cor = "rgba(34, 197, 94, 0.16)" if var_pct >= 0 else "rgba(220, 38, 38, 0.18)"
+            cor = "#22c55e" if var_pct >= 0 else "#ef4444"
+            fill_cor = "rgba(34, 197, 94, 0.17)" if var_pct >= 0 else "rgba(239, 68, 68, 0.19)"
+            pill_bg = "rgba(34, 197, 94, 0.16)" if var_pct >= 0 else "rgba(239, 68, 68, 0.18)"
+            pill_bd = "rgba(34, 197, 94, 0.40)" if var_pct >= 0 else "rgba(239, 68, 68, 0.42)"
             sinal = "+" if var_pct >= 0 else ""
 
             sub_px_html = ""
@@ -6216,29 +6268,29 @@ def render_grafico_e_tabela_ativo(
                 pa_ini, pa_fim = float(serie_alt.iloc[0]), float(serie_alt.iloc[-1])
                 var_alt_pct = ((pa_fim - pa_ini) / pa_ini) * 100.0
                 diff_alt_abs = pa_fim - pa_ini
-                cor_alt = "#22c55e" if var_alt_pct >= 0 else "#dc2626"
+                cor_alt = "#4ade80" if var_alt_pct >= 0 else "#f87171"
                 sinal_alt = "+" if var_alt_pct >= 0 else ""
                 sinal_abs_alt = "+" if diff_alt_abs >= 0 else "-"
                 if ajustada:
                     sub_px_html = (
-                        f"<div style='font-size:12px; opacity:0.90; margin-top:3px;'>"
+                        f"<div style='font-size:12px; opacity:0.88; margin-top:4px;'>"
                         f"Só valor da ação (sem div.): <strong style='color:{cor_alt};'>{sinal_alt}{fmt_num(var_alt_pct)}% ({sinal_abs_alt}{simb_moeda} {fmt_num(abs(diff_alt_abs))})</strong>"
                         f"</div>"
                     )
                 else:
                     sub_px_html = (
-                        f"<div style='font-size:12px; opacity:0.90; margin-top:3px;'>"
+                        f"<div style='font-size:12px; opacity:0.88; margin-top:4px;'>"
                         f"Com dividendos (ajustada): <strong style='color:{cor_alt};'>{sinal_alt}{fmt_num(var_alt_pct)}%</strong>"
                         f"</div>"
                     )
 
-            with c_tb_px:
+            with c_hdr_px:
                 st.markdown(
                     f"<div style='font-size:11px; opacity:0.65; letter-spacing:0.4px;'>BVMF • {ticker}</div>"
-                    f"<div style='font-size:24px; font-weight:700; line-height:1.15; margin-top:1px;'>"
-                    f"{simb_moeda} {fmt_num(p_fim)} "
-                    f"<span style='font-size:14px; color:{cor}; font-weight:700;'>{sinal}{fmt_num(var_pct)}% ({lbl_per_exib})</span>"
-                    f"</div>"
+                    "<div style='display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:2px;'>"
+                    f"<span style='font-size:25px; font-weight:800; line-height:1.1; color:#f8fafc;'>{simb_moeda} {fmt_num(p_fim)}</span>"
+                    f"<span style='padding:2px 9px; border-radius:999px; font-size:12px; font-weight:700; background:{pill_bg}; color:{cor}; border:1px solid {pill_bd};'>{sinal}{fmt_num(var_pct)}% ({lbl_per_exib})</span>"
+                    "</div>"
                     f"{sub_px_html}",
                     unsafe_allow_html=True,
                 )
@@ -6360,7 +6412,7 @@ def render_grafico_e_tabela_ativo(
                 fig.add_trace(
                     go.Scatter(
                         x=[x_idx[-1]], y=[p_fim], mode="markers",
-                        marker=dict(color=cor, size=7), hoverinfo="skip", showlegend=False,
+                        marker=dict(color=cor, size=8, line=dict(color="#ffffff", width=2)), hoverinfo="skip", showlegend=False,
                     )
                 )
                 y_min, y_max = float(serie.min()), float(serie.max())
@@ -6425,7 +6477,7 @@ def render_grafico_e_tabela_ativo(
             yaxis_cfg = dict(
                 side="left",
                 showgrid=True,
-                gridcolor="rgba(255,255,255,0.14)",
+                gridcolor="rgba(255,255,255,0.09)",
                 gridwidth=1,
                 zeroline=modo_comparar,
                 zerolinecolor="rgba(148,163,184,0.35)",
@@ -6542,22 +6594,69 @@ def render_grafico_e_tabela_ativo(
                     range=[0, v_max * 5.0 if v_max > 0 else 1],
                 )
             fig.update_layout(**layout_kw)
-            st.plotly_chart(
-                fig,
-                use_container_width=True,
-                config={"scrollZoom": True, "displaylogo": False, "modeBarButtonsToRemove": ["zoom2d", "zoomIn2d", "zoomOut2d", "lasso2d", "select2d"]},
-                key=f"{key_prefix}_plot_{ticker}",
-            )
-            fonte_graf_lbl = (
-                f"🟢 Fonte dos pontos: {diag_i10_graf or 'Investidor10'} · {len(serie)} pts · 1º {serie.index[0].strftime('%d/%m/%y %H:%M')} = {fmt_num(float(serie.iloc[0]))} · base da variação = {fmt_num(p_ref_var)}"
-                if usou_i10_graf
-                else (
-                    f"🟡 Fonte dos pontos: Yahoo Finance (Investidor10: {diag_i10_graf})"
-                    if diag_i10_graf
-                    else "🟡 Fonte dos pontos: Yahoo Finance"
+            with chart_box:
+                st.plotly_chart(
+                    fig,
+                    use_container_width=True,
+                    config={"scrollZoom": True, "displaylogo": False, "modeBarButtonsToRemove": ["zoom2d", "zoomIn2d", "zoomOut2d", "lasso2d", "select2d"]},
+                    key=f"{key_prefix}_plot_{ticker}",
                 )
+                fonte_graf_lbl = (
+                    f"🟢 Fonte dos pontos: {diag_i10_graf or 'Investidor10'} · {len(serie)} pts · 1º {serie.index[0].strftime('%d/%m/%y %H:%M')} = {fmt_num(float(serie.iloc[0]))} · base da variação = {fmt_num(p_ref_var)}"
+                    if usou_i10_graf
+                    else (
+                        f"🟡 Fonte dos pontos: Yahoo Finance (Investidor10: {diag_i10_graf})"
+                        if diag_i10_graf
+                        else "🟡 Fonte dos pontos: Yahoo Finance"
+                    )
+                )
+                st.caption(f"💡 DEXTools: Segure **Shift + Botão Esquerdo e arraste** (ou clique em **📏 Medir**) para medir a variação (%) · Role o mouse para zoom · Arraste para mover. · {fonte_graf_lbl}")
+
+            if eh_candles and not df_ohlcv.empty and "High" in df_ohlcv.columns and "Low" in df_ohlcv.columns:
+                s_hi_k = df_ohlcv["High"].dropna()
+                s_lo_k = df_ohlcv["Low"].dropna()
+                v_max_kpi = float(s_hi_k.max())
+                dt_max_kpi = s_hi_k.idxmax()
+                v_min_kpi = float(s_lo_k.min())
+                dt_min_kpi = s_lo_k.idxmin()
+            else:
+                v_max_kpi = float(serie.max())
+                dt_max_kpi = serie.idxmax()
+                v_min_kpi = float(serie.min())
+                dt_min_kpi = serie.idxmin()
+            fmt_dt_kpi = "%d/%m/%Y %H:%M" if (not usar_custom_range and periodo in ("1 D", "7 D")) else "%d/%m/%Y"
+            dt_max_str = dt_max_kpi.strftime(fmt_dt_kpi)
+            dt_min_str = dt_min_kpi.strftime(fmt_dt_kpi)
+            seta_kpi = "↑" if var_pct >= 0 else "↓"
+            cor_var_kpi = "#4ade80" if var_pct >= 0 else "#f87171"
+
+            st.markdown(
+                "<div style='display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:12px; margin:8px 0 4px 0;'>"
+                f"<div style='background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.09); border-left:3px solid {cor}; border-radius:10px; padding:12px 14px;'>"
+                "<div style='display:flex; align-items:center; gap:8px; font-size:12px; opacity:0.78;'><span>📈</span><span>Preço Atual</span></div>"
+                f"<div style='font-size:21px; font-weight:800; color:#f8fafc; margin:6px 0 6px 0; line-height:1.15;'>{simb_moeda} {fmt_num(p_fim)}</div>"
+                f"<div><span style='display:inline-block; padding:2px 9px; border-radius:999px; font-size:11.5px; font-weight:700; background:{pill_bg}; color:{cor_var_kpi}; border:1px solid {pill_bd};'>{sinal}{fmt_num(var_pct)}% ({lbl_per_exib})</span></div>"
+                "</div>"
+                "<div style='background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.09); border-left:3px solid #3b82f6; border-radius:10px; padding:12px 14px;'>"
+                f"<div style='display:flex; align-items:center; gap:8px; font-size:12px; opacity:0.78;'><span>↘️</span><span>Máxima {html.escape(span_kpi_lbl)}</span></div>"
+                f"<div style='font-size:21px; font-weight:800; color:#f8fafc; margin:6px 0 4px 0; line-height:1.15;'>{simb_moeda} {fmt_num(v_max_kpi)}</div>"
+                f"<div style='font-size:12px; opacity:0.68;'>({dt_max_str})</div>"
+                "</div>"
+                "<div style='background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.09); border-left:3px solid #22c55e; border-radius:10px; padding:12px 14px;'>"
+                f"<div style='display:flex; align-items:center; gap:8px; font-size:12px; opacity:0.78;'><span>↗️</span><span>Mínima {html.escape(span_kpi_lbl)}</span></div>"
+                f"<div style='font-size:21px; font-weight:800; color:#f8fafc; margin:6px 0 4px 0; line-height:1.15;'>{simb_moeda} {fmt_num(v_min_kpi)}</div>"
+                f"<div style='font-size:12px; opacity:0.68;'>({dt_min_str})</div>"
+                "</div>"
+                "<div style='background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.09); border-left:3px solid #a855f7; border-radius:10px; padding:12px 14px;'>"
+                "<div style='display:flex; align-items:center; gap:8px; font-size:12px; opacity:0.78;'><span>📊</span><span>Variação no Período</span></div>"
+                "<div style='display:flex; align-items:center; gap:8px; margin-top:8px;'>"
+                f"<span style='font-size:22px; font-weight:800; color:{cor_var_kpi}; line-height:1.1;'>{sinal}{fmt_num(var_pct)}%</span>"
+                f"<span style='display:inline-flex; align-items:center; justify-content:center; width:22px; height:22px; border-radius:50%; background:{pill_bg}; color:{cor_var_kpi}; font-size:12px; font-weight:800;'>{seta_kpi}</span>"
+                "</div>"
+                "</div>"
+                "</div>",
+                unsafe_allow_html=True,
             )
-            st.caption(f"💡 DEXTools: Segure **Shift + Botão Esquerdo e arraste** (ou clique em **📏 Medir**) para medir a variação (%) · Role o mouse para zoom · Arraste para mover. · {fonte_graf_lbl}")
 
         st.markdown("<div style='margin:10px 0 12px 0; border-top:1px solid rgba(128,128,128,0.22);'></div>", unsafe_allow_html=True)
         s1, s2 = st.columns(2, gap="small", vertical_alignment="bottom")

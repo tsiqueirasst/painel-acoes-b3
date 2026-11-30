@@ -4205,18 +4205,26 @@ def _fetch_google_finance_ibov() -> dict:
             except ValueError:
                 return None
 
-        el_main_px = soup.select_one("div.YMlKec.fxKbKc")
-        if el_main_px:
-            lp_txt = _parse_gf_num(el_main_px.get_text(" ", strip=True), min_val=1000.0)
-            if lp_txt:
-                out["last_price"] = lp_txt
+        m_af = re.search(
+            r'\["IBOV"\s*,\s*"INDEXBVMF"\].{0,260}?\[(\d{5,7}(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)',
+            html_gf,
+        )
+        if m_af:
+            try:
+                lp_af = float(m_af.group(1))
+                chg_af = float(m_af.group(2))
+                if lp_af > 10000.0 and abs(chg_af) < lp_af * 0.25:
+                    out["last_price"] = lp_af
+                    out["prev_close"] = lp_af - chg_af
+            except (TypeError, ValueError):
+                pass
 
-        el_px = soup.find(attrs={"data-last-price": True})
+        el_px = soup.find(attrs={"data-source": "IBOV", "data-last-price": True}) or soup.find(attrs={"data-last-price": True})
         if el_px:
             if "last_price" not in out:
                 try:
                     lp = float(el_px["data-last-price"])
-                    if lp > 1000.0:
+                    if lp > 10000.0:
                         out["last_price"] = lp
                 except (TypeError, ValueError):
                     pass
@@ -4228,13 +4236,19 @@ def _fetch_google_finance_ibov() -> dict:
                 except Exception:
                     pass
             pc_attr = el_px.get("data-previous-close")
-            if pc_attr:
+            if pc_attr and "prev_close" not in out:
                 try:
                     pc_v = float(pc_attr)
-                    if pc_v > 1000.0:
+                    if pc_v > 10000.0:
                         out["prev_close"] = pc_v
                 except (TypeError, ValueError):
                     pass
+
+        el_main_px = soup.select_one("main div.YMlKec.fxKbKc") or soup.select_one("div.YMlKec.fxKbKc")
+        if el_main_px and "last_price" not in out:
+            lp_txt = _parse_gf_num(el_main_px.get_text(" ", strip=True), min_val=10000.0)
+            if lp_txt:
+                out["last_price"] = lp_txt
 
         if "dt_ult" not in out:
             el_dt = soup.select_one("div.ygUjEc")
@@ -4253,40 +4267,40 @@ def _fetch_google_finance_ibov() -> dict:
         def _aplicar_par_gf(lbl_raw: str, val_raw: str):
             tn = _norm_txt(lbl_raw)
             if any(k in tn for k in ("fechamento anterior", "fech. ant", "previous close", "prev close")) and "prev_close" not in out:
-                v = _parse_gf_num(val_raw, min_val=1000.0)
+                v = _parse_gf_num(val_raw, min_val=10000.0)
                 if v:
                     out["prev_close"] = v
             elif tn in ("abrir", "abertura", "open") and "abertura" not in out:
-                v = _parse_gf_num(val_raw, min_val=1000.0)
+                v = _parse_gf_num(val_raw, min_val=10000.0)
                 if v:
                     out["abertura"] = v
             elif tn in ("alta", "high") and "alta" not in out:
-                v = _parse_gf_num(val_raw, min_val=1000.0)
+                v = _parse_gf_num(val_raw, min_val=10000.0)
                 if v:
                     out["alta"] = v
             elif tn in ("baixa", "low") and "baixa" not in out:
-                v = _parse_gf_num(val_raw, min_val=1000.0)
+                v = _parse_gf_num(val_raw, min_val=10000.0)
                 if v:
                     out["baixa"] = v
             elif ("52" in tn and any(k in tn for k in ("alto", "alt", "high", "max"))) and ("intervalo" not in tn and "range" not in tn) and "alt_52s" not in out:
-                v = _parse_gf_num(val_raw, min_val=1000.0)
+                v = _parse_gf_num(val_raw, min_val=10000.0)
                 if v:
                     out["alt_52s"] = v
             elif ("52" in tn and any(k in tn for k in ("baixo", "bai", "low", "min"))) and ("intervalo" not in tn and "range" not in tn) and "bai_52s" not in out:
-                v = _parse_gf_num(val_raw, min_val=1000.0)
+                v = _parse_gf_num(val_raw, min_val=10000.0)
                 if v:
                     out["bai_52s"] = v
             elif any(k in tn for k in ("intervalo do dia", "day range")) and ("baixa" not in out or "alta" not in out):
                 partes = re.split(r"\s*[-–—]\s*", val_raw)
                 if len(partes) == 2:
-                    v_lo, v_hi = _parse_gf_num(partes[0], min_val=1000.0), _parse_gf_num(partes[1], min_val=1000.0)
+                    v_lo, v_hi = _parse_gf_num(partes[0], min_val=10000.0), _parse_gf_num(partes[1], min_val=10000.0)
                     if v_lo and v_hi:
                         out.setdefault("baixa", min(v_lo, v_hi))
                         out.setdefault("alta", max(v_lo, v_hi))
             elif ("52" in tn or "year range" in tn) and any(k in tn for k in ("intervalo", "range")) and ("bai_52s" not in out or "alt_52s" not in out):
                 partes = re.split(r"\s*[-–—]\s*", val_raw)
                 if len(partes) == 2:
-                    v_lo, v_hi = _parse_gf_num(partes[0], min_val=1000.0), _parse_gf_num(partes[1], min_val=1000.0)
+                    v_lo, v_hi = _parse_gf_num(partes[0], min_val=10000.0), _parse_gf_num(partes[1], min_val=10000.0)
                     if v_lo and v_hi:
                         out.setdefault("bai_52s", min(v_lo, v_hi))
                         out.setdefault("alt_52s", max(v_lo, v_hi))
@@ -4299,14 +4313,31 @@ def _fetch_google_finance_ibov() -> dict:
 
         txts = [" ".join(s.split()) for s in soup.stripped_strings]
         txts = [t for t in txts if t]
+        if "last_price" not in out or "prev_close" not in out:
+            for idx, t in enumerate(txts):
+                if _norm_txt(t) == "ibovespa" and idx + 4 < len(txts):
+                    jan = txts[idx + 1 : idx + 8]
+                    cand_lp = next((_parse_gf_num(x, min_val=50000.0) for x in jan if re.search(r"\d{2,3}\.\d{3},\d{2}", x)), None)
+                    cand_chg = next((_parse_gf_num(x, min_val=0.01) for x in jan if "(" in x and "," in x and "%" not in x), None)
+                    cand_pct = next((_parse_gf_num(x, min_val=0.001) for x in jan if "%" in x), None)
+                    if cand_lp:
+                        out.setdefault("last_price", cand_lp)
+                        if cand_chg is not None and abs(cand_chg) < cand_lp * 0.25:
+                            if cand_pct is not None and cand_pct < 0 and cand_chg > 0:
+                                cand_chg = -cand_chg
+                            out.setdefault("prev_close", cand_lp - cand_chg)
+                        break
+
         for idx, t in enumerate(txts):
-            if len(t) > 45:
+            if len(t) > 45 or idx + 1 >= len(txts):
                 continue
-            for step in range(1, min(4, len(txts) - idx)):
-                cand_v = txts[idx + step]
-                if re.search(r"\d", cand_v):
-                    _aplicar_par_gf(t, cand_v)
-                    break
+            cand_1 = txts[idx + 1]
+            if re.search(r"[A-Za-zÀ-ÿ]{3,}", cand_1):
+                continue
+            if idx + 3 < len(txts) and txts[idx + 2] in ("-", "–", "—") and re.search(r"\d", cand_1) and re.search(r"\d", txts[idx + 3]):
+                _aplicar_par_gf(t, f"{cand_1} - {txts[idx + 3]}")
+            elif re.search(r"\d", cand_1):
+                _aplicar_par_gf(t, cand_1)
 
         if "last_price" in out and "prev_close" not in out:
             el_chg_pts = soup.select_one("span.P2Luy.Ez2Ioe") or soup.select_one("span.P2Luy")
@@ -4335,7 +4366,7 @@ def _fetch_google_finance_ibov() -> dict:
 
 
 @st.cache_data(ttl=120, show_spinner=False, max_entries=10)
-def buscar_dados_ibov_google(periodo: str, _v: int = 3) -> dict:
+def buscar_dados_ibov_google(periodo: str, _v: int = 4) -> dict:
     tk = yf.Ticker("^BVSP")
     gf = _fetch_google_finance_ibov()
     last_price = gf.get("last_price")
@@ -4517,7 +4548,9 @@ def render_widget_ibov_google():
             "div[data-testid='stVerticalBlockBorderWrapper']:has(.ibov-google-anchor) [data-testid='stVerticalBlock']{"
             "padding-top:0!important;padding-bottom:0!important;margin-top:0!important;margin-bottom:0!important;gap:10px!important;}"
             "div[data-testid='stVerticalBlockBorderWrapper']:has(.ibov-google-anchor) [data-testid='stElementContainer']{margin-bottom:0!important;}"
-            "div[data-testid='stVerticalBlockBorderWrapper']:has(.ibov-google-anchor) [data-testid='stElementContainer']:has(.ibov-cards-bot) [data-testid='stMarkdownContainer']{margin-bottom:0!important;}"
+            "div[data-testid='stVerticalBlockBorderWrapper']:has(.ibov-google-anchor) [data-testid='stMarkdown'],"
+            "div[data-testid='stVerticalBlockBorderWrapper']:has(.ibov-google-anchor) [data-testid='stMarkdownContainer'],"
+            "div[data-testid='stVerticalBlockBorderWrapper']:has(.ibov-google-anchor) .stMarkdown{margin-bottom:0!important;padding-bottom:0!important;}"
             "div[data-testid='stVerticalBlockBorderWrapper']:has(.ibov-google-anchor) [data-testid='stButtonGroup'] button,"
             "div[data-testid='stVerticalBlockBorderWrapper']:has(.ibov-google-anchor) div[role='radiogroup'] label{"
             "padding:4px 7px!important;min-height:32px!important;font-size:12px!important;}"
@@ -11163,7 +11196,7 @@ with tab1:
                     )
 
                 st.markdown(
-                    "<div style='display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:14px; align-items:stretch; margin:6px 0 0 0;'>"
+                    "<div style='display:grid; grid-template-columns:repeat(auto-fit,minmax(240px,1fr)); gap:14px; align-items:stretch; margin:2px 0 14px 0;'>"
                     f"{card_r1}{card_r2}{card_r3}{card_r4}"
                     "</div>",
                     unsafe_allow_html=True,

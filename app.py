@@ -1632,6 +1632,93 @@ def buscar_detalhes_fundamentus(ticker: str) -> dict:
             soup.decompose()
 
 
+@st.cache_data(ttl=86400, show_spinner=False, max_entries=120)
+def buscar_proporcao_jcp_ativo(ticker: str, _v: int = 1) -> dict:
+    """Retorna a proporção recente de JCP vs Dividendos da ação via Fundamentus (proventos.php)."""
+    tk_up = str(ticker or "").strip().upper()
+    if not tk_up:
+        return {"frac_jcp": 0.0, "frac_div": 1.0, "tem_dados": False}
+    soup = None
+    try:
+        url = f"https://www.fundamentus.com.br/proventos.php?papel={tk_up}&tipo=2"
+        with requests.get(url, headers=HEADERS, timeout=8) as resp:
+            if resp.status_code != 200:
+                return {"frac_jcp": 0.0, "frac_div": 1.0, "tem_dados": False}
+            if not resp.encoding or resp.encoding.lower() in ("ascii", "utf-8"):
+                resp.encoding = "ISO-8859-1"
+            soup = BeautifulSoup(resp.text, "lxml")
+
+        tabela_alvo = None
+        cols_idx: dict[str, int] = {}
+        for tbl in soup.find_all("table"):
+            ths = [_norm_txt(th.get_text(" ", strip=True)) for th in tbl.find_all("th")]
+            if any("tipo" in h for h in ths) and any("valor" in h for h in ths) and any("data" in h for h in ths):
+                tabela_alvo = tbl
+                for idx_h, h_txt in enumerate(ths):
+                    if h_txt == "data" or ("data" in h_txt and "pagamento" not in h_txt):
+                        cols_idx.setdefault("data", idx_h)
+                    elif "valor" in h_txt:
+                        cols_idx.setdefault("valor", idx_h)
+                    elif "tipo" in h_txt:
+                        cols_idx.setdefault("tipo", idx_h)
+                    elif "por quantas" in h_txt or "acoes" in h_txt:
+                        cols_idx.setdefault("por", idx_h)
+                break
+
+        if tabela_alvo is None or not {"data", "valor", "tipo"}.issubset(cols_idx.keys()):
+            return {"frac_jcp": 0.0, "frac_div": 1.0, "tem_dados": False}
+
+        hoje_d = datetime.now(BRT).date()
+        corte_12m = hoje_d - timedelta(days=365)
+        eventos: list[tuple[date | None, float, str]] = []
+        tbody = tabela_alvo.find("tbody") or tabela_alvo
+        for tr in tbody.find_all("tr"):
+            tds = [td.get_text(" ", strip=True) for td in tr.find_all("td")]
+            if len(tds) <= max(cols_idx.values()):
+                continue
+            tipo_norm = _norm_txt(tds[cols_idx["tipo"]])
+            eh_jcp = any(k in tipo_norm for k in ("jcp", "jscp", "jrs cap", "juros sobre capital", "juros s/ cap"))
+            eh_div = ("dividendo" in tipo_norm) or ("rendimento" in tipo_norm)
+            if not (eh_jcp or eh_div):
+                continue
+            val_num = parse_br_num(tds[cols_idx["valor"]])
+            if val_num is None or val_num <= 0.0:
+                continue
+            por_num = parse_br_num(tds[cols_idx["por"]]) if "por" in cols_idx else 1.0
+            if por_num and por_num > 0.0:
+                val_num = val_num / por_num
+            dt_ev = None
+            try:
+                dt_ev = datetime.strptime(tds[cols_idx["data"]].strip(), "%d/%m/%Y").date()
+            except Exception:
+                pass
+            eventos.append((dt_ev, float(val_num), "jcp" if eh_jcp else "div"))
+
+        if not eventos:
+            return {"frac_jcp": 0.0, "frac_div": 1.0, "tem_dados": False}
+
+        evs_12m = [e for e in eventos if e[0] is not None and e[0] >= corte_12m]
+        amostra = evs_12m if evs_12m else eventos[:6]
+        soma_jcp = sum(v for _, v, k in amostra if k == "jcp")
+        soma_div = sum(v for _, v, k in amostra if k == "div")
+        total_prov = soma_jcp + soma_div
+        if total_prov <= 0.0:
+            return {"frac_jcp": 0.0, "frac_div": 1.0, "tem_dados": False}
+
+        frac_jcp = soma_jcp / total_prov
+        return {
+            "frac_jcp": frac_jcp,
+            "frac_div": max(0.0, 1.0 - frac_jcp),
+            "tem_dados": True,
+            "usou_12m": bool(evs_12m),
+        }
+    except Exception:
+        return {"frac_jcp": 0.0, "frac_div": 1.0, "tem_dados": False}
+    finally:
+        if soup is not None:
+            soup.decompose()
+
+
 def _parse_i10_num(val: str | None) -> float | None:
     if val is None:
         return None
@@ -7424,13 +7511,29 @@ def render_grafico_e_tabela_ativo(
                     format="%.2f",
                     key=f"{key_prefix}_meta_renda_{ticker}",
                 )
+            jcp_info = buscar_proporcao_jcp_ativo(ticker)
+            frac_jcp = float(jcp_info.get("frac_jcp") or 0.0)
+            frac_div = max(0.0, 1.0 - frac_jcp)
+            fator_liq_isento = (frac_jcp * (1.0 - 0.175)) + (frac_div * 1.0)
+            bruto_mensal_est = (meta_mensal / fator_liq_isento) if fator_liq_isento > 0.0 else meta_mensal
+            aplica_ir_div_50k = (frac_div > 0.0) and ((bruto_mensal_est * frac_div) > 50_000.0)
+            fator_liq_eff = ((frac_jcp * (1.0 - 0.175)) + (frac_div * 0.90)) if aplica_ir_div_50k else fator_liq_isento
+
             with sr_in2:
                 selic_badge_txt = f"Taxa DI / Selic Efetiva (BCB): {fmt_num(selic_aa_atual, 2)}% a.a." if selic_aa_atual else "Taxa DI / Selic: indisponível"
-                regra_div_txt = (
-                    "Acima de R$ 50 mil/mês por empresa aplica 10% IRRF (Lei 15.270/2025)"
-                    if meta_mensal > 50_000.0
-                    else "Dividendos isentos de IR até R$ 50 mil/mês por empresa"
-                )
+                if frac_jcp >= 0.995:
+                    regra_div_txt = "Proventos (100% JCP): 17,5% IRRF na fonte (LC 224/2025)"
+                elif frac_jcp > 0.005:
+                    regra_div_txt = (
+                        f"Composição: {fmt_num(frac_jcp * 100.0, 0)}% JCP (17,5% IRRF) · "
+                        f"{fmt_num(frac_div * 100.0, 0)}% Div. ({'10% IRRF > R$50k/mês' if aplica_ir_div_50k else 'isento ≤ R$50k/mês'})"
+                    )
+                else:
+                    regra_div_txt = (
+                        "Acima de R$ 50 mil/mês por empresa aplica 10% IRRF (Lei 15.270/2025)"
+                        if aplica_ir_div_50k
+                        else "Dividendos isentos de IR até R$ 50 mil/mês por empresa"
+                    )
                 st.markdown(
                     "<style>"
                     "div[data-testid='stElementContainer']:has(.selic-info-pill),"
@@ -7500,13 +7603,29 @@ def render_grafico_e_tabela_ativo(
                     unsafe_allow_html=True,
                 )
             else:
-                eh_acima_50k = meta_mensal > 50_000.0
                 meta_anual_liq = meta_mensal * 12.0
-                meta_anual_bruta = (meta_mensal / 0.90) * 12.0 if eh_acima_50k else meta_anual_liq
-                qtd_acoes_nec = math.ceil(meta_anual_bruta / dpa_base_sim)
+                dpa_liq_sim = dpa_base_sim * fator_liq_eff
+                qtd_acoes_nec = math.ceil(meta_anual_liq / dpa_liq_sim) if dpa_liq_sim > 0.0 else 0
                 custo_total_nec = qtd_acoes_nec * cot_sim
-                dy_impl_sim = (dpa_base_sim / cot_sim) * 100.0
-                nota_ir_acao_rp = "Já c/ 10% IRRF (&gt;R$50k/mês)" if eh_acima_50k else "Isento IR (≤R$50k/mês)"
+                dy_bruto_sim = (dpa_base_sim / cot_sim) * 100.0
+                dy_liq_sim = (dpa_liq_sim / cot_sim) * 100.0
+                bruto_anual_sim = qtd_acoes_nec * dpa_base_sim
+                ir_jcp_anual_sim = bruto_anual_sim * frac_jcp * 0.175
+                ir_div_anual_sim = bruto_anual_sim * frac_div * (0.10 if aplica_ir_div_50k else 0.0)
+                ir_total_anual_sim = ir_jcp_anual_sim + ir_div_anual_sim
+                liq_anual_sim = bruto_anual_sim - ir_total_anual_sim
+
+                if frac_jcp > 0.005:
+                    sub_acoes_rp = f"Meta anual líq.: R$ {fmt_num(meta_anual_liq)} · DPA bruto: R$ {fmt_num(dpa_base_sim)} · líq.: R$ {fmt_num(dpa_liq_sim)}"
+                    nota_ir_acao_rp = (
+                        f"IR JCP 17,5% ({fmt_num(frac_jcp * 100.0, 0)}% JCP)"
+                        + (" + 10% Div." if aplica_ir_div_50k else "")
+                    )
+                    yield_rp_txt = f"Yield líq.: {fmt_num(dy_liq_sim, 2)}% (bruto {fmt_num(dy_bruto_sim, 2)}%)"
+                else:
+                    sub_acoes_rp = f"Meta anual líq.: R$ {fmt_num(meta_anual_liq)} · DPA: R$ {fmt_num(dpa_base_sim)}"
+                    nota_ir_acao_rp = "Já c/ 10% IRRF (&gt;R$50k/mês)" if aplica_ir_div_50k else "Isento IR (≤R$50k/mês)"
+                    yield_rp_txt = f"Yield: {fmt_num(dy_liq_sim, 2)}%"
 
                 st.markdown(
                     "<div style='display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:12px; align-items:stretch; margin-top:8px;'>"
@@ -7517,7 +7636,7 @@ def render_grafico_e_tabela_ativo(
                     f"<span style='font-size:21px; font-weight:700; color:#60a5fa;'>{fmt_num(qtd_acoes_nec, 0)} ações</span>"
                     "</div>"
                     "<div style='font-size:11px; opacity:0.82; min-height:32px; display:flex; align-items:center; justify-content:center; line-height:1.35;'>"
-                    f"Meta anual líq.: R$ {fmt_num(meta_anual_liq)} · DPA: R$ {fmt_num(dpa_base_sim)}"
+                    f"{sub_acoes_rp}"
                     "</div>"
                     "</div>"
                     "<div style='background:rgba(34,197,94,0.12); border:1px solid rgba(34,197,94,0.35); border-radius:8px; padding:12px 14px; "
@@ -7527,7 +7646,7 @@ def render_grafico_e_tabela_ativo(
                     f"<span style='font-size:21px; font-weight:700; color:#22c55e;'>R$ {fmt_num(custo_total_nec)}</span>"
                     "</div>"
                     "<div style='font-size:11px; opacity:0.82; min-height:32px; display:flex; align-items:center; justify-content:center; line-height:1.35;'>"
-                    f"Cotação: R$ {fmt_num(cot_sim)} · Yield: {fmt_num(dy_impl_sim, 2)}% · {nota_ir_acao_rp}"
+                    f"Cotação: R$ {fmt_num(cot_sim)} · {yield_rp_txt} · {nota_ir_acao_rp}"
                     "</div>"
                     "</div>"
                     f"{card_selic_rp}"
@@ -7535,13 +7654,22 @@ def render_grafico_e_tabela_ativo(
                     unsafe_allow_html=True,
                 )
 
+                if ir_total_anual_sim > 0.0:
+                    st.caption(
+                        f"🧾 Memória de cálculo ({ticker}): Bruto anual R$ {fmt_num(bruto_anual_sim)} "
+                        f"({fmt_num(qtd_acoes_nec, 0)} × R$ {fmt_num(dpa_base_sim, 4)}) − "
+                        f"IR retido R$ {fmt_num(ir_total_anual_sim)} = "
+                        f"Líquido anual **R$ {fmt_num(liq_anual_sim)}** "
+                        f"(**R$ {fmt_num(liq_anual_sim / 12.0)}/mês**)."
+                    )
+
                 if cap_cdb_225 and cap_cdb_225 > 0:
                     diff_cap_rp = custo_total_nec - cap_cdb_225
                     if diff_cap_rp <= 0:
                         st.markdown(
                             f"<div style='margin-top:8px; padding:6px 10px; border-radius:6px; background:rgba(34,197,94,0.12); "
                             f"border-left:3px solid #22c55e; font-size:12.5px;'>"
-                            f"💡 Pelo yield atual de <strong>{ticker}</strong>, você precisa de <strong>R$ {fmt_num(abs(diff_cap_rp))}</strong> a menos que em um CDB 100% DI (1 mês, IR de 22,5%, base 30/365d) para receber R$ {fmt_num(meta_mensal)}/mês líquidos."
+                            f"💡 Pelo yield líquido atual de <strong>{ticker}</strong>, você precisa de <strong>R$ {fmt_num(abs(diff_cap_rp))}</strong> a menos que em um CDB 100% DI (1 mês, IR de 22,5%, base 30/365d) para receber R$ {fmt_num(meta_mensal)}/mês líquidos."
                             f"</div>",
                             unsafe_allow_html=True,
                         )

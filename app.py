@@ -15071,13 +15071,16 @@ with tab3:
                     st.markdown(html_rosca_carteira(dados_rosca), unsafe_allow_html=True)
 
             css_c = (
+                "<span class='cart-css-host' style='display:none;'></span>"
                 "<style>"
+                "div[data-testid='stElementContainer']:has(.cart-css-host),"
+                "div.element-container:has(.cart-css-host){display:none!important;margin:0!important;padding:0!important;height:0!important;}"
                 "div[data-testid='stAppViewContainer'] div[role='tabpanel']:has(.cart-sec-card) div[data-testid='stVerticalBlock']:not([data-testid='stColumn'] *):not([data-testid='stExpander'] *){"
-                "gap:18px!important;row-gap:18px!important;}"
+                "gap:26px!important;row-gap:26px!important;}"
                 "div[data-testid='stAppViewContainer'] div[role='tabpanel']:has(.cart-sec-card) div[data-testid='stHorizontalBlock']:not([data-testid='stColumn'] *):not([data-testid='stExpander'] *){"
-                "gap:18px!important;column-gap:18px!important;row-gap:18px!important;margin-bottom:2px!important;}"
+                "gap:26px!important;column-gap:26px!important;row-gap:26px!important;margin-bottom:0!important;}"
                 "div[data-testid='stAppViewContainer'] div[role='tabpanel']:has(.cart-sec-card) div[data-testid='stMarkdownContainer']>div[style*='grid-template-columns']{"
-                "gap:18px!important;column-gap:18px!important;row-gap:18px!important;}"
+                "gap:26px!important;column-gap:26px!important;row-gap:26px!important;}"
                 "details.cart-sec-card{border:1px solid rgba(148,163,184,0.26);border-radius:14px;background:rgba(255,255,255,0.02);margin:0;overflow:hidden;box-shadow:0 4px 16px rgba(0,0,0,0.22);box-sizing:border-box;width:100%;}"
                 "details.cart-sec-card>summary.cart-sec-summary{list-style:none;cursor:pointer;outline:none;user-select:none;padding:13px 18px;background:linear-gradient(90deg,rgba(255,255,255,0.04) 0%,rgba(15,23,42,0.50) 100%);display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;transition:background 0.15s ease;}"
                 "details.cart-sec-card>summary.cart-sec-summary:hover{background:linear-gradient(90deg,rgba(255,255,255,0.065) 0%,rgba(30,41,59,0.58) 100%);}"

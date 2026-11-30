@@ -4187,14 +4187,39 @@ def _fetch_google_finance_ibov() -> dict:
             html_gf = resp.text
         soup = BeautifulSoup(html_gf, "lxml")
 
+        def _parse_gf_num(s_val: str, min_val: float = 100.0) -> float | None:
+            s_c = (s_val or "").strip().replace("\u2212", "-").replace("\u2013", "-")
+            s_c = re.sub(r"[^\d.,-]", "", s_c)
+            if not s_c or s_c in ("-", ".", ","):
+                return None
+            if "," in s_c and "." in s_c:
+                if s_c.rfind(",") > s_c.rfind("."):
+                    s_c = s_c.replace(".", "").replace(",", ".")
+                else:
+                    s_c = s_c.replace(",", "")
+            elif "," in s_c:
+                s_c = s_c.replace(",", ".")
+            try:
+                v = float(s_c)
+                return v if abs(v) >= min_val else None
+            except ValueError:
+                return None
+
+        el_main_px = soup.select_one("div.YMlKec.fxKbKc")
+        if el_main_px:
+            lp_txt = _parse_gf_num(el_main_px.get_text(" ", strip=True), min_val=1000.0)
+            if lp_txt:
+                out["last_price"] = lp_txt
+
         el_px = soup.find(attrs={"data-last-price": True})
         if el_px:
-            try:
-                lp = float(el_px["data-last-price"])
-                if lp > 1000.0:
-                    out["last_price"] = lp
-            except (TypeError, ValueError):
-                pass
+            if "last_price" not in out:
+                try:
+                    lp = float(el_px["data-last-price"])
+                    if lp > 1000.0:
+                        out["last_price"] = lp
+                except (TypeError, ValueError):
+                    pass
             ts_raw = el_px.get("data-last-normal-market-timestamp") or el_px.get("data-last-timestamp")
             if ts_raw:
                 try:
@@ -4211,68 +4236,96 @@ def _fetch_google_finance_ibov() -> dict:
                 except (TypeError, ValueError):
                     pass
 
-        def _parse_gf_num(s_val: str) -> float | None:
-            s_c = re.sub(r"[^\d.,-]", "", (s_val or "").strip())
-            if not s_c:
-                return None
-            if "," in s_c and "." in s_c:
-                if s_c.rfind(",") > s_c.rfind("."):
-                    s_c = s_c.replace(".", "").replace(",", ".")
-                else:
-                    s_c = s_c.replace(",", "")
-            elif "," in s_c:
-                s_c = s_c.replace(",", ".")
-            try:
-                v = float(s_c)
-                return v if v > 100.0 else None
-            except ValueError:
-                return None
+        if "dt_ult" not in out:
+            el_dt = soup.select_one("div.ygUjEc")
+            if el_dt:
+                m_dt = re.search(r"(\d{1,2})\s+de\s+([a-zç.]+),\s+(\d{1,2}):(\d{2})", el_dt.get_text(" ", strip=True).lower())
+                if m_dt:
+                    meses_inv = {"jan": 1, "fev": 2, "mar": 3, "abr": 4, "mai": 5, "jun": 6, "jul": 7, "ago": 8, "set": 9, "out": 10, "nov": 11, "dez": 12}
+                    m_k = _norm_txt(m_dt.group(2)).strip(".")[:3]
+                    if m_k in meses_inv:
+                        ano_ref = datetime.now(BRT).year
+                        try:
+                            out["dt_ult"] = datetime(ano_ref, meses_inv[m_k], int(m_dt.group(1)), int(m_dt.group(3)), int(m_dt.group(4)))
+                        except ValueError:
+                            pass
+
+        def _aplicar_par_gf(lbl_raw: str, val_raw: str):
+            tn = _norm_txt(lbl_raw)
+            if any(k in tn for k in ("fechamento anterior", "fech. ant", "previous close", "prev close")) and "prev_close" not in out:
+                v = _parse_gf_num(val_raw, min_val=1000.0)
+                if v:
+                    out["prev_close"] = v
+            elif tn in ("abrir", "abertura", "open") and "abertura" not in out:
+                v = _parse_gf_num(val_raw, min_val=1000.0)
+                if v:
+                    out["abertura"] = v
+            elif tn in ("alta", "high") and "alta" not in out:
+                v = _parse_gf_num(val_raw, min_val=1000.0)
+                if v:
+                    out["alta"] = v
+            elif tn in ("baixa", "low") and "baixa" not in out:
+                v = _parse_gf_num(val_raw, min_val=1000.0)
+                if v:
+                    out["baixa"] = v
+            elif ("52" in tn and any(k in tn for k in ("alto", "alt", "high", "max"))) and ("intervalo" not in tn and "range" not in tn) and "alt_52s" not in out:
+                v = _parse_gf_num(val_raw, min_val=1000.0)
+                if v:
+                    out["alt_52s"] = v
+            elif ("52" in tn and any(k in tn for k in ("baixo", "bai", "low", "min"))) and ("intervalo" not in tn and "range" not in tn) and "bai_52s" not in out:
+                v = _parse_gf_num(val_raw, min_val=1000.0)
+                if v:
+                    out["bai_52s"] = v
+            elif any(k in tn for k in ("intervalo do dia", "day range")) and ("baixa" not in out or "alta" not in out):
+                partes = re.split(r"\s*[-–—]\s*", val_raw)
+                if len(partes) == 2:
+                    v_lo, v_hi = _parse_gf_num(partes[0], min_val=1000.0), _parse_gf_num(partes[1], min_val=1000.0)
+                    if v_lo and v_hi:
+                        out.setdefault("baixa", min(v_lo, v_hi))
+                        out.setdefault("alta", max(v_lo, v_hi))
+            elif ("52" in tn or "year range" in tn) and any(k in tn for k in ("intervalo", "range")) and ("bai_52s" not in out or "alt_52s" not in out):
+                partes = re.split(r"\s*[-–—]\s*", val_raw)
+                if len(partes) == 2:
+                    v_lo, v_hi = _parse_gf_num(partes[0], min_val=1000.0), _parse_gf_num(partes[1], min_val=1000.0)
+                    if v_lo and v_hi:
+                        out.setdefault("bai_52s", min(v_lo, v_hi))
+                        out.setdefault("alt_52s", max(v_lo, v_hi))
+
+        for row_gf in soup.select("div.gyFHrc"):
+            lbl_el = row_gf.select_one("div.mfs7Fc")
+            val_el = row_gf.select_one("div.P6K39c")
+            if lbl_el and val_el:
+                _aplicar_par_gf(lbl_el.get_text(" ", strip=True), val_el.get_text(" ", strip=True))
 
         txts = [" ".join(s.split()) for s in soup.stripped_strings]
         txts = [t for t in txts if t]
         for idx, t in enumerate(txts):
-            if idx + 1 >= len(txts) or len(t) > 45:
+            if len(t) > 45:
                 continue
-            tn = _norm_txt(t)
-            nxt = txts[idx + 1]
-            if tn in ("fech. ant.", "fechamento anterior", "previous close", "prev close") and "prev_close" not in out:
-                v = _parse_gf_num(nxt)
-                if v:
-                    out["prev_close"] = v
-            elif tn in ("abertura", "open") and "abertura" not in out:
-                v = _parse_gf_num(nxt)
-                if v:
-                    out["abertura"] = v
-            elif tn in ("alta", "high") and "alta" not in out:
-                v = _parse_gf_num(nxt)
-                if v:
-                    out["alta"] = v
-            elif tn in ("baixa", "low") and "baixa" not in out:
-                v = _parse_gf_num(nxt)
-                if v:
-                    out["baixa"] = v
-            elif tn in ("alt 52 sem", "52-wk high", "52 wk high") and "alt_52s" not in out:
-                v = _parse_gf_num(nxt)
-                if v:
-                    out["alt_52s"] = v
-            elif tn in ("bai 52 sem", "52-wk low", "52 wk low") and "bai_52s" not in out:
-                v = _parse_gf_num(nxt)
-                if v:
-                    out["bai_52s"] = v
-            elif tn in ("intervalo do dia", "day range") and ("baixa" not in out or "alta" not in out):
-                partes = re.split(r"\s*[-–—]\s*", nxt)
-                if len(partes) == 2:
-                    v_lo, v_hi = _parse_gf_num(partes[0]), _parse_gf_num(partes[1])
-                    if v_lo and v_hi:
-                        out.setdefault("baixa", min(v_lo, v_hi))
-                        out.setdefault("alta", max(v_lo, v_hi))
-            elif tn in ("intervalo de 52 semanas", "year range", "52-week range", "52 week range") and ("bai_52s" not in out or "alt_52s" not in out):
-                partes = re.split(r"\s*[-–—]\s*", nxt)
-                if len(partes) == 2:
-                    v_lo, v_hi = _parse_gf_num(partes[0]), _parse_gf_num(partes[1])
-                    if v_lo and v_hi:
-                        out.setdefault("bai_52s", min(v_lo, v_hi))
-                        out.setdefault("alt_52s", max(v_lo, v_hi))
+            for step in range(1, min(4, len(txts) - idx)):
+                cand_v = txts[idx + step]
+                if re.search(r"\d", cand_v):
+                    _aplicar_par_gf(t, cand_v)
+                    break
+
+        if "last_price" in out and "prev_close" not in out:
+            el_chg_pts = soup.select_one("span.P2Luy.Ez2Ioe") or soup.select_one("span.P2Luy")
+            if el_chg_pts:
+                chg_v = _parse_gf_num(el_chg_pts.get_text(" ", strip=True), min_val=0.01)
+                if chg_v is not None and abs(chg_v) < out["last_price"] * 0.25:
+                    out["prev_close"] = out["last_price"] - chg_v
+            if "prev_close" not in out:
+                el_pct = soup.select_one("[jsname='Fe7oBc']") or soup.select_one("div.JwB6zf")
+                if el_pct:
+                    aria_p = _norm_txt(el_pct.get("aria-label") or "")
+                    pct_v = _parse_gf_num(el_pct.get_text(" ", strip=True), min_val=0.001)
+                    if pct_v is not None:
+                        if any(k in aria_p for k in ("baixa", "queda", "down", "caiu", "menos")):
+                            pct_v = -abs(pct_v)
+                        elif any(k in aria_p for k in ("alta", "subiu", "up", "mais")):
+                            pct_v = abs(pct_v)
+                        if (1.0 + pct_v / 100.0) > 0:
+                            out["prev_close"] = out["last_price"] / (1.0 + pct_v / 100.0)
     except Exception:
         pass
     finally:
@@ -4282,7 +4335,7 @@ def _fetch_google_finance_ibov() -> dict:
 
 
 @st.cache_data(ttl=120, show_spinner=False, max_entries=10)
-def buscar_dados_ibov_google(periodo: str, _v: int = 2) -> dict:
+def buscar_dados_ibov_google(periodo: str, _v: int = 3) -> dict:
     tk = yf.Ticker("^BVSP")
     gf = _fetch_google_finance_ibov()
     last_price = gf.get("last_price")
@@ -4454,13 +4507,23 @@ def render_widget_ibov_google():
             "<style>"
             "div[data-testid='stElementContainer']:has(.ibov-google-anchor),"
             "div.element-container:has(.ibov-google-anchor),"
-            "div[data-testid='stElementContainer']:has(.ibov-per-host),"
-            "div.element-container:has(.ibov-per-host){display:none!important;margin:0!important;padding:0!important;height:0!important;}"
+            "div[data-testid='stElementContainer']:has(.ibov-chart-inner-host),"
+            "div.element-container:has(.ibov-chart-inner-host){display:none!important;margin:0!important;padding:0!important;height:0!important;}"
             "div[data-testid='stVerticalBlockBorderWrapper']:has(.ibov-google-anchor){"
-            "padding:12px 14px!important;}"
+            "padding:14px 16px!important;"
+            "background:linear-gradient(145deg, rgba(16,32,68,0.28) 0%, rgba(10,16,30,0.96) 100%)!important;"
+            "border:1px solid rgba(59,130,246,0.34)!important;border-radius:14px!important;}"
+            "div[data-testid='stVerticalBlockBorderWrapper']:has(.ibov-google-anchor) > div,"
+            "div[data-testid='stVerticalBlockBorderWrapper']:has(.ibov-google-anchor) [data-testid='stVerticalBlock']{"
+            "padding-top:0!important;padding-bottom:0!important;margin-top:0!important;margin-bottom:0!important;gap:10px!important;}"
+            "div[data-testid='stVerticalBlockBorderWrapper']:has(.ibov-google-anchor) [data-testid='stElementContainer']{margin-bottom:0!important;}"
+            "div[data-testid='stVerticalBlockBorderWrapper']:has(.ibov-google-anchor) [data-testid='stElementContainer']:has(.ibov-cards-bot) [data-testid='stMarkdownContainer']{margin-bottom:0!important;}"
             "div[data-testid='stVerticalBlockBorderWrapper']:has(.ibov-google-anchor) [data-testid='stButtonGroup'] button,"
             "div[data-testid='stVerticalBlockBorderWrapper']:has(.ibov-google-anchor) div[role='radiogroup'] label{"
             "padding:4px 7px!important;min-height:32px!important;font-size:12px!important;}"
+            "div[data-testid='stVerticalBlockBorderWrapper']:has(.ibov-chart-inner-host){"
+            "padding:12px 14px!important;background:rgba(0,0,0,0.22)!important;border:1px solid rgba(59,130,246,0.24)!important;border-radius:12px!important;}"
+            "div[data-testid='stVerticalBlockBorderWrapper']:has(.ibov-chart-inner-host) [data-testid='stCaptionContainer'] p{margin-bottom:0!important;}"
             "</style>",
             unsafe_allow_html=True,
         )
@@ -4571,8 +4634,9 @@ def render_widget_ibov_google():
             st.rerun()
 
         with st.container(border=True):
+            st.markdown("<span class='ibov-chart-inner-host' style='display:none;'></span>", unsafe_allow_html=True)
             st.markdown(
-                "<div style='display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:4px;'>"
+                "<div style='display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:2px;'>"
                 "<div style='display:flex; align-items:center; gap:9px;'>"
                 "<div style='width:30px; height:30px; border-radius:7px; background:rgba(148,163,184,0.12); border:1px solid rgba(148,163,184,0.24); "
                 "display:flex; align-items:center; justify-content:center; font-size:14px; flex-shrink:0;'>📈</div>"
@@ -4707,30 +4771,36 @@ def render_widget_ibov_google():
         b52_s = fmt_num(dados_ib["bai_52s"]) if dados_ib.get("bai_52s") is not None else "—"
 
         st.markdown(
-            "<div style='display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; margin-top:4px;'>"
-            "<div style='background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.09); border-left:3px solid #3b82f6; border-radius:8px; padding:7px 10px;'>"
-            "<div style='font-size:10.5px; opacity:0.70;'>Abertura</div>"
-            f"<div style='font-size:13.5px; font-weight:800; color:#f8fafc; margin-top:2px;'>{ab_s}</div>"
+            "<div class='ibov-cards-bot' style='display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px;'>"
+            "<div style='background:linear-gradient(145deg, rgba(59,130,246,0.12) 0%, rgba(13,20,36,0.94) 100%); border:1px solid rgba(59,130,246,0.34); border-radius:10px; padding:8px 10px; display:flex; align-items:center; gap:9px;'>"
+            "<span style='width:26px; height:26px; border-radius:50%; background:rgba(59,130,246,0.20); border:1px solid rgba(96,165,250,0.55); color:#60a5fa; font-size:12px; font-weight:800; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;'>↗</span>"
+            "<div style='min-width:0;'><div style='font-size:10.5px; opacity:0.72;'>Abertura</div>"
+            f"<div style='font-size:13.5px; font-weight:800; color:#f8fafc; margin-top:1px;'>{ab_s}</div></div>"
             "</div>"
-            "<div style='background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.09); border-left:3px solid #ef4444; border-radius:8px; padding:7px 10px;'>"
-            "<div style='font-size:10.5px; opacity:0.70;'>Baixa</div>"
-            f"<div style='font-size:13.5px; font-weight:800; color:#f8fafc; margin-top:2px;'>{bx_s}</div>"
+            "<div style='background:linear-gradient(145deg, rgba(239,68,68,0.12) 0%, rgba(28,13,16,0.94) 100%); border:1px solid rgba(239,68,68,0.34); border-radius:10px; padding:8px 10px; display:flex; align-items:center; gap:9px;'>"
+            "<span style='width:26px; height:26px; border-radius:50%; background:rgba(239,68,68,0.20); border:1px solid rgba(248,113,113,0.55); color:#f87171; font-size:12px; font-weight:800; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;'>↓</span>"
+            "<div style='min-width:0;'><div style='font-size:10.5px; opacity:0.72;'>Baixa</div>"
+            f"<div style='font-size:13.5px; font-weight:800; color:#f8fafc; margin-top:1px;'>{bx_s}</div></div>"
             "</div>"
-            "<div style='background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.09); border-left:3px solid #a855f7; border-radius:8px; padding:7px 10px;'>"
-            "<div style='font-size:10.5px; opacity:0.70;'>Alt 52 sem</div>"
-            f"<div style='font-size:13.5px; font-weight:800; color:#f8fafc; margin-top:2px;'>{a52_s}</div>"
+            "<div style='background:linear-gradient(145deg, rgba(168,85,247,0.12) 0%, rgba(20,14,34,0.94) 100%); border:1px solid rgba(168,85,247,0.34); border-radius:10px; padding:8px 10px; display:flex; align-items:center; gap:9px;'>"
+            "<span style='width:26px; height:26px; border-radius:50%; background:rgba(168,85,247,0.20); border:1px solid rgba(192,132,252,0.55); color:#c084fc; font-size:12px; font-weight:800; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;'>★</span>"
+            "<div style='min-width:0;'><div style='font-size:10.5px; opacity:0.72;'>Alt 52 sem</div>"
+            f"<div style='font-size:13.5px; font-weight:800; color:#f8fafc; margin-top:1px;'>{a52_s}</div></div>"
             "</div>"
-            "<div style='background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.09); border-left:3px solid #22c55e; border-radius:8px; padding:7px 10px;'>"
-            "<div style='font-size:10.5px; opacity:0.70;'>Alta</div>"
-            f"<div style='font-size:13.5px; font-weight:800; color:#f8fafc; margin-top:2px;'>{al_s}</div>"
+            "<div style='background:linear-gradient(145deg, rgba(34,197,94,0.12) 0%, rgba(11,26,18,0.94) 100%); border:1px solid rgba(34,197,94,0.34); border-radius:10px; padding:8px 10px; display:flex; align-items:center; gap:9px;'>"
+            "<span style='width:26px; height:26px; border-radius:50%; background:rgba(34,197,94,0.20); border:1px solid rgba(74,222,128,0.55); color:#4ade80; font-size:12px; font-weight:800; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;'>↑</span>"
+            "<div style='min-width:0;'><div style='font-size:10.5px; opacity:0.72;'>Alta</div>"
+            f"<div style='font-size:13.5px; font-weight:800; color:#f8fafc; margin-top:1px;'>{al_s}</div></div>"
             "</div>"
-            "<div style='background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.09); border-left:3px solid #94a3b8; border-radius:8px; padding:7px 10px;'>"
-            "<div style='font-size:10.5px; opacity:0.70;'>Fech. ant.</div>"
-            f"<div style='font-size:13.5px; font-weight:800; color:#f8fafc; margin-top:2px;'>{pf_s}</div>"
+            "<div style='background:linear-gradient(145deg, rgba(148,163,184,0.12) 0%, rgba(15,23,38,0.94) 100%); border:1px solid rgba(148,163,184,0.32); border-radius:10px; padding:8px 10px; display:flex; align-items:center; gap:9px;'>"
+            "<span style='width:26px; height:26px; border-radius:50%; background:rgba(148,163,184,0.18); border:1px solid rgba(148,163,184,0.48); color:#cbd5e1; font-size:12px; font-weight:800; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;'>●</span>"
+            "<div style='min-width:0;'><div style='font-size:10.5px; opacity:0.72;'>Fech. ant.</div>"
+            f"<div style='font-size:13.5px; font-weight:800; color:#f8fafc; margin-top:1px;'>{pf_s}</div></div>"
             "</div>"
-            "<div style='background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.09); border-left:3px solid #f59e0b; border-radius:8px; padding:7px 10px;'>"
-            "<div style='font-size:10.5px; opacity:0.70;'>Bai 52 sem</div>"
-            f"<div style='font-size:13.5px; font-weight:800; color:#f8fafc; margin-top:2px;'>{b52_s}</div>"
+            "<div style='background:linear-gradient(145deg, rgba(245,158,11,0.12) 0%, rgba(26,20,10,0.94) 100%); border:1px solid rgba(245,158,11,0.34); border-radius:10px; padding:8px 10px; display:flex; align-items:center; gap:9px;'>"
+            "<span style='width:26px; height:26px; border-radius:50%; background:rgba(245,158,11,0.20); border:1px solid rgba(251,191,36,0.55); color:#fbbf24; font-size:12px; font-weight:800; display:inline-flex; align-items:center; justify-content:center; flex-shrink:0;'>▼</span>"
+            "<div style='min-width:0;'><div style='font-size:10.5px; opacity:0.72;'>Bai 52 sem</div>"
+            f"<div style='font-size:13.5px; font-weight:800; color:#f8fafc; margin-top:1px;'>{b52_s}</div></div>"
             "</div>"
             "</div>",
             unsafe_allow_html=True,
@@ -9232,10 +9302,73 @@ usuario_atual = st.session_state.get("usuario_email")
 
 
 # --- INTERFACE PRINCIPAL ---
+try:
+    with st.spinner("Carregando todos os ativos da B3..."):
+        todos_ativos = carregar_todos_ativos_b3()
+        setores_dict = carregar_setores_fundamentus()
+except Exception as exc:
+    st.error(f"Erro ao conectar com o Fundamentus: {exc}")
+    st.stop()
+
+_yield_hdr = buscar_yield_exigido_bazin()
+_pos_hdr = consolidar_carteira_por_ativo(st.session_state["lancamentos"]) if usuario_atual else {}
+_favs_hdr = len(st.session_state.get("favoritos", []))
+_cart_hdr_val = f"{len(_pos_hdr)} ativos" if usuario_atual else "Login / Nuvem"
+_cart_hdr_sub = "Carteira sincronizada" if usuario_atual else "Protegida por Login"
+
 c_hdr_esq, c_hdr_dir = st.columns([1.0, 1.0], vertical_alignment="top")
 with c_hdr_esq:
-    st.title("📊 Painel Completo da B3 — Valuation, Raio-X & Carteira")
-    st.caption("Busca ao vivo, Setor BESST, Favoritos por usuário, gráfico interativo, balanço anual CVM, notícias e carteira protegida por login.")
+    st.markdown(
+        "<div style='display:flex; flex-direction:column; gap:14px;'>"
+        "<div style='display:flex; align-items:center; gap:14px;'>"
+        "<div style='width:54px; height:54px; border-radius:14px; background:linear-gradient(135deg, rgba(37,99,235,0.28) 0%, rgba(16,185,129,0.28) 100%); "
+        "border:1px solid rgba(59,130,246,0.45); box-shadow:0 4px 16px rgba(37,99,235,0.18); display:flex; align-items:center; justify-content:center; font-size:26px; flex-shrink:0;'>📈</div>"
+        "<div>"
+        "<div style='font-size:28px; font-weight:800; color:#f8fafc; line-height:1.12; letter-spacing:-0.3px;'>Painel Completo da B3</div>"
+        "<div style='font-size:23px; font-weight:800; color:#e2e8f0; line-height:1.18;'><span style='color:#60a5fa;'>Valuation</span>, Raio-X &amp; Carteira</div>"
+        "</div>"
+        "</div>"
+        "<div style='display:flex; align-items:flex-start; gap:9px; font-size:13px; line-height:1.45; color:rgba(226,232,240,0.82);'>"
+        "<span style='font-size:15px; line-height:1.2;'>🎯</span>"
+        "<span>Busca ao vivo, Setor BESST, Favoritos por usuário, gráfico interativo, balanço anual CVM, notícias e carteira protegida por login.</span>"
+        "</div>"
+        "<div style='display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px;'>"
+        "<div style='background:linear-gradient(145deg, rgba(37,99,235,0.20) 0%, rgba(11,22,46,0.95) 100%); border:1px solid rgba(59,130,246,0.46); border-radius:12px; padding:13px 15px; display:flex; align-items:center; gap:12px;'>"
+        "<div style='width:42px; height:42px; border-radius:10px; background:rgba(59,130,246,0.20); border:1px solid rgba(96,165,250,0.55); display:flex; align-items:center; justify-content:center; font-size:20px; flex-shrink:0;'>📊</div>"
+        "<div style='min-width:0;'>"
+        "<div style='font-size:11.5px; color:rgba(226,232,240,0.78);'>Ativos B3 Monitorados</div>"
+        f"<div style='font-size:20px; font-weight:800; color:#f8fafc; line-height:1.15; margin:2px 0;'>{len(todos_ativos)} ativos</div>"
+        "<div style='font-size:11px; color:#60a5fa; font-weight:600;'>Fundamentus · CVM · Yahoo</div>"
+        "</div>"
+        "</div>"
+        "<div style='background:linear-gradient(145deg, rgba(16,185,129,0.20) 0%, rgba(10,28,20,0.95) 100%); border:1px solid rgba(34,197,94,0.46); border-radius:12px; padding:13px 15px; display:flex; align-items:center; gap:12px;'>"
+        "<div style='width:42px; height:42px; border-radius:10px; background:rgba(34,197,94,0.20); border:1px solid rgba(74,222,128,0.55); display:flex; align-items:center; justify-content:center; font-size:20px; flex-shrink:0;'>🪙</div>"
+        "<div style='min-width:0;'>"
+        "<div style='font-size:11.5px; color:rgba(226,232,240,0.78);'>Bazin Dinâmico (Yield)</div>"
+        f"<div style='font-size:20px; font-weight:800; color:#4ade80; line-height:1.15; margin:2px 0;'>{fmt_num(_yield_hdr * 100.0, 2)}% a.a.</div>"
+        "<div style='font-size:11px; color:#86efac; font-weight:600;'>Yield mínimo de renda</div>"
+        "</div>"
+        "</div>"
+        "<div style='background:linear-gradient(145deg, rgba(168,85,247,0.20) 0%, rgba(20,14,36,0.95) 100%); border:1px solid rgba(168,85,247,0.46); border-radius:12px; padding:13px 15px; display:flex; align-items:center; gap:12px;'>"
+        "<div style='width:42px; height:42px; border-radius:10px; background:rgba(168,85,247,0.20); border:1px solid rgba(192,132,252,0.55); display:flex; align-items:center; justify-content:center; font-size:20px; flex-shrink:0;'>⭐</div>"
+        "<div style='min-width:0;'>"
+        "<div style='font-size:11.5px; color:rgba(226,232,240,0.78);'>Ações Favoritas</div>"
+        f"<div style='font-size:20px; font-weight:800; color:#f8fafc; line-height:1.15; margin:2px 0;'>{_favs_hdr} salvas</div>"
+        "<div style='font-size:11px; color:#c084fc; font-weight:600;'>Lista rápida personalizada</div>"
+        "</div>"
+        "</div>"
+        "<div style='background:linear-gradient(145deg, rgba(245,158,11,0.18) 0%, rgba(26,20,10,0.95) 100%); border:1px solid rgba(245,158,11,0.46); border-radius:12px; padding:13px 15px; display:flex; align-items:center; gap:12px;'>"
+        "<div style='width:42px; height:42px; border-radius:10px; background:rgba(245,158,11,0.20); border:1px solid rgba(251,191,36,0.55); display:flex; align-items:center; justify-content:center; font-size:20px; flex-shrink:0;'>💼</div>"
+        "<div style='min-width:0;'>"
+        "<div style='font-size:11.5px; color:rgba(226,232,240,0.78);'>Minha Carteira</div>"
+        f"<div style='font-size:20px; font-weight:800; color:#fbbf24; line-height:1.15; margin:2px 0;'>{html.escape(_cart_hdr_val)}</div>"
+        f"<div style='font-size:11px; color:#fcd34d; font-weight:600;'>🛡️ {html.escape(_cart_hdr_sub)}</div>"
+        "</div>"
+        "</div>"
+        "</div>"
+        "</div>",
+        unsafe_allow_html=True,
+    )
 with c_hdr_dir:
     render_widget_ibov_google()
 st.markdown(
@@ -9251,14 +9384,6 @@ st.markdown(
     "</style>",
     unsafe_allow_html=True,
 )
-
-try:
-    with st.spinner("Carregando todos os ativos da B3..."):
-        todos_ativos = carregar_todos_ativos_b3()
-        setores_dict = carregar_setores_fundamentus()
-except Exception as exc:
-    st.error(f"Erro ao conectar com o Fundamentus: {exc}")
-    st.stop()
 
 tickers_b3 = sorted([a["ticker"] for a in todos_ativos])
 

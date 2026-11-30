@@ -5992,24 +5992,33 @@ def render_grafico_e_tabela_ativo(
             "<span class='cot-hdr-host' style='display:none;'></span>"
             "<style>"
             "div[data-testid='stElementContainer']:has(.cot-hdr-host),"
-            "div.element-container:has(.cot-hdr-host){display:none!important;margin:0!important;padding:0!important;height:0!important;}"
+            "div.element-container:has(.cot-hdr-host),"
+            "div[data-testid='stElementContainer']:has(.cot-chart-box-host),"
+            "div.element-container:has(.cot-chart-box-host){display:none!important;margin:0!important;padding:0!important;height:0!important;}"
+            "div[data-testid='stHorizontalBlock']:has(.cot-hdr-host) [data-testid='stColumn']{"
+            "display:flex!important;flex-direction:column!important;justify-content:center!important;}"
+            "div[data-testid='stHorizontalBlock']:has(.cot-hdr-host) [data-testid='stMarkdownContainer']{"
+            "margin-bottom:0!important;}"
+            "div[data-testid='stHorizontalBlock']:has(.cot-hdr-host) [data-testid='stElementContainer']{"
+            "margin-bottom:0!important;}"
             "div[data-testid='stHorizontalBlock']:has(.cot-hdr-host) [data-testid='stButtonGroup'] button,"
             "div[data-testid='stHorizontalBlock']:has(.cot-hdr-host) div[role='radiogroup'] label{"
             "padding:4px 7px!important;min-height:34px!important;font-size:12px!important;}"
+            "div[data-testid='stVerticalBlockBorderWrapper']:has(.cot-chart-box-host){margin-top:10px!important;}"
             "</style>",
             unsafe_allow_html=True,
         )
-        c_hdr_card, c_hdr_px, c_hdr_per, c_hdr_cal = st.columns([1.35, 1.45, 2.75, 0.35], vertical_alignment="center")
+        c_hdr_card, c_hdr_px, c_hdr_per, c_hdr_cal = st.columns([1.42, 1.58, 2.65, 0.35], vertical_alignment="center")
         with c_hdr_card:
             st.markdown("<span class='cot-hdr-host' style='display:none;'></span>", unsafe_allow_html=True)
-            logo_hdr_g = html_logo_ativo(ticker, logo_fb_rx, size=40, radius=8)
-            sub_emp_hdr = f"<div style='font-size:11.5px; opacity:0.70; margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;'>{html.escape(nome)}</div>" if (nome and nome != ticker) else ""
+            logo_hdr_g = html_logo_ativo(ticker, logo_fb_rx, size=44, radius=9)
+            sub_emp_hdr = f"<div style='font-size:12px; opacity:0.72; margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;'>{html.escape(nome)}</div>" if (nome and nome != ticker) else ""
             st.markdown(
-                "<div style='background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.10); border-radius:10px; "
-                "padding:8px 12px; display:flex; align-items:center; gap:11px; min-width:0;'>"
+                "<div style='background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.11); border-radius:12px; "
+                "padding:10px 14px; display:flex; align-items:center; gap:12px; min-width:0;'>"
                 f"{logo_hdr_g}"
                 "<div style='min-width:0;'>"
-                f"<div style='font-size:15px; font-weight:800; color:#f8fafc; line-height:1.15; white-space:nowrap;'>COTAÇÃO {html.escape(ticker)}</div>"
+                f"<div style='font-size:16.5px; font-weight:800; color:#f8fafc; line-height:1.15; white-space:nowrap;'>COTAÇÃO {html.escape(ticker)}</div>"
                 f"{sub_emp_hdr}"
                 "</div>"
                 "</div>",
@@ -6070,6 +6079,7 @@ def render_grafico_e_tabela_ativo(
         cot_ref_live = float(base_ativo.get("cotacao") or 0.0) if base_ativo else None
         chart_box = st.container(border=True)
         with chart_box:
+            st.markdown("<span class='cot-chart-box-host' style='display:none;'></span>", unsafe_allow_html=True)
             c_ch_tit, c_tb_b1, c_tb_b2, c_tb_b3, c_tb_moeda, c_tb_tipo, c_tb_cmp = st.columns(
                 [2.05, 0.42, 0.42, 0.42, 0.85, 1.25, 0.95],
                 vertical_alignment="center",
@@ -6263,7 +6273,7 @@ def render_grafico_e_tabela_ativo(
             pill_bd = "rgba(34, 197, 94, 0.40)" if var_pct >= 0 else "rgba(239, 68, 68, 0.42)"
             sinal = "+" if var_pct >= 0 else ""
 
-            sub_px_html = ""
+            sub_px_html = "<div style='font-size:12px; margin-top:3px; visibility:hidden;'>&nbsp;</div>"
             if not serie_alt.empty and float(serie_alt.iloc[0]) > 0:
                 pa_ini, pa_fim = float(serie_alt.iloc[0]), float(serie_alt.iloc[-1])
                 var_alt_pct = ((pa_fim - pa_ini) / pa_ini) * 100.0
@@ -6273,23 +6283,23 @@ def render_grafico_e_tabela_ativo(
                 sinal_abs_alt = "+" if diff_alt_abs >= 0 else "-"
                 if ajustada:
                     sub_px_html = (
-                        f"<div style='font-size:12px; opacity:0.88; margin-top:4px;'>"
+                        f"<div style='font-size:12px; opacity:0.88; margin-top:3px;'>"
                         f"Só valor da ação (sem div.): <strong style='color:{cor_alt};'>{sinal_alt}{fmt_num(var_alt_pct)}% ({sinal_abs_alt}{simb_moeda} {fmt_num(abs(diff_alt_abs))})</strong>"
                         f"</div>"
                     )
                 else:
                     sub_px_html = (
-                        f"<div style='font-size:12px; opacity:0.88; margin-top:4px;'>"
+                        f"<div style='font-size:12px; opacity:0.88; margin-top:3px;'>"
                         f"Com dividendos (ajustada): <strong style='color:{cor_alt};'>{sinal_alt}{fmt_num(var_alt_pct)}%</strong>"
                         f"</div>"
                     )
 
             with c_hdr_px:
                 st.markdown(
-                    f"<div style='font-size:11px; opacity:0.65; letter-spacing:0.4px;'>BVMF • {ticker}</div>"
-                    "<div style='display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:2px;'>"
-                    f"<span style='font-size:25px; font-weight:800; line-height:1.1; color:#f8fafc;'>{simb_moeda} {fmt_num(p_fim)}</span>"
-                    f"<span style='padding:2px 9px; border-radius:999px; font-size:12px; font-weight:700; background:{pill_bg}; color:{cor}; border:1px solid {pill_bd};'>{sinal}{fmt_num(var_pct)}% ({lbl_per_exib})</span>"
+                    f"<div style='font-size:11.5px; opacity:0.68; letter-spacing:0.4px;'>BVMF • {ticker}</div>"
+                    "<div style='display:flex; align-items:center; gap:9px; flex-wrap:wrap; margin-top:2px;'>"
+                    f"<span style='font-size:29px; font-weight:800; line-height:1.08; color:#f8fafc;'>{simb_moeda} {fmt_num(p_fim)}</span>"
+                    f"<span style='padding:3px 10px; border-radius:999px; font-size:12.5px; font-weight:700; background:{pill_bg}; color:{cor}; border:1px solid {pill_bd};'>{sinal}{fmt_num(var_pct)}% ({lbl_per_exib})</span>"
                     "</div>"
                     f"{sub_px_html}",
                     unsafe_allow_html=True,
@@ -6631,7 +6641,7 @@ def render_grafico_e_tabela_ativo(
             cor_var_kpi = "#4ade80" if var_pct >= 0 else "#f87171"
 
             st.markdown(
-                "<div style='display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:12px; margin:8px 0 4px 0;'>"
+                "<div style='display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:12px; margin:0;'>"
                 f"<div style='background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.09); border-left:3px solid {cor}; border-radius:10px; padding:12px 14px;'>"
                 "<div style='display:flex; align-items:center; gap:8px; font-size:12px; opacity:0.78;'><span>📈</span><span>Preço Atual</span></div>"
                 f"<div style='font-size:21px; font-weight:800; color:#f8fafc; margin:6px 0 6px 0; line-height:1.15;'>{simb_moeda} {fmt_num(p_fim)}</div>"
@@ -6658,7 +6668,7 @@ def render_grafico_e_tabela_ativo(
                 unsafe_allow_html=True,
             )
 
-        st.markdown("<div style='margin:10px 0 12px 0; border-top:1px solid rgba(128,128,128,0.22);'></div>", unsafe_allow_html=True)
+        st.markdown("<div style='margin:16px 0 12px 0; border-top:1px solid rgba(128,128,128,0.22);'></div>", unsafe_allow_html=True)
         s1, s2 = st.columns(2, gap="small", vertical_alignment="bottom")
         with s1:
             valor_inv = st.number_input("Se você tivesse investido (R$):", min_value=10.0, value=1000.0, step=100.0, key=f"{key_prefix}_val_{ticker}")

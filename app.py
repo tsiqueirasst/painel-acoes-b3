@@ -7561,6 +7561,43 @@ def render_grafico_e_tabela_ativo(
                 cot_sim = float(s_fb_c.iloc[-1])
 
         with st.expander(f"💰 :blue-background[**{ticker}**] — Simulador de Renda Passiva · clique para minimizar/maximizar", expanded=expandir_padrao):
+            logo_rp_hdr = html_logo_ativo(ticker, logo_fb_rx, size=44, radius=9)
+            setor_rp_hdr = base_ativo.get("setor_nome") or base_ativo.get("setor_oficial") or ""
+            sub_rp_parts = [p for p in (nome if (nome and nome != ticker) else "", setor_rp_hdr) if p]
+            sub_rp_txt = " · ".join(sub_rp_parts)
+            sub_rp_html = f"<div style='font-size:12px; opacity:0.72; margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;'>{html.escape(sub_rp_txt)}</div>" if sub_rp_txt else ""
+            dpa_rp_hdr = float(base_ativo.get("dpa_proj") or base_ativo.get("dpa_12m") or (cot_sim * (float(base_ativo.get("dy_12m") or 0.0) / 100.0)) or 0.0)
+            dy_rp_hdr = (dpa_rp_hdr / cot_sim) * 100.0 if (dpa_rp_hdr > 0.0 and cot_sim > 0.0) else float(base_ativo.get("dy_12m") or 0.0)
+            pills_rp_hdr = []
+            if dpa_rp_hdr > 0.0:
+                pills_rp_hdr.append(f"<span style='padding:2px 8px; border-radius:999px; font-size:11.5px; background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.12);'>DPA bruto: <strong>R$ {fmt_num(dpa_rp_hdr)}</strong></span>")
+            if dy_rp_hdr > 0.0:
+                pills_rp_hdr.append(f"<span style='padding:2px 8px; border-radius:999px; font-size:11.5px; background:rgba(255,255,255,0.05); border:1px solid rgba(255,255,255,0.12);'>Yield bruto: <strong>{fmt_num(dy_rp_hdr, 2)}%</strong></span>")
+            cot_rp_hdr_html = f"<span style='font-size:22px; font-weight:800; color:#f8fafc; line-height:1.1;'>R$ {fmt_num(cot_sim)}</span>" if cot_sim > 0.0 else ""
+
+            st.markdown(
+                "<div style='display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:14px; margin:2px 0 12px 0;'>"
+                "<div style='display:flex; align-items:center; gap:16px; flex-wrap:wrap;'>"
+                "<div style='background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.11); border-radius:12px; "
+                "padding:10px 14px; display:flex; align-items:center; gap:12px; min-width:0;'>"
+                f"{logo_rp_hdr}"
+                "<div style='min-width:0;'>"
+                f"<div style='font-size:16px; font-weight:800; color:#f8fafc; line-height:1.15; white-space:nowrap;'>RENDA PASSIVA {html.escape(ticker)}</div>"
+                f"{sub_rp_html}"
+                "</div>"
+                "</div>"
+                "<div>"
+                f"<div style='font-size:11.5px; opacity:0.68; letter-spacing:0.4px;'>BVMF • {html.escape(ticker)} · Simulador de Renda Passiva</div>"
+                "<div style='display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin-top:3px;'>"
+                f"{cot_rp_hdr_html}"
+                f"{''.join(pills_rp_hdr)}"
+                "</div>"
+                "</div>"
+                "</div>"
+                "</div>",
+                unsafe_allow_html=True,
+            )
+
             sr_in1, sr_in2 = st.columns([1.35, 2.65], vertical_alignment="bottom")
             with sr_in1:
                 meta_mensal = st.number_input(
@@ -7628,18 +7665,30 @@ def render_grafico_e_tabela_ativo(
             else:
                 dpa_base_sim = 0.0
 
+            acao_inv_bg, acao_inv_bd, acao_inv_fg = "rgba(34,197,94,0.12)", "rgba(34,197,94,0.35)", "#22c55e"
+            cdb_bg, cdb_bd, cdb_fg = "rgba(245,158,11,0.10)", "rgba(245,158,11,0.35)", "#fbbf24"
             if selic_aa_atual and selic_aa_atual > 0:
                 cap_cdb_225 = _calc_cdb_di_capital_mensal(meta_mensal, selic_aa_atual, 0.225)
                 cap_cdb_15 = _calc_cdb_di_capital_mensal(meta_mensal, selic_aa_atual, 0.15)
                 total_mes_225 = cap_cdb_225 + meta_mensal
+                if dpa_base_sim > 0.0 and cot_sim > 0.0 and cap_cdb_225 > 0.0:
+                    _dpa_liq_cmp = dpa_base_sim * fator_liq_eff
+                    if _dpa_liq_cmp > 0.0:
+                        _custo_acao_cmp = math.ceil((meta_mensal * 12.0) / _dpa_liq_cmp) * cot_sim
+                        if _custo_acao_cmp <= cap_cdb_225:
+                            acao_inv_bg, acao_inv_bd, acao_inv_fg = "rgba(34,197,94,0.14)", "rgba(34,197,94,0.48)", "#4ade80"
+                            cdb_bg, cdb_bd, cdb_fg = "rgba(239,68,68,0.14)", "rgba(239,68,68,0.48)", "#f87171"
+                        else:
+                            acao_inv_bg, acao_inv_bd, acao_inv_fg = "rgba(239,68,68,0.14)", "rgba(239,68,68,0.48)", "#f87171"
+                            cdb_bg, cdb_bd, cdb_fg = "rgba(34,197,94,0.14)", "rgba(34,197,94,0.48)", "#4ade80"
                 card_selic_rp = (
-                    "<div style='background:rgba(245,158,11,0.10); border:1px solid rgba(245,158,11,0.35); border-radius:8px; padding:12px 14px; "
+                    f"<div style='background:{cdb_bg}; border:1px solid {cdb_bd}; border-radius:8px; padding:12px 14px; "
                     "display:flex; flex-direction:column; justify-content:space-between; align-items:center; text-align:center; min-height:112px;'>"
                     "<div style='font-size:12px; opacity:0.88; min-height:22px; display:flex; align-items:center; justify-content:center;'>"
                     "🏦 Capital em CDB 100% DI Hoje"
                     "</div>"
                     "<div style='min-height:36px; display:flex; align-items:center; justify-content:center; margin:4px 0;'>"
-                    f"<span style='font-size:21px; font-weight:700; color:#fbbf24;'>R$ {fmt_num(cap_cdb_225)}</span>"
+                    f"<span style='font-size:21px; font-weight:700; color:{cdb_fg};'>R$ {fmt_num(cap_cdb_225)}</span>"
                     "</div>"
                     "<div style='font-size:11px; opacity:0.82; min-height:32px; display:flex; align-items:center; justify-content:center; line-height:1.35;'>"
                     f"Total líq. no mês: R$ {fmt_num(total_mes_225)} (22,5% IR · 30/365d) · c/ 15% IR (&gt;2a): R$ {fmt_num(cap_cdb_15)}"
@@ -7708,11 +7757,11 @@ def render_grafico_e_tabela_ativo(
                     f"{sub_acoes_rp}"
                     "</div>"
                     "</div>"
-                    "<div style='background:rgba(34,197,94,0.12); border:1px solid rgba(34,197,94,0.35); border-radius:8px; padding:12px 14px; "
+                    f"<div style='background:{acao_inv_bg}; border:1px solid {acao_inv_bd}; border-radius:8px; padding:12px 14px; "
                     "display:flex; flex-direction:column; justify-content:space-between; align-items:center; text-align:center; min-height:112px;'>"
                     "<div style='font-size:12px; opacity:0.88; min-height:22px; display:flex; align-items:center; justify-content:center;'>💵 Total a Investir na Ação</div>"
                     "<div style='min-height:36px; display:flex; align-items:center; justify-content:center; margin:4px 0;'>"
-                    f"<span style='font-size:21px; font-weight:700; color:#22c55e;'>R$ {fmt_num(custo_total_nec)}</span>"
+                    f"<span style='font-size:21px; font-weight:700; color:{acao_inv_fg};'>R$ {fmt_num(custo_total_nec)}</span>"
                     "</div>"
                     "<div style='font-size:11px; opacity:0.82; min-height:32px; display:flex; align-items:center; justify-content:center; line-height:1.35;'>"
                     f"Cotação: R$ {fmt_num(cot_sim)} · {yield_rp_txt} · {nota_ir_acao_rp}"

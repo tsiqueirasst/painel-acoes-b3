@@ -12632,13 +12632,13 @@ with tab1:
                         "details.nw-asset-card>summary.nw-asset-summary::marker{display:none;content:'';}"
                         "details.nw-asset-card .nw-chev{transition:transform 0.18s ease;display:inline-block;}"
                         "details.nw-asset-card:not([open]) .nw-chev{transform:rotate(-90deg);}"
-                        ".nw-row{display:grid;grid-template-columns:172px minmax(200px,1fr) 185px 145px 20px;align-items:center;gap:12px;padding:9px 16px;border-bottom:1px solid rgba(255,255,255,0.06);font-size:13px;line-height:1.35;transition:background 0.14s ease;}"
+                        ".nw-row{display:grid;grid-template-columns:188px minmax(200px,1fr) 200px 160px 22px;align-items:center;gap:12px;padding:10px 16px;border-bottom:1px solid rgba(255,255,255,0.06);font-size:14.5px;line-height:1.45;transition:background 0.14s ease;}"
                         ".nw-row:hover{background:rgba(59,130,246,0.08);}"
                         ".nw-row:last-child{border-bottom:none;}"
                         ".nw-link{color:#60a5fa!important;font-weight:500;text-decoration:none!important;display:block;}"
                         ".nw-link:hover{text-decoration:underline!important;color:#93c5fd!important;}"
-                        ".nw-arrow{color:#3b82f6!important;font-size:18px;font-weight:700;text-decoration:none!important;text-align:right;display:block;line-height:1;}"
-                        "@media(max-width:900px){.nw-row{grid-template-columns:1fr;gap:5px;padding:10px 14px;}}"
+                        ".nw-arrow{color:#3b82f6!important;font-size:20px;font-weight:700;text-decoration:none!important;text-align:right;display:block;line-height:1;}"
+                        "@media(max-width:900px){.nw-row{grid-template-columns:1fr;gap:6px;padding:11px 14px;}}"
                         "</style>",
                         unsafe_allow_html=True,
                     )
@@ -12661,7 +12661,7 @@ with tab1:
                                 if getattr(lista_n, "falhou", False)
                                 else "Nenhuma notícia recente encontrada no Google News para este código."
                             )
-                            corpo_nw_html = f"<div style='padding:14px 16px;font-size:13px;color:rgba(203,213,225,0.82);'>{html.escape(msg_vazia_nw)}</div>"
+                            corpo_nw_html = f"<div style='padding:14px 16px;font-size:14.5px;color:rgba(203,213,225,0.82);'>{html.escape(msg_vazia_nw)}</div>"
                         else:
                             rows_nw = []
                             for n_it in lista_n:
@@ -12694,10 +12694,10 @@ with tab1:
                                 )
                                 rows_nw.append(
                                     "<div class='nw-row'>"
-                                    f"<div><span style='display:inline-flex;align-items:center;padding:3px 10px;border-radius:999px;font-size:11.5px;font-weight:700;background:{bg_b};border:1px solid {bd_b};color:{fg_b};white-space:nowrap;'>{html.escape(tag_n)}</span></div>"
+                                    f"<div><span style='display:inline-flex;align-items:center;padding:4px 11px;border-radius:999px;font-size:12.5px;font-weight:700;background:{bg_b};border:1px solid {bd_b};color:{fg_b};white-space:nowrap;'>{html.escape(tag_n)}</span></div>"
                                     f"<div style='min-width:0;'>{tit_cell}</div>"
-                                    f"<div style='border-left:1px solid rgba(255,255,255,0.10);padding-left:12px;color:rgba(226,232,240,0.84);font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;' title='{fonte_esc}'>{fonte_esc} <span style='opacity:0.65;font-size:11px;'>↗</span></div>"
-                                    f"<div style='border-left:1px solid rgba(255,255,255,0.10);padding-left:12px;color:rgba(148,163,184,0.92);font-size:12px;white-space:nowrap;'>🗓️ {dt_esc}</div>"
+                                    f"<div style='border-left:1px solid rgba(255,255,255,0.10);padding-left:12px;color:rgba(226,232,240,0.86);font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;' title='{fonte_esc}'>{fonte_esc} <span style='opacity:0.65;font-size:12px;'>↗</span></div>"
+                                    f"<div style='border-left:1px solid rgba(255,255,255,0.10);padding-left:12px;color:rgba(148,163,184,0.94);font-size:13px;white-space:nowrap;'>🗓️ {dt_esc}</div>"
                                     f"<div>{arrow_cell}</div>"
                                     "</div>"
                                 )
@@ -12706,20 +12706,20 @@ with tab1:
                         sub_nome_nw = f" <span style='opacity:0.45;margin:0 4px;'>—</span> <span style='font-weight:400;font-style:italic;color:rgba(226,232,240,0.82);'>{html.escape(nome_n)}</span>" if (nome_n and nome_n != t_n) else ""
                         rodape_nome_nw = f" ({html.escape(nome_n)})" if (nome_n and nome_n != t_n) else ""
                         st.markdown(
-                            "<details class='nw-asset-card' open>"
+                            "<details class='nw-asset-card'>"
                             "<summary class='nw-asset-summary' title='Clique para minimizar ou maximizar'>"
                             "<div style='display:flex;align-items:center;gap:12px;min-width:0;flex:1 1 240px;'>"
                             f"{logo_nw_html}"
                             "<span style='width:1px;height:24px;background:rgba(148,163,184,0.28);flex-shrink:0;'></span>"
-                            f"<div style='font-size:16px;font-weight:800;color:#f8fafc;line-height:1.2;min-width:0;'>{html.escape(t_n)}{sub_nome_nw}</div>"
+                            f"<div style='font-size:17.5px;font-weight:800;color:#f8fafc;line-height:1.25;min-width:0;'>{html.escape(t_n)}{sub_nome_nw}</div>"
                             "</div>"
                             "<div style='display:flex;align-items:center;gap:10px;flex-shrink:0;'>"
-                            f"<span style='padding:4px 12px;border-radius:999px;font-size:12px;font-weight:700;white-space:nowrap;{cnt_css_nw}'>{cnt_badge_nw}</span>"
-                            "<span class='nw-chev' style='font-size:14px;opacity:0.70;'>▾</span>"
+                            f"<span style='padding:4px 13px;border-radius:999px;font-size:13px;font-weight:700;white-space:nowrap;{cnt_css_nw}'>{cnt_badge_nw}</span>"
+                            "<span class='nw-chev' style='font-size:16px;opacity:0.75;'>▾</span>"
                             "</div>"
                             "</summary>"
                             f"<div>{corpo_nw_html}</div>"
-                            "<div style='padding:9px 16px;background:rgba(15,23,42,0.55);border-top:1px solid rgba(59,130,246,0.20);display:flex;align-items:center;gap:8px;font-size:12px;color:rgba(203,213,225,0.85);'>"
+                            "<div style='padding:10px 16px;background:rgba(15,23,42,0.55);border-top:1px solid rgba(59,130,246,0.20);display:flex;align-items:center;gap:8px;font-size:13px;color:rgba(203,213,225,0.88);'>"
                             "<span style='width:17px;height:17px;border-radius:50%;background:#2563eb;color:#ffffff;font-size:11px;font-weight:800;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;'>i</span>"
                             f"<span>Resultados referentes ao ativo: <strong style='color:#93c5fd;'>{html.escape(t_n)}</strong>{rodape_nome_nw}</span>"
                             "</div>"

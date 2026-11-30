@@ -1632,91 +1632,151 @@ def buscar_detalhes_fundamentus(ticker: str) -> dict:
             soup.decompose()
 
 
-@st.cache_data(ttl=86400, show_spinner=False, max_entries=120)
-def buscar_proporcao_jcp_ativo(ticker: str, _v: int = 1) -> dict:
-    """Retorna a proporção recente de JCP vs Dividendos da ação via Fundamentus (proventos.php)."""
+def _extrair_eventos_proventos_soup(soup) -> list[tuple[date | None, float, str]]:
+    tabela_alvo = None
+    cols_idx: dict[str, int] = {}
+    for tbl in soup.find_all("table"):
+        ths = [_norm_txt(th.get_text(" ", strip=True)) for th in tbl.find_all("th")]
+        if any("tipo" in h for h in ths) and any("valor" in h for h in ths) and any("data" in h for h in ths):
+            tabela_alvo = tbl
+            for idx_h, h_txt in enumerate(ths):
+                if h_txt in ("data", "data com", "data-com") or ("data" in h_txt and "pagamento" not in h_txt):
+                    cols_idx.setdefault("data", idx_h)
+                elif "valor" in h_txt:
+                    cols_idx.setdefault("valor", idx_h)
+                elif "tipo" in h_txt:
+                    cols_idx.setdefault("tipo", idx_h)
+                elif "por quantas" in h_txt or "acoes" in h_txt:
+                    cols_idx.setdefault("por", idx_h)
+            break
+
+    if tabela_alvo is None or not {"data", "valor", "tipo"}.issubset(cols_idx.keys()):
+        return []
+
+    eventos: list[tuple[date | None, float, str]] = []
+    tbody = tabela_alvo.find("tbody") or tabela_alvo
+    for tr in tbody.find_all("tr"):
+        tds = [td.get_text(" ", strip=True) for td in tr.find_all("td")]
+        if len(tds) <= max(cols_idx.values()):
+            continue
+        tipo_norm = _norm_txt(tds[cols_idx["tipo"]])
+        if any(k in tipo_norm for k in ("rest", "bonific", "desdobr", "grup")):
+            continue
+        eh_jcp = any(k in tipo_norm for k in ("jcp", "jscp", "jrs", "jur", "juro"))
+        eh_div = any(k in tipo_norm for k in ("dividendo", "rendimento"))
+        if not (eh_jcp or eh_div):
+            continue
+        val_num = _parse_i10_num(tds[cols_idx["valor"]])
+        if val_num is None or val_num <= 0.0:
+            continue
+        por_num = parse_br_num(tds[cols_idx["por"]]) if "por" in cols_idx else 1.0
+        if por_num and por_num > 0.0:
+            val_num = val_num / por_num
+        dt_ev = None
+        dt_txt = tds[cols_idx["data"]].strip()
+        for fmt_dt in ("%d/%m/%Y", "%Y-%m-%d"):
+            try:
+                dt_ev = datetime.strptime(dt_txt[:10], fmt_dt).date()
+                break
+            except Exception:
+                pass
+        eventos.append((dt_ev, float(val_num), "jcp" if eh_jcp else "div"))
+    return eventos
+
+
+def buscar_proporcao_jcp_ativo(ticker: str) -> dict:
+    """Retorna a proporção recente de JCP vs Dividendos via Fundamentus (com fallback Investidor10)."""
     tk_up = str(ticker or "").strip().upper()
     if not tk_up:
-        return {"frac_jcp": 0.0, "frac_div": 1.0, "tem_dados": False}
+        return {"frac_jcp": 0.0, "frac_div": 1.0, "tem_dados": False, "fonte": "", "n_eventos": 0}
+
+    cache_k = ("jcp_ratio_v2", tk_up)
+    cached = _CACHE_DIVS_AT.get(cache_k)
+    if cached is not _CACHE_MISS:
+        return cached
+
+    eventos: list[tuple[date | None, float, str]] = []
+    fonte_ok = ""
+
+    # 1) Fonte principal: Fundamentus proventos.php
     soup = None
     try:
         url = f"https://www.fundamentus.com.br/proventos.php?papel={tk_up}&tipo=2"
-        with requests.get(url, headers=HEADERS, timeout=8) as resp:
-            if resp.status_code != 200:
-                return {"frac_jcp": 0.0, "frac_div": 1.0, "tem_dados": False}
-            if not resp.encoding or resp.encoding.lower() in ("ascii", "utf-8"):
-                resp.encoding = "ISO-8859-1"
-            soup = BeautifulSoup(resp.text, "lxml")
-
-        tabela_alvo = None
-        cols_idx: dict[str, int] = {}
-        for tbl in soup.find_all("table"):
-            ths = [_norm_txt(th.get_text(" ", strip=True)) for th in tbl.find_all("th")]
-            if any("tipo" in h for h in ths) and any("valor" in h for h in ths) and any("data" in h for h in ths):
-                tabela_alvo = tbl
-                for idx_h, h_txt in enumerate(ths):
-                    if h_txt == "data" or ("data" in h_txt and "pagamento" not in h_txt):
-                        cols_idx.setdefault("data", idx_h)
-                    elif "valor" in h_txt:
-                        cols_idx.setdefault("valor", idx_h)
-                    elif "tipo" in h_txt:
-                        cols_idx.setdefault("tipo", idx_h)
-                    elif "por quantas" in h_txt or "acoes" in h_txt:
-                        cols_idx.setdefault("por", idx_h)
-                break
-
-        if tabela_alvo is None or not {"data", "valor", "tipo"}.issubset(cols_idx.keys()):
-            return {"frac_jcp": 0.0, "frac_div": 1.0, "tem_dados": False}
-
-        hoje_d = datetime.now(BRT).date()
-        corte_12m = hoje_d - timedelta(days=365)
-        eventos: list[tuple[date | None, float, str]] = []
-        tbody = tabela_alvo.find("tbody") or tabela_alvo
-        for tr in tbody.find_all("tr"):
-            tds = [td.get_text(" ", strip=True) for td in tr.find_all("td")]
-            if len(tds) <= max(cols_idx.values()):
-                continue
-            tipo_norm = _norm_txt(tds[cols_idx["tipo"]])
-            eh_jcp = any(k in tipo_norm for k in ("jcp", "jscp", "jrs cap", "juros sobre capital", "juros s/ cap"))
-            eh_div = ("dividendo" in tipo_norm) or ("rendimento" in tipo_norm)
-            if not (eh_jcp or eh_div):
-                continue
-            val_num = parse_br_num(tds[cols_idx["valor"]])
-            if val_num is None or val_num <= 0.0:
-                continue
-            por_num = parse_br_num(tds[cols_idx["por"]]) if "por" in cols_idx else 1.0
-            if por_num and por_num > 0.0:
-                val_num = val_num / por_num
-            dt_ev = None
-            try:
-                dt_ev = datetime.strptime(tds[cols_idx["data"]].strip(), "%d/%m/%Y").date()
-            except Exception:
-                pass
-            eventos.append((dt_ev, float(val_num), "jcp" if eh_jcp else "div"))
-
-        if not eventos:
-            return {"frac_jcp": 0.0, "frac_div": 1.0, "tem_dados": False}
-
-        evs_12m = [e for e in eventos if e[0] is not None and e[0] >= corte_12m]
-        amostra = evs_12m if evs_12m else eventos[:6]
-        soma_jcp = sum(v for _, v, k in amostra if k == "jcp")
-        soma_div = sum(v for _, v, k in amostra if k == "div")
-        total_prov = soma_jcp + soma_div
-        if total_prov <= 0.0:
-            return {"frac_jcp": 0.0, "frac_div": 1.0, "tem_dados": False}
-
-        frac_jcp = soma_jcp / total_prov
-        return {
-            "frac_jcp": frac_jcp,
-            "frac_div": max(0.0, 1.0 - frac_jcp),
-            "tem_dados": True,
-            "usou_12m": bool(evs_12m),
-        }
+        hdrs_f = {**HEADERS, "Referer": f"https://www.fundamentus.com.br/detalhes.php?papel={tk_up}"}
+        with requests.get(url, headers=hdrs_f, timeout=8) as resp:
+            if resp.status_code == 200:
+                if not resp.encoding or resp.encoding.lower() in ("ascii", "utf-8"):
+                    resp.encoding = "ISO-8859-1"
+                soup = BeautifulSoup(resp.text, "lxml")
+                eventos = _extrair_eventos_proventos_soup(soup)
+                if eventos:
+                    fonte_ok = "Fundamentus"
     except Exception:
-        return {"frac_jcp": 0.0, "frac_div": 1.0, "tem_dados": False}
+        pass
     finally:
         if soup is not None:
             soup.decompose()
+
+    # 2) Fallback: tabela de proventos no Investidor10
+    if not eventos:
+        soup_i10 = None
+        try:
+            url_i10 = f"https://investidor10.com.br/acoes/{tk_up.lower()}/"
+            hdrs_i10 = {
+                **HEADERS,
+                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                "Accept-Language": "pt-BR,pt;q=0.9,en-US;q=0.8",
+                "Referer": "https://investidor10.com.br/",
+            }
+            with requests.get(url_i10, headers=hdrs_i10, timeout=8) as r_i10:
+                if r_i10.status_code == 200 and "cf-browser-verification" not in r_i10.text[:1500]:
+                    soup_i10 = BeautifulSoup(r_i10.text, "lxml")
+                    eventos = _extrair_eventos_proventos_soup(soup_i10)
+                    if eventos:
+                        fonte_ok = "Investidor10"
+        except Exception:
+            pass
+        finally:
+            if soup_i10 is not None:
+                soup_i10.decompose()
+
+    if not eventos:
+        res_fail = {"frac_jcp": 0.0, "frac_div": 1.0, "tem_dados": False, "fonte": "", "n_eventos": 0}
+        _CACHE_DIVS_AT.set(cache_k, res_fail, ttl=120)
+        return res_fail
+
+    hoje_d = datetime.now(BRT).date()
+    corte_400d = hoje_d - timedelta(days=400)
+    corte_730d = hoje_d - timedelta(days=730)
+    evs_400d = [e for e in eventos if e[0] is not None and e[0] >= corte_400d]
+    evs_730d = [e for e in eventos if e[0] is not None and e[0] >= corte_730d]
+    if len(evs_400d) >= 2:
+        amostra = evs_400d
+    elif len(evs_730d) >= 2:
+        amostra = evs_730d
+    elif evs_400d:
+        amostra = evs_400d
+    else:
+        amostra = eventos[:6]
+
+    soma_jcp = sum(v for _, v, k in amostra if k == "jcp")
+    soma_div = sum(v for _, v, k in amostra if k == "div")
+    total_prov = soma_jcp + soma_div
+    if total_prov <= 0.0:
+        res_fail = {"frac_jcp": 0.0, "frac_div": 1.0, "tem_dados": False, "fonte": "", "n_eventos": 0}
+        _CACHE_DIVS_AT.set(cache_k, res_fail, ttl=120)
+        return res_fail
+
+    frac_jcp = soma_jcp / total_prov
+    res_ok = {
+        "frac_jcp": frac_jcp,
+        "frac_div": max(0.0, 1.0 - frac_jcp),
+        "tem_dados": True,
+        "fonte": fonte_ok,
+        "n_eventos": len(amostra),
+    }
+    _CACHE_DIVS_AT.set(cache_k, res_ok, ttl=86400)
+    return res_ok
 
 
 def _parse_i10_num(val: str | None) -> float | None:
@@ -7512,6 +7572,9 @@ def render_grafico_e_tabela_ativo(
                     key=f"{key_prefix}_meta_renda_{ticker}",
                 )
             jcp_info = buscar_proporcao_jcp_ativo(ticker)
+            tem_jcp_det = bool(jcp_info.get("tem_dados"))
+            fonte_jcp_det = str(jcp_info.get("fonte") or "")
+            n_evs_jcp = int(jcp_info.get("n_eventos") or 0)
             frac_jcp = float(jcp_info.get("frac_jcp") or 0.0)
             frac_div = max(0.0, 1.0 - frac_jcp)
             fator_liq_isento = (frac_jcp * (1.0 - 0.175)) + (frac_div * 1.0)
@@ -7522,11 +7585,17 @@ def render_grafico_e_tabela_ativo(
             with sr_in2:
                 selic_badge_txt = f"Taxa DI / Selic Efetiva (BCB): {fmt_num(selic_aa_atual, 2)}% a.a." if selic_aa_atual else "Taxa DI / Selic: indisponível"
                 if frac_jcp >= 0.995:
-                    regra_div_txt = "Proventos (100% JCP): 17,5% IRRF na fonte (LC 224/2025)"
+                    regra_div_txt = "100% JCP: sempre 17,5% IRRF na fonte (LC 224/2025)"
                 elif frac_jcp > 0.005:
                     regra_div_txt = (
-                        f"Composição: {fmt_num(frac_jcp * 100.0, 0)}% JCP (17,5% IRRF) · "
+                        f"Misto: {fmt_num(frac_jcp * 100.0, 0)}% JCP (17,5% IRRF) · "
                         f"{fmt_num(frac_div * 100.0, 0)}% Div. ({'10% IRRF > R$50k/mês' if aplica_ir_div_50k else 'isento ≤ R$50k/mês'})"
+                    )
+                elif tem_jcp_det:
+                    regra_div_txt = (
+                        "100% Dividendos: 10% IRRF (> R$ 50 mil/mês, Lei 15.270/2025)"
+                        if aplica_ir_div_50k
+                        else "100% Dividendos: isento de IR até R$ 50 mil/mês por empresa"
                     )
                 else:
                     regra_div_txt = (
@@ -7654,14 +7723,68 @@ def render_grafico_e_tabela_ativo(
                     unsafe_allow_html=True,
                 )
 
-                if ir_total_anual_sim > 0.0:
-                    st.caption(
-                        f"🧾 Memória de cálculo ({ticker}): Bruto anual R$ {fmt_num(bruto_anual_sim)} "
-                        f"({fmt_num(qtd_acoes_nec, 0)} × R$ {fmt_num(dpa_base_sim, 4)}) − "
-                        f"IR retido R$ {fmt_num(ir_total_anual_sim)} = "
-                        f"Líquido anual **R$ {fmt_num(liq_anual_sim)}** "
-                        f"(**R$ {fmt_num(liq_anual_sim / 12.0)}/mês**)."
-                    )
+                bruto_jcp_ano = bruto_anual_sim * frac_jcp
+                bruto_div_ano = bruto_anual_sim * frac_div
+                liq_jcp_ano = bruto_jcp_ano - ir_jcp_anual_sim
+                liq_div_ano = bruto_div_ano - ir_div_anual_sim
+
+                if frac_jcp >= 0.995:
+                    perfil_badge_lbl = "🔵 100% JCP (17,5% IRRF)"
+                    perfil_badge_css = "background:rgba(59,130,246,0.18); color:#60a5fa; border:1px solid rgba(59,130,246,0.42);"
+                elif frac_jcp > 0.005:
+                    perfil_badge_lbl = f"🟣 Misto ({fmt_num(frac_jcp * 100.0, 0)}% JCP · {fmt_num(frac_div * 100.0, 0)}% Div.)"
+                    perfil_badge_css = "background:rgba(168,85,247,0.18); color:#c084fc; border:1px solid rgba(168,85,247,0.42);"
+                elif tem_jcp_det:
+                    perfil_badge_lbl = "🟢 100% Dividendos"
+                    perfil_badge_css = "background:rgba(34,197,94,0.18); color:#4ade80; border:1px solid rgba(34,197,94,0.42);"
+                else:
+                    perfil_badge_lbl = "⚪ Composição detalhada indisponível"
+                    perfil_badge_css = "background:rgba(148,163,184,0.16); color:#cbd5e1; border:1px solid rgba(148,163,184,0.38);"
+
+                fonte_det_txt = f" · Fonte: {html.escape(fonte_jcp_det)} ({n_evs_jcp} proventos)" if tem_jcp_det else ""
+                box_jcp_det = (
+                    "<div style='background:rgba(0,0,0,0.22); border:1px solid rgba(255,255,255,0.08); border-radius:7px; padding:8px 10px;'>"
+                    f"<div style='font-size:11px; opacity:0.76;'>JCP ({fmt_num(frac_jcp * 100.0, 1)}%) · 17,5% IRRF</div>"
+                    f"<div style='font-size:13px; font-weight:700; color:#f8fafc; margin-top:2px;'>Líq. R$ {fmt_num(liq_jcp_ano)}/ano</div>"
+                    f"<div style='font-size:11px; opacity:0.78; margin-top:1px;'>Bruto R$ {fmt_num(bruto_jcp_ano)} − IR R$ {fmt_num(ir_jcp_anual_sim)}</div>"
+                    "</div>"
+                    if frac_jcp > 0.005
+                    else ""
+                )
+                div_ir_desc = f"− IR 10% R$ {fmt_num(ir_div_anual_sim)}" if aplica_ir_div_50k else "Isento de IR (≤ R$ 50k/mês)"
+                box_div_det = (
+                    "<div style='background:rgba(0,0,0,0.22); border:1px solid rgba(255,255,255,0.08); border-radius:7px; padding:8px 10px;'>"
+                    f"<div style='font-size:11px; opacity:0.76;'>Dividendos ({fmt_num(frac_div * 100.0, 1)}%)</div>"
+                    f"<div style='font-size:13px; font-weight:700; color:#4ade80; margin-top:2px;'>Líq. R$ {fmt_num(liq_div_ano)}/ano</div>"
+                    f"<div style='font-size:11px; opacity:0.78; margin-top:1px;'>Bruto R$ {fmt_num(bruto_div_ano)} · {div_ir_desc}</div>"
+                    "</div>"
+                    if frac_div > 0.005
+                    else ""
+                )
+
+                st.markdown(
+                    "<div style='margin-top:10px; background:rgba(255,255,255,0.03); border:1px solid rgba(148,163,184,0.22); border-radius:9px; padding:10px 13px;'>"
+                    "<div style='display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;'>"
+                    f"<div style='font-size:12px; font-weight:700; color:#f8fafc;'>🧾 Detalhamento Tributário — {html.escape(ticker)}<span style='font-weight:500; opacity:0.68;'>{fonte_det_txt}</span></div>"
+                    f"<span style='padding:2px 9px; border-radius:999px; font-size:11px; font-weight:700; {perfil_badge_css}'>{perfil_badge_lbl}</span>"
+                    "</div>"
+                    "<div style='display:grid; grid-template-columns:repeat(auto-fit,minmax(175px,1fr)); gap:8px;'>"
+                    "<div style='background:rgba(0,0,0,0.22); border:1px solid rgba(255,255,255,0.08); border-radius:7px; padding:8px 10px;'>"
+                    "<div style='font-size:11px; opacity:0.76;'>Bruto no ano</div>"
+                    f"<div style='font-size:13px; font-weight:700; color:#f8fafc; margin-top:2px;'>R$ {fmt_num(bruto_anual_sim)}/ano</div>"
+                    f"<div style='font-size:11px; opacity:0.78; margin-top:1px;'>{fmt_num(qtd_acoes_nec, 0)} ações × R$ {fmt_num(dpa_base_sim, 4)}</div>"
+                    "</div>"
+                    f"{box_jcp_det}"
+                    f"{box_div_det}"
+                    "<div style='background:rgba(34,197,94,0.10); border:1px solid rgba(34,197,94,0.32); border-radius:7px; padding:8px 10px;'>"
+                    "<div style='font-size:11px; opacity:0.84; color:#4ade80;'>Líquido que cai na conta</div>"
+                    f"<div style='font-size:13px; font-weight:800; color:#4ade80; margin-top:2px;'>R$ {fmt_num(liq_anual_sim / 12.0)}/mês</div>"
+                    f"<div style='font-size:11px; opacity:0.82; margin-top:1px;'>R$ {fmt_num(liq_anual_sim)}/ano · IR total: R$ {fmt_num(ir_total_anual_sim)}</div>"
+                    "</div>"
+                    "</div>"
+                    "</div>",
+                    unsafe_allow_html=True,
+                )
 
                 if cap_cdb_225 and cap_cdb_225 > 0:
                     diff_cap_rp = custo_total_nec - cap_cdb_225

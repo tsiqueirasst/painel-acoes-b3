@@ -1311,12 +1311,18 @@ def _fmt_status_noticias(tickers: list[str] | None = None, compacto: bool = Fals
 MAX_NOTICIAS_ATIVO = 30
 
 
-def _selecionar_noticias(itens: list[dict], limite: int) -> list[dict]:
+def _selecionar_noticias(itens: list[dict], limite: int, agora_ts: float | None = None) -> list[dict]:
     """Manchetes com fato pontuável têm prioridade; as demais completam por data.
     Sem isso, em ações muito noticiadas o balanço do mês some atrás de manchetes de pregão dos últimos dias."""
+    # O Google News nem sempre respeita o "when:30d": a janela é conferida aqui, antes da prioridade por pontuação
+    limite_30d = (agora_ts if agora_ts is not None else time.time()) - 30 * 86400
     ordem = sorted(
         itens,
-        key=lambda x: (abs(float(x.get("sentimento_pts") or 0.0)) > 0.0 or x.get("sentimento_cat") == "critico", float(x.get("ts") or 0.0)),
+        key=lambda x: (
+            float(x.get("ts") or 0.0) >= limite_30d,
+            abs(float(x.get("sentimento_pts") or 0.0)) > 0.0 or x.get("sentimento_cat") == "critico",
+            float(x.get("ts") or 0.0),
+        ),
         reverse=True,
     )[:limite]
     return sorted(ordem, key=lambda x: float(x.get("ts") or 0.0), reverse=True)
@@ -1398,7 +1404,7 @@ def _fetch_noticias_worker(ticker: str, cancel_ev: threading.Event | None = None
     if cancel_ev is not None and cancel_ev.is_set():
         return None
     if coletadas:
-        return ticker, _selecionar_noticias(list(coletadas.values()), MAX_NOTICIAS_ATIVO)
+        return ticker, _selecionar_noticias(list(coletadas.values()), MAX_NOTICIAS_ATIVO, agora)
     return ticker, [] if houve_resposta else _NoticiasIndisponiveis()
 
 
@@ -1515,7 +1521,7 @@ def _ler_sentimento_noticias_cache_lote(tickers_tuple: tuple[str, ...]) -> dict[
                 "sentimento_pts": pts_n,
                 "saldo_manchete": pts_n,
             }
-        itens_emp = _selecionar_noticias(list(vistos_tit.values()), MAX_NOTICIAS_ATIVO)
+        itens_emp = _selecionar_noticias(list(vistos_tit.values()), MAX_NOTICIAS_ATIVO, agora_ts)
         analise = analisar_sentimento_noticias(itens_emp, agora_ts=agora_ts)
         if not ok_emp.get(emp_k) and falhou_emp.get(emp_k):
             analise = {**analise, "news_resumo": "⚠️ Notícias indisponíveis", "indisponivel": True}
@@ -7845,7 +7851,10 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         motivos.append(f"⚠️ verificar antes de decidir: {'; '.join(alertas_graves)}")
     if dispersao > 5.0:
         motivos.append(f"métodos de preço justo divergem {fmt_num(dispersao, 1)}x entre si (baixa confiança)")
-    if teto_lp_instavel is not None:
+    if teto_lp_instavel is not None and teto_lp_instavel > 80.0:
+        # Faixa de transição da divergência entre métodos: o valor está na escala bruta (0 a 120), não na do Score LP
+        motivos.append(f"Score LP com redução gradual: métodos de preço justo divergem {fmt_num(dispersao, 1)}x")
+    elif teto_lp_instavel is not None:
         motivos.append(f"Score LP limitado a {fmt_num(teto_lp_instavel, 0)} pts (valuation instável, ROE < 5% ou múltiplos alertas graves)")
     if graham is not None and graham_no_tripe is None:
         motivos.append("Graham fora do preço justo: lucro deprimido (ROE < 4%)")
@@ -7923,7 +7932,7 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
             "pts_div": round(pts_div, 1),
             "ms_bruta": round(ms_bruta, 1) if ms_bruta is not None else None,
             "graham_fora_tripe": bool(graham is not None and graham_no_tripe is None),
-            "teto_lp_instavel": teto_lp_instavel,
+            "teto_lp_instavel": round(teto_lp_instavel, 1) if teto_lp_instavel is not None else None,
             "metodos_precos": {"bazin": bazin_no_tripe, "graham": graham_no_tripe, "mult_justo": pt_mult_justo},
             "payout_12m": (dpa_12m_v / float(lpa)) if (lpa is not None and float(lpa) > 0.0) else None,
             "n_alertas": len(alertas_graves),

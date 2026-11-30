@@ -7209,6 +7209,35 @@ def render_grafico_e_tabela_ativo(
             news_html_rx = partes_just_rx[1].strip() if len(partes_just_rx) > 1 else ""
             logo_hero_rx = html_logo_ativo(ticker, logo_fb_rx, size=48, radius=10)
             faixa_rx_html = fmt_faixa_preco_html(base_ativo, margin_css="0")
+            d_fp_hero = _dados_faixa_preco(base_ativo)
+            if d_fp_hero["tem_dados"] and d_fp_hero["cor_ver"] == "#22c55e":
+                hero_bg = "linear-gradient(135deg, rgba(34,197,94,0.20) 0%, rgba(10,28,20,0.94) 60%, rgba(12,20,17,0.98) 100%)"
+                hero_bd = "rgba(34,197,94,0.46)"
+                hero_tag_lbl = "OPORTUNIDADE"
+                hero_tag_bg = "rgba(34,197,94,0.20)"
+                hero_tag_fg = "#4ade80"
+                hero_tag_bd = "rgba(34,197,94,0.46)"
+            elif d_fp_hero["tem_dados"] and d_fp_hero["cor_ver"] == "#ef4444":
+                hero_bg = "linear-gradient(135deg, rgba(239,68,68,0.20) 0%, rgba(30,12,15,0.94) 60%, rgba(22,13,15,0.98) 100%)"
+                hero_bd = "rgba(239,68,68,0.48)"
+                hero_tag_lbl = "SOBREPREÇO"
+                hero_tag_bg = "rgba(239,68,68,0.20)"
+                hero_tag_fg = "#f87171"
+                hero_tag_bd = "rgba(239,68,68,0.48)"
+            elif d_fp_hero["tem_dados"]:
+                hero_bg = "linear-gradient(135deg, rgba(234,179,8,0.19) 0%, rgba(28,22,10,0.94) 60%, rgba(20,17,12,0.98) 100%)"
+                hero_bd = "rgba(234,179,8,0.46)"
+                hero_tag_lbl = "ZONA NEUTRA"
+                hero_tag_bg = "rgba(234,179,8,0.20)"
+                hero_tag_fg = "#facc15"
+                hero_tag_bd = "rgba(234,179,8,0.46)"
+            else:
+                hero_bg = "linear-gradient(135deg, rgba(148,163,184,0.14) 0%, rgba(15,23,42,0.92) 60%, rgba(17,24,39,0.98) 100%)"
+                hero_bd = "rgba(148,163,184,0.35)"
+                hero_tag_lbl = "INDISPONÍVEL"
+                hero_tag_bg = "rgba(148,163,184,0.16)"
+                hero_tag_fg = "#cbd5e1"
+                hero_tag_bd = "rgba(148,163,184,0.38)"
 
             bloco_news_card_html = (
                 "<div style='background:rgba(255,255,255,0.03); border:1px solid rgba(148,163,184,0.22); "
@@ -7224,8 +7253,8 @@ def render_grafico_e_tabela_ativo(
 
             st.markdown(
                 "<div style='display:flex; flex-direction:column; gap:12px; margin:2px 0 16px 0; width:100%; box-sizing:border-box;'>"
-                "<div style='background:linear-gradient(135deg, rgba(30,58,138,0.22) 0%, rgba(15,23,42,0.92) 60%, rgba(17,24,39,0.98) 100%); "
-                "border:1px solid rgba(59,130,246,0.36); border-radius:12px; padding:13px 18px; "
+                f"<div style='background:{hero_bg}; "
+                f"border:1px solid {hero_bd}; border-radius:12px; padding:13px 18px; "
                 "display:flex; justify-content:space-between; align-items:center; gap:14px; flex-wrap:wrap; box-sizing:border-box;'>"
                 "<div style='display:flex; align-items:center; gap:14px; min-width:0; flex:1 1 320px;'>"
                 "<div style='width:42px; height:42px; border-radius:10px; background:rgba(250,204,21,0.14); border:1px solid rgba(250,204,21,0.35); "
@@ -7249,7 +7278,10 @@ def render_grafico_e_tabela_ativo(
                 "</div>"
                 "</div>"
                 "</div>"
-                f"<div style='flex-shrink:0;'>{logo_hero_rx}</div>"
+                "<div style='display:flex; align-items:center; gap:10px; flex-shrink:0;'>"
+                f"<span style='height:48px; box-sizing:border-box; display:inline-flex; align-items:center; justify-content:center; padding:0 16px; border-radius:10px; font-size:12px; font-weight:800; letter-spacing:0.5px; background:{hero_tag_bg}; color:{hero_tag_fg}; border:1px solid {hero_tag_bd}; white-space:nowrap;'>{hero_tag_lbl}</span>"
+                f"{logo_hero_rx}"
+                "</div>"
                 "</div>"
                 "<div style='display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:12px; align-items:stretch;'>"
                 f"<div title='Score de Longo Prazo (0 a 100): avalia Valuation com trava de confiança, Rentabilidade, Saúde Financeira e Notícias.' "

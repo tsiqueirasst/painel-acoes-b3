@@ -12104,41 +12104,65 @@ with tab1:
         )
         with st.expander(tit_rank_exp, expanded=False):
             with st.container(border=True):
-                st.checkbox("Mostrar só a classe mais líquida de cada empresa (PETR3/PETR4, TAEE3/4/11...)", value=True, key="rank_uma_classe")
-                if total_rank > 1:
-                    c_r_modo, c_r_ver, c_r_qtd = st.columns([2.1, 1.5, 1.1])
-                else:
-                    c_r_modo, c_r_ver = st.columns([2.2, 1.5])
-                with c_r_modo:
-                    st.radio(
-                        "🎯 Modo de Análise / Score:",
-                        options=list(MODO_SCORE_OPCOES.keys()),
-                        horizontal=True,
-                        key="tab1_modo_score_rank",
-                        on_change=_sync_modo_rank,
+                st.markdown(
+                    "<span class='painel-analise-host' style='display:none;'></span>"
+                    "<div style='display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;'>"
+                    "<div style='font-size:13.5px; font-weight:700; letter-spacing:0.5px;'>MODO DE ANÁLISE / SCORE</div>"
+                    "</div>",
+                    unsafe_allow_html=True,
+                )
+
+                modos_ui_rk = [
+                    ("🏆 Geral", "🏆 Geral (Melhor Compra Equilibrada)"),
+                    ("🏛️ Longo Prazo", "🏛️ Longo Prazo (Fundamentos & Dividendos)"),
+                    ("⚡ Curto Prazo", "⚡ Curto Prazo (Timing & Catalisadores)"),
+                ]
+                cols_m_rk = st.columns(3, gap="small")
+                for idx_mrk, (col_mrk, (lbl_curto_mrk, lbl_full_mrk)) in enumerate(zip(cols_m_rk, modos_ui_rk)):
+                    with col_mrk:
+                        eh_sel_mrk = (st.session_state["tab1_modo_score_val"] == lbl_full_mrk)
+                        if st.button(
+                            lbl_curto_mrk,
+                            key=f"btn_modo_rk_{idx_mrk}",
+                            type="primary" if eh_sel_mrk else "secondary",
+                            use_container_width=True,
+                        ):
+                            if not eh_sel_mrk:
+                                st.session_state["tab1_modo_score_val"] = lbl_full_mrk
+                                st.session_state["tab1_modo_score_tab"] = lbl_full_mrk
+                                st.session_state["tab1_modo_score_rank"] = lbl_full_mrk
+                                st.query_params["modo"] = lbl_full_mrk
+                                st.rerun()
+
+                st.markdown("<div style='margin:8px 0 10px 0; border-top:1px solid rgba(128,128,128,0.22);'></div>", unsafe_allow_html=True)
+
+                c_rk_chk, c_rk_ver, c_rk_qtd = st.columns([1.6, 2.0, 0.8], vertical_alignment="bottom")
+                with c_rk_chk:
+                    st.checkbox(
+                        "Mostrar só a classe mais líquida de cada empresa (PETR3/PETR4, TAEE3/4/11...)",
+                        value=True,
+                        key="rank_uma_classe",
                     )
-                with c_r_ver:
+                with c_rk_ver:
                     st.multiselect(
-                        "🏷️ Filtrar por Veredito do Modelo:",
+                        "Filtrar por Veredito do Modelo",
                         options=VEREDITOS_OPCOES,
                         placeholder="Todos os vereditos (ex: 🟢 Excelente, 🔵 Bom)",
                         key="tab1_filtro_ver_rank",
                         on_change=_sync_ver_rank,
                     )
-                if total_rank > 1:
-                    if "qtd_ranking_input" in st.session_state and st.session_state["qtd_ranking_input"] > total_rank:
+                with c_rk_qtd:
+                    qtd_val_def = min(100, max(1, total_rank)) if total_rank > 0 else 50
+                    if "qtd_ranking_input" in st.session_state and total_rank > 0 and st.session_state["qtd_ranking_input"] > total_rank:
                         st.session_state["qtd_ranking_input"] = total_rank
-                    with c_r_qtd:
-                        qtd_ranking = st.number_input(
-                            f"Mostrar no Ranking (1 a {total_rank}):",
-                            min_value=1,
-                            max_value=total_rank,
-                            value=min(100, total_rank),
-                            step=10,
-                            key="qtd_ranking_input",
-                        )
-                else:
-                    qtd_ranking = total_rank
+                    qtd_ranking = st.number_input(
+                        "Exibir",
+                        min_value=1,
+                        max_value=max(1, total_rank),
+                        value=min(qtd_val_def, max(1, total_rank)),
+                        step=10,
+                        key="qtd_ranking_input",
+                    )
 
                 opcoes_rank_busca = []
                 mapa_lbl_para_tk_rank = {}
@@ -12154,7 +12178,7 @@ with tab1:
                     ]
 
                 sel_rank_esp = st.multiselect(
-                    "🔎 Filtrar / Comparar ativos específicos no Ranking (sigla ou nome):",
+                    "Filtrar / Comparar ativos específicos no Ranking (sigla ou nome)",
                     options=opcoes_rank_busca,
                     placeholder="Digite sigla ou nome (ex: PETR4, Petrobras, TAEE11, Taesa) — vazio mostra os Top N",
                     key="rank_filtro_ativos_esp",
@@ -12173,41 +12197,213 @@ with tab1:
                     itens_exibir_rank = lista_rank_base[:int(qtd_ranking)]
 
                 for r in itens_exibir_rank:
-                    score_at = r.get("score_ativo", r.get(chave_score_ativo, r["score_geral"]))
-                    news_sc = float(r.get("news_score") or 0.0)
-                    news_res = r.get("news_resumo", "⚪ Neutro")
-                    justificativa = gerar_justificativa_detalhada(r, chave_score_ativo)
-                    estrela = " ⭐" if r["ticker"] in st.session_state["favoritos"] else ""
-                    with st.container(border=True):
-                        st.markdown(
-                            "<div style='display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;'>"
-                            "<div style='font-size:16px; font-weight:700;'>"
-                            f"{r['pos_ranking']}º Lugar: <span style='color:#60a5fa;'>{r['ticker']}{estrela}</span> "
-                            f"<span style='font-size:13px; font-weight:500; opacity:0.85;'>({html.escape(r['nome'])})</span>"
-                            "</div>"
-                            "<div style='display:flex; flex-wrap:wrap; align-items:center; gap:10px; font-size:14px;'>"
-                            f"<span>Cotação: <strong>R$ {fmt_num(r['cotacao'])}</strong></span>"
-                            f"<span>Score Ativo: <strong>{score_at}/100</strong></span>"
-                            f"{badge_veredito_html(r.get('veredito', ''))}"
-                            "</div>"
-                            "</div>"
-                            "<div style='font-size:13px; opacity:0.9; margin-bottom:4px;'>"
-                            f"📊 LP: <strong>{r['score_lp']}</strong> &nbsp;|&nbsp; "
-                            f"CP: <strong>{r['score_cp']}</strong> &nbsp;|&nbsp; "
-                            f"News: <strong>{news_sc:+.1f}</strong> ({html.escape(news_res)})"
-                            "</div>",
-                            unsafe_allow_html=True,
-                        )
-                        st.markdown(fmt_faixa_preco_html(r), unsafe_allow_html=True)
-                        partes_just_rk = justificativa.split("\n\n", 1)
-                        with st.container(border=True):
-                            st.markdown(partes_just_rk[0])
-                            if len(partes_just_rk) > 1 and partes_just_rk[1].strip():
-                                st.markdown(
-                                    "<div style='margin:8px 0 6px 0; border-top:1px solid rgba(128,128,128,0.20);'></div>",
-                                    unsafe_allow_html=True,
-                                )
-                                st.markdown(partes_just_rk[1], unsafe_allow_html=True)
+                    tk_item = r["ticker"]
+                    nome_item = r.get("nome") or tk_item
+                    pos_rk_ex = f"{r['pos_ranking']}º Lugar — " if r.get("pos_ranking") else ""
+                    cot_item = float(r.get("cotacao") or 0.0)
+                    score_at_item = r.get("score_ativo", r.get(chave_score_ativo, r.get("score_geral", 0.0)))
+                    score_lp_item = r.get("score_lp", 0.0)
+                    score_cp_item = r.get("score_cp", 0.0)
+                    news_sc_item = float(r.get("news_score") or 0.0)
+                    news_res_item = r.get("news_resumo", "⚪ Neutro")
+                    veredito_item = r.get("veredito", "🟡 Regular (Neutro)")
+
+                    ifr_item = r.get("ifr_14")
+                    dist_200_item = r.get("dist_mm200_pct")
+                    dist_52_item = r.get("dist_max_52s_pct")
+                    ifr_txt_item = fmt_num(ifr_item, 1) if ifr_item is not None else "—"
+                    d200_txt_item = f"{dist_200_item:+.1f}%" if dist_200_item is not None else "—"
+                    d52_txt_item = f"{dist_52_item:+.1f}%" if dist_52_item is not None else "—"
+
+                    pl_item = r.get("pl")
+                    pvp_item = r.get("pvp")
+                    roe_item = r.get("roe")
+                    dy_item = r.get("dy_12m")
+                    graham_item = r.get("graham")
+                    bazin_item = r.get("pt_bazin")
+                    pl_txt_item = fmt_num(pl_item) if pl_item is not None else "—"
+                    pvp_txt_item = fmt_num(pvp_item) if pvp_item is not None else "—"
+                    roe_txt_item = f"{fmt_num(roe_item, 1)}%" if roe_item is not None else "—"
+                    dy_txt_item = f"{fmt_num(dy_item, 1)}%" if dy_item is not None else "—"
+                    gr_txt_item = f"R$ {fmt_num(graham_item)}" if (graham_item and graham_item > 0) else "—"
+                    bz_txt_item = f"R$ {fmt_num(bazin_item)}" if (bazin_item and bazin_item > 0) else "—"
+
+                    lp_pct_item = max(0.0, min(100.0, float(score_lp_item or 0.0)))
+                    cp_pct_item = max(0.0, min(100.0, float(score_cp_item or 0.0)))
+
+                    _ver_estilos_rk = {
+                        "🟢": ("rgba(34,197,94,0.18)", "#4ade80", "rgba(34,197,94,0.45)"),
+                        "🔵": ("rgba(59,130,246,0.18)", "#60a5fa", "rgba(59,130,246,0.45)"),
+                        "🟣": ("rgba(168,85,247,0.18)", "#c084fc", "rgba(168,85,247,0.45)"),
+                        "🟠": ("rgba(249,115,22,0.18)", "#fb923c", "rgba(249,115,22,0.45)"),
+                        "🟡": ("rgba(234,179,8,0.18)", "#facc15", "rgba(234,179,8,0.45)"),
+                        "🔴": ("rgba(239,68,68,0.18)", "#f87171", "rgba(239,68,68,0.45)"),
+                    }
+                    v_bg_rk, v_fg_rk, v_bd_rk = ("rgba(148,163,184,0.18)", "#cbd5e1", "rgba(148,163,184,0.40)")
+                    for _ic_v, _cfg_v in _ver_estilos_rk.items():
+                        if veredito_item.startswith(_ic_v):
+                            v_bg_rk, v_fg_rk, v_bd_rk = _cfg_v
+                            break
+
+                    logo_fb_item = r.get("logo_i10", "")
+                    logo_hero_item = html_logo_ativo(tk_item, logo_fb_item, size=48, radius=10)
+                    faixa_item_html = fmt_faixa_preco_html(r, margin_css="0")
+
+                    d_fp_item = _dados_faixa_preco(r)
+                    if d_fp_item["tem_dados"] and d_fp_item["cor_ver"] == "#22c55e":
+                        hero_bg_rk = "linear-gradient(135deg, rgba(34,197,94,0.20) 0%, rgba(10,28,20,0.94) 60%, rgba(12,20,17,0.98) 100%)"
+                        hero_bd_rk = "rgba(34,197,94,0.46)"
+                        hero_tag_lbl_rk = "OPORTUNIDADE"
+                        hero_tag_bg_rk = "rgba(34,197,94,0.20)"
+                        hero_tag_fg_rk = "#4ade80"
+                        hero_tag_bd_rk = "rgba(34,197,94,0.46)"
+                    elif d_fp_item["tem_dados"] and d_fp_item["cor_ver"] == "#ef4444":
+                        hero_bg_rk = "linear-gradient(135deg, rgba(239,68,68,0.20) 0%, rgba(30,12,15,0.94) 60%, rgba(22,13,15,0.98) 100%)"
+                        hero_bd_rk = "rgba(239,68,68,0.48)"
+                        hero_tag_lbl_rk = "SOBREPREÇO"
+                        hero_tag_bg_rk = "rgba(239,68,68,0.20)"
+                        hero_tag_fg_rk = "#f87171"
+                        hero_tag_bd_rk = "rgba(239,68,68,0.48)"
+                    elif d_fp_item["tem_dados"]:
+                        hero_bg_rk = "linear-gradient(135deg, rgba(234,179,8,0.19) 0%, rgba(28,22,10,0.94) 60%, rgba(20,17,12,0.98) 100%)"
+                        hero_bd_rk = "rgba(234,179,8,0.46)"
+                        hero_tag_lbl_rk = "ZONA NEUTRA"
+                        hero_tag_bg_rk = "rgba(234,179,8,0.20)"
+                        hero_tag_fg_rk = "#facc15"
+                        hero_tag_bd_rk = "rgba(234,179,8,0.46)"
+                    else:
+                        hero_bg_rk = "linear-gradient(135deg, rgba(148,163,184,0.14) 0%, rgba(15,23,42,0.92) 60%, rgba(17,24,39,0.98) 100%)"
+                        hero_bd_rk = "rgba(148,163,184,0.35)"
+                        hero_tag_lbl_rk = "INDISPONÍVEL"
+                        hero_tag_bg_rk = "rgba(148,163,184,0.16)"
+                        hero_tag_fg_rk = "#cbd5e1"
+                        hero_tag_bd_rk = "rgba(148,163,184,0.38)"
+
+                    just_item = gerar_justificativa_detalhada(r, chave_score_ativo)
+                    partes_just_item = just_item.split("\n\n", 1)
+                    diag_txt_item = re.sub(r"^📝\s*\*\*Diagnóstico Técnico & Fundamentalista:\*\*\s*", "", partes_just_item[0].strip()).strip()
+                    news_html_item = partes_just_item[1].strip() if len(partes_just_item) > 1 else ""
+
+                    bloco_news_rk_html = (
+                        "<div style='background:rgba(255,255,255,0.03); border:1px solid rgba(148,163,184,0.22); "
+                        "border-radius:12px; padding:13px 16px; box-sizing:border-box;'>"
+                        "<div style='display:flex; align-items:center; gap:8px; font-size:13.5px; font-weight:700; color:#f8fafc; margin-bottom:7px;'>"
+                        "<span>🔔</span><span>Notícias</span>"
+                        "</div>"
+                        f"<div style='font-size:13px; line-height:1.55;'>{news_html_item}</div>"
+                        "</div>"
+                        if news_html_item
+                        else ""
+                    )
+
+                    st.markdown(
+                        "<div style='display:flex; flex-direction:column; gap:12px; margin:6px 0 16px 0; width:100%; box-sizing:border-box;'>"
+                        f"<div style='background:{hero_bg_rk}; border:1px solid {hero_bd_rk}; border-radius:12px; padding:13px 18px; "
+                        "display:flex; justify-content:space-between; align-items:center; gap:14px; flex-wrap:wrap; box-sizing:border-box;'>"
+                        "<div style='display:flex; align-items:center; gap:14px; min-width:0; flex:1 1 320px;'>"
+                        "<div style='width:42px; height:42px; border-radius:10px; background:rgba(250,204,21,0.14); border:1px solid rgba(250,204,21,0.35); "
+                        "display:flex; align-items:center; justify-content:center; font-size:21px; flex-shrink:0;'>🏆</div>"
+                        "<div style='min-width:0;'>"
+                        "<div style='font-size:18px; font-weight:800; color:#f8fafc; line-height:1.2;'>"
+                        f"{html.escape(pos_rk_ex)}<span style='color:#facc15;'>{html.escape(tk_item)}</span> "
+                        f"<span style='font-weight:500; opacity:0.85;'>({html.escape(nome_item)})</span>"
+                        "</div>"
+                        "<div style='display:flex; align-items:center; flex-wrap:wrap; gap:8px 14px; font-size:12.5px; color:rgba(226,232,240,0.88); margin-top:6px;'>"
+                        f"<span>🏷️ Cotação: <strong style='color:#f8fafc;'>R$ {fmt_num(cot_item)}</strong></span>"
+                        "<span style='opacity:0.35;'>|</span>"
+                        f"<span>⭐ Score Ativo: <strong style='color:#f8fafc;'>{score_at_item}/100</strong></span>"
+                        "<span style='opacity:0.35;'>|</span>"
+                        f"<span>🏛️ LP: <strong style='color:#60a5fa;'>{score_lp_item}</strong></span>"
+                        "<span style='opacity:0.35;'>|</span>"
+                        f"<span>⚡ CP: <strong style='color:#c084fc;'>{score_cp_item}</strong></span>"
+                        "<span style='opacity:0.35;'>|</span>"
+                        f"<span>📰 News: <strong style='color:#f8fafc;'>{news_sc_item:+.1f}</strong></span>"
+                        f"<span style='padding:2px 10px; border-radius:999px; font-size:11.5px; font-weight:700; background:{v_bg_rk}; color:{v_fg_rk}; border:1px solid {v_bd_rk}; white-space:nowrap;'>{html.escape(veredito_item)}</span>"
+                        "</div>"
+                        "</div>"
+                        "</div>"
+                        "<div style='display:flex; align-items:center; gap:10px; flex-shrink:0;'>"
+                        f"<span style='height:48px; box-sizing:border-box; display:inline-flex; align-items:center; justify-content:center; padding:0 16px; border-radius:10px; font-size:12px; font-weight:800; letter-spacing:0.5px; background:{hero_tag_bg_rk}; color:{hero_tag_fg_rk}; border:1px solid {hero_tag_bd_rk}; white-space:nowrap;'>{hero_tag_lbl_rk}</span>"
+                        f"{logo_hero_item}"
+                        "</div>"
+                        "</div>"
+                        "<div style='display:grid; grid-template-columns:repeat(auto-fit,minmax(210px,1fr)); gap:12px; align-items:stretch;'>"
+                        f"<div title='Score de Longo Prazo (0 a 100): avalia Valuation com trava de confiança, Rentabilidade, Saúde Financeira e Notícias.' "
+                        "style='background:linear-gradient(145deg, rgba(59,130,246,0.16) 0%, rgba(13,21,38,0.95) 100%); border:1px solid rgba(59,130,246,0.42); "
+                        "border-radius:12px; padding:13px 15px; cursor:help; display:flex; flex-direction:column; justify-content:space-between; min-height:112px; box-sizing:border-box;'>"
+                        "<div style='display:flex; align-items:center; gap:7px; font-size:12.5px; font-weight:600; color:rgba(226,232,240,0.88);'>"
+                        "<span>🏛️</span><span>Longo Prazo (LP) ⓘ</span>"
+                        "</div>"
+                        f"<div style='font-size:26px; font-weight:800; color:#f8fafc; line-height:1.15; margin:6px 0;'>{score_lp_item}<span style='font-size:14px; font-weight:600; opacity:0.65;'>/100</span></div>"
+                        "<div style='width:100%; height:6px; border-radius:999px; background:rgba(255,255,255,0.10); overflow:hidden; margin-bottom:6px;'>"
+                        f"<div style='width:{lp_pct_item:.1f}%; height:100%; background:linear-gradient(90deg,#2563eb,#60a5fa); border-radius:999px;'></div>"
+                        "</div>"
+                        "<div style='font-size:11.5px; opacity:0.74;'>Fundamentos &amp; Valuation</div>"
+                        "</div>"
+                        f"<div title='Score de Curto Prazo (0 a 100): avalia ponto técnico (IFR), Médias Móveis, Volume e Notícias recentes.' "
+                        "style='background:linear-gradient(145deg, rgba(168,85,247,0.16) 0%, rgba(20,14,36,0.95) 100%); border:1px solid rgba(168,85,247,0.42); "
+                        "border-radius:12px; padding:13px 15px; cursor:help; display:flex; flex-direction:column; justify-content:space-between; min-height:112px; box-sizing:border-box;'>"
+                        "<div style='display:flex; align-items:center; gap:7px; font-size:12.5px; font-weight:600; color:rgba(226,232,240,0.88);'>"
+                        "<span>⏱️</span><span>Curto Prazo (CP) ⓘ</span>"
+                        "</div>"
+                        f"<div style='font-size:26px; font-weight:800; color:#f8fafc; line-height:1.15; margin:6px 0;'>{score_cp_item}<span style='font-size:14px; font-weight:600; opacity:0.65;'>/100</span></div>"
+                        "<div style='width:100%; height:6px; border-radius:999px; background:rgba(255,255,255,0.10); overflow:hidden; margin-bottom:6px;'>"
+                        f"<div style='width:{cp_pct_item:.1f}%; height:100%; background:linear-gradient(90deg,#7c3aed,#c084fc); border-radius:999px;'></div>"
+                        "</div>"
+                        "<div style='font-size:11.5px; opacity:0.74;'>Timing &amp; Catalisadores</div>"
+                        "</div>"
+                        f"<div title='News Score (-10 a +10): sentimento das manchetes dos últimos 30 dias com peso dobrado nos últimos 7 dias.' "
+                        "style='background:linear-gradient(145deg, rgba(20,184,166,0.15) 0%, rgba(11,26,28,0.95) 100%); border:1px solid rgba(20,184,166,0.40); "
+                        "border-radius:12px; padding:13px 15px; cursor:help; display:flex; flex-direction:column; justify-content:space-between; min-height:112px; box-sizing:border-box;'>"
+                        "<div style='display:flex; align-items:center; gap:7px; font-size:12.5px; font-weight:600; color:rgba(226,232,240,0.88);'>"
+                        "<span>📰</span><span>Notícias (30d) ⓘ</span>"
+                        "</div>"
+                        f"<div style='font-size:26px; font-weight:800; color:#f8fafc; line-height:1.15; margin:6px 0;'>{news_sc_item:+.1f}</div>"
+                        "<div style='background:rgba(0,0,0,0.28); border:1px solid rgba(255,255,255,0.10); border-radius:8px; padding:5px 9px; font-size:11.5px; color:rgba(241,245,249,0.90);'>"
+                        f"{html.escape(news_res_item)}"
+                        "</div>"
+                        "</div>"
+                        f"<div title='IFR 14 dias (RSI): mede força compradora/vendedora (0 a 100). Entre 30 e 48 indica bom ponto de entrada; acima de 70 indica sobrecompra.' "
+                        "style='background:linear-gradient(145deg, rgba(245,158,11,0.13) 0%, rgba(24,20,14,0.95) 100%); border:1px solid rgba(245,158,11,0.38); "
+                        "border-radius:12px; padding:13px 15px; cursor:help; display:flex; flex-direction:column; justify-content:space-between; min-height:112px; box-sizing:border-box;'>"
+                        "<div style='display:flex; align-items:center; gap:7px; font-size:12.5px; font-weight:600; color:rgba(226,232,240,0.88);'>"
+                        "<span>📊</span><span>IFR (14d) ⓘ</span>"
+                        "</div>"
+                        f"<div style='font-size:26px; font-weight:800; color:#f8fafc; line-height:1.15; margin:6px 0;'>{ifr_txt_item}</div>"
+                        "<div style='background:rgba(0,0,0,0.28); border:1px solid rgba(255,255,255,0.10); border-radius:8px; padding:5px 9px; font-size:11.5px; color:rgba(241,245,249,0.90);'>"
+                        f"<span title='Distância da Média Móvel de 200 dias: indica tendência principal de longo prazo.'>MM200: {d200_txt_item}</span> | "
+                        f"<span title='Distância da Máxima de 52 semanas: quanto o preço atual está abaixo do topo de 1 ano.'>52s: {d52_txt_item}</span>"
+                        "</div>"
+                        "</div>"
+                        "</div>"
+                        "<div style='background:rgba(255,255,255,0.035); border:1px solid rgba(148,163,184,0.22); border-radius:10px; "
+                        "padding:10px 18px; display:flex; justify-content:space-around; align-items:center; flex-wrap:wrap; gap:8px 16px; font-size:13.5px; box-sizing:border-box;'>"
+                        f"<span title='Preço sobre Lucro: quantos anos o lucro atual levaria para pagar o investimento.' style='cursor:help;'>P/L: <strong style='color:#f8fafc;'>{pl_txt_item}</strong></span>"
+                        "<span style='opacity:0.28;'>|</span>"
+                        f"<span title='Preço sobre Valor Patrimonial: compara preço de tela com o patrimônio contábil. Abaixo de 1,0 indica desconto.' style='cursor:help;'>P/VP: <strong style='color:#f8fafc;'>{pvp_txt_item}</strong></span>"
+                        "<span style='opacity:0.28;'>|</span>"
+                        f"<span title='Retorno sobre Patrimônio Líquido: eficiência da empresa em gerar lucro com capital próprio.' style='cursor:help;'>ROE: <strong style='color:#f8fafc;'>{roe_txt_item}</strong></span>"
+                        "<span style='opacity:0.28;'>|</span>"
+                        f"<span title='Dividend Yield (12m): percentual pago em dividendos e JCP sobre a cotação atual.' style='cursor:help;'>DY 12m: <strong style='color:#f8fafc;'>{dy_txt_item}</strong></span>"
+                        "<span style='opacity:0.28;'>|</span>"
+                        f"<span title='Preço-Teto Bazin (12m): DPA de 12 meses dividido por 6%, referência para renda passiva.' style='cursor:help;'>Bazin: <strong style='color:#f8fafc;'>{bz_txt_item}</strong></span>"
+                        "<span style='opacity:0.28;'>|</span>"
+                        f"<span title='Preço Justo de Benjamin Graham: valor intrínseco estimado por √(22,5 × LPA × VPA).' style='cursor:help;'>Graham: <strong style='color:#f8fafc;'>{gr_txt_item}</strong></span>"
+                        "</div>"
+                        f"{faixa_item_html}"
+                        "<div style='background:linear-gradient(135deg, rgba(59,130,246,0.13) 0%, rgba(15,23,42,0.92) 100%); "
+                        "border:1px solid rgba(59,130,246,0.36); border-radius:12px; padding:13px 16px; display:flex; align-items:flex-start; gap:13px; box-sizing:border-box;'>"
+                        "<div style='width:40px; height:40px; border-radius:10px; background:rgba(59,130,246,0.16); border:1px solid rgba(59,130,246,0.35); "
+                        "display:flex; align-items:center; justify-content:center; font-size:18px; flex-shrink:0;'>📈</div>"
+                        "<div style='min-width:0;'>"
+                        "<div style='font-size:13.5px; font-weight:700; color:#f8fafc; margin-bottom:4px;'>💡 Diagnóstico Técnico &amp; Fundamentalista</div>"
+                        f"<div style='font-size:13px; line-height:1.5; color:rgba(226,232,240,0.92);'>{html.escape(diag_txt_item)}</div>"
+                        "</div>"
+                        "</div>"
+                        f"{bloco_news_rk_html}"
+                        "</div>",
+                        unsafe_allow_html=True,
+                    )
 
         # --- SETOR DE ÚLTIMAS NOTÍCIAS E FATOS RELEVANTES (ABAIXO DO RANKING) ---
         ativos_para_news = exibir if exibir else lista_rank_base

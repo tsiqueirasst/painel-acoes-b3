@@ -15071,10 +15071,9 @@ with tab3:
                     st.markdown(html_rosca_carteira(dados_rosca), unsafe_allow_html=True)
 
             css_c = (
-                "<span class='cart-css-host' style='display:none;'></span>"
                 "<style>"
-                "div[data-testid='stElementContainer']:has(.cart-css-host),"
-                "div.element-container:has(.cart-css-host){display:none!important;margin:0!important;padding:0!important;height:0!important;}"
+                "div[data-testid='stAppViewContainer'] div[role='tabpanel']:has(.cart-sec-card) div[data-testid='stElementContainer']:has([data-testid='stMarkdownContainer']>style:only-child){"
+                "display:none!important;margin:0!important;padding:0!important;height:0!important;}"
                 "div[data-testid='stAppViewContainer'] div[role='tabpanel']:has(.cart-sec-card) div[data-testid='stVerticalBlock']:not([data-testid='stColumn'] *):not([data-testid='stExpander'] *){"
                 "gap:26px!important;row-gap:26px!important;}"
                 "div[data-testid='stAppViewContainer'] div[role='tabpanel']:has(.cart-sec-card) div[data-testid='stHorizontalBlock']:not([data-testid='stColumn'] *):not([data-testid='stExpander'] *){"

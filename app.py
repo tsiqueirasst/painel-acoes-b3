@@ -10304,7 +10304,9 @@ def _pluggy_gerar_connect_token(api_key: str, client_user_id: str = "") -> tuple
     try:
         url = "https://api.pluggy.ai/connect_token"
         headers = {"Content-Type": "application/json", "X-API-KEY": api_key}
-        payload = {"options": {"clientUserId": client_user_id}} if client_user_id else {}
+        payload = {}
+        if client_user_id:
+            payload["options"] = {"clientUserId": client_user_id}
         resp = requests.post(url, json=payload, headers=headers, timeout=12)
         if resp.status_code in (200, 201):
             js = resp.json()
@@ -10521,23 +10523,75 @@ def modal_sincronizar_pluggy(tickers_acoes: list[str]):
     else:
         st.info("Nenhuma conta bancária conectada ainda na sua aplicação da Pluggy.")
 
-    c_btn_conn, c_btn_sync = st.columns([1.2, 1.0])
+    c_btn_conn, c_btn_sync = st.columns([1.3, 1.0])
     with c_btn_conn:
-        em_user = st.session_state.get("usuario_email", "")
-        tok_widget, _ = _pluggy_gerar_connect_token(api_key, client_user_id=em_user)
-        if tok_widget:
-            url_widget = f"https://connect.pluggy.ai/?connectToken={tok_widget}"
-            st.markdown(
-                f"<a href='{url_widget}' target='_blank' rel='noopener noreferrer' style='text-decoration:none;'>"
-                "<button type='button' style='width:100%; min-height:38px; border-radius:8px; background:#2563eb; "
-                "color:#ffffff; font-weight:700; font-size:13px; border:none; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:6px;'>"
-                "🔗 Conectar Nubank / PicPay / BV ↗</button></a>",
-                unsafe_allow_html=True,
-            )
-        else:
-            st.caption("Conecte suas contas em meu.pluggy.ai ou configure o Connect Token.")
+        abrir_conector = st.button("🔗 Conectar Novo Banco / Corretora", type="primary", use_container_width=True)
     with c_btn_sync:
-        disparar_sync = st.button("⚡ Puxar Investimentos", type="primary", use_container_width=True)
+        disparar_sync = st.button("⚡ Puxar Investimentos", use_container_width=True)
+
+    if abrir_conector or st.session_state.get("_pluggy_widget_ativo"):
+        st.session_state["_pluggy_widget_ativo"] = True
+        em_user = st.session_state.get("usuario_email", "")
+        tok_widget, err_tok = _pluggy_gerar_connect_token(api_key, client_user_id=em_user)
+        if not tok_widget:
+            st.error(f"Erro ao gerar token de conexão com a Pluggy: {err_tok}")
+        else:
+            tok_esc = html.escape(tok_widget, quote=True)
+            html_widget = f"""
+            <!DOCTYPE html>
+            <html>
+            <head>
+              <meta charset="utf-8">
+              <meta name="viewport" content="width=device-width, initial-scale=1">
+              <script src="https://cdn.pluggy.ai/pluggy-connect/v1/pluggy-connect.js"></script>
+              <style>
+                body {{
+                  margin: 0;
+                  padding: 8px 0;
+                  background: #111114;
+                  color: #e4e4e7;
+                  font-family: system-ui, -apple-system, sans-serif;
+                  display: flex;
+                  flex-direction: column;
+                  align-items: center;
+                }}
+                #pluggy-container {{
+                  width: 100%;
+                  min-height: 540px;
+                  border-radius: 12px;
+                  overflow: hidden;
+                  border: 1px solid rgba(255, 255, 255, 0.12);
+                }}
+              </style>
+            </head>
+            <body>
+              <div id="pluggy-container"></div>
+              <script>
+                (function() {{
+                  const connectToken = "{tok_esc}";
+                  const pluggyConnect = new PluggyConnect({{
+                    connectToken: connectToken,
+                    includeSandbox: false,
+                    onSuccess: function(itemData) {{
+                      console.log("Conectado com sucesso:", itemData);
+                    }},
+                    onError: function(error) {{
+                      console.error("Erro na conexão:", error);
+                    }},
+                    onClose: function() {{
+                      console.log("Pluggy Connect fechado pelo usuário");
+                    }}
+                  }});
+                  pluggyConnect.init('#pluggy-container');
+                }})();
+              </script>
+            </body>
+            </html>
+            """
+            components.html(html_widget, height=580)
+            if st.button("✖️ Fechar Conector de Bancos", use_container_width=True):
+                st.session_state["_pluggy_widget_ativo"] = False
+                st.rerun()
 
     if disparar_sync or st.session_state.get("_pluggy_preview_investimentos"):
         with st.spinner("Buscando investimentos no Open Finance..."):

@@ -7341,29 +7341,29 @@ def render_grafico_e_tabela_ativo(
         "div[data-testid='stElementContainer']:has(.raiox-indent-host),"
         "div.element-container:has(.raiox-indent-host){"
         "display:none!important;margin:0!important;padding:0!important;height:0!important;}"
-        "div[data-testid='stVerticalBlock']:has(> div .raiox-blocks-host),"
-        "div[data-testid='stVerticalBlock']:has(> div > div .raiox-blocks-host){"
+        "div[data-testid='stVerticalBlock']:has(> div[data-testid='stElementContainer'] .raiox-blocks-host),"
+        "div[data-testid='stVerticalBlock']:has(> div.element-container .raiox-blocks-host){"
         "gap:0!important;margin:0!important;padding:0!important;}"
-        "div[data-testid='stVerticalBlock']:has(> div .raiox-blocks-host) > div[data-testid='stElementContainer'],"
-        "div[data-testid='stVerticalBlock']:has(> div > div .raiox-blocks-host) > div.element-container{"
+        "div[data-testid='stVerticalBlock']:has(> div[data-testid='stElementContainer'] .raiox-blocks-host) > div[data-testid='stElementContainer'],"
+        "div[data-testid='stVerticalBlock']:has(> div.element-container .raiox-blocks-host) > div.element-container{"
         "margin:0!important;padding:0!important;}"
-        "div[data-testid='stVerticalBlock']:has(> div .raiox-blocks-host) > div[data-testid='stExpander'],"
-        "div[data-testid='stVerticalBlock']:has(> div > div .raiox-blocks-host) > div > div[data-testid='stExpander']{"
+        "div[data-testid='stVerticalBlock']:has(> div[data-testid='stElementContainer'] .raiox-blocks-host) > div[data-testid='stExpander'],"
+        "div[data-testid='stVerticalBlock']:has(> div.element-container .raiox-blocks-host) > div > div[data-testid='stExpander']{"
         "border:1px solid rgba(59,130,246,0.42)!important;"
         "border-left:4px solid #3b82f6!important;"
         "border-radius:0!important;"
         "margin-top:-1px!important;"
         "margin-bottom:0!important;"
         "overflow:hidden;}"
-        "div[data-testid='stVerticalBlock']:has(> div .raiox-indent-host) > div[data-testid='stExpander'],"
-        "div[data-testid='stVerticalBlock']:has(> div > div .raiox-indent-host) > div > div[data-testid='stExpander']{"
+        "div[data-testid='stVerticalBlock']:has(> div[data-testid='stElementContainer'] .raiox-indent-host) > div[data-testid='stExpander'],"
+        "div[data-testid='stVerticalBlock']:has(> div.element-container .raiox-indent-host) > div > div[data-testid='stExpander']{"
         "margin-left:16px!important;width:calc(100% - 16px)!important;}"
-        "div[data-testid='stVerticalBlock']:has(> div .raiox-blocks-host) > div[data-testid='stExpander'] details > summary,"
-        "div[data-testid='stVerticalBlock']:has(> div > div .raiox-blocks-host) > div > div[data-testid='stExpander'] details > summary{"
+        "div[data-testid='stVerticalBlock']:has(> div[data-testid='stElementContainer'] .raiox-blocks-host) > div[data-testid='stExpander'] details > summary,"
+        "div[data-testid='stVerticalBlock']:has(> div.element-container .raiox-blocks-host) > div > div[data-testid='stExpander'] details > summary{"
         "background:linear-gradient(90deg, rgba(59,130,246,0.22) 0%, rgba(59,130,246,0.08) 100%)!important;"
         "font-weight:600!important;}"
-        "div[data-testid='stVerticalBlock']:has(> div .raiox-blocks-host) > div[data-testid='stExpander'] details > summary:hover,"
-        "div[data-testid='stVerticalBlock']:has(> div > div .raiox-blocks-host) > div > div[data-testid='stExpander'] details > summary:hover{"
+        "div[data-testid='stVerticalBlock']:has(> div[data-testid='stElementContainer'] .raiox-blocks-host) > div[data-testid='stExpander'] details > summary:hover,"
+        "div[data-testid='stVerticalBlock']:has(> div.element-container .raiox-blocks-host) > div > div[data-testid='stExpander'] details > summary:hover{"
         "background:linear-gradient(90deg, rgba(59,130,246,0.32) 0%, rgba(59,130,246,0.14) 100%)!important;}"
         "</style>",
         unsafe_allow_html=True,
@@ -12465,8 +12465,8 @@ _CSS_TABELA_RAIOX = (
     "div[data-testid='stElementContainer']:has(.raiox-current-marker),"
     "div.element-container:has(.raiox-current-marker){"
     "display:none!important;margin:0!important;padding:0!important;height:0!important;}"
-    "div[data-testid='stVerticalBlock']:has(> div .raiox-table-host),"
-    "div[data-testid='stVerticalBlock']:has(> div > div .raiox-table-host){gap:0!important;}"
+    "div[data-testid='stVerticalBlock']:has(> div[data-testid='stElementContainer'] .raiox-table-host),"
+    "div[data-testid='stVerticalBlock']:has(> div.element-container .raiox-table-host){gap:0!important;}"
     ".val-table-wrap{width:100%;overflow-x:auto;overflow-y:hidden;margin:0;padding:0;}"
     ".val-table-wrap-top{margin-top:12px;}"
     ".val-table-wrap-top:last-child,.val-table-wrap-bot{margin-bottom:12px;}"
@@ -12633,7 +12633,6 @@ def render_tabela_e_raiox(
     montar_linha=None,
     thead_custom: str | None = None,
     secao_html: str | None = None,
-    preparar_raiox=None,
 ):
     is_cart_sc = (scope != "tab1")
     rx_vis_key = "cart_raiox_visivel" if is_cart_sc else "raiox_visivel"
@@ -12677,6 +12676,26 @@ def render_tabela_e_raiox(
             st.session_state[rx_vis_key] = True
     elif st.session_state[rx_sel_key] not in opcoes_rx:
         st.session_state[rx_sel_key] = opcoes_rx[0]
+
+    if is_cart_sc and st.session_state.get("cart_rv_aberto", True):
+        pills_key = "cart_rx_pills"
+        st.session_state[pills_key] = (
+            st.session_state[rx_sel_key] if st.session_state.get(rx_vis_key, False) else None
+        )
+
+        def _ao_escolher_pill():
+            escolhido = st.session_state.get(pills_key)
+            for _k_co in [k for k in st.session_state.keys() if k.startswith(rx_chart_prefix)]:
+                st.session_state.pop(_k_co, None)
+            st.session_state[rx_vis_key] = bool(escolhido)
+            if escolhido:
+                st.session_state[rx_sel_key] = escolhido
+
+        rotulo_rx = "🔍 Raio-X do ativo (clique no código para abrir ou fechar):"
+        if hasattr(st, "pills"):
+            st.pills(rotulo_rx, opcoes_rx, key=pills_key, on_change=_ao_escolher_pill)
+        else:
+            st.selectbox(rotulo_rx, opcoes_rx, index=None, key=pills_key, on_change=_ao_escolher_pill)
 
     visivel = st.session_state.get(rx_vis_key, False)
     ativo_escolhido = st.session_state.get(rx_sel_key, opcoes_rx[0])
@@ -12894,9 +12913,6 @@ def render_tabela_e_raiox(
                     unsafe_allow_html=True,
                 )
                 item_raiox = mapa_res[ativo_escolhido]
-                if preparar_raiox is not None:
-                    with st.spinner(f"Carregando informações de {ativo_escolhido}..."):
-                        item_raiox = preparar_raiox(item_raiox)
                 render_grafico_e_tabela_ativo(
                     ativo_escolhido,
                     item_raiox["nome"],
@@ -15291,7 +15307,6 @@ with tab3:
             divs_total_recebidos = 0.0
             divs_12m_recebidos = 0.0
             itens_tabela_cart = []
-            bases_cart: dict[str, dict] = {}
             valor_por_setor: dict[str, float] = {}
             valor_por_ativo_pizza: dict[str, float] = {}
 
@@ -15305,7 +15320,6 @@ with tab3:
                         cot_fb = float(px_s.iloc[-1]) if not px_s.empty else pos["pm"]
                     base = {"ticker": t, "cotacao": cot_fb, "pl": None, "pvp": None, "roe": None, "lpa": None, "vpa": None, "dpa_12m": 0.0, "dy_12m": 0.0}
 
-                bases_cart[t] = base
                 item_val = montar_item_completo(base)
                 cot = item_val["cotacao"]
                 qtd = pos["qtd"]
@@ -15505,11 +15519,11 @@ with tab3:
                 "div[data-testid='stAppViewContainer'] div[role='tabpanel']:has(.cart-sec-card) div[data-testid='stElementContainer']:has([data-testid='stMarkdownContainer']>style:only-child){"
                 "display:none!important;margin:0!important;padding:0!important;height:0!important;}"
                 "div[data-testid='stAppViewContainer'] div[role='tabpanel']:has(.cart-sec-card) div[data-testid='stVerticalBlock']:not([data-testid='stColumn'] *):not([data-testid='stExpander'] *){"
-                "gap:26px!important;row-gap:26px!important;}"
+                "gap:18px!important;row-gap:18px!important;}"
                 "div[data-testid='stAppViewContainer'] div[role='tabpanel']:has(.cart-sec-card) div[data-testid='stHorizontalBlock']:not([data-testid='stColumn'] *):not([data-testid='stExpander'] *){"
-                "gap:26px!important;column-gap:26px!important;row-gap:26px!important;margin-bottom:0!important;}"
+                "gap:18px!important;column-gap:18px!important;row-gap:18px!important;margin-bottom:0!important;}"
                 "div[data-testid='stAppViewContainer'] div[role='tabpanel']:has(.cart-sec-card) div[data-testid='stMarkdownContainer']>div[style*='grid-template-columns']{"
-                "gap:26px!important;column-gap:26px!important;row-gap:26px!important;}"
+                "gap:18px!important;column-gap:18px!important;row-gap:18px!important;}"
                 "details.cart-sec-card{border:1px solid rgba(148,163,184,0.26);border-radius:14px;background:rgba(255,255,255,0.02);margin:0;overflow:hidden;box-shadow:0 4px 16px rgba(0,0,0,0.22);box-sizing:border-box;width:100%;}"
                 "details.cart-sec-card>summary.cart-sec-summary{list-style:none;cursor:pointer;outline:none;user-select:none;padding:13px 18px;background:linear-gradient(90deg,rgba(255,255,255,0.04) 0%,rgba(15,23,42,0.50) 100%);display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;transition:background 0.15s ease;}"
                 "details.cart-sec-card>summary.cart-sec-summary:hover{background:linear-gradient(90deg,rgba(255,255,255,0.065) 0%,rgba(30,41,59,0.58) 100%);}"
@@ -15527,8 +15541,10 @@ with tab3:
                 ".cart-sec-pill{display:inline-flex;align-items:center;gap:4px;padding:2px 10px;border-radius:999px;font-size:13px;font-weight:700;line-height:1.3;white-space:nowrap;}"
                 ".cart-sec-chev{width:30px;height:30px;border-radius:50%;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.14);color:#cbd5e1;display:inline-flex;align-items:center;justify-content:center;font-size:14px;transition:transform 0.18s ease,background 0.15s ease;flex-shrink:0;}"
                 "details.cart-sec-card:not([open]) .cart-sec-chev{transform:rotate(180deg);}"
+                # sem a margem negativa do markdown, os blocos não invadem o espaço uns dos outros
+                "div[data-testid='stAppViewContainer'] div[role='tabpanel']:has(.cart-sec-card) div[data-testid='stMarkdownContainer']:not([data-testid='stExpander'] *){margin-bottom:0!important;}"
                 # tabela de Ações e blocos do Raio-X ficam colados (sem o espaçamento das seções)
-                "div[data-testid='stAppViewContainer'] div[role='tabpanel']:has(.cart-sec-card) div[data-testid='stVerticalBlock']:not([data-testid='stColumn'] *):not([data-testid='stExpander'] *):has(> div .raiox-table-host),div[data-testid='stAppViewContainer'] div[role='tabpanel']:has(.cart-sec-card) div[data-testid='stVerticalBlock']:not([data-testid='stColumn'] *):not([data-testid='stExpander'] *):has(> div > div .raiox-table-host),div[data-testid='stAppViewContainer'] div[role='tabpanel']:has(.cart-sec-card) div[data-testid='stVerticalBlock']:not([data-testid='stColumn'] *):not([data-testid='stExpander'] *):has(> div .raiox-blocks-host),div[data-testid='stAppViewContainer'] div[role='tabpanel']:has(.cart-sec-card) div[data-testid='stVerticalBlock']:not([data-testid='stColumn'] *):not([data-testid='stExpander'] *):has(> div > div .raiox-blocks-host){gap:0!important;row-gap:0!important;}"
+                "div[data-testid='stAppViewContainer'] div[role='tabpanel']:has(.cart-sec-card) div[data-testid='stVerticalBlock']:not([data-testid='stColumn'] *):not([data-testid='stExpander'] *):has(> div[data-testid='stElementContainer'] .raiox-table-host),div[data-testid='stAppViewContainer'] div[role='tabpanel']:has(.cart-sec-card) div[data-testid='stVerticalBlock']:not([data-testid='stColumn'] *):not([data-testid='stExpander'] *):has(> div.element-container .raiox-table-host),div[data-testid='stAppViewContainer'] div[role='tabpanel']:has(.cart-sec-card) div[data-testid='stVerticalBlock']:not([data-testid='stColumn'] *):not([data-testid='stExpander'] *):has(> div[data-testid='stElementContainer'] .raiox-blocks-host),div[data-testid='stAppViewContainer'] div[role='tabpanel']:has(.cart-sec-card) div[data-testid='stVerticalBlock']:not([data-testid='stColumn'] *):not([data-testid='stExpander'] *):has(> div.element-container .raiox-blocks-host){gap:0!important;row-gap:0!important;}"
                 ".cart-wrap{width:100%;overflow-x:auto;overflow-y:hidden;margin:0;}"
                 ".cart-table{width:100%;border-collapse:collapse;font-size:13px;line-height:1.4;margin:0;}"
                 ".cart-table th{position:relative;user-select:none;background-color:rgba(128,128,128,0.15);text-align:left;padding:9px 10px;border-bottom:1px solid rgba(148,163,184,0.28);border-right:1px solid rgba(128,128,128,0.22);font-weight:600;font-size:12px;overflow:hidden;text-overflow:ellipsis;}"
@@ -15705,22 +15721,20 @@ with tab3:
                             st.session_state["ms_comp"] = []
                             st.rerun()
 
-                def _preparar_raiox_cart(item: dict) -> dict:
-                    """Completa o ativo aberto no Raio-X (notícias são buscadas só quando necessário)."""
-                    tk = item["ticker"]
-                    try:
-                        if _CACHE_NEWS.get(tk) is _CACHE_MISS:
-                            dados_news.update(buscar_sentimento_noticias_lote((tk,)))
-                        elif tk not in dados_news:
-                            dados_news.update(_ler_sentimento_noticias_cache_lote((tk,)))
-                        novo = montar_item_completo(bases_cart[tk])
-                    except Exception as exc:
-                        st.caption(f"⚠️ Não foi possível atualizar as notícias de {tk}: {exc}")
-                        return item
-                    return {**item, **novo, "score_ativo": novo["score_geral"], "pos_ranking": None}
+                if st.button(
+                    "🏆 Rankear carteira (score, IFR e notícias)",
+                    key="btn_rankear_cart",
+                    help="Calcula o ranking e busca as notícias das ações da carteira para completar o Raio-X.",
+                ):
+                    modal_confirmar_rankear([r["ticker"] for r in itens_tabela_cart], mesclar=True)
 
+                posicao_rk = {
+                    r["ticker"]: n for n, r in enumerate(
+                        sorted((r for r in itens_tabela_cart if r.get("_rankeado")), key=lambda x: x["score_geral"], reverse=True), 1
+                    )
+                }
                 itens_rx_cart = [
-                    {**r, "score_ativo": r["score_geral"], "pos_ranking": None} for r in itens_tabela_cart
+                    {**r, "score_ativo": r["score_geral"], "pos_ranking": posicao_rk.get(r["ticker"])} for r in itens_tabela_cart
                 ]
                 tickers_rx_cart = [r["ticker"] for r in itens_rx_cart]
                 render_tabela_e_raiox(
@@ -15733,7 +15747,6 @@ with tab3:
                     montar_linha=_montar_linha_cart,
                     thead_custom=thead_rv_html,
                     secao_html=html_head_rv,
-                    preparar_raiox=_preparar_raiox_cart,
                 )
             else:
                 st.markdown(

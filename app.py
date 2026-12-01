@@ -734,7 +734,6 @@ def carregar_dados_usuario_nuvem(email: str):
         st.session_state["favoritos"] = favs
         st.session_state["ms_favs"] = favs
         st.session_state["lancamentos"] = lancs
-        st.session_state["rf_nomes_custom"] = dict(u.get("rf_nomes_custom", {}) or {})
         st.session_state["nuvem_carregada_para"] = email.lower()
     except Exception:
         st.warning("Não foi possível carregar dados da nuvem. Confira seu GITHUB_TOKEN e GIST_ID nos Secrets.")
@@ -750,7 +749,6 @@ def salvar_dados_usuario_nuvem():
         u = db["usuarios"].get(em, {})
         u["favoritos"] = st.session_state.get("favoritos", [])
         u["lancamentos"] = st.session_state.get("lancamentos", [])
-        u["rf_nomes_custom"] = dict(st.session_state.get("rf_nomes_custom", {}) or {})
         db["usuarios"][em] = u
         salvar_db_gist(db, filename)
     except Exception:
@@ -5708,13 +5706,18 @@ def render_widget_ibov_google():
         )
 
 
+def _yf_sym(t: str) -> str:
+    """Símbolo no Yahoo Finance: cripto já vem como 'BTC-BRL'; ativos da B3 recebem '.SA'."""
+    return t if "-" in t else f"{t}.SA"
+
+
 def buscar_divs_e_precos_carteira(tickers_tuple: tuple[str, ...]) -> dict[str, dict]:
     if not tickers_tuple:
         return {}
 
     def _one(t: str):
         try:
-            tk = yf.Ticker(f"{t}.SA")
+            tk = yf.Ticker(_yf_sym(t))
             hist = tk.history(period="5y", interval="1d", auto_adjust=False)
             px = hist["Close"].dropna() if (hist is not None and not hist.empty) else pd.Series(dtype=float)
             if not px.empty:
@@ -7367,6 +7370,9 @@ def render_grafico_e_tabela_ativo(
         "div[data-testid='stVerticalBlock']:has(> div .raiox-blocks-host) > div[data-testid='stExpander'] details > summary:hover,"
         "div[data-testid='stVerticalBlock']:has(> div > div .raiox-blocks-host) > div > div[data-testid='stExpander'] details > summary:hover{"
         "background:linear-gradient(90deg, rgba(59,130,246,0.32) 0%, rgba(59,130,246,0.14) 100%)!important;}"
+        "div[data-testid='stExpander']:has(.cot-hdr-host) div[data-testid='stExpanderDetails'] > div[data-testid='stVerticalBlock'],"
+        "div[data-testid='stExpander']:has(.rp-gap-host) div[data-testid='stExpanderDetails'] > div[data-testid='stVerticalBlock']{"
+        "gap:22px!important;row-gap:22px!important;}"
         "</style>",
         unsafe_allow_html=True,
     )
@@ -8785,6 +8791,7 @@ def render_grafico_e_tabela_ativo(
             cot_rp_hdr_html = f"<span style='font-size:22px; font-weight:800; color:#f8fafc; line-height:1.1;'>R$ {fmt_num(cot_sim)}</span>" if cot_sim > 0.0 else ""
 
             st.markdown(
+                "<span class='rp-gap-host' style='display:none;'></span>"
                 "<div style='display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:14px; margin:2px 0 12px 0;'>"
                 "<div style='display:flex; align-items:center; gap:16px; flex-wrap:wrap;'>"
                 "<div style='background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.11); border-radius:12px; "
@@ -10498,6 +10505,71 @@ def html_secao_recolhivel(chave: str, titulo_html: str, conteudo_html: str) -> s
     return f"<details class='cart-sec' data-sec='{chave}' open><summary>{titulo_html}</summary>{conteudo_html}</details>"
 
 
+def html_card_secao_carteira(
+    icone_html: str,
+    estilo_icone: str,
+    titulo: str,
+    rotulo_qtd: str,
+    n_itens: int,
+    rotulo_valor: str,
+    valor: float,
+    var_pct: float | None,
+    rent_pct: float,
+    pct_cart: float,
+    corpo_html: str,
+) -> str:
+    """Card recolhível de uma classe de ativo na carteira. Todas as seções usam este mesmo markup."""
+    if round(rent_pct, 2) > 0:
+        bg, fg, bd, seta = "rgba(16,185,129,0.18)", "#34d399", "rgba(16,185,129,0.42)", "↗"
+    elif round(rent_pct, 2) < 0:
+        bg, fg, bd, seta = "rgba(239,68,68,0.18)", "#f87171", "rgba(239,68,68,0.42)", "↘"
+    else:
+        bg, fg, bd, seta = "rgba(148,163,184,0.14)", "#cbd5e1", "rgba(148,163,184,0.34)", "—"
+    stat_var = ""
+    if var_pct is not None:
+        v_rnd = round(var_pct, 2)
+        cor_v = "#22c55e" if v_rnd > 0 else ("#ef4444" if v_rnd < 0 else "#ffffff")
+        seta_v = "▲" if v_rnd > 0 else ("▼" if v_rnd < 0 else "—")
+        stat_var = (
+            "<div class='cart-sec-stat' title='Variação de preço sobre o valor investido'>"
+            "<span class='cart-sec-stat-lbl'>Variação ⓘ</span>"
+            f"<span class='cart-sec-stat-val' style='color:{cor_v};'>{fmt_num(var_pct, 2)}% {seta_v}</span>"
+            "</div>"
+        )
+    return (
+        "<details class='cart-sec-card' open>"
+        "<summary class='cart-sec-summary' title='Clique para minimizar ou maximizar'>"
+        "<div class='cart-sec-left'>"
+        "<span class='cart-sec-grip'>⋮⋮</span>"
+        f"<span class='cart-sec-icon' style='{estilo_icone}'>{icone_html}</span>"
+        f"<span class='cart-sec-title'>{html.escape(titulo)}</span>"
+        "</div>"
+        "<div class='cart-sec-right'>"
+        "<div class='cart-sec-stat'>"
+        f"<span class='cart-sec-stat-lbl'>{html.escape(rotulo_qtd)}</span>"
+        f"<span class='cart-sec-stat-val'>{n_itens}</span>"
+        "</div>"
+        "<div class='cart-sec-stat'>"
+        f"<span class='cart-sec-stat-lbl'>{html.escape(rotulo_valor)}</span>"
+        f"<span class='cart-sec-stat-val'>R$ {fmt_num(valor)}</span>"
+        "</div>"
+        f"{stat_var}"
+        "<div class='cart-sec-stat' title='Rentabilidade total (inclui proventos recebidos, quando houver)'>"
+        "<span class='cart-sec-stat-lbl'>Rentabilidade ⓘ</span>"
+        f"<span class='cart-sec-pill' style='background:{bg}; color:{fg}; border:1px solid {bd};'>{fmt_num(rent_pct, 2)}% {seta}</span>"
+        "</div>"
+        "<div class='cart-sec-stat'>"
+        "<span class='cart-sec-stat-lbl'>% na carteira</span>"
+        f"<span class='cart-sec-stat-val'>◔ {fmt_num(pct_cart, 1)}%</span>"
+        "</div>"
+        "<span class='cart-sec-chev'>⌃</span>"
+        "</div>"
+        "</summary>"
+        f"{corpo_html}"
+        "</details>"
+    )
+
+
 # Mantém a aba ativa (sessionStorage) e o estado das seções recolhíveis (localStorage)
 JS_MEMORIA_INTERFACE = """
 <script>
@@ -10532,6 +10604,36 @@ JS_MEMORIA_INTERFACE = """
             if (salvo === null) return;
             const alvo = abas[Number(salvo)];
             if (alvo && alvo.getAttribute("aria-selected") !== "true") alvo.click();
+        });
+    }
+
+    // Mantém a barra de abas principal fixa no topo ao rolar a página
+    function fixarAbasPrincipais() {
+        if (!pDoc.getElementById("b3-abas-fixas-css")) {
+            const css = pDoc.createElement("style");
+            css.id = "b3-abas-fixas-css";
+            css.textContent =
+                '[data-b3-fixa="1"]{position:sticky!important;top:var(--b3-topo,60px)!important;z-index:998!important;' +
+                'background:var(--b3-bg,#0e1117)!important;padding-top:6px!important;}';
+            pDoc.head.appendChild(css);
+        }
+        const hdr = pDoc.querySelector('header[data-testid="stHeader"]');
+        const topo = (hdr ? hdr.getBoundingClientRect().height : 0) || 60;
+        const refEl = pDoc.querySelector('[data-testid="stAppViewContainer"]') || pDoc.body;
+        let bg = pWin.getComputedStyle(refEl).backgroundColor;
+        if (!bg || bg === "rgba(0, 0, 0, 0)" || bg === "transparent") bg = pWin.getComputedStyle(pDoc.body).backgroundColor;
+        pDoc.querySelectorAll('[role="tablist"]').forEach(function(lista) {
+            if (chaveDaLista(abasDe(lista)) !== "b3_aba_principal") return;
+            // sobe até o filho direto do container das abas (sticky precisa ser filho do bloco que rola)
+            let alvo = lista;
+            while (alvo.parentElement && alvo.parentElement.getAttribute("data-baseweb") !== "tabs"
+                   && alvo.parentElement.getAttribute("data-testid") !== "stTabs") {
+                alvo = alvo.parentElement;
+                if (alvo === pDoc.body) { alvo = lista; break; }
+            }
+            alvo.setAttribute("data-b3-fixa", "1");
+            alvo.style.setProperty("--b3-topo", topo + "px");
+            alvo.style.setProperty("--b3-bg", bg);
         });
     }
 
@@ -10589,6 +10691,7 @@ JS_MEMORIA_INTERFACE = """
             agendado = false;
             restaurarAbas();
             restaurarSecoes();
+            fixarAbasPrincipais();
         }, 30);
     }
     new pWin.MutationObserver(agendar).observe(pDoc.body, {
@@ -10695,7 +10798,7 @@ def modal_adicionar_lancamento(tickers_acoes: list[str]):
         op_sel = st.radio("Operação", op_tipo_op, horizontal=True, label_visibility="collapsed")
     eh_compra = "Compra" in op_sel
 
-    tipo_ativo = st.selectbox("Tipo de ativo", ["Ações", "FIIs", "BDRs", "ETFs", "Renda Fixa (CDB / LCI / LCA)"], index=0)
+    tipo_ativo = st.selectbox("Tipo de ativo", ["Ações", "FIIs", "BDRs", "ETFs", "Criptomoedas", "Renda Fixa (CDB / LCI / LCA)"], index=0)
 
     if tipo_ativo == "Renda Fixa (CDB / LCI / LCA)":
         c_rf1, c_rf2 = st.columns(2)
@@ -10800,8 +10903,21 @@ def modal_adicionar_lancamento(tickers_acoes: list[str]):
                     st.rerun()
         return
 
+    eh_cripto = (tipo_ativo == "Criptomoedas")
     if tipo_ativo == "Ações":
         ativo_sel = st.selectbox("Ativo", ["Selecionar"] + tickers_acoes, index=0)
+    elif eh_cripto:
+        cripto_opcs = [
+            "Bitcoin (BTC)", "Ethereum (ETH)", "Solana (SOL)", "XRP (XRP)", "BNB (BNB)", "Cardano (ADA)",
+            "Dogecoin (DOGE)", "Litecoin (LTC)", "Chainlink (LINK)", "Tether (USDT)", "USD Coin (USDC)", "Outra",
+        ]
+        cripto_sel = st.selectbox("Criptomoeda", cripto_opcs, index=0)
+        if cripto_sel == "Outra":
+            sigla_cripto = st.text_input("Sigla da criptomoeda", placeholder="Ex: AVAX, DOT, MATIC").strip().upper()
+        else:
+            sigla_cripto = cripto_sel.rsplit("(", 1)[-1].rstrip(")").strip()
+        ativo_sel = f"{sigla_cripto}-BRL" if sigla_cripto else ""
+        st.caption("Cotação em R$ via Yahoo Finance (par SIGLA-BRL).")
     else:
         ativo_sel = st.text_input("Ativo (código B3)", placeholder="Ex: MXRF11, IVVB11, AAPL34").strip().upper().replace(".SA", "")
 
@@ -10809,11 +10925,17 @@ def modal_adicionar_lancamento(tickers_acoes: list[str]):
     with c3:
         dt_l = st.date_input("Data da transação", value=datetime.now(BRT).date(), format="DD/MM/YYYY")
     with c4:
-        qtd_l = st.number_input("Quantidade", min_value=1.0, value=1.0, step=1.0)
+        if eh_cripto:
+            qtd_l = st.number_input("Quantidade", min_value=0.0, value=0.0, step=0.001, format="%.8f")
+        else:
+            qtd_l = st.number_input("Quantidade", min_value=1.0, value=1.0, step=1.0)
 
     c5, c6 = st.columns(2)
     with c5:
-        px_l = st.number_input("Preço (R$)", min_value=0.0, value=0.0, step=0.10, format="%.2f")
+        if eh_cripto:
+            px_l = st.number_input("Preço por unidade (R$)", min_value=0.0, value=0.0, step=1.0, format="%.4f")
+        else:
+            px_l = st.number_input("Preço (R$)", min_value=0.0, value=0.0, step=0.10, format="%.2f")
     with c6:
         custos_l = st.number_input("Outros custos (Opcional) (R$)", min_value=0.0, value=0.0, step=0.50, format="%.2f")
 
@@ -10841,6 +10963,9 @@ def modal_adicionar_lancamento(tickers_acoes: list[str]):
             if not ativo_sel or ativo_sel == "Selecionar":
                 st.error("⚠️ Ativo: Campo obrigatório")
                 tem_erro = True
+            if eh_cripto and qtd_l <= 0:
+                st.error("⚠️ Quantidade: informe uma quantidade maior que zero")
+                tem_erro = True
             if px_l <= 0:
                 st.error("⚠️ Preço: Valor inválido (informe um preço maior que R$ 0,00)")
                 tem_erro = True
@@ -10858,6 +10983,61 @@ def modal_adicionar_lancamento(tickers_acoes: list[str]):
                 st.session_state["lancamentos"] = nova_lista
                 salvar_dados_usuario_nuvem()
                 st.rerun()
+
+
+def _rotulo_lancamento(x: dict) -> str:
+    """Descrição curta de um lançamento (usada no diálogo de exclusão)."""
+    data_txt = str(x.get("data", ""))
+    try:
+        data_txt = pd.to_datetime(data_txt).strftime("%d/%m/%Y")
+    except Exception:
+        pass
+    try:
+        if _eh_renda_fixa(x.get("tipo_ativo", "")):
+            acao = "Aplicação" if x.get("tipo", "C") == "C" else "Resgate"
+            return f"{data_txt} · {acao} de R$ {fmt_num(float(x['qtd']) * float(x['preco']))}"
+        acao = "Compra" if x.get("tipo", "C") == "C" else "Venda"
+        qtd_f = float(x["qtd"])
+        qtd_txt = f"{int(qtd_f)}" if qtd_f.is_integer() else f"{qtd_f:.8f}".rstrip("0").rstrip(".").replace(".", ",")
+        return f"{data_txt} · {acao} de {qtd_txt} @ R$ {fmt_num(float(x['preco']), 2)}"
+    except Exception:
+        return f"{data_txt} · {x.get('ticker', '')}"
+
+
+@st.dialog("🗑️ Excluir lançamento")
+def modal_excluir_lancamentos(ticker: str):
+    lancs = st.session_state.get("lancamentos", [])
+    idxs = [i for i, l in enumerate(lancs) if str(l.get("ticker")) == ticker]
+    nome_exib = ticker[:-4] if ticker.endswith("-BRL") else ticker
+    if not idxs:
+        st.info("Nenhum lançamento encontrado para este ativo.")
+        if st.button("Fechar", use_container_width=True):
+            st.rerun()
+        return
+
+    nonce = st.session_state.get("_del_lanc_nonce", 0)
+    if len(idxs) == 1:
+        st.markdown(f"Deseja realmente excluir o lançamento de **{html.escape(nome_exib)}**?")
+    else:
+        st.markdown(f"**{html.escape(nome_exib)}** tem **{len(idxs)}** lançamentos. Marque os que deseja excluir:")
+    marcados: list[int] = []
+    for i in idxs:
+        if st.checkbox(_rotulo_lancamento(lancs[i]), value=(len(idxs) == 1), key=f"del_lanc_{nonce}_{i}"):
+            marcados.append(i)
+    st.caption("⚠️ Esta ação não pode ser desfeita.")
+
+    b1, b2 = st.columns(2)
+    with b1:
+        if st.button("Cancelar", use_container_width=True, key=f"del_cancel_{nonce}"):
+            st.rerun()
+    with b2:
+        rotulo_ok = f"🗑️ Excluir {len(marcados)} lançamento(s)" if marcados else "🗑️ Excluir"
+        if st.button(rotulo_ok, type="primary", use_container_width=True, disabled=not marcados, key=f"del_ok_{nonce}"):
+            set_del = set(marcados)
+            st.session_state["lancamentos"] = [l for i, l in enumerate(lancs) if i not in set_del]
+            st.session_state["_del_lanc_nonce"] = nonce + 1
+            salvar_dados_usuario_nuvem()
+            st.rerun()
 
 
 def _obter_credenciais_pluggy() -> tuple[str, str]:
@@ -10967,57 +11147,6 @@ def _pluggy_listar_investimentos(api_key: str, item_ids: list[str] | None = None
     return todos
 
 
-_BANCOS_CANONICOS = (
-    ("nubank", "Nubank"), ("nu financeira", "Nubank"), ("nu pagamentos", "Nubank"), ("nu invest", "Nubank"),
-    ("picpay", "PicPay"), ("pic pay", "PicPay"),
-    ("banco bv", "Banco BV"), ("bv financeira", "Banco BV"), ("votorantim", "Banco BV"),
-    ("inter", "Inter"), ("c6", "C6 Bank"), ("itau", "Itaú"), ("itaú", "Itaú"), ("bradesco", "Bradesco"),
-    ("santander", "Santander"), ("banco do brasil", "Banco do Brasil"), ("caixa", "Caixa"),
-    ("mercado pago", "Mercado Pago"), ("mercadopago", "Mercado Pago"), ("xp ", "XP"), ("btg", "BTG Pactual"),
-    ("pagbank", "PagBank"), ("pagseguro", "PagBank"), ("neon", "Neon"), ("sofisa", "Sofisa"), ("original", "Banco Original"),
-)
-_INSTITUICOES_GENERICAS = {"", "meupluggy", "meu pluggy", "pluggy", "pluggy connect", "open finance", "instituição", "instituicao"}
-
-
-def _canonizar_banco(txt: str) -> str:
-    t = f" {str(txt or '').strip().lower()} "
-    for chave, nome in _BANCOS_CANONICOS:
-        if chave in t:
-            return nome
-    return ""
-
-
-def _nome_instituicao_pluggy(inv: dict) -> str:
-    """Descobre o banco real do título. O MeuPluggy é só o agregador: o banco verdadeiro costuma vir em
-    issuer / institution / nome do título. Se nada for reconhecido, devolve o melhor texto disponível
-    (ou vazio quando for só 'MeuPluggy'), e o usuário pode editar na carteira."""
-    inst_dict = inv.get("institution") if isinstance(inv.get("institution"), dict) else {}
-    meta = inv.get("metadata") if isinstance(inv.get("metadata"), dict) else {}
-    candidatos = [
-        inv.get("issuer"), inv.get("issuerName"), inv.get("issuer_name"),
-        inst_dict.get("name"), inv.get("institutionName"),
-        meta.get("issuer"), meta.get("institution"), meta.get("bank"),
-        inv.get("name"), inv.get("code"), inv.get("owner"),
-    ]
-    for c in candidatos:
-        nome = _canonizar_banco(str(c or ""))
-        if nome:
-            return nome
-    for c in candidatos[:5]:
-        bruto = str(c or "").strip()
-        if bruto and bruto.lower() not in _INSTITUICOES_GENERICAS:
-            return bruto.split(" - ")[0][:24]
-    return ""
-
-
-def _aplicar_alias_rf(rotulo: str, inst: str) -> tuple[str, str]:
-    """Aplica os nomes que o usuário já personalizou (para não duplicar títulos ao sincronizar de novo)."""
-    mapa = st.session_state.get("rf_nomes_custom", {}) or {}
-    rotulo_f = mapa.get(rotulo, rotulo)
-    inst_f = mapa.get(f"inst::{inst}", inst) if inst else inst
-    return rotulo_f, inst_f
-
-
 def _converter_investimentos_pluggy(investimentos: list[dict], set_acoes: set[str]) -> list[dict]:
     hoje_iso = datetime.now(BRT).strftime("%Y-%m-%d")
     convertidos: list[dict] = []
@@ -11027,7 +11156,8 @@ def _converter_investimentos_pluggy(investimentos: list[dict], set_acoes: set[st
         type_s = str(inv.get("type") or "").upper()
         subtype_s = str(inv.get("subtype") or "").upper()
         balance = float(inv.get("balance") or inv.get("amount") or 0.0)
-        inst_nome = _nome_instituicao_pluggy(inv)
+        inst_dict = inv.get("institution") or {}
+        inst_nome = str(inst_dict.get("name") or inv.get("institutionName") or "").strip()
 
         eh_rf_pluggy = (
             type_s in ("FIXED_INCOME", "TREASURY")
@@ -11073,7 +11203,6 @@ def _converter_investimentos_pluggy(investimentos: list[dict], set_acoes: set[st
             inst_curta = inst_nome.split(" - ")[0][:20] if inst_nome else ""
             prefix_sub = "LCI/LCA" if isento else ("Tesouro" if eh_tes else "CDB")
             rotulo_rf = name_raw if eh_tes else " ".join(p for p in (prefix_sub, inst_curta, taxa_lbl) if p)
-            rotulo_rf, inst_nome = _aplicar_alias_rf(rotulo_rf, inst_nome)
 
             convertidos.append({
                 "ticker": rotulo_rf,
@@ -11420,10 +11549,6 @@ st.markdown(
     "details.rk-asset-card:not([open]) .rk-chev{transform:rotate(-90deg);}"
     "div[data-testid='stElementContainer']:has(.topo-abas-anchor),"
     "div.element-container:has(.topo-abas-anchor){display:none!important;margin:0!important;padding:0!important;height:0!important;}"
-    "[data-testid='stTabs']:not([role='tabpanel'] *){overflow:visible!important;}"
-    ".b3-abas-fixas{position:sticky!important;top:var(--b3-hdr-h,3.75rem)!important;z-index:990!important;"
-    "background:var(--b3-tabs-bg,#0e1117)!important;padding-top:6px!important;padding-bottom:2px!important;"
-    "box-shadow:0 10px 14px -12px rgba(0,0,0,0.75)!important;}"
     "[data-testid='stTabs']:not([role='tabpanel'] *) [role='tablist']:not([role='tabpanel'] *){"
     "gap:10px!important;padding:6px 4px 10px 4px!important;border-bottom:none!important;"
     "box-shadow:none!important;overflow:visible!important;flex-wrap:wrap!important;align-items:center!important;background:transparent!important;}"
@@ -11966,7 +12091,7 @@ tks_cache_ler = list(dict.fromkeys(
     + ([raiox_tk_ativo] if raiox_tk_ativo else [])
     + ([ativo_url] if ativo_url else [])
     + list(st.session_state.get("comp_selecionados", []))
-    + [t_pk for t_pk, p_pk in posicoes_carteira.items() if not _eh_renda_fixa(p_pk.get("tipo_ativo", ""))]
+    + [t_pk for t_pk, p_pk in posicoes_carteira.items() if not _eh_renda_fixa(p_pk.get("tipo_ativo", "")) and "-" not in t_pk]
 ))
 def _ler_cache_lote(cache: _BoundedTTLCache, chaves: list[str]) -> dict:
     lidos = ((k, cache.get(k)) for k in chaves)
@@ -12443,10 +12568,6 @@ _TAB1_ORD_OPCOES = {
     "Ticker (A-Z)": "ticker",
 }
 _TAB1_DIR_OPCOES = ["Decrescente (Maior → Menor)", "Crescente (Menor → Maior)"]
-
-# Tabela "Ações" da Minha Carteira: True = P/L, ROE, DY, LPA, VPA e DPAs ficam em branco (só o P/VP aparece).
-# Mude para False para voltar a mostrar (e permitir filtrar por) esses indicadores.
-CART_RV_OCULTAR_INDICADORES = True
 
 if "tab1_modo_score_val" not in st.session_state:
     modo_url = st.query_params.get("modo", "")
@@ -12986,7 +13107,7 @@ def _emitir_js_tabela_raiox():
                     }
                 }, 3000);
             }
-            const inputLbl = (sc === "cartrv") ? "cartrv_raiox_bridge_input" : ((sc === "cart") ? "cart_raiox_bridge_input" : "raiox_bridge_input");
+            const inputLbl = (sc === "cart") ? "cart_raiox_bridge_input" : "raiox_bridge_input";
             sendBridgeInput(inputLbl, ticker + "|" + Date.now());
         };
 
@@ -12999,6 +13120,19 @@ def _emitir_js_tabela_raiox():
             const inputLbl = (scope === "cart") ? "cart_rank_bridge_input" : "rank_bridge_input";
             sendBridgeInput(inputLbl, "RANKEAR|" + Date.now());
         };
+
+        // Lixeira nas tabelas da carteira: pede ao Python para abrir o diálogo de confirmação
+        if (!pWin.__cartDelListener) {
+            pWin.__cartDelListener = true;
+            pDoc.addEventListener("click", function(ev) {
+                const alvo = ev.target && ev.target.closest ? ev.target.closest(".cart-del-btn") : null;
+                if (!alvo) return;
+                ev.preventDefault();
+                ev.stopPropagation();
+                const tk = alvo.getAttribute("data-tk") || "";
+                if (tk) sendBridgeInput("cart_del_bridge_input", tk + "|" + Date.now());
+            }, true);
+        }
 
         function calcAutoFitColWidth(topTbl, botTbl, colIdx) {
             const wrap = pDoc.createElement("div");
@@ -13519,25 +13653,15 @@ def _emitir_js_tabela_raiox():
                 return;
             }
 
-            const cabRv = e.target && e.target.closest ? e.target.closest(".cartrv-head") : null;
-            if (cabRv) {
-                const selTxtH = pWin.getSelection ? pWin.getSelection().toString() : "";
-                if (selTxtH && selTxtH.length > 0) return;
-                e.preventDefault();
-                e.stopPropagation();
-                sendBridgeInput("cartrv_toggle_bridge_input", "TOGGLE|" + Date.now());
-                return;
-            }
-
             if (e.target && e.target.closest && e.target.closest("a, button, input, select, textarea, .col-resizer, .rank-action-btn, .raiox-blocks-host, .raiox-indent-host")) return;
-            const rowRx = e.target && e.target.closest ? e.target.closest("table.val-table tbody tr[data-raiox-ticker], table.cartrv-table tbody tr[data-raiox-ticker]") : null;
+            const rowRx = e.target && e.target.closest ? e.target.closest("table.val-table tbody tr[data-raiox-ticker]") : null;
             if (rowRx) {
                 const selTxt = pWin.getSelection ? pWin.getSelection().toString() : "";
                 if (selTxt && selTxt.length > 0) return;
                 e.preventDefault();
                 e.stopPropagation();
                 const tickerRx = (rowRx.getAttribute("data-raiox-ticker") || "").trim().toUpperCase();
-                const tbl = rowRx.closest("table.val-table, table.cartrv-table");
+                const tbl = rowRx.closest("table.val-table");
                 const scope = (tbl && tbl.getAttribute("data-vt-scope")) || "tab1";
                 if (tickerRx && pWin.__raioxSyncBridge) {
                     pWin.__raioxSyncBridge(tickerRx, scope);
@@ -15141,92 +15265,9 @@ with tab3:
     if not usuario_atual:
         render_tela_login(key_prefix="tab_cart")
     else:
-        st.subheader(f"💼 Minha Carteira — {usuario_atual}")
-
-        with st.expander(f"🧾 Lançamentos ({len(st.session_state['lancamentos'])}), Importar B3 (.xlsx) & Backup CSV", expanded=False):
-            if st.session_state["lancamentos"]:
-                df_l = pd.DataFrame(st.session_state["lancamentos"])
-                st.dataframe(df_l, use_container_width=True)
-                c_del, c_limp, c_dl = st.columns([2, 1, 1.2], vertical_alignment="bottom")
-                with c_del:
-                    op_del = []
-                    for i, x in enumerate(st.session_state["lancamentos"]):
-                        if _eh_renda_fixa(x.get("tipo_ativo", "")):
-                            acao_lbl = "Aplicação" if x.get("tipo", "C") == "C" else "Resgate"
-                            op_del.append(f"{i}: {x['data']} | {acao_lbl} R$ {fmt_num(float(x['qtd']) * float(x['preco']))} {x['ticker']}")
-                        else:
-                            acao_lbl = "Compra" if x.get("tipo", "C") == "C" else "Venda"
-                            op_del.append(f"{i}: {x['data']} | {acao_lbl} {x['qtd']:g} {x['ticker']} @ R$ {x['preco']:.2f}")
-                    esc_del = st.selectbox("Excluir lançamento:", ["—"] + op_del)
-                    if esc_del != "—" and st.button("🗑️ Excluir"):
-                        idx_d = int(esc_del.split(":")[0])
-                        st.session_state["lancamentos"].pop(idx_d)
-                        salvar_dados_usuario_nuvem()
-                        st.rerun()
-                with c_limp:
-                    if st.button("🧹 Limpar Tudo"):
-                        st.session_state["lancamentos"] = []
-                        salvar_dados_usuario_nuvem()
-                        st.rerun()
-                with c_dl:
-                    st.download_button(
-                        "📥 Baixar CSV",
-                        data=df_l.to_csv(index=False).encode("utf-8"),
-                        file_name="lancamentos_carteira_b3.csv",
-                        mime="text/csv",
-                        use_container_width=True,
-                    )
-
-            st.markdown("##### 📥 Importar Extrato da B3 (.xlsx) ou Backup (.csv)")
-            st.caption(
-                "💡 **Como baixar suas ações (Nubank e outras corretoras):** acesse **investidor.b3.com.br** → "
-                "**Extratos** → **Negociação** (recomendado para Preço Médio exato) ou **Posição** (inclui Ações, FIIs, ETFs, BDRs e CDBs registrados na B3) e baixe em **Excel (.xlsx)**."
-            )
-            modo_imp = st.radio(
-                "Modo de importação:",
-                ["Mesclar com lançamentos atuais (evita duplicatas)", "Substituir toda a carteira"],
-                index=0,
-                horizontal=True,
-                key="cart_modo_import",
-            )
-            arqs_imp = st.file_uploader(
-                "📤 Enviar arquivo(s) da B3 (.xlsx) ou Backup (.csv):",
-                type=["xlsx", "xls", "csv"],
-                accept_multiple_files=True,
-                key="cart_uploader_arquivos",
-            )
-            if arqs_imp:
-                if st.button("⚡ Processar e Importar Arquivo(s)", type="primary", key="btn_processar_import"):
-                    try:
-                        set_acoes_b3 = {a["ticker"] for a in todos_ativos}
-                        novos_totais: list[dict] = []
-                        avisos_totais: list[str] = []
-                        for arq_u in arqs_imp:
-                            itens_a, av_a = _importar_arquivo_carteira(arq_u.getvalue(), arq_u.name, set_acoes_b3)
-                            novos_totais.extend(itens_a)
-                            avisos_totais.extend(f"[{arq_u.name}] {msg}" for msg in av_a)
-
-                        if modo_imp.startswith("Mesclar"):
-                            nova_cart, n_add, n_ign = _mesclar_lancamentos(st.session_state["lancamentos"], novos_totais)
-                            st.session_state["lancamentos"] = nova_cart
-                            resumo_msg = f"Importação concluída: **{n_add}** novo(s) lançamento(s) adicionado(s) e **{n_ign}** duplicata(s) ignorada(s)."
-                        else:
-                            st.session_state["lancamentos"] = novos_totais
-                            resumo_msg = f"Carteira substituída com **{len(novos_totais)}** lançamento(s) importado(s)."
-
-                        salvar_dados_usuario_nuvem()
-                        st.session_state["_cart_import_feedback"] = (resumo_msg, avisos_totais)
-                        st.rerun()
-                    except Exception as exc:
-                        st.error(f"Erro ao importar arquivo: {exc}")
-
-            fb_imp = st.session_state.pop("_cart_import_feedback", None)
-            if fb_imp:
-                st.success(fb_imp[0])
-                for av_m in fb_imp[1]:
-                    st.info(av_m)
-
         c_head, c_btn_sync, c_btn_top = st.columns([2.4, 1.3, 1.3], vertical_alignment="center")
+        with c_head:
+            st.subheader(f"💼 Minha Carteira — {usuario_atual}")
         with c_btn_sync:
             if st.button("🔄 Sincronizar (Open Finance)", use_container_width=True, key="btn_sync_top", help="Sincronizar investimentos via Open Finance (Pluggy / Nubank, PicPay, Banco BV...)"):
                 modal_sincronizar_pluggy(tickers_b3)
@@ -15239,26 +15280,27 @@ with tab3:
         if not posicoes_rv and not lotes_rf_ativos:
             st.info(
                 "Sua carteira ainda está vazia. Clique em **➕ Adicionar Lançamento** ou abra "
-                "**🧾 Lançamentos, Importar B3 (.xlsx) & Backup CSV** acima para subir seu extrato da B3!"
+                "**🧾 Lançamentos, Importar B3 (.xlsx) & Backup CSV** abaixo para subir seu extrato da B3!"
             )
         else:
             mapa_todos = {a["ticker"]: a for a in todos_ativos}
             tickers_cart = tuple(posicoes_rv.keys())
+            tickers_cart_b3 = tuple(t for t in tickers_cart if "-" not in t)  # cripto (SIGLA-BRL) não tem dados de ações
             if tickers_cart:
-                faltantes_c = tuple(t for t in tickers_cart if t not in dados_yf)
+                faltantes_c = tuple(t for t in tickers_cart_b3 if t not in dados_yf)
                 if faltantes_c:
                     dados_yf.update(buscar_yahoo_lote(faltantes_c))
-                faltantes_cn = tuple(t for t in tickers_cart if t not in dados_news)
+                faltantes_cn = tuple(t for t in tickers_cart_b3 if t not in dados_news)
                 if faltantes_cn:
                     dados_news.update(_ler_sentimento_noticias_cache_lote(faltantes_cn))
                 _sem_nw_cart = st.session_state.get("rankear_sem_news_tickers", set())
                 faltantes_cn_rk = tuple(
-                    t for t in tickers_cart
+                    t for t in tickers_cart_b3
                     if t in rankear_tickers and t not in _sem_nw_cart and _CACHE_NEWS.get(t) is _CACHE_MISS
                 )
                 if faltantes_cn_rk:
                     dados_news.update(buscar_sentimento_noticias_lote(faltantes_cn_rk))
-                faltantes_ci = tuple(t for t in tickers_cart if t not in dados_i10)
+                faltantes_ci = tuple(t for t in tickers_cart_b3 if t not in dados_i10)
                 if faltantes_ci:
                     dados_i10.update(buscar_investidor10_lote(faltantes_ci))
                 hist_cart = buscar_divs_e_precos_carteira(tickers_cart)
@@ -15276,7 +15318,7 @@ with tab3:
             vendidos = tuple(t for t in tickers_hist if t not in posicoes_rv)
             if vendidos:
                 hist_cart = {**hist_cart, **buscar_divs_e_precos_carteira(vendidos)}
-            pagamentos_cart = buscar_pagamentos_proventos(tickers_hist)
+            pagamentos_cart = buscar_pagamentos_proventos(tuple(t for t in tickers_hist if "-" not in t))
             proventos_por_ativo: dict[str, list] = {}
             sem_data_pagamento = []
             for t in tickers_hist:
@@ -15284,7 +15326,7 @@ with tab3:
                 proventos_por_ativo[t] = calcular_proventos_recebidos(
                     [l for l in lanc_ord_rv if l["ticker"] == t], pagamentos_cart.get(t, []), divs_yh, hoje_norm_dt
                 )
-                if not pagamentos_cart.get(t):
+                if not pagamentos_cart.get(t) and "-" not in t:
                     sem_data_pagamento.append(t)
 
             serie_cdi, cdi_aa = (buscar_historico_cdi_bcb() if lotes_rf_ativos else (pd.Series(dtype=float), None))
@@ -15299,7 +15341,41 @@ with tab3:
             valor_por_setor: dict[str, float] = {}
             valor_por_ativo_pizza: dict[str, float] = {}
 
+            _NOMES_CRIPTO = {
+                "BTC": "Bitcoin", "ETH": "Ethereum", "SOL": "Solana", "XRP": "XRP", "BNB": "BNB", "ADA": "Cardano",
+                "DOGE": "Dogecoin", "LTC": "Litecoin", "LINK": "Chainlink", "USDT": "Tether", "USDC": "USD Coin",
+            }
             for t, pos in posicoes_rv.items():
+                classe_pos = str(pos.get("tipo_ativo") or "Ações")
+                if classe_pos in ("FIIs", "ETFs", "BDRs", "Criptomoedas"):
+                    # Sem Fundamentus/ranking: preço (Yahoo), proventos e retorno
+                    px_s_e = hist_cart.get(t, {}).get("px", pd.Series(dtype=float))
+                    cot_e = (dados_yf.get(t) or {}).get("cotacao_yf") or (float(px_s_e.iloc[-1]) if not px_s_e.empty else pos["pm"])
+                    cot_e = float(cot_e or 0.0)
+                    qtd_e, pm_e, inv_e = pos["qtd"], pos["pm"], pos["custo"]
+                    saldo_e = qtd_e * cot_e
+                    div_tot_e = sum(v for _, v in proventos_por_ativo.get(t, []))
+                    divs_s_e = hist_cart.get(t, {}).get("divs", pd.Series(dtype=float))
+                    dpa12_e = float(divs_s_e[divs_s_e.index > inicio_12m_dt].sum()) if (divs_s_e is not None and not divs_s_e.empty) else 0.0
+                    dy_e = (dpa12_e / cot_e * 100.0) if cot_e > 0 else 0.0
+                    sigla_e = t[:-4] if t.endswith("-BRL") else t
+                    if classe_pos == "Criptomoedas":
+                        nome_e = _NOMES_CRIPTO.get(sigla_e, sigla_e)
+                    else:
+                        nome_e = (dados_yf.get(t) or {}).get("nome") or sigla_e
+                    total_investido_rv += inv_e
+                    total_atual_rv += saldo_e
+                    valor_por_setor[classe_pos] = valor_por_setor.get(classe_pos, 0.0) + saldo_e
+                    valor_por_ativo_pizza[t] = valor_por_ativo_pizza.get(t, 0.0) + saldo_e
+                    itens_tabela_cart.append({
+                        "ticker": t, "nome": nome_e, "cotacao": cot_e, "classe": classe_pos,
+                        "qtd": qtd_e, "pm": pm_e, "inv": inv_e, "saldo": saldo_e,
+                        "ganho_cap": saldo_e - inv_e, "div_tot": div_tot_e,
+                        "var_pct": ((cot_e / pm_e) - 1) * 100 if pm_e > 0 else 0.0,
+                        "rent_pct": (((saldo_e + div_tot_e) / inv_e) - 1) * 100 if inv_e > 0 else 0.0,
+                        "setor_t": classe_pos, "dpa_12m": dpa12_e, "dy_12m": dy_e,
+                    })
+                    continue
                 base = mapa_todos.get(t)
                 if not base:
                     yf_b = dados_yf.get(t, {})
@@ -15333,6 +15409,7 @@ with tab3:
 
                 itens_tabela_cart.append({
                     **item_val,
+                    "classe": "Ações",
                     "qtd": qtd, "pm": pm, "inv": inv, "saldo": saldo,
                     "ganho_cap": ganho_cap, "div_tot": div_ativo_tot,
                     "var_pct": var_pct, "rent_pct": rent_pct, "setor_t": setor_t,
@@ -15538,9 +15615,43 @@ with tab3:
                 ".cart-table tr:hover td{background-color:rgba(128,128,128,0.08);}"
                 ".col-resizer{position:absolute;top:0;right:0;width:8px;height:100%;cursor:col-resize;z-index:10;}"
                 ".col-resizer:hover,.col-resizer.resizing{background:rgba(96,165,250,0.55);}"
+                ".cart-table .cv{display:inline!important;visibility:visible!important;opacity:1!important;}"
+                ".cart-table th.cart-col-del,.cart-table td.cart-col-del{width:64px;min-width:64px;text-align:center;}"
+                ".cart-del-btn{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;border-radius:8px;"
+                "cursor:pointer;user-select:none;font-size:15px;line-height:1;border:1px solid rgba(239,68,68,0.38);"
+                "background:rgba(239,68,68,0.10);transition:background 0.15s ease,border-color 0.15s ease,transform 0.1s ease;}"
+                ".cart-del-btn:hover{background:rgba(239,68,68,0.28);border-color:#ef4444;}"
+                ".cart-del-btn:active{transform:scale(0.94);}"
+                "div[data-testid='stElementContainer']:has(input[aria-label='cart_del_bridge_input']),"
+                "div.element-container:has(input[aria-label='cart_del_bridge_input']){"
+                "position:fixed!important;left:-9999px!important;top:0!important;width:1px!important;height:1px!important;"
+                "opacity:0!important;pointer-events:none!important;overflow:hidden!important;margin:0!important;padding:0!important;}"
+                "div[data-testid='stVerticalBlockBorderWrapper']:has(> div[data-testid='stVerticalBlock'] > div[data-testid='stElementContainer']:only-child details.cart-sec-card){"
+                "border:none!important;padding:0!important;background:transparent!important;box-shadow:none!important;}"
+                "div[data-testid='stMarkdownContainer']:has(> details.cart-sec-card){margin:0!important;padding:0!important;}"
+                "details.cart-sec-card>summary.cart-sec-summary{margin:0!important;}"
                 "</style>"
             )
             st.markdown(css_c, unsafe_allow_html=True)
+
+            def _ao_clicar_excluir_cart():
+                raw_del = st.session_state.get("cart_del_bridge", "").strip()
+                st.session_state["cart_del_bridge"] = ""
+                if not raw_del:
+                    return
+                tk_del_ev = raw_del.rsplit("|", 1)[0].strip()
+                if tk_del_ev:
+                    st.session_state["_cart_del_tk"] = tk_del_ev
+
+            st.text_input(
+                "cart_del_bridge_input",
+                key="cart_del_bridge",
+                label_visibility="collapsed",
+                on_change=_ao_clicar_excluir_cart,
+            )
+            _tk_excluir = st.session_state.pop("_cart_del_tk", None)
+            if _tk_excluir:
+                modal_excluir_lancamentos(_tk_excluir)
 
             def _cor_sinal_cart(val: float | None, casas: int = 2) -> str:
                 if val is None:
@@ -15558,410 +15669,207 @@ with tab3:
                 txt_s = f"{val:+.{casas}f}%" if v_rnd != 0 else f"{0.0:.{casas}f}%"
                 return f"<span style='color:{cor_s}; font-weight:600;'>{txt_s}</span>"
 
-            itens_tabela_cart.sort(key=lambda x: x["saldo"], reverse=True)
-            var_rv_pct = ((total_atual_rv / total_investido_rv) - 1) * 100 if total_investido_rv > 0 else 0.0
-            rent_rv_pct = (((total_atual_rv + divs_atuais_rv - total_investido_rv) / total_investido_rv) * 100) if total_investido_rv > 0 else 0.0
-            pct_rv_cart = (total_atual_rv / total_atual * 100) if total_atual > 0 else 0.0
-            cor_var_rv = _cor_sinal_cart(var_rv_pct, 2)
-            seta_var_rv = "▲" if round(var_rv_pct, 2) > 0 else ("▼" if round(var_rv_pct, 2) < 0 else "—")
-            if round(rent_rv_pct, 2) > 0:
-                rent_rv_bg, rent_rv_fg, rent_rv_bd, seta_rent_rv = "rgba(16,185,129,0.18)", "#34d399", "rgba(16,185,129,0.42)", "↗"
-            elif round(rent_rv_pct, 2) < 0:
-                rent_rv_bg, rent_rv_fg, rent_rv_bd, seta_rent_rv = "rgba(239,68,68,0.18)", "#f87171", "rgba(239,68,68,0.42)", "↘"
+            def _ok(v) -> bool:
+                return v is not None and not (isinstance(v, float) and v != v)
+
+            def _first(*vals):
+                for v in vals:
+                    if _ok(v):
+                        return v
+                return None
+
+            def _cel_num(v, casas: int = 2, prefixo: str = "", sufixo: str = "", vazio: str = "—") -> str:
+                if not _ok(v):
+                    return f"<span class='cv'>{vazio}</span>"
+                try:
+                    fv = float(v)
+                except (TypeError, ValueError):
+                    return f"<span class='cv'>{vazio}</span>"
+                return f"<span class='cv' style='color:{_cor_sinal_cart(fv, casas)}; font-weight:600;'>{prefixo}{fmt_num(fv, casas)}{sufixo}</span>"
+
+            def _td_excluir(ticker: str) -> str:
+                tk_attr = html.escape(ticker, quote=True)
+                return (
+                    "<td class='cart-col-del'>"
+                    f"<span class='cart-del-btn' role='button' tabindex='0' data-tk='{tk_attr}' title='Excluir lançamento'>🗑️</span>"
+                    "</td>"
+                )
+
+            def _fmt_qtd_cart(q: float) -> str:
+                q = float(q)
+                if q.is_integer():
+                    return f"{int(q):,}".replace(",", ".")
+                return f"{q:.8f}".rstrip("0").rstrip(".").replace(".", ",")
+
+            def _html_pm(pm_v: float, cot_v: float) -> str:
+                pm_rnd, cot_rnd = round(float(pm_v), 2), round(float(cot_v), 2)
+                cor_pm = "#22c55e" if pm_rnd > cot_rnd else ("#ef4444" if pm_rnd < cot_rnd else "#ffffff")
+                return f"<span style='color:{cor_pm}; font-weight:600;'>R$ {fmt_num(pm_v)}</span>"
+
+            def _resumo_secao(itens: list[dict]) -> dict:
+                inv_s = sum(x["inv"] for x in itens)
+                sal_s = sum(x["saldo"] for x in itens)
+                div_s = sum(x["div_tot"] for x in itens)
+                return {
+                    "n": len(itens),
+                    "saldo": sal_s,
+                    "var": ((sal_s / inv_s) - 1) * 100 if inv_s > 0 else 0.0,
+                    "rent": (((sal_s + div_s - inv_s) / inv_s) * 100) if inv_s > 0 else 0.0,
+                    "pct": (sal_s / total_atual * 100) if total_atual > 0 else 0.0,
+                }
+
+            def _aviso_vazio(msg_html: str) -> str:
+                return f"<div style='padding:14px 18px; font-size:13px; color:rgba(203,213,225,0.78);'>{msg_html}</div>"
+
+            itens_acoes = sorted([r for r in itens_tabela_cart if r.get("classe", "Ações") == "Ações"], key=lambda x: x["saldo"], reverse=True)
+            itens_fiis = sorted([r for r in itens_tabela_cart if r.get("classe") in ("FIIs", "ETFs", "BDRs")], key=lambda x: x["saldo"], reverse=True)
+            itens_cripto = sorted([r for r in itens_tabela_cart if r.get("classe") == "Criptomoedas"], key=lambda x: x["saldo"], reverse=True)
+
+            # ------------------------- AÇÕES -------------------------
+            if itens_acoes:
+                rows_c = []
+                fav_set_c = set(st.session_state.get("favoritos", []))
+                for r in itens_acoes:
+                    cot = r["cotacao"]
+                    pct_cart = (r["saldo"] / total_atual * 100) if total_atual > 0 else 0.0
+                    _i10r = dados_i10.get(r["ticker"]) or {}
+                    _yfr = dados_yf.get(r["ticker"]) or dados_yf_leve.get(r["ticker"]) or {}
+
+                    lpa_v = _first(r.get("lpa"), _i10r.get("lpa_i10"), _yfr.get("lpa_yf"))
+                    vpa_v = _first(r.get("vpa"), _i10r.get("vpa_i10"), _yfr.get("vpa_yf"))
+                    pl_v = _first(r.get("pl"), _i10r.get("pl_i10") if (lpa_v is None or float(lpa_v) > 0) else None)
+                    pvp_v = _first(r.get("pvp"), _i10r.get("pvp_i10") if (vpa_v is None or float(vpa_v) > 0) else None)
+                    roe_v = _first(r.get("roe"), _i10r.get("roe_i10"), _yfr.get("roe_yf"))
+                    dy_v = r.get("dy_12m") if (_ok(r.get("dy_12m")) and float(r.get("dy_12m")) > 0) else _first(_i10r.get("dy_i10"), r.get("dy_12m"))
+                    dpa12_v = r.get("dpa_12m") if (_ok(r.get("dpa_12m")) and float(r.get("dpa_12m")) > 0) else _first(
+                        _yfr.get("dpa_12m_yf"),
+                        (float(cot) * float(dy_v) / 100.0) if (_ok(dy_v) and float(dy_v) > 0 and cot) else None,
+                        r.get("dpa_12m"),
+                    )
+
+                    if _ok(pvp_v):
+                        cor_pvp = "#22c55e" if float(pvp_v) < 1 else "#ef4444"
+                        pvp_html = f"<span class='cv' style='color:{cor_pvp}; font-weight:600;'>{fmt_num(float(pvp_v))} {'🟢' if float(pvp_v) < 1 else '🔴'}</span>"
+                    else:
+                        pvp_html = "<span class='cv'>—</span>"
+
+                    sufixo_6a = "*" if 0 < r.get("anos_hist", 0) < 6 else ""
+                    nome_esc_c = html.escape(r["nome"])
+                    setor_exib_c = r.get("setor_nome") or SETOR_CURTO.get(r["setor_t"], r["setor_t"])
+                    setor_badge_c = f"<br><small style='opacity:0.72;'>{html.escape(setor_exib_c)}</small>" if setor_exib_c else ""
+                    estrela_c = " ⭐" if r["ticker"] in fav_set_c else ""
+                    logo_c = html_logo_ativo(r["ticker"], r.get("logo_i10", ""), size=36, radius=7)
+
+                    rows_c.append(
+                        "<tr>"
+                        f"<td><div style='display:flex; align-items:center; gap:10px;'>{logo_c}<div style='min-width:0;'><span style='color:#60a5fa; font-weight:700;'>{html.escape(r['ticker'])}</span>{estrela_c}<br><small style='opacity:0.88;'>{nome_esc_c}</small>{setor_badge_c}</div></div></td>"
+                        f"<td>Qtd: <strong>{_fmt_qtd_cart(r['qtd'])}</strong><br>PM: {_html_pm(r['pm'], cot)}<br>Atual: <strong>R$ {fmt_num(cot)}</strong></td>"
+                        f"<td>Saldo: <strong>R$ {fmt_num(r['saldo'])}</strong><br>Peso: {fmt_num(pct_cart, 1)}%<br>Var: {_fmt_pct_sinal_cart(r['var_pct'], 2)} | Rent: {_fmt_pct_sinal_cart(r['rent_pct'], 2)}</td>"
+                        f"<td>P/L: {_cel_num(pl_v)}<br>P/VP: {pvp_html}<br>ROE: {_cel_num(roe_v, 1, sufixo='%')} | DY: {_cel_num(dy_v, 2, sufixo='%')}</td>"
+                        f"<td>LPA: {_cel_num(lpa_v, 2, 'R$ ')} | VPA: {_cel_num(vpa_v, 2, 'R$ ')}<br>12m: {_cel_num(dpa12_v, 2, 'R$ ')} | 6a: {_cel_num(r.get('dpa_med_6a'), 2, 'R$ ')}<br>Proj: {_cel_num(r.get('dpa_proj'), 2, 'R$ ')}</td>"
+                        f"<td>{html_preco_ms(r['pt_med'], cot, sufixo_6a)}</td>"
+                        f"<td>{html_preco_ms(r['pt_proj'], cot)}</td>"
+                        f"<td>{html_preco_ms(r['pt_bazin'], cot)}</td>"
+                        f"<td>{html_preco_ms(r['graham'], cot)}</td>"
+                        f"{_td_excluir(r['ticker'])}"
+                        "</tr>"
+                    )
+                corpo_rv_html = (
+                    "<div class='cart-wrap'><table class='cart-table' data-cart-resize-key='painel_b3_cart_rv_col_widths_v2'><thead><tr>"
+                    "<th>Ativo / Setor</th><th>Posição<br><small>(Qtd | PM | Atual)</small></th>"
+                    "<th>Saldo & Retorno<br><small>(Peso | Var. | Rent.)</small></th>"
+                    "<th>Indicadores<br><small>(P/L | P/VP | ROE | DY)</small></th>"
+                    "<th>Dados Base<br><small>(LPA | VPA | DPAs)</small></th>"
+                    "<th>PT Médio (6a) & MS</th><th>PT Projetivo & MS</th>"
+                    "<th>PT Bazin (12m) & MS</th><th>Graham & MS</th>"
+                    "<th class='cart-col-del'>Excluir</th>"
+                    f"</tr></thead><tbody>{''.join(rows_c)}</tbody></table></div>"
+                )
             else:
-                rent_rv_bg, rent_rv_fg, rent_rv_bd, seta_rent_rv = "rgba(148,163,184,0.14)", "#ffffff", "rgba(148,163,184,0.34)", "—"
+                corpo_rv_html = _aviso_vazio("Nenhuma ação na carteira. Use <b>➕ Adicionar Lançamento</b> e escolha <b>Ações</b>.")
 
-            # ===== AÇÕES: linhas clicáveis (abre o Raio-X logo abaixo da linha) + filtros por indicador =====
-            _chave_sc_rv = MODO_SCORE_OPCOES.get(st.session_state.get("cart_tab_modo_score_val"), "score_geral")
-            if "cartrv_aberto" not in st.session_state:
-                st.session_state["cartrv_aberto"] = True
-            for _k_def, _v_def in (
-                ("cartrv_busca", ""), ("cartrv_f_setor", []), ("cartrv_f_inds", []),
-                ("cartrv_ord_col", "Saldo (R$)"), ("cartrv_ord_dir", _TAB1_DIR_OPCOES[0]), ("cartrv_max", 50),
-            ):
-                if _k_def not in st.session_state:
-                    st.session_state[_k_def] = _v_def
-
-            def _ao_clicar_linha_cartrv():
-                raw_rv = str(st.session_state.get("cartrv_raiox_bridge", "") or "").strip().upper()
-                st.session_state["cartrv_raiox_bridge"] = ""
-                if not raw_rv:
-                    return
-                tk_rv = raw_rv.split("|")[0].strip()
-                if not tk_rv:
-                    return
-                for k_co in [k for k in st.session_state.keys() if str(k).startswith("cartrv_rx_chart_open_")]:
-                    st.session_state.pop(k_co, None)
-                if st.session_state.get("cartrv_raiox_visivel", False) and st.session_state.get("cartrv_raiox_ativo_sel") == tk_rv:
-                    st.session_state["cartrv_raiox_visivel"] = False
-                else:
-                    st.session_state["cartrv_raiox_ativo_sel"] = tk_rv
-                    st.session_state["cartrv_raiox_visivel"] = True
-
-            def _ao_clicar_cabecalho_cartrv():
-                st.session_state["cartrv_toggle_bridge"] = ""
-                st.session_state["cartrv_aberto"] = not st.session_state.get("cartrv_aberto", True)
-
-            def _limpar_filtros_cartrv():
-                for k_f in [k for k in st.session_state.keys() if str(k).startswith(("cartrv_fmin_", "cartrv_fmax_"))]:
-                    st.session_state.pop(k_f, None)
-                st.session_state["cartrv_busca"] = ""
-                st.session_state["cartrv_f_setor"] = []
-                st.session_state["cartrv_f_inds"] = []
-                st.session_state["cartrv_ord_col"] = "Saldo (R$)"
-                st.session_state["cartrv_ord_dir"] = _TAB1_DIR_OPCOES[0]
-                st.session_state["cartrv_max"] = 50
-
-            st.text_input("cartrv_raiox_bridge_input", key="cartrv_raiox_bridge", label_visibility="collapsed", on_change=_ao_clicar_linha_cartrv)
-            st.text_input("cartrv_toggle_bridge_input", key="cartrv_toggle_bridge", label_visibility="collapsed", on_change=_ao_clicar_cabecalho_cartrv)
-
+            rs_ac = _resumo_secao(itens_acoes)
             st.markdown(
-                "<style>"
-                "div[data-testid='stElementContainer']:has(input[aria-label='cartrv_raiox_bridge_input']),"
-                "div.element-container:has(input[aria-label='cartrv_raiox_bridge_input']),"
-                "div[data-testid='stElementContainer']:has(input[aria-label='cartrv_toggle_bridge_input']),"
-                "div.element-container:has(input[aria-label='cartrv_toggle_bridge_input']){"
-                "position:fixed!important;left:-9999px!important;top:0!important;width:1px!important;height:1px!important;"
-                "opacity:0!important;pointer-events:none!important;overflow:hidden!important;margin:0!important;padding:0!important;}"
-                "div[data-testid='stElementContainer']:has(.cartrv-card-host),div.element-container:has(.cartrv-card-host){"
-                "display:none!important;margin:0!important;padding:0!important;height:0!important;}"
-                "div[data-testid='stVerticalBlockBorderWrapper']:has(.cartrv-card-host){"
-                "border:1px solid rgba(148,163,184,0.26)!important;border-radius:14px!important;"
-                "background:rgba(255,255,255,0.02)!important;box-shadow:0 4px 16px rgba(0,0,0,0.22)!important;"
-                "padding:12px 14px 14px 14px!important;}"
-                ".cartrv-head{list-style:none;cursor:pointer;user-select:none;padding:12px 16px;border-radius:10px;"
-                "background:linear-gradient(90deg,rgba(255,255,255,0.04) 0%,rgba(15,23,42,0.50) 100%);"
-                "display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;transition:background 0.15s ease;}"
-                ".cartrv-head:hover{background:linear-gradient(90deg,rgba(255,255,255,0.065) 0%,rgba(30,41,59,0.58) 100%);}"
-                ".cartrv-head.cartrv-closed .cart-sec-chev{transform:rotate(180deg);}"
-                "div[data-testid='stAppViewContainer'] div[role='tabpanel'] div[data-testid='stVerticalBlockBorderWrapper']:has(.cartrv-card-host) "
-                "div[data-testid='stVerticalBlock'][data-testid='stVerticalBlock'][data-testid='stVerticalBlock']{gap:12px!important;row-gap:12px!important;}"
-                "div[data-testid='stAppViewContainer'] div[role='tabpanel'] "
-                "div[data-testid='stVerticalBlock'][data-testid='stVerticalBlock'][data-testid='stVerticalBlock'][data-testid='stVerticalBlock'][data-testid='stVerticalBlock']"
-                ":has(> div[data-testid='stElementContainer'] .cartrv-zone-host),"
-                "div[data-testid='stAppViewContainer'] div[role='tabpanel'] "
-                "div[data-testid='stVerticalBlock'][data-testid='stVerticalBlock'][data-testid='stVerticalBlock'][data-testid='stVerticalBlock'][data-testid='stVerticalBlock']"
-                ":has(> div[data-testid='stElementContainer'] .cartrv-zone-host) div[data-testid='stVerticalBlock']{gap:0!important;row-gap:0!important;}"
-                ".cartrv-table{table-layout:fixed;width:100%;min-width:1140px;}"
-                ".cartrv-table tbody tr.raiox-row{cursor:pointer;}"
-                ".cartrv-table tbody tr.raiox-row:hover td{background-color:rgba(96,165,250,0.08);}"
-                ".cartrv-table tbody tr.raiox-active-row td{background-color:rgba(59,130,246,0.13)!important;}"
-                "</style>",
+                html_card_secao_carteira(
+                    "S", "background:rgba(245,158,11,0.14); border:1.5px solid rgba(245,158,11,0.55); color:#fbbf24;",
+                    "Ações", "Ativos", rs_ac["n"], "Valor total", rs_ac["saldo"], rs_ac["var"], rs_ac["rent"], rs_ac["pct"], corpo_rv_html,
+                ),
                 unsafe_allow_html=True,
             )
 
-            # ---- catálogo de indicadores filtráveis (tudo que aparece na tabela) ----
-            def _ms_rv(r: dict, chave: str):
-                return calc_ms(r.get(chave), r["cotacao"])
-
-            _cat_ind: dict = {
-                "Quantidade": lambda r: float(r["qtd"]),
-                "Preço médio (R$)": lambda r: float(r["pm"]),
-                "Cotação atual (R$)": lambda r: float(r["cotacao"]),
-                "Saldo (R$)": lambda r: float(r["saldo"]),
-                "Peso na carteira (%)": lambda r: float(r["_peso"]),
-                "Variação (%)": lambda r: float(r["var_pct"]),
-                "Rentabilidade (%)": lambda r: float(r["rent_pct"]),
-                "P/VP": lambda r: r.get("pvp"),
-                "PT Médio 6a (R$)": lambda r: r.get("pt_med"),
-                "MS PT Médio 6a (%)": lambda r: _ms_rv(r, "pt_med"),
-                "PT Projetivo (R$)": lambda r: r.get("pt_proj"),
-                "MS PT Projetivo (%)": lambda r: _ms_rv(r, "pt_proj"),
-                "PT Bazin 12m (R$)": lambda r: r.get("pt_bazin"),
-                "MS PT Bazin (%)": lambda r: _ms_rv(r, "pt_bazin"),
-                "Graham (R$)": lambda r: r.get("graham"),
-                "MS Graham (%)": lambda r: _ms_rv(r, "graham"),
+            # --------------- FIIs, ETFs e BDRs / CRIPTOMOEDAS (tabela leve) ---------------
+            _BADGE_CLASSE = {
+                "FIIs": ("🏢", "#38bdf8"), "ETFs": ("📊", "#a78bfa"), "BDRs": ("🌎", "#34d399"), "Criptomoedas": ("₿", "#fb923c"),
             }
-            if not CART_RV_OCULTAR_INDICADORES:
-                _cat_ind.update({
-                    "P/L": lambda r: r.get("pl"),
-                    "ROE (%)": lambda r: r.get("roe"),
-                    "DY 12m (%)": lambda r: r.get("dy_12m"),
-                    "LPA (R$)": lambda r: r.get("lpa"),
-                    "VPA (R$)": lambda r: r.get("vpa"),
-                    "DPA 12m (R$)": lambda r: r.get("dpa_12m"),
-                    "DPA média 6a (R$)": lambda r: r.get("dpa_med_6a"),
-                    "DPA projetado (R$)": lambda r: r.get("dpa_proj"),
-                })
 
-            def _val_ind_rv(r: dict, lbl: str):
-                try:
-                    v_i = _cat_ind[lbl](r)
-                    if v_i is None:
-                        return None
-                    v_i = float(v_i)
-                    return None if math.isnan(v_i) else v_i
-                except Exception:
-                    return None
+            def _linha_ativo_leve(r: dict, com_prov: bool) -> str:
+                t = r["ticker"]
+                t_exib = t[:-4] if t.endswith("-BRL") else t
+                emoji_c, cor_c = _BADGE_CLASSE.get(r["classe"], ("•", "#94a3b8"))
+                cot = r["cotacao"]
+                pct_l = (r["saldo"] / total_atual * 100) if total_atual > 0 else 0.0
+                logo_l = html_logo_ativo(t_exib, "", size=36, radius=7)
+                nome_l = html.escape(str(r.get("nome") or t_exib))
+                nome_sub = f"<br><small style='opacity:0.88;'>{nome_l}</small>" if nome_l and nome_l != html.escape(t_exib) else ""
+                cel_prov = ""
+                if com_prov:
+                    cel_prov = (
+                        f"<td>DY 12m: {_cel_num(r.get('dy_12m'), 2, sufixo='%')}<br>DPA 12m: {_cel_num(r.get('dpa_12m'), 2, 'R$ ')}"
+                        f"<br>Recebido: <strong>R$ {fmt_num(r['div_tot'])}</strong></td>"
+                    )
+                return (
+                    "<tr>"
+                    f"<td><div style='display:flex; align-items:center; gap:10px;'>{logo_l}<div style='min-width:0;'>"
+                    f"<span style='color:{cor_c}; font-weight:700;'>{html.escape(t_exib)}</span>{nome_sub}"
+                    f"<br><small style='opacity:0.72;'>{emoji_c} {html.escape(r['classe'])}</small></div></div></td>"
+                    f"<td>Qtd: <strong>{_fmt_qtd_cart(r['qtd'])}</strong><br>PM: {_html_pm(r['pm'], cot)}<br>Atual: <strong>R$ {fmt_num(cot)}</strong></td>"
+                    f"<td>Saldo: <strong>R$ {fmt_num(r['saldo'])}</strong><br>Peso: {fmt_num(pct_l, 1)}%<br>Var: {_fmt_pct_sinal_cart(r['var_pct'], 2)} | Rent: {_fmt_pct_sinal_cart(r['rent_pct'], 2)}</td>"
+                    f"{cel_prov}"
+                    f"{_td_excluir(t)}"
+                    "</tr>"
+                )
 
-            def _num_filtro_rv(txt) -> float | None:
-                t_n = str(txt or "").strip().replace("%", "").replace("R$", "").replace(" ", "")
-                if not t_n:
-                    return None
-                if "," in t_n:
-                    t_n = t_n.replace(".", "").replace(",", ".")
-                try:
-                    return float(t_n)
-                except ValueError:
-                    return None
+            def _tabela_ativos_leve(itens: list[dict], chave_resize: str, com_prov: bool) -> str:
+                cab_prov = "<th>Proventos<br><small>(DY 12m | DPA 12m | Recebido)</small></th>" if com_prov else ""
+                return (
+                    f"<div class='cart-wrap'><table class='cart-table' data-cart-resize-key='{chave_resize}'><thead><tr>"
+                    "<th>Ativo / Tipo</th><th>Posição<br><small>(Qtd | PM | Atual)</small></th>"
+                    "<th>Saldo & Retorno<br><small>(Peso | Var. | Rent.)</small></th>"
+                    f"{cab_prov}"
+                    "<th class='cart-col-del'>Excluir</th>"
+                    f"</tr></thead><tbody>{''.join(_linha_ativo_leve(r, com_prov) for r in itens)}</tbody></table></div>"
+                )
 
-            for _r_p in itens_tabela_cart:
-                _r_p["_peso"] = (_r_p["saldo"] / total_atual * 100) if total_atual > 0 else 0.0
-
-            _aberto_rv = bool(st.session_state.get("cartrv_aberto", True))
-            _cls_head_rv = "cart-sec-summary cartrv-head" + ("" if _aberto_rv else " cartrv-closed")
-            header_rv_html = (
-                f"<div class='{_cls_head_rv}' title='Clique para minimizar ou maximizar'>"
-                "<div class='cart-sec-left'>"
-                "<span class='cart-sec-grip'>⋮⋮</span>"
-                "<span class='cart-sec-icon' style='background:rgba(245,158,11,0.14); border:1.5px solid rgba(245,158,11,0.55); color:#fbbf24;'>S</span>"
-                "<span class='cart-sec-title'>Ações</span>"
-                "</div>"
-                "<div class='cart-sec-right'>"
-                "<div class='cart-sec-stat'>"
-                "<span class='cart-sec-stat-lbl'>Ativos</span>"
-                f"<span class='cart-sec-stat-val'>{len(itens_tabela_cart)}</span>"
-                "</div>"
-                "<div class='cart-sec-stat'>"
-                "<span class='cart-sec-stat-lbl'>Valor total</span>"
-                f"<span class='cart-sec-stat-val'>R$ {fmt_num(total_atual_rv)}</span>"
-                "</div>"
-                "<div class='cart-sec-stat' title='Variação de preço sobre o valor investido'>"
-                "<span class='cart-sec-stat-lbl'>Variação ⓘ</span>"
-                f"<span class='cart-sec-stat-val' style='color:{cor_var_rv};'>{fmt_num(var_rv_pct, 2)}% {seta_var_rv}</span>"
-                "</div>"
-                "<div class='cart-sec-stat' title='Rentabilidade total incluindo proventos recebidos'>"
-                "<span class='cart-sec-stat-lbl'>Rentabilidade ⓘ</span>"
-                f"<span class='cart-sec-pill' style='background:{rent_rv_bg}; color:{rent_rv_fg}; border:1px solid {rent_rv_bd};'>{fmt_num(rent_rv_pct, 2)}% {seta_rent_rv}</span>"
-                "</div>"
-                "<div class='cart-sec-stat'>"
-                "<span class='cart-sec-stat-lbl'>% na carteira</span>"
-                f"<span class='cart-sec-stat-val'>◔ {fmt_num(pct_rv_cart, 1)}%</span>"
-                "</div>"
-                "<span class='cart-sec-chev'>⌃</span>"
-                "</div>"
-                "</div>"
+            if itens_fiis:
+                corpo_fii_html = _tabela_ativos_leve(itens_fiis, "painel_b3_cart_fii_col_widths_v1", True)
+            else:
+                corpo_fii_html = _aviso_vazio("Nenhum FII, ETF ou BDR na carteira. Use <b>➕ Adicionar Lançamento</b> e escolha <b>FIIs</b>, <b>ETFs</b> ou <b>BDRs</b>.")
+            rs_fi = _resumo_secao(itens_fiis)
+            st.markdown(
+                html_card_secao_carteira(
+                    "🏢", "background:rgba(56,189,248,0.14); border:1.5px solid rgba(56,189,248,0.55); color:#38bdf8;",
+                    "FIIs, ETFs e BDRs", "Ativos", rs_fi["n"], "Valor total", rs_fi["saldo"], rs_fi["var"], rs_fi["rent"], rs_fi["pct"], corpo_fii_html,
+                ),
+                unsafe_allow_html=True,
             )
 
-            if not itens_tabela_cart:
-                st.markdown(
-                    "<div style='padding:14px 18px; font-size:13px; color:rgba(203,213,225,0.78);'>Nenhuma ação na carteira.</div>",
-                    unsafe_allow_html=True,
-                )
+            if itens_cripto:
+                corpo_cr_html = _tabela_ativos_leve(itens_cripto, "painel_b3_cart_cripto_col_widths_v1", False)
             else:
-              with st.container(border=True):
-                st.markdown("<span class='cartrv-card-host' style='display:none;'></span>", unsafe_allow_html=True)
-                st.markdown(header_rv_html, unsafe_allow_html=True)
+                corpo_cr_html = _aviso_vazio("Nenhuma criptomoeda na carteira. Use <b>➕ Adicionar Lançamento</b> e escolha <b>Criptomoedas</b>.")
+            rs_cr = _resumo_secao(itens_cripto)
+            st.markdown(
+                html_card_secao_carteira(
+                    "₿", "background:rgba(251,146,60,0.14); border:1.5px solid rgba(251,146,60,0.55); color:#fb923c;",
+                    "Criptomoedas", "Ativos", rs_cr["n"], "Valor total", rs_cr["saldo"], rs_cr["var"], rs_cr["rent"], rs_cr["pct"], corpo_cr_html,
+                ),
+                unsafe_allow_html=True,
+            )
 
-                if _aberto_rv:
-                    # ---------- filtros ----------
-                    _setores_rv = sorted({
-                        (r.get("setor_nome") or SETOR_CURTO.get(r["setor_t"], r["setor_t"]) or "—") for r in itens_tabela_cart
-                    })
-                    st.session_state["cartrv_f_setor"] = [x for x in st.session_state.get("cartrv_f_setor", []) if x in _setores_rv]
-                    st.session_state["cartrv_f_inds"] = [x for x in st.session_state.get("cartrv_f_inds", []) if x in _cat_ind]
-                    c_f1, c_f2, c_f3 = st.columns([1.1, 1.2, 1.9], vertical_alignment="bottom")
-                    with c_f1:
-                        busca_rv = st.text_input("Buscar ativo", placeholder="🔍 PETR, BBAS...", key="cartrv_busca")
-                    with c_f2:
-                        sel_setores_rv = st.multiselect("Setor", options=_setores_rv, placeholder="Todos os setores", key="cartrv_f_setor")
-                    with c_f3:
-                        sel_inds_rv = st.multiselect(
-                            "Filtrar por indicador",
-                            options=list(_cat_ind.keys()),
-                            placeholder="Escolha um ou mais indicadores (ex.: P/VP, Saldo, MS Graham)",
-                            key="cartrv_f_inds",
-                        )
-
-                    faixas_rv: dict[str, tuple[float | None, float | None]] = {}
-                    for lbl_ind in sel_inds_rv:
-                        _sk_rv = hashlib.md5(lbl_ind.encode("utf-8")).hexdigest()[:8]
-                        c_r0, c_r1, c_r2 = st.columns([1.6, 1.0, 1.0], vertical_alignment="center")
-                        with c_r0:
-                            st.markdown(f"<div style='font-size:13px; font-weight:600;'>{html.escape(lbl_ind)}</div>", unsafe_allow_html=True)
-                        with c_r1:
-                            v_min_t = st.text_input("Mínimo", placeholder="Mínimo", key=f"cartrv_fmin_{_sk_rv}", label_visibility="collapsed")
-                        with c_r2:
-                            v_max_t = st.text_input("Máximo", placeholder="Máximo", key=f"cartrv_fmax_{_sk_rv}", label_visibility="collapsed")
-                        faixas_rv[lbl_ind] = (_num_filtro_rv(v_min_t), _num_filtro_rv(v_max_t))
-
-                    _opcoes_ord_rv = ["Saldo (R$)"] + [k for k in _cat_ind.keys() if k != "Saldo (R$)"] + ["Ticker (A-Z)"]
-                    if st.session_state.get("cartrv_ord_col") not in _opcoes_ord_rv:
-                        st.session_state["cartrv_ord_col"] = "Saldo (R$)"
-                    c_o1, c_o2, c_o3, c_o4 = st.columns([1.5, 1.3, 0.8, 0.9], vertical_alignment="bottom")
-                    with c_o1:
-                        ord_col_rv = st.selectbox("Ordenar por", _opcoes_ord_rv, key="cartrv_ord_col")
-                    with c_o2:
-                        ord_dir_rv = st.selectbox("Ordem", _TAB1_DIR_OPCOES, key="cartrv_ord_dir", format_func=lambda x: x.split(" (")[0])
-                    with c_o3:
-                        max_rv = st.number_input("Exibir", min_value=0, max_value=1000, step=10, key="cartrv_max")
-                    with c_o4:
-                        st.button("Limpar filtros ↺", key="btn_limpar_cartrv", on_click=_limpar_filtros_cartrv, use_container_width=True)
-
-                    # ---------- aplica filtros e ordenação ----------
-                    lista_rv = list(itens_tabela_cart)
-                    termo_rv = str(busca_rv or "").strip().upper()
-                    if termo_rv:
-                        lista_rv = [r for r in lista_rv if termo_rv in r["ticker"].upper() or termo_rv in str(r.get("nome", "")).upper()]
-                    if sel_setores_rv:
-                        lista_rv = [
-                            r for r in lista_rv
-                            if (r.get("setor_nome") or SETOR_CURTO.get(r["setor_t"], r["setor_t"]) or "—") in sel_setores_rv
-                        ]
-                    for lbl_ind, (v_min_f, v_max_f) in faixas_rv.items():
-                        if v_min_f is None and v_max_f is None:
-                            continue
-                        def _passa_faixa(r, _l=lbl_ind, _mn=v_min_f, _mx=v_max_f):
-                            v_x = _val_ind_rv(r, _l)
-                            if v_x is None:
-                                return False
-                            if _mn is not None and v_x < _mn:
-                                return False
-                            if _mx is not None and v_x > _mx:
-                                return False
-                            return True
-                        lista_rv = [r for r in lista_rv if _passa_faixa(r)]
-
-                    reverso_rv = str(ord_dir_rv).startswith("Decrescente")
-                    if ord_col_rv == "Ticker (A-Z)":
-                        lista_rv.sort(key=lambda r: r["ticker"], reverse=reverso_rv)
-                    else:
-                        _com_val = [(r, _val_ind_rv(r, ord_col_rv)) for r in lista_rv]
-                        _ordenaveis = sorted([t for t in _com_val if t[1] is not None], key=lambda t: t[1], reverse=reverso_rv)
-                        lista_rv = [t[0] for t in _ordenaveis] + [t[0] for t in _com_val if t[1] is None]
-                    exibir_rv = lista_rv if int(max_rv) == 0 else lista_rv[:int(max_rv)]
-
-                    st.markdown(
-                        f"<div style='font-size:13px; opacity:0.75;'>{len(exibir_rv)} de {len(itens_tabela_cart)} ativos"
-                        " · clique em uma linha para abrir/fechar as opções do ativo</div>",
-                        unsafe_allow_html=True,
-                    )
-
-                    # ---------- monta as linhas ----------
-                    opcoes_rx_rv = [r["ticker"] for r in exibir_rv]
-                    _rx_vis_rv = bool(st.session_state.get("cartrv_raiox_visivel", False))
-                    _rx_sel_rv = st.session_state.get("cartrv_raiox_ativo_sel")
-                    if _rx_sel_rv not in opcoes_rx_rv:
-                        _rx_vis_rv = False
-
-                    def _tr_acao_cart(r: dict, ativa: bool) -> str:
-                        cot = r["cotacao"]
-                        pct_cart = r["_peso"]
-                        pm_rnd = round(float(r["pm"]), 2)
-                        cot_rnd = round(float(cot), 2)
-                        cor_pm = "#22c55e" if pm_rnd > cot_rnd else ("#ef4444" if pm_rnd < cot_rnd else "#ffffff")
-                        pm_html = f"<span style='color:{cor_pm}; font-weight:600;'>R$ {fmt_num(r['pm'])}</span>"
-                        var_html_c = _fmt_pct_sinal_cart(r["var_pct"], 2)
-                        rent_html_c = _fmt_pct_sinal_cart(r["rent_pct"], 2)
-                        if r["pvp"] is not None:
-                            cor_pvp = "#22c55e" if r["pvp"] < 1 else "#ef4444"
-                            pvp_html = f"<span style='color:{cor_pvp}; font-weight:600;'>{fmt_num(r['pvp'])} {'🟢' if r['pvp'] < 1 else '🔴'}</span>"
-                        else:
-                            pvp_html = "N/A"
-
-                        if CART_RV_OCULTAR_INDICADORES:
-                            ind_cell = f"P/L: <br>P/VP: {pvp_html}<br>ROE: | DY: "
-                            base_cell = "LPA: | VPA: <br>12m: | 6a: <br>Proj: "
-                        else:
-                            pl_h = f"<span style='color:{_cor_sinal_cart(r['pl'], 2)}; font-weight:600;'>{fmt_num(r['pl'])}</span>" if r["pl"] is not None else "N/A"
-                            roe_h = f"<span style='color:{_cor_sinal_cart(r['roe'], 1)}; font-weight:600;'>{fmt_num(r['roe'], 1)}%</span>" if r["roe"] is not None else "N/A"
-                            dy_h = f"<span style='color:{_cor_sinal_cart(r['dy_12m'], 2)}; font-weight:600;'>{fmt_num(r['dy_12m'])}%</span>"
-                            lpa_h = f"<span style='color:{_cor_sinal_cart(r['lpa'], 2)}; font-weight:600;'>R$ {fmt_num(r['lpa'])}</span>" if r["lpa"] is not None else "N/A"
-                            vpa_h = f"<span style='color:{_cor_sinal_cart(r['vpa'], 2)}; font-weight:600;'>R$ {fmt_num(r['vpa'])}</span>" if r["vpa"] is not None else "N/A"
-                            d12_h = f"<span style='color:{_cor_sinal_cart(r['dpa_12m'], 2)}; font-weight:600;'>R$ {fmt_num(r['dpa_12m'])}</span>"
-                            d6_h = f"<span style='color:{_cor_sinal_cart(r['dpa_med_6a'], 2)}; font-weight:600;'>R$ {fmt_num(r['dpa_med_6a'])}</span>" if r["dpa_med_6a"] is not None else "—"
-                            dp_h = f"<span style='color:{_cor_sinal_cart(r['dpa_proj'], 2)}; font-weight:600;'>R$ {fmt_num(r['dpa_proj'])}</span>" if r["dpa_proj"] is not None else "—"
-                            ind_cell = f"P/L: {pl_h}<br>P/VP: {pvp_html}<br>ROE: {roe_h} | DY: {dy_h}"
-                            base_cell = f"LPA: {lpa_h} | VPA: {vpa_h}<br>12m: {d12_h} | 6a: {d6_h}<br>Proj: {dp_h}"
-
-                        sufixo_6a = "*" if 0 < r["anos_hist"] < 6 else ""
-                        nome_esc_c = html.escape(r["nome"])
-                        setor_exib_c = r.get("setor_nome") or SETOR_CURTO.get(r["setor_t"], r["setor_t"])
-                        setor_badge_c = f"<br><small style='opacity:0.72;'>{html.escape(setor_exib_c)}</small>" if setor_exib_c else ""
-                        estrela_c = " ⭐" if r["ticker"] in fav_set_rv else ""
-                        logo_c = html_logo_ativo(r["ticker"], r.get("logo_i10", ""), size=36, radius=7)
-                        qtd_fmt = int(r["qtd"]) if float(r["qtd"]).is_integer() else r["qtd"]
-                        cls_tr = "raiox-row raiox-active-row" if ativa else "raiox-row"
-                        tk_attr = html.escape(r["ticker"], quote=True)
-                        return (
-                            f"<tr class='{cls_tr}' data-raiox-ticker='{tk_attr}' data-vt-scope='cartrv'>"
-                            f"<td><div style='display:flex; align-items:center; gap:10px;'>{logo_c}<div style='min-width:0;'><span style='color:#60a5fa; font-weight:700;'>{html.escape(r['ticker'])}</span>{estrela_c}<br><small style='opacity:0.88;'>{nome_esc_c}</small>{setor_badge_c}</div></div></td>"
-                            f"<td>Qtd: <strong>{qtd_fmt}</strong><br>PM: {pm_html}<br>Atual: <strong>R$ {fmt_num(cot)}</strong></td>"
-                            f"<td>Saldo: <strong>R$ {fmt_num(r['saldo'])}</strong><br>Peso: {fmt_num(pct_cart, 1)}%<br>Var: {var_html_c} | Rent: {rent_html_c}</td>"
-                            f"<td>{ind_cell}</td>"
-                            f"<td>{base_cell}</td>"
-                            f"<td>{html_preco_ms(r['pt_med'], cot, sufixo_6a)}</td>"
-                            f"<td>{html_preco_ms(r['pt_proj'], cot)}</td>"
-                            f"<td>{html_preco_ms(r['pt_bazin'], cot)}</td>"
-                            f"<td>{html_preco_ms(r['graham'], cot)}</td>"
-                            "</tr>"
-                        )
-
-                    fav_set_rv = set(st.session_state.get("favoritos", []))
-                    _colgroup_rv = "<colgroup>" + "".join(f"<col style='width:{w}%'>" for w in (19, 9.5, 12.5, 10, 10.5, 9.5, 9.5, 9.5, 10)) + "</colgroup>"
-                    _thead_rv = (
-                        "<thead><tr>"
-                        "<th>Ativo / Setor</th><th>Posição<br><small>(Qtd | PM | Atual)</small></th>"
-                        "<th>Saldo & Retorno<br><small>(Peso | Var. | Rent.)</small></th>"
-                        "<th>Indicadores<br><small>(P/L | P/VP | ROE | DY)</small></th>"
-                        "<th>Dados Base<br><small>(LPA | VPA | DPAs)</small></th>"
-                        "<th>PT Médio (6a) & MS</th><th>PT Projetivo & MS</th>"
-                        "<th>PT Bazin (12m) & MS</th><th>Graham & MS</th>"
-                        "</tr></thead>"
-                    )
-
-                    def _tabela_rv_html(linhas: list[str], com_thead: bool) -> str:
-                        return (
-                            "<div class='cart-wrap'><table class='cart-table cartrv-table' data-vt-scope='cartrv'>"
-                            f"{_colgroup_rv}{_thead_rv if com_thead else ''}<tbody>{''.join(linhas)}</tbody></table></div>"
-                        )
-
-                    if not exibir_rv:
-                        st.warning("Nenhuma ação corresponde aos filtros aplicados.")
-                    else:
-                        linhas_rv = [_tr_acao_cart(r, _rx_vis_rv and r["ticker"] == _rx_sel_rv) for r in exibir_rv]
-                        idx_split_rv = opcoes_rx_rv.index(_rx_sel_rv) if _rx_vis_rv else None
-                        with st.container():
-                            st.markdown("<span class='raiox-table-host' data-vt-scope='cartrv' style='display:none;'></span><span class='cartrv-zone-host' style='display:none;'></span>", unsafe_allow_html=True)
-                            if idx_split_rv is None:
-                                st.markdown(_tabela_rv_html(linhas_rv, True), unsafe_allow_html=True)
-                                st.markdown("<span class='raiox-current-marker' id='raiox-closed-cartrv' style='display:none;'></span>", unsafe_allow_html=True)
-                            else:
-                                st.markdown(_tabela_rv_html(linhas_rv[:idx_split_rv + 1], True), unsafe_allow_html=True)
-                                _rx_ctx_rv = (
-                                    st.container(key=f"cartrv_rx_box_{_rx_sel_rv}")
-                                    if "key" in inspect.signature(st.container).parameters
-                                    else st.container()
-                                )
-                                with _rx_ctx_rv:
-                                    st.markdown(
-                                        f"<span class='raiox-current-marker' id='raiox-current-cartrv-{html.escape(_rx_sel_rv, quote=True)}' style='display:none;'></span>"
-                                        "<span class='raiox-indent-host' style='display:none;'></span>",
-                                        unsafe_allow_html=True,
-                                    )
-                                    _base_rx = next(r for r in exibir_rv if r["ticker"] == _rx_sel_rv)
-                                    _item_rx = {**_base_rx, "pos_ranking": None, "score_ativo": _base_rx.get(_chave_sc_rv, _base_rx.get("score_geral"))}
-                                    render_grafico_e_tabela_ativo(
-                                        _rx_sel_rv,
-                                        _item_rx["nome"],
-                                        base_ativo=_item_rx,
-                                        key_prefix="cartrv_rx",
-                                        modo_score_chave=_chave_sc_rv,
-                                        mostrar_cabecalho=False,
-                                        expandir_padrao=False,
-                                    )
-                                if idx_split_rv + 1 < len(linhas_rv):
-                                    st.markdown(_tabela_rv_html(linhas_rv[idx_split_rv + 1:], False), unsafe_allow_html=True)
-
+            # ------------------------- RENDA FIXA -------------------------
             itens_tabela_rf.sort(key=lambda x: x["valor_liquido"], reverse=True)
             rent_rf_tot_pct = ((total_liquido_rf / total_investido_rf) - 1) * 100 if total_investido_rf > 0 else 0.0
             pct_rf_cart = (total_liquido_rf / total_atual * 100) if total_atual > 0 else 0.0
-            if rent_rf_tot_pct > 0:
-                rent_rf_bg, rent_rf_fg, rent_rf_bd, seta_rent_rf = "rgba(16,185,129,0.18)", "#34d399", "rgba(16,185,129,0.42)", "↗"
-            elif rent_rf_tot_pct < 0:
-                rent_rf_bg, rent_rf_fg, rent_rf_bd, seta_rent_rf = "rgba(239,68,68,0.18)", "#f87171", "rgba(239,68,68,0.42)", "↘"
-            else:
-                rent_rf_bg, rent_rf_fg, rent_rf_bd, seta_rent_rf = "rgba(148,163,184,0.14)", "#cbd5e1", "rgba(148,163,184,0.34)", "—"
 
             if itens_tabela_rf:
                 rows_rf = []
@@ -15987,6 +15895,7 @@ with tab3:
                         f"<td><strong>R$ {fmt_num(rf['valor_bruto'])}</strong><br><small style='color:#22c55e;'>+R$ {fmt_num(rf['ganho_bruto'])}</small></td>"
                         f"<td>R$ {fmt_num(imp_rf)}</td>"
                         f"<td><strong style='color:#22c55e;'>R$ {fmt_num(rf['valor_liquido'])}</strong><br><small style='color:#22c55e; font-weight:600;'>{rf['rent_liq_pct']:+.2f}%</small> · <small>Peso {fmt_num(pct_cart_rf, 1)}%</small></td>"
+                        f"{_td_excluir(rf['ticker'])}"
                         "</tr>"
                     )
                 cdi_rodape_rf = (
@@ -15995,123 +15904,24 @@ with tab3:
                     else ""
                 )
                 corpo_rf_html = (
-                    "<div class='cart-wrap'><table class='cart-table' data-cart-resize-key='painel_b3_cart_rf_col_widths_v1'><thead><tr>"
+                    "<div class='cart-wrap'><table class='cart-table' data-cart-resize-key='painel_b3_cart_rf_col_widths_v2'><thead><tr>"
                     "<th>Título / Instituição</th><th>Rentabilidade & Vencimento</th>"
                     "<th>Aplicação & Faixa IR</th><th>Valor Aplicado</th>"
                     "<th>Valor Bruto & Rend.</th><th>IR / IOF Est.</th>"
                     "<th>Valor Líquido & Rentab.</th>"
+                    "<th class='cart-col-del'>Excluir</th>"
                     f"</tr></thead><tbody>{''.join(rows_rf)}</tbody></table></div>{cdi_rodape_rf}"
                 )
             else:
-                corpo_rf_html = (
-                    "<div style='padding:14px 18px; font-size:13px; color:rgba(203,213,225,0.78);'>"
-                    "Nenhum título de Renda Fixa. Use <b>➕ Adicionar Lançamento</b> e escolha <b>Renda Fixa (CDB / LCI / LCA)</b>."
-                    "</div>"
-                )
+                corpo_rf_html = _aviso_vazio("Nenhum título de Renda Fixa. Use <b>➕ Adicionar Lançamento</b> e escolha <b>Renda Fixa (CDB / LCI / LCA)</b>.")
 
-            html_card_rf = (
-                "<details class='cart-sec-card' open>"
-                "<summary class='cart-sec-summary' title='Clique para minimizar ou maximizar'>"
-                "<div class='cart-sec-left'>"
-                "<span class='cart-sec-grip'>⋮⋮</span>"
-                "<span class='cart-sec-icon' style='background:rgba(59,130,246,0.15); border:1.5px solid rgba(59,130,246,0.55); color:#60a5fa;'>🏦</span>"
-                "<span class='cart-sec-title'>Renda Fixa</span>"
-                "</div>"
-                "<div class='cart-sec-right'>"
-                "<div class='cart-sec-stat'>"
-                "<span class='cart-sec-stat-lbl'>Títulos</span>"
-                f"<span class='cart-sec-stat-val'>{len(itens_tabela_rf)}</span>"
-                "</div>"
-                "<div class='cart-sec-stat'>"
-                "<span class='cart-sec-stat-lbl'>Valor líquido</span>"
-                f"<span class='cart-sec-stat-val'>R$ {fmt_num(total_liquido_rf)}</span>"
-                "</div>"
-                "<div class='cart-sec-stat' title='Rentabilidade líquida acumulada descontando IR/IOF'>"
-                "<span class='cart-sec-stat-lbl'>Rentabilidade ⓘ</span>"
-                f"<span class='cart-sec-pill' style='background:{rent_rf_bg}; color:{rent_rf_fg}; border:1px solid {rent_rf_bd};'>{fmt_num(rent_rf_tot_pct, 2)}% {seta_rent_rf}</span>"
-                "</div>"
-                "<div class='cart-sec-stat'>"
-                "<span class='cart-sec-stat-lbl'>% na carteira</span>"
-                f"<span class='cart-sec-stat-val'>◔ {fmt_num(pct_rf_cart, 1)}%</span>"
-                "</div>"
-                "<span class='cart-sec-chev'>⌃</span>"
-                "</div>"
-                "</summary>"
-                f"{corpo_rf_html}"
-                "</details>"
-            )
             st.markdown(
-                html_card_rf,
-                    unsafe_allow_html=True,
-                )
-
-            if lotes_rf_ativos:
-                with st.expander("✏️ Editar nome / banco dos títulos de Renda Fixa", expanded=False):
-                    st.caption(
-                        "Se o banco veio como “MeuPluggy” (ou errado), corrija aqui. O nome fica salvo na sua conta e é "
-                        "reaplicado automaticamente nas próximas sincronizações."
-                    )
-                    _rf_tks = list(dict.fromkeys(lt["ticker"] for lt in lotes_rf_ativos))
-                    _rf_inst_por_tk: dict[str, str] = {}
-                    for _lt in lotes_rf_ativos:
-                        _rf_inst_por_tk.setdefault(_lt["ticker"], str(_lt.get("instituicao") or ""))
-
-                    def _aplicar_renomeio_rf(pares: list[tuple[str, str, str, str]], alias_inst: dict[str, str] | None = None):
-                        """pares: (ticker_antigo, ticker_novo, inst_antiga, inst_nova)"""
-                        mapa_al = dict(st.session_state.get("rf_nomes_custom", {}) or {})
-                        for tk_old, tk_new, _inst_old, inst_new in pares:
-                            for _l in st.session_state["lancamentos"]:
-                                if _eh_renda_fixa(_l.get("tipo_ativo", "")) and str(_l.get("ticker") or "").strip() == tk_old:
-                                    _l["ticker"] = tk_new
-                                    _l["instituicao"] = inst_new
-                            if tk_new != tk_old:
-                                achou_al = False
-                                for k_al, v_al in list(mapa_al.items()):
-                                    if v_al == tk_old and not k_al.startswith("inst::"):
-                                        mapa_al[k_al] = tk_new
-                                        achou_al = True
-                                if not achou_al:
-                                    mapa_al[tk_old] = tk_new
-                        for k_i, v_i in (alias_inst or {}).items():
-                            mapa_al[f"inst::{k_i}"] = v_i
-                        st.session_state["rf_nomes_custom"] = mapa_al
-                        salvar_dados_usuario_nuvem()
-                        st.rerun()
-
-                    _insts_rf = sorted({v for v in _rf_inst_por_tk.values() if v})
-                    if _insts_rf:
-                        st.markdown("**Trocar o banco de todos os títulos de uma vez**")
-                        c_bk1, c_bk2, c_bk3 = st.columns([1.2, 1.2, 0.9], vertical_alignment="bottom")
-                        with c_bk1:
-                            _inst_de = st.selectbox("Banco atual", _insts_rf, key="rf_bulk_inst_de")
-                        with c_bk2:
-                            _inst_para = st.text_input("Novo nome do banco", placeholder="Ex.: PicPay, Nubank...", key="rf_bulk_inst_para").strip()
-                        with c_bk3:
-                            if st.button("Aplicar em todos", key="rf_bulk_aplicar", use_container_width=True, disabled=not _inst_para):
-                                _pares_b = []
-                                for _tk in _rf_tks:
-                                    if _rf_inst_por_tk.get(_tk) == _inst_de:
-                                        _tk_novo = _tk.replace(_inst_de, _inst_para) if _inst_de and _inst_de in _tk else _tk
-                                        _pares_b.append((_tk, _tk_novo, _inst_de, _inst_para))
-                                _aplicar_renomeio_rf(_pares_b, alias_inst={_inst_de: _inst_para})
-
-                    st.markdown("**Editar título por título**")
-                    with st.form("form_edit_rf_nomes"):
-                        _edits_rf: list[tuple[str, str, str, str]] = []
-                        for _tk in _rf_tks:
-                            _hid = hashlib.md5(_tk.encode("utf-8")).hexdigest()[:8]
-                            c_e1, c_e2 = st.columns([2.2, 1.0])
-                            with c_e1:
-                                _novo_nome = st.text_input("Nome do título", value=_tk, key=f"rf_edit_nome_{_hid}")
-                            with c_e2:
-                                _novo_inst = st.text_input("Banco", value=_rf_inst_por_tk.get(_tk, ""), key=f"rf_edit_inst_{_hid}")
-                            _edits_rf.append((_tk, _novo_nome.strip(), _rf_inst_por_tk.get(_tk, ""), _novo_inst.strip()))
-                        if st.form_submit_button("💾 Salvar nomes", type="primary"):
-                            _pares_e = [(a, (b or a), c, d) for a, b, c, d in _edits_rf if (b and b != a) or d != c]
-                            if _pares_e:
-                                _aplicar_renomeio_rf(_pares_e)
-                            else:
-                                st.info("Nenhuma alteração para salvar.")
+                html_card_secao_carteira(
+                    "🏦", "background:rgba(59,130,246,0.15); border:1.5px solid rgba(59,130,246,0.55); color:#60a5fa;",
+                    "Renda Fixa", "Títulos", len(itens_tabela_rf), "Valor líquido", total_liquido_rf, None, rent_rf_tot_pct, pct_rf_cart, corpo_rf_html,
+                ),
+                unsafe_allow_html=True,
+            )
 
             with st.expander("🧭 Assistente de Aporte Inteligente — Sugestão de Onde Aportar este Mês", expanded=False):
                 st.markdown(
@@ -16217,7 +16027,7 @@ with tab3:
 
                 incluir_favs_ap = (origem_ap == op_origem_ap[1])
                 incluir_besst_ap = (origem_ap == op_origem_ap[2])
-                pool_bruto = [dict(x) for x in itens_tabela_cart]
+                pool_bruto = [dict(x) for x in itens_acoes]
                 tks_no_pool = {x["ticker"] for x in pool_bruto}
 
                 if incluir_favs_ap:
@@ -16552,7 +16362,7 @@ with tab3:
                             unsafe_allow_html=True,
                         )
 
-            if itens_tabela_cart:
+            if itens_acoes:
                 if "cart_tab_modo_score_val" not in st.session_state or st.session_state["cart_tab_modo_score_val"] not in MODO_SCORE_OPCOES:
                     st.session_state["cart_tab_modo_score_val"] = list(MODO_SCORE_OPCOES.keys())[0]
                 if "cart_tab_filtro_ver_tab" not in st.session_state:
@@ -16568,7 +16378,7 @@ with tab3:
 
                 _chave_sc_cart = MODO_SCORE_OPCOES.get(st.session_state["cart_tab_modo_score_val"], "score_geral")
                 _res_cart_ord = sorted(
-                    itens_tabela_cart,
+                    itens_acoes,
                     key=lambda x: (1 if x.get("_rankeado") else 0, _score_ordem(x, _chave_sc_cart), _score_ordem(x, "score_lp"), _score_ordem(x, "score_geral")),
                     reverse=True,
                 )
@@ -16629,6 +16439,9 @@ with tab3:
                     modal_confirmar_rankear(list(st.session_state.get("_cart_exibir_tickers", [])), mesclar=True)
                 st.markdown(_CSS_TABELA_RAIOX, unsafe_allow_html=True)
 
+                # Streamlit não aceita expander dentro de expander: o bloco de filtros nasce neste container,
+                # posicionado logo acima da tabela, e é preenchido mais abaixo.
+                _ph_filtros_cart = st.container()
                 with st.expander(f"📋 Tabela Comparativa ({len(resultados_cart_tab)} ativos no filtro) — clique para minimizar/maximizar | clique em qualquer linha para abrir/fechar o Raio-X", expanded=True):
                     with st.container(border=True):
                         st.markdown(
@@ -16667,67 +16480,68 @@ with tab3:
 
                         st.markdown("<div style='margin:2px 0; border-top:1px solid rgba(128,128,128,0.22);'></div>", unsafe_allow_html=True)
 
-                        c_busca_c, c_ver_c, c_ord1_c, c_ord2_c, c_ord3_c = st.columns([1.35, 1.35, 1.25, 1.05, 0.8], vertical_alignment="bottom")
-                        with c_busca_c:
-                            busca_reset_id_c = st.session_state.get("cart_tab_busca_reset", 0)
-                            busca_key_c = "cart_busca_live" if busca_reset_id_c == 0 else f"cart_busca_live_{busca_reset_id_c}"
-                            if "value" in inspect.signature(st_keyup).parameters:
-                                busca_tabela_c = st_keyup("Buscar ativo", value="", placeholder="🔍 PETR, BBAS...", debounce=200, key=busca_key_c)
+                        with _ph_filtros_cart, st.expander("🔎 Filtros e ordenação — clique para expandir/minimizar", expanded=False):
+                            c_busca_c, c_ver_c, c_ord1_c, c_ord2_c, c_ord3_c = st.columns([1.35, 1.35, 1.25, 1.05, 0.8], vertical_alignment="bottom")
+                            with c_busca_c:
+                                busca_reset_id_c = st.session_state.get("cart_tab_busca_reset", 0)
+                                busca_key_c = "cart_busca_live" if busca_reset_id_c == 0 else f"cart_busca_live_{busca_reset_id_c}"
+                                if "value" in inspect.signature(st_keyup).parameters:
+                                    busca_tabela_c = st_keyup("Buscar ativo", value="", placeholder="🔍 PETR, BBAS...", debounce=200, key=busca_key_c)
+                                else:
+                                    busca_tabela_c = st_keyup("Buscar ativo", placeholder="🔍 PETR, BBAS...", debounce=200, key=busca_key_c)
+                            with c_ver_c:
+                                st.multiselect(
+                                    "Veredito",
+                                    options=VEREDITOS_OPCOES,
+                                    placeholder="Todos os vereditos",
+                                    key="cart_tab_filtro_ver_tab",
+                                )
+                            with c_ord1_c:
+                                col_escolhida_c = st.selectbox(
+                                    "Ordenar por",
+                                    _ord_keys_c,
+                                    key="cart_tab_ord_col",
+                                    format_func=lambda x: x.split(" (")[0],
+                                )
+                            with c_ord2_c:
+                                direcao_c = st.selectbox(
+                                    "Ordem",
+                                    _TAB1_DIR_OPCOES,
+                                    key="cart_tab_ord_dir",
+                                    format_func=lambda x: x.split(" (")[0],
+                                )
+                            with c_ord3_c:
+                                max_linhas_c = st.number_input("Exibir", min_value=0, max_value=1000, step=10, key="cart_tab_max_linhas")
+
+                            lista_tab_c = resultados_cart_tab
+                            if busca_tabela_c and busca_tabela_c.strip():
+                                termo_c = busca_tabela_c.strip().upper()
+                                lista_tab_c = [r for r in resultados_cart_tab if termo_c in r["ticker"] or termo_c in r["nome"].upper()]
+
+                            chave_ord_c = _TAB1_ORD_OPCOES[col_escolhida_c]
+                            reverso_c = direcao_c.startswith("Decrescente")
+                            _cart_tem_rk = any(r.get("_rankeado") for r in lista_tab_c)
+                            if chave_ord_c in ("score_ativo", "score_geral", "score_lp", "score_cp") and _cart_tem_rk:
+                                rk_part_c = sort_resultados([r for r in lista_tab_c if r.get("_rankeado")], chave_ord_c, reverso_c)
+                                un_part_c = sort_resultados([r for r in lista_tab_c if not r.get("_rankeado")], chave_ord_c, reverso_c)
+                                resultados_ordenados_c = rk_part_c + un_part_c
                             else:
-                                busca_tabela_c = st_keyup("Buscar ativo", placeholder="🔍 PETR, BBAS...", debounce=200, key=busca_key_c)
-                        with c_ver_c:
-                            st.multiselect(
-                                "Veredito",
-                                options=VEREDITOS_OPCOES,
-                                placeholder="Todos os vereditos",
-                                key="cart_tab_filtro_ver_tab",
-                            )
-                        with c_ord1_c:
-                            col_escolhida_c = st.selectbox(
-                                "Ordenar por",
-                                _ord_keys_c,
-                                key="cart_tab_ord_col",
-                                format_func=lambda x: x.split(" (")[0],
-                            )
-                        with c_ord2_c:
-                            direcao_c = st.selectbox(
-                                "Ordem",
-                                _TAB1_DIR_OPCOES,
-                                key="cart_tab_ord_dir",
-                                format_func=lambda x: x.split(" (")[0],
-                            )
-                        with c_ord3_c:
-                            max_linhas_c = st.number_input("Exibir", min_value=0, max_value=1000, step=10, key="cart_tab_max_linhas")
+                                resultados_ordenados_c = sort_resultados(lista_tab_c, chave_ord_c, reverso_c)
+                            exibir_c = resultados_ordenados_c if max_linhas_c == 0 else resultados_ordenados_c[:int(max_linhas_c)]
+                            st.session_state["_cart_exibir_tickers"] = [r["ticker"] for r in exibir_c]
 
-                        lista_tab_c = resultados_cart_tab
-                        if busca_tabela_c and busca_tabela_c.strip():
-                            termo_c = busca_tabela_c.strip().upper()
-                            lista_tab_c = [r for r in resultados_cart_tab if termo_c in r["ticker"] or termo_c in r["nome"].upper()]
-
-                        chave_ord_c = _TAB1_ORD_OPCOES[col_escolhida_c]
-                        reverso_c = direcao_c.startswith("Decrescente")
-                        _cart_tem_rk = any(r.get("_rankeado") for r in lista_tab_c)
-                        if chave_ord_c in ("score_ativo", "score_geral", "score_lp", "score_cp") and _cart_tem_rk:
-                            rk_part_c = sort_resultados([r for r in lista_tab_c if r.get("_rankeado")], chave_ord_c, reverso_c)
-                            un_part_c = sort_resultados([r for r in lista_tab_c if not r.get("_rankeado")], chave_ord_c, reverso_c)
-                            resultados_ordenados_c = rk_part_c + un_part_c
-                        else:
-                            resultados_ordenados_c = sort_resultados(lista_tab_c, chave_ord_c, reverso_c)
-                        exibir_c = resultados_ordenados_c if max_linhas_c == 0 else resultados_ordenados_c[:int(max_linhas_c)]
-                        st.session_state["_cart_exibir_tickers"] = [r["ticker"] for r in exibir_c]
-
-                        c_ft_cnt_c, c_ft_limp_c = st.columns([3.0, 1.2], vertical_alignment="center")
-                        with c_ft_cnt_c:
-                            st.markdown(f"<div style='font-size:13px; opacity:0.75;'>{len(exibir_c)} de {len(lista_tab_c)} ativos</div>", unsafe_allow_html=True)
-                        with c_ft_limp_c:
-                            st.markdown("<span class='painel-link-host' style='display:none;'></span>", unsafe_allow_html=True)
-                            if st.button("Limpar filtros ↺", key="btn_limpar_filtros_cart_tab"):
-                                st.session_state["cart_tab_busca_reset"] = st.session_state.get("cart_tab_busca_reset", 0) + 1
-                                st.session_state["cart_tab_filtro_ver_tab"] = []
-                                st.session_state["cart_tab_ord_col"] = _ord_keys_c[0]
-                                st.session_state["cart_tab_ord_dir"] = _TAB1_DIR_OPCOES[0]
-                                st.session_state["cart_tab_max_linhas"] = 50
-                                st.rerun()
+                            c_ft_cnt_c, c_ft_limp_c = st.columns([3.0, 1.2], vertical_alignment="center")
+                            with c_ft_cnt_c:
+                                st.markdown(f"<div style='font-size:13px; opacity:0.75;'>{len(exibir_c)} de {len(lista_tab_c)} ativos</div>", unsafe_allow_html=True)
+                            with c_ft_limp_c:
+                                st.markdown("<span class='painel-link-host' style='display:none;'></span>", unsafe_allow_html=True)
+                                if st.button("Limpar filtros ↺", key="btn_limpar_filtros_cart_tab"):
+                                    st.session_state["cart_tab_busca_reset"] = st.session_state.get("cart_tab_busca_reset", 0) + 1
+                                    st.session_state["cart_tab_filtro_ver_tab"] = []
+                                    st.session_state["cart_tab_ord_col"] = _ord_keys_c[0]
+                                    st.session_state["cart_tab_ord_dir"] = _TAB1_DIR_OPCOES[0]
+                                    st.session_state["cart_tab_max_linhas"] = 50
+                                    st.rerun()
 
                     mapa_res_cart = {r["ticker"]: r for r in resultados_cart_tab}
                     if not exibir_c:
@@ -16760,13 +16574,90 @@ with tab3:
             _emitir_js_tabela_raiox()
 
         st.markdown("---")
-        c_l1, c_l2 = st.columns([3.5, 1.3], vertical_alignment="top")
-        with c_l2:
-            if st.button("🔄 Sincronizar (Open Finance)", use_container_width=True, key="btn_sync_bot"):
-                modal_sincronizar_pluggy(tickers_b3)
-            if st.button("➕ Adicionar Lançamento", type="primary", use_container_width=True, key="btn_add_bot"):
-                modal_adicionar_lancamento(tickers_b3)
+        c_l1 = st.container()
+        with c_l1:
+            with st.expander(f"🧾 Lançamentos ({len(st.session_state['lancamentos'])}), Importar B3 (.xlsx) & Backup CSV", expanded=False):
+                if st.session_state["lancamentos"]:
+                    df_l = pd.DataFrame(st.session_state["lancamentos"])
+                    st.dataframe(df_l, use_container_width=True)
+                    c_del, c_limp, c_dl = st.columns([2, 1, 1.2], vertical_alignment="bottom")
+                    with c_del:
+                        op_del = []
+                        for i, x in enumerate(st.session_state["lancamentos"]):
+                            if _eh_renda_fixa(x.get("tipo_ativo", "")):
+                                acao_lbl = "Aplicação" if x.get("tipo", "C") == "C" else "Resgate"
+                                op_del.append(f"{i}: {x['data']} | {acao_lbl} R$ {fmt_num(float(x['qtd']) * float(x['preco']))} {x['ticker']}")
+                            else:
+                                acao_lbl = "Compra" if x.get("tipo", "C") == "C" else "Venda"
+                                op_del.append(f"{i}: {x['data']} | {acao_lbl} {x['qtd']:g} {x['ticker']} @ R$ {x['preco']:.2f}")
+                        esc_del = st.selectbox("Excluir lançamento:", ["—"] + op_del)
+                        if esc_del != "—" and st.button("🗑️ Excluir"):
+                            idx_d = int(esc_del.split(":")[0])
+                            st.session_state["lancamentos"].pop(idx_d)
+                            salvar_dados_usuario_nuvem()
+                            st.rerun()
+                    with c_limp:
+                        if st.button("🧹 Limpar Tudo"):
+                            st.session_state["lancamentos"] = []
+                            salvar_dados_usuario_nuvem()
+                            st.rerun()
+                    with c_dl:
+                        st.download_button(
+                            "📥 Baixar CSV",
+                            data=df_l.to_csv(index=False).encode("utf-8"),
+                            file_name="lancamentos_carteira_b3.csv",
+                            mime="text/csv",
+                            use_container_width=True,
+                        )
 
+                st.markdown("##### 📥 Importar Extrato da B3 (.xlsx) ou Backup (.csv)")
+                st.caption(
+                    "💡 **Como baixar suas ações (Nubank e outras corretoras):** acesse **investidor.b3.com.br** → "
+                    "**Extratos** → **Negociação** (recomendado para Preço Médio exato) ou **Posição** (inclui Ações, FIIs, ETFs, BDRs e CDBs registrados na B3) e baixe em **Excel (.xlsx)**."
+                )
+                modo_imp = st.radio(
+                    "Modo de importação:",
+                    ["Mesclar com lançamentos atuais (evita duplicatas)", "Substituir toda a carteira"],
+                    index=0,
+                    horizontal=True,
+                    key="cart_modo_import",
+                )
+                arqs_imp = st.file_uploader(
+                    "📤 Enviar arquivo(s) da B3 (.xlsx) ou Backup (.csv):",
+                    type=["xlsx", "xls", "csv"],
+                    accept_multiple_files=True,
+                    key="cart_uploader_arquivos",
+                )
+                if arqs_imp:
+                    if st.button("⚡ Processar e Importar Arquivo(s)", type="primary", key="btn_processar_import"):
+                        try:
+                            set_acoes_b3 = {a["ticker"] for a in todos_ativos}
+                            novos_totais: list[dict] = []
+                            avisos_totais: list[str] = []
+                            for arq_u in arqs_imp:
+                                itens_a, av_a = _importar_arquivo_carteira(arq_u.getvalue(), arq_u.name, set_acoes_b3)
+                                novos_totais.extend(itens_a)
+                                avisos_totais.extend(f"[{arq_u.name}] {msg}" for msg in av_a)
+
+                            if modo_imp.startswith("Mesclar"):
+                                nova_cart, n_add, n_ign = _mesclar_lancamentos(st.session_state["lancamentos"], novos_totais)
+                                st.session_state["lancamentos"] = nova_cart
+                                resumo_msg = f"Importação concluída: **{n_add}** novo(s) lançamento(s) adicionado(s) e **{n_ign}** duplicata(s) ignorada(s)."
+                            else:
+                                st.session_state["lancamentos"] = novos_totais
+                                resumo_msg = f"Carteira substituída com **{len(novos_totais)}** lançamento(s) importado(s)."
+
+                            salvar_dados_usuario_nuvem()
+                            st.session_state["_cart_import_feedback"] = (resumo_msg, avisos_totais)
+                            st.rerun()
+                        except Exception as exc:
+                            st.error(f"Erro ao importar arquivo: {exc}")
+
+                fb_imp = st.session_state.pop("_cart_import_feedback", None)
+                if fb_imp:
+                    st.success(fb_imp[0])
+                    for av_m in fb_imp[1]:
+                        st.info(av_m)
 
 st.markdown(
     "<style>"
@@ -17421,71 +17312,12 @@ if _usa_st_html_m:
 else:
     components.html(_js_chart_measure, height=0)
 
-JS_ABAS_FIXAS = """
-<script>
-(function() {
-    const pWin = __USE_PARENT__ ? window.parent : window;
-    const pDoc = pWin.document;
-
-    function corDeFundo() {
-        const alvos = [pDoc.querySelector('[data-testid="stAppViewContainer"]'), pDoc.querySelector('[data-testid="stApp"]'), pDoc.body];
-        for (const el of alvos) {
-            if (!el) continue;
-            const bg = pWin.getComputedStyle(el).backgroundColor;
-            if (bg && bg !== "rgba(0, 0, 0, 0)" && bg !== "transparent") return bg;
-        }
-        return "";
-    }
-
-    function marcar() {
-        const header = pDoc.querySelector('[data-testid="stHeader"]');
-        let h = 0;
-        if (header) {
-            const cs = pWin.getComputedStyle(header);
-            if (cs.display !== "none" && cs.visibility !== "hidden") h = Math.round(header.getBoundingClientRect().height);
-        }
-        pDoc.documentElement.style.setProperty("--b3-hdr-h", h + "px");
-        const bg = corDeFundo();
-        if (bg) pDoc.documentElement.style.setProperty("--b3-tabs-bg", bg);
-
-        pDoc.querySelectorAll('[role="tablist"]').forEach(function(lista) {
-            const txt = Array.from(lista.querySelectorAll('[role="tab"]')).map(function(a) { return a.textContent || ""; }).join("|");
-            if (txt.indexOf("Minha Carteira") === -1 || txt.indexOf("Comparar Ativos") === -1) return;
-            let el = lista;
-            while (el.parentElement && el.parentElement.getAttribute("data-testid") !== "stTabs") el = el.parentElement;
-            if (el.parentElement && !el.classList.contains("b3-abas-fixas")) el.classList.add("b3-abas-fixas");
-        });
-    }
-
-    pWin.__abasFixasMarcar = marcar;
-    if (!pWin.__abasFixasObs) {
-        pWin.__abasFixasObs = true;
-        let agendado = false;
-        new pWin.MutationObserver(function() {
-            if (agendado) return;
-            agendado = true;
-            setTimeout(function() { agendado = false; if (pWin.__abasFixasMarcar) pWin.__abasFixasMarcar(); }, 80);
-        }).observe(pDoc.body, { childList: true, subtree: true });
-        pWin.addEventListener("resize", function() { if (pWin.__abasFixasMarcar) pWin.__abasFixasMarcar(); });
-    }
-    marcar();
-})();
-</script>
-"""
-
-
 _usa_st_html_mem = hasattr(st, "html") and "unsafe_allow_javascript" in inspect.signature(st.html).parameters
 _js_memoria = JS_MEMORIA_INTERFACE.replace("__USE_PARENT__", "false" if _usa_st_html_mem else "true")
 if _usa_st_html_mem:
     st.html(_js_memoria, unsafe_allow_javascript=True)
 else:
     components.html(_js_memoria, height=0)
-
-_js_abas_fixas = JS_ABAS_FIXAS.replace("__USE_PARENT__", "false" if _usa_st_html_mem else "true")
-if _usa_st_html_mem:
-    st.html(_js_abas_fixas, unsafe_allow_javascript=True)
-else:
-    components.html(_js_abas_fixas, height=0)
 
 st.divider()
 st.caption("Aviso: Estudo quantitativo e educacional com dados obtidos via Fundamentus, CVM Dados Abertos e Yahoo Finance. Não constitui recomendação oficial de compra ou venda.")

@@ -11254,6 +11254,9 @@ def modal_editar_lancamentos(ticker: str, lanc_idx: int | None = None):
                 st.rerun()
 
 
+_UUID_PLUGGY_RE = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+
+
 def _obter_credenciais_pluggy() -> tuple[str, str]:
     cid = str(get_secret("PLUGGY_CLIENT_ID", "") or "").strip()
     csec = str(get_secret("PLUGGY_CLIENT_SECRET", "") or "").strip()
@@ -11273,17 +11276,65 @@ def _obter_credenciais_pluggy() -> tuple[str, str]:
     return cid_ss, csec_ss
 
 
-def _salvar_credenciais_pluggy(client_id: str, client_secret: str):
+def _salvar_credenciais_pluggy(client_id: str, client_secret: str, salvar_nuvem: bool = True):
     cid = str(client_id or "").strip()
     csec = str(client_secret or "").strip()
     st.session_state["pluggy_client_id"] = cid
     st.session_state["pluggy_client_secret"] = csec
     em = st.session_state.get("usuario_email", "").lower()
+    if salvar_nuvem and em and gist_configurado():
+        try:
+            db, filename = ler_db_gist()
+            u = db.setdefault("usuarios", {}).setdefault(em, {})
+            pluggy_cur = u.get("pluggy") if isinstance(u.get("pluggy"), dict) else {}
+            u["pluggy"] = {**pluggy_cur, "client_id": cid, "client_secret": csec}
+            salvar_db_gist(db, filename)
+        except Exception:
+            pass
+
+
+def _obter_item_ids_pluggy() -> list[str]:
+    itens: list[str] = []
+    sec_ids = str(get_secret("PLUGGY_ITEM_IDS", "") or "")
+    for uid in _UUID_PLUGGY_RE.findall(sec_ids):
+        u_low = uid.lower()
+        if u_low not in itens:
+            itens.append(u_low)
+    for uid in st.session_state.get("pluggy_item_ids", []):
+        u_low = str(uid).strip().lower()
+        if _UUID_PLUGGY_RE.fullmatch(u_low) and u_low not in itens:
+            itens.append(u_low)
+    em = st.session_state.get("usuario_email", "").lower()
+    if em and gist_configurado() and not st.session_state.get("_pluggy_items_carregados"):
+        try:
+            db, _ = ler_db_gist()
+            u_cfg = db.get("usuarios", {}).get(em, {}).get("pluggy", {})
+            for uid in (u_cfg.get("item_ids") or []):
+                u_low = str(uid).strip().lower()
+                if _UUID_PLUGGY_RE.fullmatch(u_low) and u_low not in itens:
+                    itens.append(u_low)
+            st.session_state["pluggy_item_ids"] = list(itens)
+            st.session_state["_pluggy_items_carregados"] = True
+        except Exception:
+            pass
+    return itens
+
+
+def _salvar_item_ids_pluggy(item_ids: list[str]):
+    limpos: list[str] = []
+    for uid in item_ids:
+        u_low = str(uid or "").strip().lower()
+        if _UUID_PLUGGY_RE.fullmatch(u_low) and u_low not in limpos:
+            limpos.append(u_low)
+    st.session_state["pluggy_item_ids"] = limpos
+    st.session_state["_pluggy_items_carregados"] = True
+    em = st.session_state.get("usuario_email", "").lower()
     if em and gist_configurado():
         try:
             db, filename = ler_db_gist()
             u = db.setdefault("usuarios", {}).setdefault(em, {})
-            u["pluggy"] = {"client_id": cid, "client_secret": csec}
+            pluggy_cur = u.get("pluggy") if isinstance(u.get("pluggy"), dict) else {}
+            u["pluggy"] = {**pluggy_cur, "item_ids": limpos}
             salvar_db_gist(db, filename)
         except Exception:
             pass
@@ -11299,7 +11350,7 @@ def _pluggy_autenticar(client_id: str, client_secret: str) -> tuple[str | None, 
             api_key = js.get("apiKey")
             if api_key:
                 return api_key, None
-        return None, f"HTTP {resp.status_code}: {resp.text[:140]}"
+        return None, f"HTTP {resp.status_code}: {resp.text[:160]}"
     except Exception as exc:
         return None, str(exc)
 
@@ -11323,75 +11374,145 @@ def _pluggy_gerar_connect_token(api_key: str, client_user_id: str = "") -> tuple
         return None, str(exc)
 
 
-def _pluggy_listar_items(api_key: str) -> list[dict]:
-    try:
-        url = "https://api.pluggy.ai/items"
-        headers = {"X-API-KEY": api_key}
-        resp = requests.get(url, headers=headers, timeout=14)
-        if resp.status_code == 200:
-            js = resp.json()
-            return js.get("results") or []
-        return []
-    except Exception:
-        return []
-
-
-def _pluggy_listar_investimentos(api_key: str, item_ids: list[str] | None = None) -> list[dict]:
+def _pluggy_listar_items(api_key: str, item_ids: list[str] | None = None) -> tuple[list[dict], list[str]]:
     headers = {"X-API-KEY": api_key}
-    todos: list[dict] = []
-    if item_ids:
-        for it_id in item_ids:
-            try:
-                url = f"https://api.pluggy.ai/investments?itemId={it_id}"
-                resp = requests.get(url, headers=headers, timeout=14)
-                if resp.status_code == 200:
-                    js = resp.json()
-                    todos.extend(js.get("results") or [])
-            except Exception:
-                continue
-    else:
+    items_por_id: dict[str, dict] = {}
+    erros: list[str] = []
+
+    # 1) Tenta GET /v2/items (funciona apenas em planos pagos com recurso habilitado; no Free/Meu Pluggy retorna 403)
+    try:
+        next_qs = ""
+        for _ in range(5):
+            resp_v2 = requests.get(f"https://api.pluggy.ai/v2/items{next_qs}", headers=headers, timeout=12)
+            if resp_v2.status_code != 200:
+                break
+            js_v2 = resp_v2.json()
+            for it in (js_v2.get("results") or []):
+                if it.get("id"):
+                    items_por_id[str(it["id"]).lower()] = it
+            next_val = js_v2.get("next")
+            if not next_val:
+                break
+            next_qs = next_val if str(next_val).startswith("?") else f"?after={next_val}"
+    except Exception:
+        pass
+
+    # 2) Busca individualmente cada Item ID salvo (compatível com Free / Meu Pluggy)
+    for it_id in (item_ids or []):
+        it_low = str(it_id or "").strip().lower()
+        if not it_low or it_low in items_por_id:
+            continue
         try:
-            url = "https://api.pluggy.ai/investments"
-            resp = requests.get(url, headers=headers, timeout=16)
+            resp = requests.get(f"https://api.pluggy.ai/items/{it_low}", headers=headers, timeout=12)
             if resp.status_code == 200:
                 js = resp.json()
-                todos.extend(js.get("results") or [])
-        except Exception:
-            pass
-    return todos
+                if js.get("id"):
+                    items_por_id[str(js["id"]).lower()] = js
+            else:
+                erros.append(f"Item {it_low[:8]}…: HTTP {resp.status_code} ({resp.text[:120]})")
+        except Exception as exc:
+            erros.append(f"Item {it_low[:8]}…: {exc}")
+
+    return list(items_por_id.values()), erros
+
+
+def _pluggy_listar_investimentos(
+    api_key: str,
+    item_ids: list[str],
+    nomes_por_item: dict[str, str] | None = None,
+) -> tuple[list[dict], list[str]]:
+    headers = {"X-API-KEY": api_key}
+    todos: list[dict] = []
+    erros: list[str] = []
+    nomes_map = nomes_por_item or {}
+
+    for it_id in item_ids:
+        it_low = str(it_id or "").strip().lower()
+        if not it_low:
+            continue
+        page = 1
+        while page <= 10:
+            try:
+                url = f"https://api.pluggy.ai/investments?itemId={it_low}&page={page}&pageSize=500"
+                resp = requests.get(url, headers=headers, timeout=16)
+                if resp.status_code != 200:
+                    erros.append(f"Item {it_low[:8]}…: HTTP {resp.status_code} ({resp.text[:140]})")
+                    break
+                js = resp.json()
+                lote = js.get("results") or []
+                for inv in lote:
+                    if isinstance(inv, dict) and nomes_map.get(it_low):
+                        inv["_item_connector_name"] = nomes_map[it_low]
+                todos.extend(lote)
+                total_pages = int(js.get("totalPages") or 1)
+                if page >= total_pages or not lote:
+                    break
+                page += 1
+            except Exception as exc:
+                erros.append(f"Item {it_low[:8]}…: {exc}")
+                break
+    return todos, erros
 
 
 def _converter_investimentos_pluggy(investimentos: list[dict], set_acoes: set[str]) -> list[dict]:
     hoje_iso = datetime.now(BRT).strftime("%Y-%m-%d")
     convertidos: list[dict] = []
     for inv in investimentos:
+        status_s = str(inv.get("status") or "").upper()
+        if status_s == "TOTAL_WITHDRAWAL":
+            continue
+
         name_raw = str(inv.get("name") or "").strip()
         code_raw = str(inv.get("code") or "").strip()
         type_s = str(inv.get("type") or "").upper()
         subtype_s = str(inv.get("subtype") or "").upper()
-        balance = float(inv.get("balance") or inv.get("amount") or 0.0)
-        inst_dict = inv.get("institution") or {}
-        inst_nome = str(inst_dict.get("name") or inv.get("institutionName") or "").strip()
+        balance = float(inv.get("balance") if inv.get("balance") is not None else (inv.get("amount") or 0.0))
+        amount_v = float(inv.get("amount") or 0.0)
+        if balance <= 0.0 and amount_v <= 0.0:
+            continue
+
+        inst_dict = inv.get("institution") if isinstance(inv.get("institution"), dict) else {}
+        inst_nome = str(
+            inst_dict.get("name")
+            or inv.get("institutionName")
+            or inv.get("_item_connector_name")
+            or inv.get("issuer")
+            or ""
+        ).strip()
 
         eh_rf_pluggy = (
             type_s in ("FIXED_INCOME", "TREASURY")
-            or any(k in subtype_s for k in ("CDB", "LCI", "LCA", "LC", "RDB", "CRI", "CRA", "DEBENTURE", "TREASURY"))
+            or any(k in subtype_s for k in ("CDB", "LCI", "LCA", "RDB", "CRI", "CRA", "DEBENTURE", "TREASURY"))
             or any(k in name_raw.lower() for k in ("cdb", "lci", "lca", "rdb", "caixinha", "cofrinho", "tesouro"))
         )
 
         if eh_rf_pluggy:
             txt_all = f"{name_raw} {code_raw} {subtype_s}".lower()
-            if "ipca" in txt_all:
+            rate_type = str(inv.get("rateType") or "").upper()
+            rate_num = _parse_num_import(inv.get("rate"))
+            fixed_num = _parse_num_import(inv.get("fixedAnnualRate"))
+            annual_num = _parse_num_import(inv.get("annualRate"))
+
+            if rate_type == "IPCA" or "ipca" in txt_all:
                 idx_code = "IPCA+"
-            elif "pre" in txt_all:
+                taxa_val = fixed_num if fixed_num is not None else (rate_num if rate_num is not None else annual_num)
+            elif rate_type in ("CDI", "SELIC"):
+                if fixed_num is not None and fixed_num > 0 and (rate_num is None or rate_num == 0 or rate_num == 100):
+                    idx_code = "CDI+"
+                    taxa_val = fixed_num
+                else:
+                    idx_code = "CDI"
+                    taxa_val = rate_num if rate_num is not None else fixed_num
+            elif "pre" in txt_all or (fixed_num is not None and fixed_num > 0 and not rate_type):
                 idx_code = "Prefixado"
+                taxa_val = fixed_num if fixed_num is not None else (rate_num if rate_num is not None else annual_num)
             elif "+" in txt_all and any(k in txt_all for k in ("cdi", "di", "selic")):
                 idx_code = "CDI+"
+                taxa_val = fixed_num if fixed_num is not None else rate_num
             else:
                 idx_code = "CDI"
+                taxa_val = rate_num if rate_num is not None else (fixed_num if fixed_num is not None else annual_num)
 
-            taxa_raw = inv.get("rate") or inv.get("fixedAnnualRate") or inv.get("annualRate")
-            taxa_val = _parse_num_import(taxa_raw)
             if taxa_val is None:
                 m_tx = re.search(r"(\d+(?:[.,]\d+)?)\s*%", name_raw)
                 taxa_val = _parse_num_import(m_tx.group(1)) if m_tx else (100.0 if idx_code == "CDI" else 0.0)
@@ -11406,7 +11527,7 @@ def _converter_investimentos_pluggy(investimentos: list[dict], set_acoes: set[st
 
             dt_em = _parse_data_import(inv.get("issueDate") or inv.get("date")) or hoje_iso
             dt_vc = _parse_data_import(inv.get("dueDate")) or ""
-            isento = any(k in txt_all for k in ("lci", "lca", "cri", "cra"))
+            isento = bool(inv.get("taxExempt")) or any(k in txt_all for k in ("lci", "lca", "cri", "cra"))
             eh_tes = "TREASURY" in type_s or "tesouro" in txt_all
             tipo_at = "Renda Fixa (Tesouro)" if eh_tes else ("Renda Fixa (LCI/LCA)" if isento else "Renda Fixa (CDB)")
 
@@ -11467,6 +11588,40 @@ def modal_sincronizar_pluggy(tickers_acoes: list[str]):
         "usando o Open Finance oficial via Pluggy (gratuito para uso pessoal)."
     )
 
+    st.markdown(
+        "<style>"
+        "div[data-testid='stElementContainer']:has(input[aria-label='pluggy_item_bridge_input']),"
+        "div.element-container:has(input[aria-label='pluggy_item_bridge_input']){"
+        "position:fixed!important;left:-9999px!important;top:0!important;width:1px!important;height:1px!important;"
+        "opacity:0!important;pointer-events:none!important;overflow:hidden!important;margin:0!important;padding:0!important;}"
+        "</style>",
+        unsafe_allow_html=True,
+    )
+
+    def _ao_receber_item_pluggy():
+        raw_it = st.session_state.get("pluggy_item_bridge", "").strip()
+        st.session_state["pluggy_item_bridge"] = ""
+        if not raw_it:
+            return
+        ids_novos = _UUID_PLUGGY_RE.findall(raw_it.split("|", 1)[0])
+        if ids_novos:
+            atuais_ids = _obter_item_ids_pluggy()
+            combinados = list(dict.fromkeys(atuais_ids + [x.lower() for x in ids_novos]))
+            _salvar_item_ids_pluggy(combinados)
+            st.session_state["_pluggy_widget_ativo"] = False
+            st.session_state["_pluggy_msg_item_ok"] = f"Conexão vinculada com sucesso ({ids_novos[0][:8]}…)! Agora clique em ⚡ Puxar Investimentos."
+
+    st.text_input(
+        "pluggy_item_bridge_input",
+        key="pluggy_item_bridge",
+        label_visibility="collapsed",
+        on_change=_ao_receber_item_pluggy,
+    )
+
+    msg_item_ok = st.session_state.pop("_pluggy_msg_item_ok", None)
+    if msg_item_ok:
+        st.success(msg_item_ok)
+
     client_id, client_secret = _obter_credenciais_pluggy()
 
     if not client_id or not client_secret:
@@ -11487,7 +11642,7 @@ def modal_sincronizar_pluggy(tickers_acoes: list[str]):
                 if not cid_in or not csec_in:
                     st.error("Preencha Client ID e Client Secret.")
                 else:
-                    _salvar_credenciais_pluggy(cid_in, csec_in)
+                    _salvar_credenciais_pluggy(cid_in, csec_in, salvar_nuvem=salvar_nuvem)
                     st.success("Credenciais salvas!")
                     st.rerun()
         return
@@ -11498,13 +11653,20 @@ def modal_sincronizar_pluggy(tickers_acoes: list[str]):
     if not api_key:
         st.error(f"Erro ao autenticar na Pluggy: {err_auth}")
         st.caption("Verifique se seu Client ID e Client Secret estão corretos em dashboard.pluggy.ai.")
-        if st.button("✏️ Alterar Credenciais da Pluggy", use_container_width=True):
+        if st.button("✏️ Alterar Credenciais da Pluggy", use_container_width=True, key="pluggy_btn_alterar_creds"):
             st.session_state["pluggy_client_id"] = ""
             st.session_state["pluggy_client_secret"] = ""
             st.rerun()
         return
 
-    items_pluggy = _pluggy_listar_items(api_key)
+    item_ids_salvos = _obter_item_ids_pluggy()
+    items_pluggy, errs_items = _pluggy_listar_items(api_key, item_ids_salvos)
+    # Mescla eventuais novos IDs retornados por /v2/items na lista salva
+    ids_encontrados = [str(it.get("id") or "").lower() for it in items_pluggy if it.get("id")]
+    todos_item_ids = list(dict.fromkeys(item_ids_salvos + ids_encontrados))
+    if ids_encontrados and todos_item_ids != item_ids_salvos:
+        _salvar_item_ids_pluggy(todos_item_ids)
+        item_ids_salvos = todos_item_ids
 
     st.markdown("##### 🏦 Bancos e Corretoras Conectados")
     if items_pluggy:
@@ -11513,26 +11675,61 @@ def modal_sincronizar_pluggy(tickers_acoes: list[str]):
             conn = it.get("connector") or {}
             banco_nm = conn.get("name") or "Instituição"
             banco_status = str(it.get("status") or "").upper()
-            status_cor = "#22c55e" if banco_status in ("UPDATED", "COMPLETED") else "#f59e0b"
+            it_id_cur = str(it.get("id") or "")
+            status_cor = "#22c55e" if banco_status in ("UPDATED", "COMPLETED") else ("#ef4444" if "ERROR" in banco_status else "#f59e0b")
             cards_bancos.append(
                 f"<span style='display:inline-flex; align-items:center; gap:6px; padding:4px 10px; border-radius:8px; "
-                f"background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.12); font-size:12.5px;'>"
+                f"background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.12); font-size:12.5px;' title='Item ID: {html.escape(it_id_cur)}'>"
                 f"<span style='width:8px; height:8px; border-radius:50%; background:{status_cor};'></span>"
-                f"<strong>{html.escape(banco_nm)}</strong> ({html.escape(banco_status)})"
+                f"<strong>{html.escape(banco_nm)}</strong> ({html.escape(banco_status)}) · <code style='font-size:11px;'>{html.escape(it_id_cur[:8])}…</code>"
                 f"</span>"
             )
         st.markdown(
-            f"<div style='display:flex; flex-wrap:wrap; gap:8px; margin-bottom:12px;'>{''.join(cards_bancos)}</div>",
+            f"<div style='display:flex; flex-wrap:wrap; gap:8px; margin-bottom:10px;'>{''.join(cards_bancos)}</div>",
             unsafe_allow_html=True,
         )
     else:
-        st.info("Nenhuma conta bancária conectada ainda na sua aplicação da Pluggy.")
+        st.info(
+            "Nenhuma conexão vinculada ainda. No plano gratuito (Meu Pluggy), conecte pelo botão abaixo escolhendo **MeuPluggy** "
+            "ou cole o **Item ID** gerado no painel da Pluggy."
+        )
+
+    for err_i in errs_items:
+        st.warning(err_i)
+
+    with st.expander("🆔 Gerenciar Item IDs manualmente (Meu Pluggy / Dashboard Pluggy)", expanded=not bool(items_pluggy)):
+        st.markdown(
+            "<div style='font-size:12.5px; line-height:1.5; opacity:0.9; margin-bottom:8px;'>"
+            "<strong>Por que isso é necessário no plano gratuito?</strong> A Pluggy bloqueia a listagem automática de conexões (<code>GET /v2/items</code>) "
+            "em contas gratuitas / <em>Meu Pluggy</em>. Para sincronizar:<br>"
+            "1. Conecte seus bancos (Nubank, PicPay, Banco BV, etc.) em <a href='https://meu.pluggy.ai' target='_blank' style='color:#60a5fa;'>meu.pluggy.ai ↗</a>.<br>"
+            "2. Em <a href='https://dashboard.pluggy.ai' target='_blank' style='color:#60a5fa;'>dashboard.pluggy.ai ↗</a> → <strong>Applications</strong> → sua aplicação → <strong>Demo</strong> → <strong>Connect Account</strong> → escolha <strong>MeuPluggy</strong> e faça login.<br>"
+            "3. Em <strong>Connected Items</strong>, copie cada <strong>Item ID</strong> (UUID) e cole abaixo (ou use o botão <em>Conectar Novo Banco / Corretora</em> escolhendo <strong>MeuPluggy</strong>)."
+            "</div>",
+            unsafe_allow_html=True,
+        )
+        c_id_in, c_id_btn = st.columns([3.0, 1.1], vertical_alignment="bottom")
+        with c_id_in:
+            novos_ids_txt = st.text_area(
+                "Item IDs conectados (um por linha ou separados por vírgula):",
+                value="\n".join(item_ids_salvos),
+                height=78,
+                placeholder="Ex: e062ab2b-9006-4c3a-9c56-1234567890ab",
+                key="pluggy_item_ids_input",
+            )
+        with c_id_btn:
+            if st.button("💾 Salvar IDs", use_container_width=True, key="pluggy_btn_save_ids"):
+                extraidos = [x.lower() for x in _UUID_PLUGGY_RE.findall(novos_ids_txt or "")]
+                _salvar_item_ids_pluggy(extraidos)
+                st.session_state.pop("_pluggy_preview_investimentos", None)
+                st.success(f"{len(extraidos)} Item ID(s) salvo(s)!")
+                st.rerun()
 
     c_btn_conn, c_btn_sync = st.columns([1.3, 1.0])
     with c_btn_conn:
-        abrir_conector = st.button("🔗 Conectar Novo Banco / Corretora", type="primary", use_container_width=True)
+        abrir_conector = st.button("🔗 Conectar Novo Banco / Corretora", type="primary", use_container_width=True, key="pluggy_btn_open_conn")
     with c_btn_sync:
-        disparar_sync = st.button("⚡ Puxar Investimentos", use_container_width=True)
+        disparar_sync = st.button("⚡ Puxar Investimentos", use_container_width=True, key="pluggy_btn_sync")
 
     if abrir_conector or st.session_state.get("_pluggy_widget_ativo"):
         st.session_state["_pluggy_widget_ativo"] = True
@@ -11541,159 +11738,324 @@ def modal_sincronizar_pluggy(tickers_acoes: list[str]):
         if not tok_widget:
             st.error(f"⚠️ Erro ao gerar token de conexão com a Pluggy: {err_tok}")
         else:
-            tok_esc = html.escape(tok_widget, quote=True)
-            html_widget = f"""
+            tok_json = json.dumps(tok_widget)
+            html_widget = """
             <!DOCTYPE html>
             <html>
             <head>
               <meta charset="utf-8">
               <meta name="viewport" content="width=device-width, initial-scale=1">
-              <script src="https://cdn.pluggy.ai/pluggy-connect/v2.8.2/pluggy-connect.js"></script>
               <style>
-                html, body {{
+                html, body {
                   margin: 0;
                   padding: 0;
                   width: 100%;
-                  height: 100%;
-                  background: #111114;
+                  min-height: 100%;
+                  background: #14161d;
                   color: #e4e4e7;
                   font-family: system-ui, -apple-system, sans-serif;
-                  overflow: hidden;
-                }}
-                #pluggy-status {{
-                  padding: 12px 16px;
+                }
+                .pc-box {
+                  padding: 16px 18px;
+                  display: flex;
+                  flex-direction: column;
+                  gap: 12px;
+                }
+                .pc-status {
+                  padding: 12px 14px;
+                  border-radius: 10px;
+                  background: rgba(59,130,246,0.12);
+                  border: 1px solid rgba(59,130,246,0.35);
                   font-size: 13px;
-                  color: #94a3b8;
-                  text-align: center;
-                }}
+                  line-height: 1.45;
+                  color: #cbd5e1;
+                }
+                .pc-actions {
+                  display: flex;
+                  flex-wrap: wrap;
+                  gap: 10px;
+                }
+                .pc-btn {
+                  padding: 9px 14px;
+                  border-radius: 8px;
+                  border: 1px solid rgba(59,130,246,0.55);
+                  background: #2563eb;
+                  color: #ffffff;
+                  font-size: 13px;
+                  font-weight: 600;
+                  cursor: pointer;
+                }
+                .pc-btn:hover { background: #1d4ed8; }
+                .pc-btn-sec {
+                  background: rgba(255,255,255,0.06);
+                  border-color: rgba(255,255,255,0.18);
+                  color: #e4e4e7;
+                }
+                .pc-btn-sec:hover { background: rgba(255,255,255,0.12); }
               </style>
             </head>
             <body>
-              <div id="pluggy-status">Carregando conector seguro de bancos...</div>
+              <div class="pc-box">
+                <div id="pluggy-status" class="pc-status">
+                  ⏳ Abrindo Pluggy Connect...<br>
+                  <small style="opacity:0.8;">Dica: em conta gratuita, escolha o conector <strong>MeuPluggy</strong> e entre com sua conta do <em>meu.pluggy.ai</em>.</small>
+                </div>
+                <div class="pc-actions">
+                  <button type="button" id="btn-reabrir-pluggy" class="pc-btn">🔄 Abrir Conector Pluggy</button>
+                  <button type="button" id="btn-popup-pluggy" class="pc-btn pc-btn-sec">🪟 Abrir em Nova Aba (alternativo)</button>
+                </div>
+              </div>
               <script>
-                window.onerror = function(msg, url, line) {{
-                  const st = document.getElementById("pluggy-status");
-                  if (st) st.innerHTML = "<span style='color:#f87171;'>Erro ao carregar conector: " + msg + "</span>";
-                }};
+                (function() {
+                  const token = __PLUGGY_TOKEN_JSON__;
+                  const stEl = document.getElementById("pluggy-status");
 
-                (function() {{
-                  const token = "{tok_esc}";
-                  if (!token) {{
-                    document.getElementById("pluggy-status").innerHTML = "<span style='color:#f87171;'>Token de conexão inválido.</span>";
-                    return;
-                  }}
-                  if (typeof PluggyConnect === "undefined") {{
-                    document.getElementById("pluggy-status").innerHTML = "<span style='color:#f87171;'>Falha ao carregar script da Pluggy. Verifique sua conexão com a internet.</span>";
-                    return;
-                  }}
+                  function setStatus(htmlTxt) {
+                    if (stEl) stEl.innerHTML = htmlTxt;
+                  }
 
-                  try {{
-                    const pluggyConnect = new PluggyConnect({{
-                      connectToken: token,
-                      includeSandbox: false,
-                      onSuccess: function(itemData) {{
-                        const st = document.getElementById("pluggy-status");
-                        if (st) {{
-                          st.innerHTML = "<span style='color:#4ade80;font-weight:700;'>✓ Banco conectado com sucesso! Clique em 'Fechar Conector' e depois em 'Puxar Investimentos'.</span>";
-                        }}
-                      }},
-                      onError: function(err) {{
-                        console.error("Pluggy Connect erro:", err);
-                      }},
-                      onClose: function() {{
-                        const st = document.getElementById("pluggy-status");
-                        if (st) st.textContent = "Conector fechado. Se já conectou o banco, clique em 'Puxar Investimentos'.";
-                      }}
-                    }});
-                    pluggyConnect.init();
-                    setTimeout(function() {{
-                      const st = document.getElementById("pluggy-status");
-                      if (st && st.textContent.indexOf("Carregando") !== -1) {{
-                        st.style.display = "none";
-                      }}
-                    }}, 2500);
-                  }} catch (e) {{
-                    document.getElementById("pluggy-status").innerHTML = "<span style='color:#f87171;'>Erro ao iniciar: " + e.message + "</span>";
-                  }}
-                }})();
+                  function sendItemBridge(itemId) {
+                    try {
+                      const pDoc = window.parent && window.parent.document;
+                      if (!pDoc) return false;
+                      const inp = pDoc.querySelector('input[aria-label="pluggy_item_bridge_input"]');
+                      if (!inp) return false;
+                      const setter = Object.getOwnPropertyDescriptor(window.parent.HTMLInputElement.prototype, "value").set;
+                      setter.call(inp, itemId + "|" + Date.now());
+                      inp.dispatchEvent(new Event("input", { bubbles: true }));
+                      inp.dispatchEvent(new Event("change", { bubbles: true }));
+                      setTimeout(function() {
+                        const evInit = { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true };
+                        inp.dispatchEvent(new KeyboardEvent("keydown", evInit));
+                        inp.dispatchEvent(new KeyboardEvent("keyup", evInit));
+                        inp.dispatchEvent(new FocusEvent("blur", { bubbles: true }));
+                      }, 40);
+                      return true;
+                    } catch (e) {
+                      return false;
+                    }
+                  }
+
+                  function ensurePluggyScript(winTarget, docTarget, cb) {
+                    if (winTarget.PluggyConnect) {
+                      cb(null);
+                      return;
+                    }
+                    const urls = [
+                      "https://cdn.pluggy.ai/pluggy-connect/latest/pluggy-connect.js",
+                      "https://cdn.pluggy.ai/pluggy-connect/v2.8.2/pluggy-connect.js"
+                    ];
+                    let idx = 0;
+                    function tryNext() {
+                      if (idx >= urls.length) {
+                        cb(new Error("Não foi possível carregar o script da Pluggy."));
+                        return;
+                      }
+                      const sc = docTarget.createElement("script");
+                      sc.src = urls[idx++];
+                      sc.async = true;
+                      sc.onload = function() {
+                        if (winTarget.PluggyConnect) cb(null);
+                        else tryNext();
+                      };
+                      sc.onerror = tryNext;
+                      docTarget.head.appendChild(sc);
+                    }
+                    tryNext();
+                  }
+
+                  function launchPluggy(useParent) {
+                    let tWin = window;
+                    let tDoc = document;
+                    if (useParent) {
+                      try {
+                        if (window.parent && window.parent.document && window.parent.location && window.parent.location.protocol.indexOf("http") === 0) {
+                          tWin = window.parent;
+                          tDoc = window.parent.document;
+                        }
+                      } catch (e) {}
+                    }
+                    try {
+                      if (!tDoc.getElementById("pluggy-zindex-fix")) {
+                        const css = tDoc.createElement("style");
+                        css.id = "pluggy-zindex-fix";
+                        css.textContent = '[id^="zoid-pluggy-connect"],[class*="zoid-outlet"]{z-index:2147483647!important;}';
+                        tDoc.head.appendChild(css);
+                      }
+                    } catch (e) {}
+
+                    setStatus("⏳ Carregando conector seguro da Pluggy...");
+                    ensurePluggyScript(tWin, tDoc, function(err) {
+                      if (err) {
+                        setStatus("<span style='color:#f87171;'>⚠️ " + err.message + " Use o botão <strong>Abrir em Nova Aba</strong> abaixo.</span>");
+                        return;
+                      }
+                      try {
+                        const pc = new tWin.PluggyConnect({
+                          connectToken: token,
+                          includeSandbox: false,
+                          onOpen: function() {
+                            setStatus("✅ Conector aberto! Conclua a conexão na janela da Pluggy (escolha <strong>MeuPluggy</strong> para conta gratuita).");
+                          },
+                          onSuccess: function(itemData) {
+                            const itemId = (itemData && itemData.item && itemData.item.id)
+                              ? itemData.item.id
+                              : (itemData && itemData.id ? itemData.id : "");
+                            if (itemId) {
+                              const okBridge = sendItemBridge(itemId);
+                              setStatus(
+                                "<span style='color:#4ade80;font-weight:700;'>✓ Banco conectado!</span> Item ID: <code>" + itemId + "</code>" +
+                                (okBridge ? " (salvo automaticamente)" : " — copie este ID e cole em <em>Gerenciar Item IDs</em>.")
+                              );
+                            } else {
+                              setStatus("<span style='color:#4ade80;font-weight:700;'>✓ Conexão concluída! Clique em ⚡ Puxar Investimentos.</span>");
+                            }
+                          },
+                          onError: function(errObj) {
+                            const msg = (errObj && (errObj.message || errObj.code)) ? (errObj.message || errObj.code) : "Erro ao conectar";
+                            const errItemId = errObj && errObj.data && errObj.data.item && errObj.data.item.id ? errObj.data.item.id : "";
+                            if (errItemId) sendItemBridge(errItemId);
+                            setStatus("<span style='color:#f87171;'>⚠️ " + msg + (errItemId ? " (Item ID: <code>" + errItemId + "</code>)" : "") + "</span>");
+                          },
+                          onClose: function() {
+                            if (stEl && stEl.textContent.indexOf("✓") === -1) {
+                              setStatus("Conector fechado. Se já autorizou seu banco, clique em <strong>⚡ Puxar Investimentos</strong>.");
+                            }
+                          }
+                        });
+                        pc.init();
+                      } catch (e) {
+                        setStatus("<span style='color:#f87171;'>⚠️ Erro ao abrir o conector: " + e.message + ". Tente <strong>Abrir em Nova Aba</strong>.</span>");
+                      }
+                    });
+                  }
+
+                  document.getElementById("btn-reabrir-pluggy").addEventListener("click", function() {
+                    launchPluggy(true);
+                  });
+
+                  document.getElementById("btn-popup-pluggy").addEventListener("click", function() {
+                    const popupHtml = "<!DOCTYPE html><html><head><meta charset='utf-8'><title>Pluggy Connect</title>" +
+                      "<script src='https://cdn.pluggy.ai/pluggy-connect/latest/pluggy-connect.js'><\\/script></head>" +
+                      "<body style='background:#111;color:#fff;font-family:sans-serif;padding:20px;text-align:center;'>" +
+                      "<div id='msg'>Abrindo Pluggy Connect...</div>" +
+                      "<script>const pc=new PluggyConnect({connectToken:" + JSON.stringify(token) + ",includeSandbox:false," +
+                      "onSuccess:function(d){const id=(d&&d.item&&d.item.id)||'';document.getElementById('msg').innerHTML='<h3>Conectado!</h3><p>Copie o Item ID abaixo e cole no painel:</p><code style=\"font-size:15px;background:#222;padding:8px 12px;border-radius:6px;\">'+id+'</code>';}," +
+                      "onError:function(e){document.getElementById('msg').textContent='Erro: '+(e&&e.message?e.message:JSON.stringify(e));}" +
+                      "});pc.init();<\\/script></body></html>";
+                    const blob = new Blob([popupHtml], { type: "text/html" });
+                    const url = URL.createObjectURL(blob);
+                    window.open(url, "_blank", "noopener");
+                  });
+
+                  launchPluggy(true);
+                })();
               </script>
             </body>
             </html>
-            """
-            components.html(html_widget, height=620)
-            if st.button("✖️ Fechar Conector de Bancos", use_container_width=True):
+            """.replace("__PLUGGY_TOKEN_JSON__", tok_json)
+            components.html(html_widget, height=175)
+            if st.button("✖️ Fechar Conector de Bancos", use_container_width=True, key="pluggy_btn_close_conn"):
                 st.session_state["_pluggy_widget_ativo"] = False
                 st.rerun()
 
     if disparar_sync or st.session_state.get("_pluggy_preview_investimentos"):
+        if disparar_sync and not todos_item_ids:
+            st.warning(
+                "Nenhum **Item ID** encontrado para consultar. Conecte via **Conectar Novo Banco / Corretora** (escolhendo **MeuPluggy**) "
+                "ou cole o **Item ID** em **Gerenciar Item IDs manualmente** acima."
+            )
+            return
+
         with st.spinner("Buscando investimentos no Open Finance..."):
             if disparar_sync:
-                raw_invs = _pluggy_listar_investimentos(api_key)
+                nomes_por_item = {
+                    str(it.get("id") or "").lower(): str((it.get("connector") or {}).get("name") or "")
+                    for it in items_pluggy
+                    if it.get("id")
+                }
+                raw_invs, errs_inv = _pluggy_listar_investimentos(api_key, todos_item_ids, nomes_por_item)
                 st.session_state["_pluggy_preview_investimentos"] = raw_invs
+                st.session_state["_pluggy_preview_erros"] = errs_inv
             else:
                 raw_invs = st.session_state.get("_pluggy_preview_investimentos", [])
+                errs_inv = st.session_state.get("_pluggy_preview_erros", [])
+
+        for err_v in errs_inv:
+            st.error(err_v)
 
         if not raw_invs:
-            st.warning("Nenhum investimento retornado pelas conexões da Pluggy. Verifique se o consentimento de investimentos foi marcado ao autorizar seu banco.")
+            st.warning(
+                "Nenhum investimento retornado pela Pluggy para os Item IDs informados. "
+                "Confirme no Meu Pluggy / banco que o consentimento de **Investimentos** foi autorizado e que o status da conexão está **UPDATED**."
+            )
         else:
             set_acoes_b3 = set(tickers_acoes)
             novos_itens = _converter_investimentos_pluggy(raw_invs, set_acoes_b3)
-            n_rv = sum(1 for x in novos_itens if not _eh_renda_fixa(x.get("tipo_ativo", "")))
-            n_rf = sum(1 for x in novos_itens if _eh_renda_fixa(x.get("tipo_ativo", "")))
+            if not novos_itens:
+                st.warning(
+                    f"A Pluggy retornou {len(raw_invs)} registro(s), mas nenhum com saldo ativo de Renda Fixa ou ticker da B3 reconhecido."
+                )
+            else:
+                n_rv = sum(1 for x in novos_itens if not _eh_renda_fixa(x.get("tipo_ativo", "")))
+                n_rf = sum(1 for x in novos_itens if _eh_renda_fixa(x.get("tipo_ativo", "")))
 
-            st.markdown(f"##### 📋 {len(novos_itens)} Investimento(s) Encontrado(s) — {n_rv} Renda Variável · {n_rf} Renda Fixa")
-            df_prev = pd.DataFrame([
-                {
-                    "Ativo": x["ticker"],
-                    "Tipo": x["tipo_ativo"],
-                    "Instituição": x.get("instituicao") or "—",
-                    "Valor/Qtd": f"{x['qtd']:,.2f}",
-                    "Saldo Ref": f"R$ {x['valor_atual_ref']:,.2f}" if x.get("valor_atual_ref") else "—",
-                }
-                for x in novos_itens
-            ])
-            st.dataframe(df_prev, use_container_width=True, height=210)
+                st.markdown(f"##### 📋 {len(novos_itens)} Investimento(s) Encontrado(s) — {n_rv} Renda Variável · {n_rf} Renda Fixa")
+                df_prev = pd.DataFrame([
+                    {
+                        "Ativo": x["ticker"],
+                        "Tipo": x["tipo_ativo"],
+                        "Instituição": x.get("instituicao") or "—",
+                        "Valor/Qtd": f"{x['qtd']:,.2f}",
+                        "Saldo Ref": f"R$ {x['valor_atual_ref']:,.2f}" if x.get("valor_atual_ref") else "—",
+                    }
+                    for x in novos_itens
+                ])
+                st.dataframe(df_prev, use_container_width=True, height=210)
 
-            modo_mescla = st.radio(
-                "Como deseja atualizar sua carteira:",
-                [
-                    "Adicionar / Atualizar apenas Renda Fixa (CDBs) — preserva Preço Médio histórico das ações da B3",
-                    "Mesclar tudo com a carteira atual (evitando duplicatas exatas)",
-                    "Substituir todos os lançamentos da carteira",
-                ],
-                index=0,
-            )
+                modo_mescla = st.radio(
+                    "Como deseja atualizar sua carteira:",
+                    [
+                        "Adicionar / Atualizar apenas Renda Fixa (CDBs) — preserva Preço Médio histórico das ações da B3",
+                        "Mesclar tudo com a carteira atual (evitando duplicatas exatas)",
+                        "Substituir todos os lançamentos da carteira",
+                    ],
+                    index=0,
+                    key="pluggy_modo_mescla",
+                )
 
-            if st.button("✅ Confirmar e Salvar na Minha Carteira", type="primary", use_container_width=True):
-                cart_atual = list(st.session_state.get("lancamentos", []))
-                if modo_mescla.startswith("Adicionar / Atualizar apenas Renda Fixa"):
-                    # Mantém todas as ações/FIIs/ETFs intactas e mescla os CDBs/Renda Fixa
-                    cart_rv = [x for x in cart_atual if not _eh_renda_fixa(x.get("tipo_ativo", ""))]
-                    itens_rf = [x for x in novos_itens if _eh_renda_fixa(x.get("tipo_ativo", ""))]
-                    cart_rf_ant = [x for x in cart_atual if _eh_renda_fixa(x.get("tipo_ativo", ""))]
-                    rf_mesclado, _, _ = _mesclar_lancamentos(cart_rf_ant, itens_rf)
-                    st.session_state["lancamentos"] = cart_rv + rf_mesclado
-                elif modo_mescla.startswith("Mesclar tudo"):
-                    st.session_state["lancamentos"], _, _ = _mesclar_lancamentos(cart_atual, novos_itens)
-                else:
-                    st.session_state["lancamentos"] = novos_itens
+                if st.button("✅ Confirmar e Salvar na Minha Carteira", type="primary", use_container_width=True, key="pluggy_btn_confirm_save"):
+                    cart_atual = list(st.session_state.get("lancamentos", []))
+                    if modo_mescla.startswith("Adicionar / Atualizar apenas Renda Fixa"):
+                        cart_rv = [x for x in cart_atual if not _eh_renda_fixa(x.get("tipo_ativo", ""))]
+                        itens_rf = [x for x in novos_itens if _eh_renda_fixa(x.get("tipo_ativo", ""))]
+                        cart_rf_ant = [x for x in cart_atual if _eh_renda_fixa(x.get("tipo_ativo", ""))]
+                        rf_mesclado, _, _ = _mesclar_lancamentos(cart_rf_ant, itens_rf)
+                        st.session_state["lancamentos"] = cart_rv + rf_mesclado
+                    elif modo_mescla.startswith("Mesclar tudo"):
+                        st.session_state["lancamentos"], _, _ = _mesclar_lancamentos(cart_atual, novos_itens)
+                    else:
+                        st.session_state["lancamentos"] = novos_itens
 
-                salvar_dados_usuario_nuvem()
-                st.session_state.pop("_pluggy_preview_investimentos", None)
-                st.success("Carteira atualizada com sucesso via Open Finance!")
-                st.rerun()
+                    salvar_dados_usuario_nuvem()
+                    st.session_state.pop("_pluggy_preview_investimentos", None)
+                    st.session_state.pop("_pluggy_preview_erros", None)
+                    st.success("Carteira atualizada com sucesso via Open Finance!")
+                    st.rerun()
 
     st.markdown("---")
     c_m_fechar, c_m_reset = st.columns([2.0, 1.0])
     with c_m_fechar:
-        if st.button("Fechar", use_container_width=True):
+        if st.button("Fechar", use_container_width=True, key="pluggy_btn_fechar_modal"):
             st.session_state.pop("_pluggy_preview_investimentos", None)
+            st.session_state.pop("_pluggy_preview_erros", None)
             st.rerun()
     with c_m_reset:
-        if st.button("Trocar Chaves da Pluggy", use_container_width=True):
+        if st.button("Trocar Chaves da Pluggy", use_container_width=True, key="pluggy_btn_reset_creds"):
             st.session_state["pluggy_client_id"] = ""
             st.session_state["pluggy_client_secret"] = ""
             st.session_state.pop("_pluggy_preview_investimentos", None)
+            st.session_state.pop("_pluggy_preview_erros", None)
             st.rerun()
 
 

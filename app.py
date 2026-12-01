@@ -15840,32 +15840,6 @@ with tab3:
                     f"</tr></thead><tbody>{''.join(_linha_ativo_leve(r, com_prov) for r in itens)}</tbody></table></div>"
                 )
 
-            if itens_fiis:
-                corpo_fii_html = _tabela_ativos_leve(itens_fiis, "painel_b3_cart_fii_col_widths_v1", True)
-            else:
-                corpo_fii_html = _aviso_vazio("Nenhum FII, ETF ou BDR na carteira. Use <b>➕ Adicionar Lançamento</b> e escolha <b>FIIs</b>, <b>ETFs</b> ou <b>BDRs</b>.")
-            rs_fi = _resumo_secao(itens_fiis)
-            st.markdown(
-                html_card_secao_carteira(
-                    "🏢", "background:rgba(56,189,248,0.14); border:1.5px solid rgba(56,189,248,0.55); color:#38bdf8;",
-                    "FIIs, ETFs e BDRs", "Ativos", rs_fi["n"], "Valor total", rs_fi["saldo"], rs_fi["var"], rs_fi["rent"], rs_fi["pct"], corpo_fii_html,
-                ),
-                unsafe_allow_html=True,
-            )
-
-            if itens_cripto:
-                corpo_cr_html = _tabela_ativos_leve(itens_cripto, "painel_b3_cart_cripto_col_widths_v1", False)
-            else:
-                corpo_cr_html = _aviso_vazio("Nenhuma criptomoeda na carteira. Use <b>➕ Adicionar Lançamento</b> e escolha <b>Criptomoedas</b>.")
-            rs_cr = _resumo_secao(itens_cripto)
-            st.markdown(
-                html_card_secao_carteira(
-                    "₿", "background:rgba(251,146,60,0.14); border:1.5px solid rgba(251,146,60,0.55); color:#fb923c;",
-                    "Criptomoedas", "Ativos", rs_cr["n"], "Valor total", rs_cr["saldo"], rs_cr["var"], rs_cr["rent"], rs_cr["pct"], corpo_cr_html,
-                ),
-                unsafe_allow_html=True,
-            )
-
             # ------------------------- RENDA FIXA -------------------------
             itens_tabela_rf.sort(key=lambda x: x["valor_liquido"], reverse=True)
             rent_rf_tot_pct = ((total_liquido_rf / total_investido_rf) - 1) * 100 if total_investido_rf > 0 else 0.0
@@ -15919,6 +15893,32 @@ with tab3:
                 html_card_secao_carteira(
                     "🏦", "background:rgba(59,130,246,0.15); border:1.5px solid rgba(59,130,246,0.55); color:#60a5fa;",
                     "Renda Fixa", "Títulos", len(itens_tabela_rf), "Valor líquido", total_liquido_rf, None, rent_rf_tot_pct, pct_rf_cart, corpo_rf_html,
+                ),
+                unsafe_allow_html=True,
+            )
+
+            if itens_cripto:
+                corpo_cr_html = _tabela_ativos_leve(itens_cripto, "painel_b3_cart_cripto_col_widths_v1", False)
+            else:
+                corpo_cr_html = _aviso_vazio("Nenhuma criptomoeda na carteira. Use <b>➕ Adicionar Lançamento</b> e escolha <b>Criptomoedas</b>.")
+            rs_cr = _resumo_secao(itens_cripto)
+            st.markdown(
+                html_card_secao_carteira(
+                    "₿", "background:rgba(251,146,60,0.14); border:1.5px solid rgba(251,146,60,0.55); color:#fb923c;",
+                    "Criptomoedas", "Ativos", rs_cr["n"], "Valor total", rs_cr["saldo"], rs_cr["var"], rs_cr["rent"], rs_cr["pct"], corpo_cr_html,
+                ),
+                unsafe_allow_html=True,
+            )
+
+            if itens_fiis:
+                corpo_fii_html = _tabela_ativos_leve(itens_fiis, "painel_b3_cart_fii_col_widths_v1", True)
+            else:
+                corpo_fii_html = _aviso_vazio("Nenhum FII, ETF ou BDR na carteira. Use <b>➕ Adicionar Lançamento</b> e escolha <b>FIIs</b>, <b>ETFs</b> ou <b>BDRs</b>.")
+            rs_fi = _resumo_secao(itens_fiis)
+            st.markdown(
+                html_card_secao_carteira(
+                    "🏢", "background:rgba(56,189,248,0.14); border:1.5px solid rgba(56,189,248,0.55); color:#38bdf8;",
+                    "FIIs, ETFs e BDRs", "Ativos", rs_fi["n"], "Valor total", rs_fi["saldo"], rs_fi["var"], rs_fi["rent"], rs_fi["pct"], corpo_fii_html,
                 ),
                 unsafe_allow_html=True,
             )

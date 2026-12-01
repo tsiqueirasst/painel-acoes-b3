@@ -9288,11 +9288,13 @@ def html_preco_ms(preco_calc: float | None, cotacao: float, sufixo: str = "") ->
     if preco_calc is None or preco_calc <= 0:
         return "<span style='opacity:0.55;'>—</span>"
     ms = calc_ms(preco_calc, cotacao)
-    sinal = "+" if ms >= 0 else ""
-    if cotacao <= preco_calc:
-        cor, status = "#22c55e", "🟢 (abaixo)"
+    ms_rnd = round(float(ms), 1)
+    if ms_rnd > 0:
+        sinal, cor, status = "+", "#22c55e", "🟢 (abaixo)"
+    elif ms_rnd < 0:
+        sinal, cor, status = "", "#ef4444", "🔴 (acima)"
     else:
-        cor, status = "#ef4444", "🔴 (acima)"
+        sinal, cor, status = "", "#ffffff", "⚪ (no teto)"
     return (
         f"<strong>R$ {fmt_num(preco_calc)}{sufixo}</strong><br>"
         f"<span style='color:{cor}; font-weight:600; white-space:nowrap;'>"
@@ -13069,7 +13071,7 @@ def _emitir_js_tabela_raiox():
                 widths = ths.map((_, i) => Math.max(40, Number(saved[i]) || 90));
             } else {
                 topTable.style.tableLayout = "auto";
-                widths = ths.map((th, i) => Math.max(i === 0 ? 42 : (i === 1 ? 235 : 54), Math.round(th.getBoundingClientRect().width)));
+                widths = ths.map((th, i) => Math.max(i === 0 ? 42 : (i === 1 ? 280 : 54), Math.round(th.getBoundingClientRect().width)));
             }
 
             totalW = widths.reduce((a, b) => a + b, 0);
@@ -13175,46 +13177,204 @@ def _emitir_js_tabela_raiox():
             topTable.dataset.resizeReady = "5";
         }
 
+        function calcAutoFitCartColWidth(tbl, colIdx) {
+            const wrap = pDoc.createElement("div");
+            wrap.style.cssText = "position:fixed;left:-99999px;top:0;visibility:hidden;pointer-events:none;width:max-content;";
+            const tmp = pDoc.createElement("table");
+            tmp.className = "cart-table";
+            tmp.style.tableLayout = "auto";
+            tmp.style.width = "auto";
+            tmp.style.minWidth = "0";
+
+            const thead = pDoc.createElement("thead");
+            const trH = pDoc.createElement("tr");
+            const origTh = tbl.querySelectorAll("thead tr th")[colIdx];
+            if (origTh) {
+                const clTh = origTh.cloneNode(true);
+                clTh.style.width = "";
+                const rz = clTh.querySelector(".col-resizer");
+                if (rz) rz.remove();
+                trH.appendChild(clTh);
+            }
+            thead.appendChild(trH);
+            tmp.appendChild(thead);
+
+            const tbody = pDoc.createElement("tbody");
+            tbl.querySelectorAll("tbody tr").forEach(function(srcTr) {
+                const origTd = srcTr.children[colIdx];
+                if (!origTd) return;
+                const trC = pDoc.createElement("tr");
+                const clTd = origTd.cloneNode(true);
+                clTd.style.width = "";
+                trC.appendChild(clTd);
+                tbody.appendChild(trC);
+            });
+            tmp.appendChild(tbody);
+            wrap.appendChild(tmp);
+            pDoc.body.appendChild(wrap);
+            const measured = Math.ceil(tmp.getBoundingClientRect().width);
+            wrap.remove();
+            return Math.max(60, measured + 2);
+        }
+
+        function initCartTable(tbl) {
+            if (!tbl || tbl.offsetParent === null) return;
+            const rect = tbl.getBoundingClientRect();
+            if (!rect || rect.width === 0 || rect.height === 0) return;
+            const ths = Array.from(tbl.querySelectorAll("thead tr th"));
+            if (!ths.length) return;
+            if (tbl.dataset.resizeReady === "2") return;
+
+            const storageKey = tbl.getAttribute("data-cart-resize-key") || "painel_b3_cart_col_widths_v1";
+            let saved = {};
+            try {
+                saved = JSON.parse(pWin.localStorage.getItem(storageKey) || "{}") || {};
+            } catch (err) {
+                saved = {};
+            }
+            const hasSaved = Object.keys(saved).length === ths.length;
+
+            let widths = [];
+            if (hasSaved) {
+                widths = ths.map((_, i) => Math.max(54, Number(saved[i]) || 90));
+            } else {
+                tbl.style.tableLayout = "auto";
+                widths = ths.map((th, i) => Math.max(i === 0 ? 230 : 70, Math.round(th.getBoundingClientRect().width)));
+            }
+
+            const totalW = widths.reduce((a, b) => a + b, 0);
+            applyColgroupToTable(tbl, widths, totalW);
+            widths.forEach((w, idx) => { ths[idx].style.width = w + "px"; });
+
+            ths.forEach((th, idx) => {
+                if (th.querySelector(".col-resizer")) return;
+                const resizer = pDoc.createElement("div");
+                resizer.className = "col-resizer";
+                resizer.title = "Arraste para redimensionar (duplo clique para ajustar esta coluna)";
+
+                resizer.addEventListener("dblclick", function(ev) {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    const cgCols = Array.from(tbl.querySelectorAll("colgroup col"));
+                    const widthsNow = ths.map(function(t, i) {
+                        return Math.max(54, Math.round((cgCols[i] ? parseFloat(cgCols[i].style.width) : 0) || t.getBoundingClientRect().width));
+                    });
+                    widthsNow[idx] = calcAutoFitCartColWidth(tbl, idx);
+                    const newTotal = widthsNow.reduce(function(a, b) { return a + b; }, 0);
+                    applyColgroupToTable(tbl, widthsNow, newTotal);
+                    widthsNow.forEach(function(w, i) { ths[i].style.width = w + "px"; });
+                    const obj = {};
+                    widthsNow.forEach(function(w, i) { obj[i] = w; });
+                    try {
+                        pWin.localStorage.setItem(storageKey, JSON.stringify(obj));
+                    } catch (e) {}
+                });
+
+                resizer.addEventListener("mousedown", function(ev) {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    const startX = ev.clientX;
+                    const cgCols = Array.from(tbl.querySelectorAll("colgroup col"));
+                    const startW = cgCols[idx] ? parseFloat(cgCols[idx].style.width) : th.getBoundingClientRect().width;
+                    const startTotalW = cgCols.reduce(function(acc, c) {
+                        return acc + (parseFloat(c.style.width) || 80);
+                    }, 0);
+                    resizer.classList.add("resizing");
+                    pDoc.body.style.cursor = "col-resize";
+
+                    function onMove(mv) {
+                        const delta = mv.clientX - startX;
+                        const newW = Math.max(54, Math.round(startW + delta));
+                        const diff = newW - startW;
+                        const newTotal = Math.max(200, Math.round(startTotalW + diff));
+                        if (cgCols[idx]) cgCols[idx].style.width = newW + "px";
+                        th.style.width = newW + "px";
+                        tbl.style.width = newTotal + "px";
+                        tbl.style.minWidth = newTotal + "px";
+                    }
+
+                    function onUp() {
+                        resizer.classList.remove("resizing");
+                        pDoc.body.style.cursor = "";
+                        pDoc.removeEventListener("mousemove", onMove);
+                        pDoc.removeEventListener("mouseup", onUp);
+                        const obj = {};
+                        const colsNow = Array.from(tbl.querySelectorAll("colgroup col"));
+                        colsNow.forEach(function(c, i) {
+                            obj[i] = Math.max(54, Math.round(parseFloat(c.style.width) || ths[i].getBoundingClientRect().width));
+                        });
+                        try {
+                            pWin.localStorage.setItem(storageKey, JSON.stringify(obj));
+                        } catch (e) {}
+                    }
+
+                    pDoc.addEventListener("mousemove", onMove);
+                    pDoc.addEventListener("mouseup", onUp);
+                });
+
+                th.appendChild(resizer);
+            });
+
+            tbl.dataset.resizeReady = "2";
+        }
+
         pWin.__initValTableResize = function() {
             applyStickyBgVars();
             pDoc.querySelectorAll(".raiox-table-host").forEach(function(host) {
                 const scopeRoot = host.closest('[data-testid="stVerticalBlock"]');
                 if (scopeRoot) initScopeTable(scopeRoot);
             });
+            pDoc.querySelectorAll("table.cart-table[data-cart-resize-key]").forEach(function(ctbl) {
+                initCartTable(ctbl);
+            });
         };
 
         pWin.__initValTableResize();
 
-        if (!pWin.__valTableObserver) {
-            let resizeTimer = null;
-            pWin.__valTableObserver = new MutationObserver(function() {
-                if (resizeTimer) {
-                    clearTimeout(resizeTimer);
-                }
-                resizeTimer = setTimeout(function() {
-                    resizeTimer = null;
-                    pWin.requestAnimationFrame(function() {
-                        if (pWin.__initValTableResize) {
-                            pWin.__initValTableResize();
-                        }
-                        if (pWin.__raioxPendingScroll) {
-                            const pend = pWin.__raioxPendingScroll;
-                            const mk = pDoc.getElementById("raiox-current-" + pend.scope + "-" + pend.ticker);
-                            if (mk) {
-                                pWin.__raioxPendingScroll = null;
-                                const sr = mk.closest('[data-testid="stVerticalBlock"]');
-                                const activeRow = sr ? sr.querySelector("tr.raiox-active-row") : pDoc.querySelector("tr.raiox-active-row");
-                                if (activeRow) {
-                                    setTimeout(function() {
-                                        activeRow.scrollIntoView({ behavior: "smooth", block: "start" });
-                                    }, 80);
-                                }
+        pWin.__valTableMutImpl = function() {
+            if (pWin.__valTableResizeTimer) {
+                clearTimeout(pWin.__valTableResizeTimer);
+            }
+            pWin.__valTableResizeTimer = setTimeout(function() {
+                pWin.__valTableResizeTimer = null;
+                pWin.requestAnimationFrame(function() {
+                    if (pWin.__initValTableResize) {
+                        pWin.__initValTableResize();
+                    }
+                    if (pWin.__raioxPendingScroll) {
+                        const pend = pWin.__raioxPendingScroll;
+                        const mk = pDoc.getElementById("raiox-current-" + pend.scope + "-" + pend.ticker);
+                        if (mk) {
+                            pWin.__raioxPendingScroll = null;
+                            const sr = mk.closest('[data-testid="stVerticalBlock"]');
+                            const activeRow = sr ? sr.querySelector("tr.raiox-active-row") : pDoc.querySelector("tr.raiox-active-row");
+                            if (activeRow) {
+                                setTimeout(function() {
+                                    activeRow.scrollIntoView({ behavior: "smooth", block: "start" });
+                                }, 80);
                             }
                         }
-                    });
-                }, 60);
+                    }
+                });
+            }, 60);
+        };
+
+        if (!pWin.__valTableObserverV2) {
+            pWin.__valTableObserverV2 = true;
+            if (pWin.__valTableObserver) {
+                try { pWin.__valTableObserver.disconnect(); } catch (e) {}
+            }
+            pWin.__valTableObserver = new MutationObserver(function() {
+                if (pWin.__valTableMutImpl) {
+                    pWin.__valTableMutImpl();
+                }
             });
-            pWin.__valTableObserver.observe(pDoc.body, { childList: true, subtree: true });
+            pWin.__valTableObserver.observe(pDoc.body, {
+                childList: true,
+                subtree: true,
+                attributes: true,
+                attributeFilter: ["hidden", "aria-selected", "style"]
+            });
         }
 
         pDoc.querySelectorAll(".rank-action-btn").forEach(function(b) {
@@ -13238,72 +13398,86 @@ def _emitir_js_tabela_raiox():
             }
         };
 
+        pWin.__valTableRankClickImpl = function(e) {
+            const rankBtn = e.target && e.target.closest ? e.target.closest(".rank-action-btn") : null;
+            if (!rankBtn) return;
+            e.preventDefault();
+            e.stopPropagation();
+            if (typeof e.stopImmediatePropagation === "function") {
+                e.stopImmediatePropagation();
+            }
+            if (pWin.__onRankBtnClick) {
+                pWin.__onRankBtnClick(rankBtn);
+            }
+        };
+
         if (!pWin.__rankActionClickAttached) {
             pWin.__rankActionClickAttached = true;
             pWin.addEventListener("click", function(e) {
-                const rankBtn = e.target && e.target.closest ? e.target.closest(".rank-action-btn") : null;
-                if (!rankBtn) return;
-                e.preventDefault();
-                e.stopPropagation();
-                if (typeof e.stopImmediatePropagation === "function") {
-                    e.stopImmediatePropagation();
-                }
-                if (pWin.__onRankBtnClick) {
-                    pWin.__onRankBtnClick(rankBtn);
-                }
+                if (pWin.__valTableRankClickImpl) pWin.__valTableRankClickImpl(e);
             }, true);
         }
 
-        if (!pWin.__raioxClickHandlerAttached) {
-            pWin.__raioxClickHandlerAttached = true;
-            pDoc.addEventListener("click", function(e) {
-                const chk = e.target && e.target.closest ? e.target.closest(".comp-chk-btn") : null;
-                if (chk) {
+        pWin.__valTableClickImpl = function(e) {
+            const tabBtn = e.target && e.target.closest ? e.target.closest('[role="tab"]') : null;
+            if (tabBtn) {
+                setTimeout(function() { if (pWin.__initValTableResize) pWin.__initValTableResize(); }, 60);
+                setTimeout(function() { if (pWin.__initValTableResize) pWin.__initValTableResize(); }, 220);
+            }
+
+            const chk = e.target && e.target.closest ? e.target.closest(".comp-chk-btn") : null;
+            if (chk) {
+                e.preventDefault();
+                e.stopPropagation();
+                chk.classList.toggle("checked");
+                chk.setAttribute("aria-checked", chk.classList.contains("checked") ? "true" : "false");
+                const tkCmp = (chk.getAttribute("data-comp-ticker") || "").trim().toUpperCase();
+                const tbl = chk.closest("table.val-table");
+                const scope = (tbl && tbl.getAttribute("data-vt-scope")) || "tab1";
+                if (tkCmp && pWin.__compSyncBridge) {
+                    pWin.__compSyncBridge(tkCmp, scope);
+                }
+                return;
+            }
+
+            const tdCell = e.target && e.target.closest ? e.target.closest("table.val-table tbody tr td") : null;
+            if (tdCell && tdCell.cellIndex === 0) {
+                const innerChk = tdCell.querySelector(".comp-chk-btn");
+                if (innerChk) {
                     e.preventDefault();
                     e.stopPropagation();
-                    chk.classList.toggle("checked");
-                    chk.setAttribute("aria-checked", chk.classList.contains("checked") ? "true" : "false");
-                    const tkCmp = (chk.getAttribute("data-comp-ticker") || "").trim().toUpperCase();
-                    const tbl = chk.closest("table.val-table");
+                    innerChk.classList.toggle("checked");
+                    innerChk.setAttribute("aria-checked", innerChk.classList.contains("checked") ? "true" : "false");
+                    const tkCmp = (innerChk.getAttribute("data-comp-ticker") || "").trim().toUpperCase();
+                    const tbl = innerChk.closest("table.val-table");
                     const scope = (tbl && tbl.getAttribute("data-vt-scope")) || "tab1";
                     if (tkCmp && pWin.__compSyncBridge) {
                         pWin.__compSyncBridge(tkCmp, scope);
                     }
-                    return;
                 }
+                return;
+            }
 
-                const tdCell = e.target && e.target.closest ? e.target.closest("table.val-table tbody tr td") : null;
-                if (tdCell && tdCell.cellIndex === 0) {
-                    const innerChk = tdCell.querySelector(".comp-chk-btn");
-                    if (innerChk) {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        innerChk.classList.toggle("checked");
-                        innerChk.setAttribute("aria-checked", innerChk.classList.contains("checked") ? "true" : "false");
-                        const tkCmp = (innerChk.getAttribute("data-comp-ticker") || "").trim().toUpperCase();
-                        const tbl = innerChk.closest("table.val-table");
-                        const scope = (tbl && tbl.getAttribute("data-vt-scope")) || "tab1";
-                        if (tkCmp && pWin.__compSyncBridge) {
-                            pWin.__compSyncBridge(tkCmp, scope);
-                        }
-                    }
-                    return;
+            if (e.target && e.target.closest && e.target.closest("a, button, input, select, textarea, .col-resizer, .rank-action-btn, .raiox-blocks-host, .raiox-indent-host")) return;
+            const rowRx = e.target && e.target.closest ? e.target.closest("table.val-table tbody tr[data-raiox-ticker]") : null;
+            if (rowRx) {
+                const selTxt = pWin.getSelection ? pWin.getSelection().toString() : "";
+                if (selTxt && selTxt.length > 0) return;
+                e.preventDefault();
+                e.stopPropagation();
+                const tickerRx = (rowRx.getAttribute("data-raiox-ticker") || "").trim().toUpperCase();
+                const tbl = rowRx.closest("table.val-table");
+                const scope = (tbl && tbl.getAttribute("data-vt-scope")) || "tab1";
+                if (tickerRx && pWin.__raioxSyncBridge) {
+                    pWin.__raioxSyncBridge(tickerRx, scope);
                 }
+            }
+        };
 
-                if (e.target && e.target.closest && e.target.closest("a, button, input, select, textarea, .col-resizer, .rank-action-btn, .raiox-blocks-host, .raiox-indent-host")) return;
-                const rowRx = e.target && e.target.closest ? e.target.closest("table.val-table tbody tr[data-raiox-ticker]") : null;
-                if (rowRx) {
-                    const selTxt = pWin.getSelection ? pWin.getSelection().toString() : "";
-                    if (selTxt && selTxt.length > 0) return;
-                    e.preventDefault();
-                    e.stopPropagation();
-                    const tickerRx = (rowRx.getAttribute("data-raiox-ticker") || "").trim().toUpperCase();
-                    const tbl = rowRx.closest("table.val-table");
-                    const scope = (tbl && tbl.getAttribute("data-vt-scope")) || "tab1";
-                    if (tickerRx && pWin.__raioxSyncBridge) {
-                        pWin.__raioxSyncBridge(tickerRx, scope);
-                    }
-                }
+        if (!pWin.__raioxClickHandlerAttached) {
+            pWin.__raioxClickHandlerAttached = true;
+            pDoc.addEventListener("click", function(e) {
+                if (pWin.__valTableClickImpl) pWin.__valTableClickImpl(e);
             }, true);
         }
     })();
@@ -15204,24 +15378,44 @@ with tab3:
                 "details.cart-sec-card:not([open]) .cart-sec-chev{transform:rotate(180deg);}"
                 ".cart-wrap{width:100%;overflow-x:auto;overflow-y:hidden;margin:0;}"
                 ".cart-table{width:100%;border-collapse:collapse;font-size:13px;line-height:1.4;margin:0;}"
-                ".cart-table th{background-color:rgba(128,128,128,0.15);text-align:left;padding:9px 10px;border-bottom:1px solid rgba(148,163,184,0.28);font-weight:600;font-size:12px;}"
-                ".cart-table td{padding:9px 10px;border-bottom:1px solid rgba(128,128,128,0.18);vertical-align:middle;}"
+                ".cart-table th{position:relative;user-select:none;background-color:rgba(128,128,128,0.15);text-align:left;padding:9px 10px;border-bottom:1px solid rgba(148,163,184,0.28);border-right:1px solid rgba(128,128,128,0.22);font-weight:600;font-size:12px;overflow:hidden;text-overflow:ellipsis;}"
+                ".cart-table td{padding:9px 10px;border-bottom:1px solid rgba(128,128,128,0.18);border-right:1px solid rgba(128,128,128,0.12);vertical-align:middle;overflow-wrap:break-word;}"
                 ".cart-table tbody tr:last-child td{border-bottom:none;}"
                 ".cart-table tr:hover td{background-color:rgba(128,128,128,0.08);}"
+                ".col-resizer{position:absolute;top:0;right:0;width:8px;height:100%;cursor:col-resize;z-index:10;}"
+                ".col-resizer:hover,.col-resizer.resizing{background:rgba(96,165,250,0.55);}"
                 "</style>"
             )
             st.markdown(css_c, unsafe_allow_html=True)
+
+            def _cor_sinal_cart(val: float | None, casas: int = 2) -> str:
+                if val is None:
+                    return "#94a3b8"
+                v_rnd = round(float(val), casas)
+                if v_rnd > 0:
+                    return "#22c55e"
+                if v_rnd < 0:
+                    return "#ef4444"
+                return "#ffffff"
+
+            def _fmt_pct_sinal_cart(val: float, casas: int = 2) -> str:
+                v_rnd = round(float(val), casas)
+                cor_s = _cor_sinal_cart(val, casas)
+                txt_s = f"{val:+.{casas}f}%" if v_rnd != 0 else f"{0.0:.{casas}f}%"
+                return f"<span style='color:{cor_s}; font-weight:600;'>{txt_s}</span>"
 
             itens_tabela_cart.sort(key=lambda x: x["saldo"], reverse=True)
             var_rv_pct = ((total_atual_rv / total_investido_rv) - 1) * 100 if total_investido_rv > 0 else 0.0
             rent_rv_pct = (((total_atual_rv + divs_atuais_rv - total_investido_rv) / total_investido_rv) * 100) if total_investido_rv > 0 else 0.0
             pct_rv_cart = (total_atual_rv / total_atual * 100) if total_atual > 0 else 0.0
-            cor_var_rv = "#22c55e" if var_rv_pct >= 0 else "#ef4444"
-            seta_var_rv = "▲" if var_rv_pct >= 0 else "▼"
-            if rent_rv_pct >= 0:
+            cor_var_rv = _cor_sinal_cart(var_rv_pct, 2)
+            seta_var_rv = "▲" if round(var_rv_pct, 2) > 0 else ("▼" if round(var_rv_pct, 2) < 0 else "—")
+            if round(rent_rv_pct, 2) > 0:
                 rent_rv_bg, rent_rv_fg, rent_rv_bd, seta_rent_rv = "rgba(16,185,129,0.18)", "#34d399", "rgba(16,185,129,0.42)", "↗"
-            else:
+            elif round(rent_rv_pct, 2) < 0:
                 rent_rv_bg, rent_rv_fg, rent_rv_bd, seta_rent_rv = "rgba(239,68,68,0.18)", "#f87171", "rgba(239,68,68,0.42)", "↘"
+            else:
+                rent_rv_bg, rent_rv_fg, rent_rv_bd, seta_rent_rv = "rgba(148,163,184,0.14)", "#ffffff", "rgba(148,163,184,0.34)", "—"
 
             if itens_tabela_cart:
                 rows_c = []
@@ -15229,20 +15423,52 @@ with tab3:
                 for r in itens_tabela_cart:
                     cot = r["cotacao"]
                     pct_cart = (r["saldo"] / total_atual * 100) if total_atual > 0 else 0.0
-                    cor_var = "#22c55e" if r["var_pct"] >= 0 else "#ef4444"
-                    cor_rent = "#22c55e" if r["rent_pct"] >= 0 else "#ef4444"
 
-                    pl_txt = fmt_num(r["pl"]) if r["pl"] is not None else "N/A"
+                    pm_rnd = round(float(r["pm"]), 2)
+                    cot_rnd = round(float(cot), 2)
+                    if pm_rnd > cot_rnd:
+                        cor_pm = "#22c55e"
+                    elif pm_rnd < cot_rnd:
+                        cor_pm = "#ef4444"
+                    else:
+                        cor_pm = "#ffffff"
+                    pm_html = f"<span style='color:{cor_pm}; font-weight:600;'>R$ {fmt_num(r['pm'])}</span>"
+
+                    var_html_c = _fmt_pct_sinal_cart(r["var_pct"], 2)
+                    rent_html_c = _fmt_pct_sinal_cart(r["rent_pct"], 2)
+
+                    if r["pl"] is not None:
+                        pl_html_c = f"<span style='color:{_cor_sinal_cart(r['pl'], 2)}; font-weight:600;'>{fmt_num(r['pl'])}</span>"
+                    else:
+                        pl_html_c = "N/A"
                     if r["pvp"] is not None:
                         cor_pvp = "#22c55e" if r["pvp"] < 1 else "#ef4444"
                         pvp_html = f"<span style='color:{cor_pvp}; font-weight:600;'>{fmt_num(r['pvp'])} {'🟢' if r['pvp'] < 1 else '🔴'}</span>"
                     else:
                         pvp_html = "N/A"
-                    roe_txt = f"{fmt_num(r['roe'], 1)}%" if r["roe"] is not None else "N/A"
-                    lpa_txt = f"R$ {fmt_num(r['lpa'])}" if r["lpa"] is not None else "N/A"
-                    vpa_txt = f"R$ {fmt_num(r['vpa'])}" if r["vpa"] is not None else "N/A"
-                    dpa6_txt = f"R$ {fmt_num(r['dpa_med_6a'])}" if r["dpa_med_6a"] is not None else "—"
-                    dpap_txt = f"R$ {fmt_num(r['dpa_proj'])}" if r["dpa_proj"] is not None else "—"
+                    if r["roe"] is not None:
+                        roe_html_c = f"<span style='color:{_cor_sinal_cart(r['roe'], 1)}; font-weight:600;'>{fmt_num(r['roe'], 1)}%</span>"
+                    else:
+                        roe_html_c = "N/A"
+                    dy_html_c = f"<span style='color:{_cor_sinal_cart(r['dy_12m'], 2)}; font-weight:600;'>{fmt_num(r['dy_12m'])}%</span>"
+
+                    if r["lpa"] is not None:
+                        lpa_html_c = f"<span style='color:{_cor_sinal_cart(r['lpa'], 2)}; font-weight:600;'>R$ {fmt_num(r['lpa'])}</span>"
+                    else:
+                        lpa_html_c = "N/A"
+                    if r["vpa"] is not None:
+                        vpa_html_c = f"<span style='color:{_cor_sinal_cart(r['vpa'], 2)}; font-weight:600;'>R$ {fmt_num(r['vpa'])}</span>"
+                    else:
+                        vpa_html_c = "N/A"
+                    dpa12_html_c = f"<span style='color:{_cor_sinal_cart(r['dpa_12m'], 2)}; font-weight:600;'>R$ {fmt_num(r['dpa_12m'])}</span>"
+                    if r["dpa_med_6a"] is not None:
+                        dpa6_html_c = f"<span style='color:{_cor_sinal_cart(r['dpa_med_6a'], 2)}; font-weight:600;'>R$ {fmt_num(r['dpa_med_6a'])}</span>"
+                    else:
+                        dpa6_html_c = "—"
+                    if r["dpa_proj"] is not None:
+                        dpap_html_c = f"<span style='color:{_cor_sinal_cart(r['dpa_proj'], 2)}; font-weight:600;'>R$ {fmt_num(r['dpa_proj'])}</span>"
+                    else:
+                        dpap_html_c = "—"
                     sufixo_6a = "*" if 0 < r["anos_hist"] < 6 else ""
 
                     nome_esc_c = html.escape(r["nome"])
@@ -15255,10 +15481,10 @@ with tab3:
                     rows_c.append(
                         "<tr>"
                         f"<td><div style='display:flex; align-items:center; gap:10px;'>{logo_c}<div style='min-width:0;'><span style='color:#60a5fa; font-weight:700;'>{html.escape(r['ticker'])}</span>{estrela_c}<br><small style='opacity:0.88;'>{nome_esc_c}</small>{setor_badge_c}</div></div></td>"
-                        f"<td>Qtd: <strong>{qtd_fmt}</strong><br>PM: R$ {fmt_num(r['pm'])}<br>Atual: <strong>R$ {fmt_num(cot)}</strong></td>"
-                        f"<td>Saldo: <strong>R$ {fmt_num(r['saldo'])}</strong><br>Peso: {fmt_num(pct_cart, 1)}%<br>Var: <span style='color:{cor_var}; font-weight:600;'>{r['var_pct']:+.2f}%</span> | Rent: <span style='color:{cor_rent}; font-weight:600;'>{r['rent_pct']:+.2f}%</span></td>"
-                        f"<td>P/L: {pl_txt}<br>P/VP: {pvp_html}<br>ROE: {roe_txt} | DY: {fmt_num(r['dy_12m'])}%</td>"
-                        f"<td>LPA: {lpa_txt} | VPA: {vpa_txt}<br>12m: R$ {fmt_num(r['dpa_12m'])} | 6a: {dpa6_txt}<br>Proj: {dpap_txt}</td>"
+                        f"<td>Qtd: <strong>{qtd_fmt}</strong><br>PM: {pm_html}<br>Atual: <strong>R$ {fmt_num(cot)}</strong></td>"
+                        f"<td>Saldo: <strong>R$ {fmt_num(r['saldo'])}</strong><br>Peso: {fmt_num(pct_cart, 1)}%<br>Var: {var_html_c} | Rent: {rent_html_c}</td>"
+                        f"<td>P/L: {pl_html_c}<br>P/VP: {pvp_html}<br>ROE: {roe_html_c} | DY: {dy_html_c}</td>"
+                        f"<td>LPA: {lpa_html_c} | VPA: {vpa_html_c}<br>12m: {dpa12_html_c} | 6a: {dpa6_html_c}<br>Proj: {dpap_html_c}</td>"
                         f"<td>{html_preco_ms(r['pt_med'], cot, sufixo_6a)}</td>"
                         f"<td>{html_preco_ms(r['pt_proj'], cot)}</td>"
                         f"<td>{html_preco_ms(r['pt_bazin'], cot)}</td>"
@@ -15267,7 +15493,7 @@ with tab3:
                     )
 
                 corpo_rv_html = (
-                    "<div class='cart-wrap'><table class='cart-table'><thead><tr>"
+                    "<div class='cart-wrap'><table class='cart-table' data-cart-resize-key='painel_b3_cart_rv_col_widths_v1'><thead><tr>"
                     "<th>Ativo / Setor</th><th>Posição<br><small>(Qtd | PM | Atual)</small></th>"
                     "<th>Saldo & Retorno<br><small>(Peso | Var. | Rent.)</small></th>"
                     "<th>Indicadores<br><small>(P/L | P/VP | ROE | DY)</small></th>"
@@ -15362,7 +15588,7 @@ with tab3:
                     else ""
                 )
                 corpo_rf_html = (
-                    "<div class='cart-wrap'><table class='cart-table'><thead><tr>"
+                    "<div class='cart-wrap'><table class='cart-table' data-cart-resize-key='painel_b3_cart_rf_col_widths_v1'><thead><tr>"
                     "<th>Título / Instituição</th><th>Rentabilidade & Vencimento</th>"
                     "<th>Aplicação & Faixa IR</th><th>Valor Aplicado</th>"
                     "<th>Valor Bruto & Rend.</th><th>IR / IOF Est.</th>"
@@ -16056,7 +16282,7 @@ with tab3:
                             scope="cart",
                         )
 
-                _emitir_js_tabela_raiox()
+            _emitir_js_tabela_raiox()
 
         st.markdown("---")
         c_l1, c_l2 = st.columns([3.5, 1.3], vertical_alignment="top")

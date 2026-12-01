@@ -11335,67 +11335,7 @@ except Exception as exc:
     st.error(f"Erro ao conectar com o Fundamentus: {exc}")
     st.stop()
 
-_yield_hdr = buscar_yield_exigido_bazin()
-_pos_hdr = consolidar_carteira_por_ativo(st.session_state["lancamentos"]) if usuario_atual else {}
-_favs_hdr = len(st.session_state.get("favoritos", []))
-_cart_hdr_val = f"{len(_pos_hdr)} ativos" if usuario_atual else "Login / Nuvem"
-_cart_hdr_sub = "Carteira sincronizada" if usuario_atual else "Protegida por Login"
-
-c_hdr_esq, c_hdr_dir = st.columns([1.0, 1.0], vertical_alignment="top")
-with c_hdr_esq:
-    st.markdown(
-        "<div style='display:flex; flex-direction:column; gap:14px;'>"
-        "<div style='display:flex; align-items:center; gap:14px;'>"
-        "<div style='width:54px; height:54px; border-radius:14px; background:linear-gradient(135deg, rgba(37,99,235,0.28) 0%, rgba(16,185,129,0.28) 100%); "
-        "border:1px solid rgba(59,130,246,0.45); box-shadow:0 4px 16px rgba(37,99,235,0.18); display:flex; align-items:center; justify-content:center; font-size:26px; flex-shrink:0;'>📈</div>"
-        "<div>"
-        "<div style='font-size:28px; font-weight:800; color:#f8fafc; line-height:1.12; letter-spacing:-0.3px;'>Painel Completo da B3</div>"
-        "<div style='font-size:23px; font-weight:800; color:#e2e8f0; line-height:1.18;'><span style='color:#60a5fa;'>Valuation</span>, Raio-X &amp; Carteira</div>"
-        "</div>"
-        "</div>"
-        "<div style='display:flex; align-items:flex-start; gap:9px; font-size:13px; line-height:1.45; color:rgba(226,232,240,0.82);'>"
-        "<span style='font-size:15px; line-height:1.2;'>🎯</span>"
-        "<span>Busca ao vivo, Setor BESST, Favoritos por usuário, gráfico interativo, balanço anual CVM, notícias e carteira protegida por login.</span>"
-        "</div>"
-        "<div style='display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px;'>"
-        "<div style='background:linear-gradient(145deg, rgba(37,99,235,0.20) 0%, rgba(11,22,46,0.95) 100%); border:1px solid rgba(59,130,246,0.46); border-radius:12px; padding:13px 15px; display:flex; align-items:center; gap:12px;'>"
-        "<div style='width:42px; height:42px; border-radius:10px; background:rgba(59,130,246,0.20); border:1px solid rgba(96,165,250,0.55); display:flex; align-items:center; justify-content:center; font-size:20px; flex-shrink:0;'>📊</div>"
-        "<div style='min-width:0;'>"
-        "<div style='font-size:11.5px; color:rgba(226,232,240,0.78);'>Ativos B3 Monitorados</div>"
-        f"<div style='font-size:20px; font-weight:800; color:#f8fafc; line-height:1.15; margin:2px 0;'>{len(todos_ativos)} ativos</div>"
-        "<div style='font-size:11px; color:#60a5fa; font-weight:600;'>Fundamentus · CVM · Yahoo</div>"
-        "</div>"
-        "</div>"
-        "<div style='background:linear-gradient(145deg, rgba(16,185,129,0.20) 0%, rgba(10,28,20,0.95) 100%); border:1px solid rgba(34,197,94,0.46); border-radius:12px; padding:13px 15px; display:flex; align-items:center; gap:12px;'>"
-        "<div style='width:42px; height:42px; border-radius:10px; background:rgba(34,197,94,0.20); border:1px solid rgba(74,222,128,0.55); display:flex; align-items:center; justify-content:center; font-size:20px; flex-shrink:0;'>🪙</div>"
-        "<div style='min-width:0;'>"
-        "<div style='font-size:11.5px; color:rgba(226,232,240,0.78);'>Bazin Dinâmico (Yield)</div>"
-        f"<div style='font-size:20px; font-weight:800; color:#4ade80; line-height:1.15; margin:2px 0;'>{fmt_num(_yield_hdr * 100.0, 2)}% a.a.</div>"
-        "<div style='font-size:11px; color:#86efac; font-weight:600;'>Yield mínimo de renda</div>"
-        "</div>"
-        "</div>"
-        "<div style='background:linear-gradient(145deg, rgba(168,85,247,0.20) 0%, rgba(20,14,36,0.95) 100%); border:1px solid rgba(168,85,247,0.46); border-radius:12px; padding:13px 15px; display:flex; align-items:center; gap:12px;'>"
-        "<div style='width:42px; height:42px; border-radius:10px; background:rgba(168,85,247,0.20); border:1px solid rgba(192,132,252,0.55); display:flex; align-items:center; justify-content:center; font-size:20px; flex-shrink:0;'>⭐</div>"
-        "<div style='min-width:0;'>"
-        "<div style='font-size:11.5px; color:rgba(226,232,240,0.78);'>Ações Favoritas</div>"
-        f"<div style='font-size:20px; font-weight:800; color:#f8fafc; line-height:1.15; margin:2px 0;'>{_favs_hdr} salvas</div>"
-        "<div style='font-size:11px; color:#c084fc; font-weight:600;'>Lista rápida personalizada</div>"
-        "</div>"
-        "</div>"
-        "<div style='background:linear-gradient(145deg, rgba(245,158,11,0.18) 0%, rgba(26,20,10,0.95) 100%); border:1px solid rgba(245,158,11,0.46); border-radius:12px; padding:13px 15px; display:flex; align-items:center; gap:12px;'>"
-        "<div style='width:42px; height:42px; border-radius:10px; background:rgba(245,158,11,0.20); border:1px solid rgba(251,191,36,0.55); display:flex; align-items:center; justify-content:center; font-size:20px; flex-shrink:0;'>💼</div>"
-        "<div style='min-width:0;'>"
-        "<div style='font-size:11.5px; color:rgba(226,232,240,0.78);'>Minha Carteira</div>"
-        f"<div style='font-size:20px; font-weight:800; color:#fbbf24; line-height:1.15; margin:2px 0;'>{html.escape(_cart_hdr_val)}</div>"
-        f"<div style='font-size:11px; color:#fcd34d; font-weight:600;'>🛡️ {html.escape(_cart_hdr_sub)}</div>"
-        "</div>"
-        "</div>"
-        "</div>"
-        "</div>",
-        unsafe_allow_html=True,
-    )
-with c_hdr_dir:
-    render_widget_ibov_google()
+slot_topo_abas = st.container()
 st.markdown(
     "<style>"
     "html,body,[data-testid='stApp'],[data-testid='stAppViewContainer']{"
@@ -12009,11 +11949,10 @@ _n_sem_setor = sum(
     if not (mapa_setores_ativos.get(a_s["ticker"]) or mapa_fin_seg.get(a_s["ticker"]))
 )
 st.session_state["_cob_setor_baixa"] = _n_sem_setor > max(3, 0.1 * len(preliminares))
-if st.session_state["_cob_setor_baixa"] and not setores_em_carregamento():
-    st.warning(
-        f"⚠️ {_n_sem_setor} de {len(preliminares)} ativos deste filtro estão sem setor identificado "
-        "e serão pontuados na trilha geral. Clique em **🔄 Atualizar Dados** daqui a alguns minutos para tentar novamente."
-    )
+_aviso_cob_setor = (
+    f"⚠️ {_n_sem_setor} de {len(preliminares)} ativos deste filtro estão sem setor identificado "
+    "e serão pontuados na trilha geral. Clique em **🔄 Atualizar Dados** daqui a alguns minutos para tentar novamente."
+) if (st.session_state["_cob_setor_baixa"] and not setores_em_carregamento()) else None
 
 try:
     _mapa_tk_cnpj_div, _ = carregar_mapa_cvm_tickers()
@@ -12435,161 +12374,226 @@ if "tab1_max_linhas" not in st.session_state:
     except Exception:
         st.session_state["tab1_max_linhas"] = 50
 
-if resultados:
-    _ch_sc_pre = MODO_SCORE_OPCOES.get(st.session_state["tab1_modo_score_val"], "score_geral")
-    _res_pre_ord = sorted(
-        resultados,
-        key=lambda x: (1 if x.get("_rankeado") else 0, _score_ordem(x, _ch_sc_pre), _score_ordem(x, "score_lp"), _score_ordem(x, "score_geral")),
-        reverse=True,
-    )
-    _lista_pre = [
-        {**r, "score_ativo": r[_ch_sc_pre], **({"_ord_score_ativo": _score_ordem(r, _ch_sc_pre)} if not r.get("_rankeado") else {})}
-        for r in _res_pre_ord
-    ]
-    _ver_pre = st.session_state["tab1_filtro_veredito_val"]
-    if _ver_pre:
-        _ver_pref = tuple(" ".join(v.split()[:2]) for v in _ver_pre)
-        _lista_pre = [r for r in _lista_pre if str(r.get("veredito", "")).startswith(_ver_pref)]
-    _rst_id_pre = st.session_state.get("tab1_busca_reset", 0)
-    _q_key_pre = "busca_live" if _rst_id_pre == 0 else f"busca_live_{_rst_id_pre}"
-    _q_val_pre = st.session_state.get(_q_key_pre, "" if _rst_id_pre > 0 else st.query_params.get("q", ""))
-    if _q_val_pre and str(_q_val_pre).strip():
-        _termo_pre = str(_q_val_pre).strip().upper()
-        _lista_pre = [r for r in _lista_pre if _termo_pre in r["ticker"] or _termo_pre in r["nome"].upper()]
-    _ch_ord_pre = _TAB1_ORD_OPCOES[st.session_state["tab1_ord_col"]]
-    _rev_pre = st.session_state["tab1_ord_dir"].startswith("Decrescente")
-    _rk_pre_exists = any(r.get("_rankeado") for r in _lista_pre)
-    if _ch_ord_pre in ("score_ativo", "score_geral", "score_lp", "score_cp") and _rk_pre_exists:
-        _ord_pre = sort_resultados([r for r in _lista_pre if r.get("_rankeado")], _ch_ord_pre, _rev_pre) + sort_resultados([r for r in _lista_pre if not r.get("_rankeado")], _ch_ord_pre, _rev_pre)
-    else:
-        _ord_pre = sort_resultados(_lista_pre, _ch_ord_pre, _rev_pre)
-    _maxl_pre = int(st.session_state["tab1_max_linhas"])
-    _exibir_pre = _ord_pre if _maxl_pre == 0 else _ord_pre[:_maxl_pre]
-
-    exibir_tks_bg = list(dict.fromkeys(r["ticker"] for r in _exibir_pre))
-    # Sem Rankear: só a carga leve (1 requisição por ativo). Com Rankear: completa + notícias + Investidor10.
-    _sem_nw_bg = st.session_state.get("rankear_sem_news_tickers", set())
-    tks_rk_bg = [t for t in exibir_tks_bg if t in rankear_tickers]
-    tks_nw_bg = [t for t in tks_rk_bg if t not in _sem_nw_bg]
-    tks_leve_bg = [t for t in exibir_tks_bg if t not in rankear_tickers]
-
-    n_miss_leve = sum(
-        1 for t in tks_leve_bg
-        if _CACHE_YF_LEVE.get(t) is _CACHE_MISS and _CACHE_YF.get(t) is _CACHE_MISS
-    )
-    n_miss_yf = sum(1 for t in tks_rk_bg if _CACHE_YF.get(t) is _CACHE_MISS)
-    n_miss_nw = sum(1 for t in tks_nw_bg if _CACHE_NEWS.get(t) is _CACHE_MISS)
-    n_miss_i10 = sum(1 for t in tks_rk_bg if _CACHE_I10.get(t) is _CACHE_MISS)
-    n_miss_total = n_miss_leve + n_miss_yf + n_miss_nw + n_miss_i10
-
-    req_sig_bg = (tuple(tks_leve_bg), tuple(tks_rk_bg), tuple(tks_nw_bg))
-    bg_estado = st.session_state.get("bg_estado", "idle")
-    bg_paused_sig = st.session_state.get("bg_paused_sig")
-    cur_job_bg = st.session_state.get("_bg_job")
-
-    if n_miss_total == 0:
-        if cur_job_bg is not None and not cur_job_bg.done:
-            cur_job_bg.stop()
-        st.session_state["bg_estado"] = "idle"
-        st.session_state.pop("bg_paused_sig", None)
-        st.session_state.pop("_bg_job", None)
-    elif bg_estado in ("pausado", "parado") and bg_paused_sig == req_sig_bg:
-        if cur_job_bg is not None and not cur_job_bg.done:
-            cur_job_bg.stop()
-        if bg_estado == "pausado":
-            total_etp_p = len(tks_leve_bg) + (len(tks_rk_bg) * 2) + len(tks_nw_bg)
-            feitos_etp_p = total_etp_p - n_miss_total
-            with st.container(border=True):
-                c_ps1, c_ps2, c_ps3 = st.columns([3.0, 1.0, 1.0], vertical_alignment="center")
-                with c_ps1:
-                    st.markdown(f"⏸️ **Pesquisa pausada** — **{feitos_etp_p}/{total_etp_p}** etapas em cache.")
-                with c_ps2:
-                    if st.button("▶️ Retomar", key="bg_btn_resume", type="primary", use_container_width=True):
-                        st.session_state["bg_estado"] = "running"
-                        st.session_state.pop("bg_paused_sig", None)
-                        st.rerun()
-                with c_ps3:
-                    if st.button("⏹️ Parar", key="bg_btn_paused_stop", use_container_width=True):
-                        st.session_state["bg_estado"] = "parado"
-                        st.session_state["bg_aviso_parado_oculto"] = False
-                        if st.session_state.get("rankear_tickers"):
-                            _sem_nw_sp = st.session_state.get("rankear_sem_news_tickers", set())
-                            st.session_state["rankear_tickers"] = {
-                                t for t in st.session_state["rankear_tickers"]
-                                if _CACHE_YF.get(t) is not _CACHE_MISS
-                                and (_CACHE_NEWS.get(t) is not _CACHE_MISS or t in _sem_nw_sp)
-                            }
-                        st.rerun()
-        elif not st.session_state.get("bg_aviso_parado_oculto"):
-            with st.container(border=True):
-                c_sp1, c_sp2, c_sp3 = st.columns([3.0, 1.1, 0.8], vertical_alignment="center")
-                with c_sp1:
-                    st.markdown("⏹️ **Pesquisa interrompida.** Você pode navegar normalmente pelos ativos já carregados.")
-                with c_sp2:
-                    if st.button("▶️ Retomar restantes", key="bg_btn_stopped_resume", use_container_width=True):
-                        st.session_state["bg_estado"] = "running"
-                        st.session_state.pop("bg_paused_sig", None)
-                        st.session_state["bg_aviso_parado_oculto"] = False
-                        st.rerun()
-                with c_sp3:
-                    if st.button("✖️ Ocultar", key="bg_btn_stopped_dismiss", use_container_width=True):
-                        st.session_state["bg_aviso_parado_oculto"] = True
-                        st.rerun()
-    else:
-        st.session_state["bg_estado"] = "running"
-        st.session_state.pop("bg_paused_sig", None)
-        precisa_novo = (
-            cur_job_bg is None
-            or cur_job_bg.sig != req_sig_bg
-            or cur_job_bg.cancelled
-            or (cur_job_bg.done and st.session_state.get("_bg_applied_job_id") == cur_job_bg.job_id)
-        )
-        if precisa_novo:
-            if cur_job_bg is not None:
-                cur_job_bg.stop()
-            cur_job_bg = _BackgroundLoader(req_sig_bg, tks_rk_bg, tks_nw_bg, tks_rk_bg, tks_leve_bg)
-            cur_job_bg.start()
-            st.session_state["_bg_job"] = cur_job_bg
-            st.session_state["_bg_rendered_itens"] = 0
-        _frag_progresso_bg()
-
-    _aviso_nw_rec = st.session_state.get("news_aviso_recente")
-    if _aviso_nw_rec:
-        _tks_av_nw = _aviso_nw_rec.get("tickers") or []
-        _ts_av_nw = _aviso_nw_rec.get("ts")
-        if _ts_av_nw and (time.time() - float(_ts_av_nw)) < TTL_NOTICIAS:
-            _dt_av_str = datetime.fromtimestamp(float(_ts_av_nw), tz=BRT).strftime("%d/%m/%Y às %H:%M:%S")
-            _idade_min_av = max(0, int((time.time() - float(_ts_av_nw)) // 60))
-            _h_av, _m_av = divmod(_idade_min_av, 60)
-            _idade_av_txt = f"{_h_av}h {_m_av:02d}min" if _h_av else f"{_m_av}min"
-            with st.container(border=True):
-                c_nw_av1, c_nw_av2 = st.columns([3.0, 1.15], vertical_alignment="center")
-                with c_nw_av1:
-                    st.markdown(
-                        f"🕒 **Notícias mantidas do cache** — A última atualização das notícias antes deste pedido aconteceu em "
-                        f"**{_dt_av_str} BRT** (há **{_idade_av_txt}**, menos de 3 horas atrás)."
-                    )
-                with c_nw_av2:
-                    if st.button(
-                        "🔄 Atualizar Notícias",
-                        key="btn_atualizar_noticias_top",
-                        use_container_width=True,
-                        help="Recarregar as notícias agora mesmo tendo sido atualizadas há menos de 3 horas.",
-                    ):
-                        _forcar_atualizacao_noticias(_tks_av_nw or None)
-                        st.session_state.pop("news_aviso_recente", None)
-                        st.rerun()
-        else:
-            st.session_state.pop("news_aviso_recente", None)
-
-tab1, tab2, tab3 = st.tabs([
-    f"📊 Tabela & Raio-X ({len(resultados)} ativos)",
-    "⚖️ Comparar Ativos",
-    f"🔒 Minha Carteira ({len(posicoes_carteira) if usuario_atual else 'Login'})",
-])
+with slot_topo_abas:
+    tab1, tab2, tab3 = st.tabs([
+        f"📊 Tabela & Raio-X ({len(resultados)} ativos)",
+        "⚖️ Comparar Ativos",
+        f"🔒 Minha Carteira ({len(posicoes_carteira) if usuario_atual else 'Login'})",
+    ])
 
 # ==================== ABA 1: TABELA, RAIO-X, RANKING E NOTÍCIAS ====================
 with tab1:
+    _yield_hdr = yield_bazin_din
+    _pos_hdr = posicoes_carteira
+    _favs_hdr = len(st.session_state.get("favoritos", []))
+    _cart_hdr_val = f"{len(_pos_hdr)} ativos" if usuario_atual else "Login / Nuvem"
+    _cart_hdr_sub = "Carteira sincronizada" if usuario_atual else "Protegida por Login"
+
+    c_hdr_esq, c_hdr_dir = st.columns([1.0, 1.0], vertical_alignment="top")
+    with c_hdr_esq:
+        st.markdown(
+            "<div style='display:flex; flex-direction:column; gap:14px;'>"
+            "<div style='display:flex; align-items:center; gap:14px;'>"
+            "<div style='width:54px; height:54px; border-radius:14px; background:linear-gradient(135deg, rgba(37,99,235,0.28) 0%, rgba(16,185,129,0.28) 100%); "
+            "border:1px solid rgba(59,130,246,0.45); box-shadow:0 4px 16px rgba(37,99,235,0.18); display:flex; align-items:center; justify-content:center; font-size:26px; flex-shrink:0;'>📈</div>"
+            "<div>"
+            "<div style='font-size:28px; font-weight:800; color:#f8fafc; line-height:1.12; letter-spacing:-0.3px;'>Painel Completo da B3</div>"
+            "<div style='font-size:23px; font-weight:800; color:#e2e8f0; line-height:1.18;'><span style='color:#60a5fa;'>Valuation</span>, Raio-X &amp; Carteira</div>"
+            "</div>"
+            "</div>"
+            "<div style='display:flex; align-items:flex-start; gap:9px; font-size:13px; line-height:1.45; color:rgba(226,232,240,0.82);'>"
+            "<span style='font-size:15px; line-height:1.2;'>🎯</span>"
+            "<span>Busca ao vivo, Setor BESST, Favoritos por usuário, gráfico interativo, balanço anual CVM, notícias e carteira protegida por login.</span>"
+            "</div>"
+            "<div style='display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px;'>"
+            "<div style='background:linear-gradient(145deg, rgba(37,99,235,0.20) 0%, rgba(11,22,46,0.95) 100%); border:1px solid rgba(59,130,246,0.46); border-radius:12px; padding:13px 15px; display:flex; align-items:center; gap:12px;'>"
+            "<div style='width:42px; height:42px; border-radius:10px; background:rgba(59,130,246,0.20); border:1px solid rgba(96,165,250,0.55); display:flex; align-items:center; justify-content:center; font-size:20px; flex-shrink:0;'>📊</div>"
+            "<div style='min-width:0;'>"
+            "<div style='font-size:11.5px; color:rgba(226,232,240,0.78);'>Ativos B3 Monitorados</div>"
+            f"<div style='font-size:20px; font-weight:800; color:#f8fafc; line-height:1.15; margin:2px 0;'>{len(todos_ativos)} ativos</div>"
+            "<div style='font-size:11px; color:#60a5fa; font-weight:600;'>Fundamentus · CVM · Yahoo</div>"
+            "</div>"
+            "</div>"
+            "<div style='background:linear-gradient(145deg, rgba(16,185,129,0.20) 0%, rgba(10,28,20,0.95) 100%); border:1px solid rgba(34,197,94,0.46); border-radius:12px; padding:13px 15px; display:flex; align-items:center; gap:12px;'>"
+            "<div style='width:42px; height:42px; border-radius:10px; background:rgba(34,197,94,0.20); border:1px solid rgba(74,222,128,0.55); display:flex; align-items:center; justify-content:center; font-size:20px; flex-shrink:0;'>🪙</div>"
+            "<div style='min-width:0;'>"
+            "<div style='font-size:11.5px; color:rgba(226,232,240,0.78);'>Bazin Dinâmico (Yield)</div>"
+            f"<div style='font-size:20px; font-weight:800; color:#4ade80; line-height:1.15; margin:2px 0;'>{fmt_num(_yield_hdr * 100.0, 2)}% a.a.</div>"
+            "<div style='font-size:11px; color:#86efac; font-weight:600;'>Yield mínimo de renda</div>"
+            "</div>"
+            "</div>"
+            "<div style='background:linear-gradient(145deg, rgba(168,85,247,0.20) 0%, rgba(20,14,36,0.95) 100%); border:1px solid rgba(168,85,247,0.46); border-radius:12px; padding:13px 15px; display:flex; align-items:center; gap:12px;'>"
+            "<div style='width:42px; height:42px; border-radius:10px; background:rgba(168,85,247,0.20); border:1px solid rgba(192,132,252,0.55); display:flex; align-items:center; justify-content:center; font-size:20px; flex-shrink:0;'>⭐</div>"
+            "<div style='min-width:0;'>"
+            "<div style='font-size:11.5px; color:rgba(226,232,240,0.78);'>Ações Favoritas</div>"
+            f"<div style='font-size:20px; font-weight:800; color:#f8fafc; line-height:1.15; margin:2px 0;'>{_favs_hdr} salvas</div>"
+            "<div style='font-size:11px; color:#c084fc; font-weight:600;'>Lista rápida personalizada</div>"
+            "</div>"
+            "</div>"
+            "<div style='background:linear-gradient(145deg, rgba(245,158,11,0.18) 0%, rgba(26,20,10,0.95) 100%); border:1px solid rgba(245,158,11,0.46); border-radius:12px; padding:13px 15px; display:flex; align-items:center; gap:12px;'>"
+            "<div style='width:42px; height:42px; border-radius:10px; background:rgba(245,158,11,0.20); border:1px solid rgba(251,191,36,0.55); display:flex; align-items:center; justify-content:center; font-size:20px; flex-shrink:0;'>💼</div>"
+            "<div style='min-width:0;'>"
+            "<div style='font-size:11.5px; color:rgba(226,232,240,0.78);'>Minha Carteira</div>"
+            f"<div style='font-size:20px; font-weight:800; color:#fbbf24; line-height:1.15; margin:2px 0;'>{html.escape(_cart_hdr_val)}</div>"
+            f"<div style='font-size:11px; color:#fcd34d; font-weight:600;'>🛡️ {html.escape(_cart_hdr_sub)}</div>"
+            "</div>"
+            "</div>"
+            "</div>"
+            "</div>",
+            unsafe_allow_html=True,
+        )
+    with c_hdr_dir:
+        render_widget_ibov_google()
+
+    if _aviso_cob_setor:
+        st.warning(_aviso_cob_setor)
+
+    if resultados:
+        _ch_sc_pre = MODO_SCORE_OPCOES.get(st.session_state["tab1_modo_score_val"], "score_geral")
+        _res_pre_ord = sorted(
+            resultados,
+            key=lambda x: (1 if x.get("_rankeado") else 0, _score_ordem(x, _ch_sc_pre), _score_ordem(x, "score_lp"), _score_ordem(x, "score_geral")),
+            reverse=True,
+        )
+        _lista_pre = [
+            {**r, "score_ativo": r[_ch_sc_pre], **({"_ord_score_ativo": _score_ordem(r, _ch_sc_pre)} if not r.get("_rankeado") else {})}
+            for r in _res_pre_ord
+        ]
+        _ver_pre = st.session_state["tab1_filtro_veredito_val"]
+        if _ver_pre:
+            _ver_pref = tuple(" ".join(v.split()[:2]) for v in _ver_pre)
+            _lista_pre = [r for r in _lista_pre if str(r.get("veredito", "")).startswith(_ver_pref)]
+        _rst_id_pre = st.session_state.get("tab1_busca_reset", 0)
+        _q_key_pre = "busca_live" if _rst_id_pre == 0 else f"busca_live_{_rst_id_pre}"
+        _q_val_pre = st.session_state.get(_q_key_pre, "" if _rst_id_pre > 0 else st.query_params.get("q", ""))
+        if _q_val_pre and str(_q_val_pre).strip():
+            _termo_pre = str(_q_val_pre).strip().upper()
+            _lista_pre = [r for r in _lista_pre if _termo_pre in r["ticker"] or _termo_pre in r["nome"].upper()]
+        _ch_ord_pre = _TAB1_ORD_OPCOES[st.session_state["tab1_ord_col"]]
+        _rev_pre = st.session_state["tab1_ord_dir"].startswith("Decrescente")
+        _rk_pre_exists = any(r.get("_rankeado") for r in _lista_pre)
+        if _ch_ord_pre in ("score_ativo", "score_geral", "score_lp", "score_cp") and _rk_pre_exists:
+            _ord_pre = sort_resultados([r for r in _lista_pre if r.get("_rankeado")], _ch_ord_pre, _rev_pre) + sort_resultados([r for r in _lista_pre if not r.get("_rankeado")], _ch_ord_pre, _rev_pre)
+        else:
+            _ord_pre = sort_resultados(_lista_pre, _ch_ord_pre, _rev_pre)
+        _maxl_pre = int(st.session_state["tab1_max_linhas"])
+        _exibir_pre = _ord_pre if _maxl_pre == 0 else _ord_pre[:_maxl_pre]
+
+        exibir_tks_bg = list(dict.fromkeys(r["ticker"] for r in _exibir_pre))
+        # Sem Rankear: só a carga leve (1 requisição por ativo). Com Rankear: completa + notícias + Investidor10.
+        _sem_nw_bg = st.session_state.get("rankear_sem_news_tickers", set())
+        tks_rk_bg = [t for t in exibir_tks_bg if t in rankear_tickers]
+        tks_nw_bg = [t for t in tks_rk_bg if t not in _sem_nw_bg]
+        tks_leve_bg = [t for t in exibir_tks_bg if t not in rankear_tickers]
+
+        n_miss_leve = sum(
+            1 for t in tks_leve_bg
+            if _CACHE_YF_LEVE.get(t) is _CACHE_MISS and _CACHE_YF.get(t) is _CACHE_MISS
+        )
+        n_miss_yf = sum(1 for t in tks_rk_bg if _CACHE_YF.get(t) is _CACHE_MISS)
+        n_miss_nw = sum(1 for t in tks_nw_bg if _CACHE_NEWS.get(t) is _CACHE_MISS)
+        n_miss_i10 = sum(1 for t in tks_rk_bg if _CACHE_I10.get(t) is _CACHE_MISS)
+        n_miss_total = n_miss_leve + n_miss_yf + n_miss_nw + n_miss_i10
+
+        req_sig_bg = (tuple(tks_leve_bg), tuple(tks_rk_bg), tuple(tks_nw_bg))
+        bg_estado = st.session_state.get("bg_estado", "idle")
+        bg_paused_sig = st.session_state.get("bg_paused_sig")
+        cur_job_bg = st.session_state.get("_bg_job")
+
+        if n_miss_total == 0:
+            if cur_job_bg is not None and not cur_job_bg.done:
+                cur_job_bg.stop()
+            st.session_state["bg_estado"] = "idle"
+            st.session_state.pop("bg_paused_sig", None)
+            st.session_state.pop("_bg_job", None)
+        elif bg_estado in ("pausado", "parado") and bg_paused_sig == req_sig_bg:
+            if cur_job_bg is not None and not cur_job_bg.done:
+                cur_job_bg.stop()
+            if bg_estado == "pausado":
+                total_etp_p = len(tks_leve_bg) + (len(tks_rk_bg) * 2) + len(tks_nw_bg)
+                feitos_etp_p = total_etp_p - n_miss_total
+                with st.container(border=True):
+                    c_ps1, c_ps2, c_ps3 = st.columns([3.0, 1.0, 1.0], vertical_alignment="center")
+                    with c_ps1:
+                        st.markdown(f"⏸️ **Pesquisa pausada** — **{feitos_etp_p}/{total_etp_p}** etapas em cache.")
+                    with c_ps2:
+                        if st.button("▶️ Retomar", key="bg_btn_resume", type="primary", use_container_width=True):
+                            st.session_state["bg_estado"] = "running"
+                            st.session_state.pop("bg_paused_sig", None)
+                            st.rerun()
+                    with c_ps3:
+                        if st.button("⏹️ Parar", key="bg_btn_paused_stop", use_container_width=True):
+                            st.session_state["bg_estado"] = "parado"
+                            st.session_state["bg_aviso_parado_oculto"] = False
+                            if st.session_state.get("rankear_tickers"):
+                                _sem_nw_sp = st.session_state.get("rankear_sem_news_tickers", set())
+                                st.session_state["rankear_tickers"] = {
+                                    t for t in st.session_state["rankear_tickers"]
+                                    if _CACHE_YF.get(t) is not _CACHE_MISS
+                                    and (_CACHE_NEWS.get(t) is not _CACHE_MISS or t in _sem_nw_sp)
+                                }
+                            st.rerun()
+            elif not st.session_state.get("bg_aviso_parado_oculto"):
+                with st.container(border=True):
+                    c_sp1, c_sp2, c_sp3 = st.columns([3.0, 1.1, 0.8], vertical_alignment="center")
+                    with c_sp1:
+                        st.markdown("⏹️ **Pesquisa interrompida.** Você pode navegar normalmente pelos ativos já carregados.")
+                    with c_sp2:
+                        if st.button("▶️ Retomar restantes", key="bg_btn_stopped_resume", use_container_width=True):
+                            st.session_state["bg_estado"] = "running"
+                            st.session_state.pop("bg_paused_sig", None)
+                            st.session_state["bg_aviso_parado_oculto"] = False
+                            st.rerun()
+                    with c_sp3:
+                        if st.button("✖️ Ocultar", key="bg_btn_stopped_dismiss", use_container_width=True):
+                            st.session_state["bg_aviso_parado_oculto"] = True
+                            st.rerun()
+        else:
+            st.session_state["bg_estado"] = "running"
+            st.session_state.pop("bg_paused_sig", None)
+            precisa_novo = (
+                cur_job_bg is None
+                or cur_job_bg.sig != req_sig_bg
+                or cur_job_bg.cancelled
+                or (cur_job_bg.done and st.session_state.get("_bg_applied_job_id") == cur_job_bg.job_id)
+            )
+            if precisa_novo:
+                if cur_job_bg is not None:
+                    cur_job_bg.stop()
+                cur_job_bg = _BackgroundLoader(req_sig_bg, tks_rk_bg, tks_nw_bg, tks_rk_bg, tks_leve_bg)
+                cur_job_bg.start()
+                st.session_state["_bg_job"] = cur_job_bg
+                st.session_state["_bg_rendered_itens"] = 0
+            _frag_progresso_bg()
+
+        _aviso_nw_rec = st.session_state.get("news_aviso_recente")
+        if _aviso_nw_rec:
+            _tks_av_nw = _aviso_nw_rec.get("tickers") or []
+            _ts_av_nw = _aviso_nw_rec.get("ts")
+            if _ts_av_nw and (time.time() - float(_ts_av_nw)) < TTL_NOTICIAS:
+                _dt_av_str = datetime.fromtimestamp(float(_ts_av_nw), tz=BRT).strftime("%d/%m/%Y às %H:%M:%S")
+                _idade_min_av = max(0, int((time.time() - float(_ts_av_nw)) // 60))
+                _h_av, _m_av = divmod(_idade_min_av, 60)
+                _idade_av_txt = f"{_h_av}h {_m_av:02d}min" if _h_av else f"{_m_av}min"
+                with st.container(border=True):
+                    c_nw_av1, c_nw_av2 = st.columns([3.0, 1.15], vertical_alignment="center")
+                    with c_nw_av1:
+                        st.markdown(
+                            f"🕒 **Notícias mantidas do cache** — A última atualização das notícias antes deste pedido aconteceu em "
+                            f"**{_dt_av_str} BRT** (há **{_idade_av_txt}**, menos de 3 horas atrás)."
+                        )
+                    with c_nw_av2:
+                        if st.button(
+                            "🔄 Atualizar Notícias",
+                            key="btn_atualizar_noticias_top",
+                            use_container_width=True,
+                            help="Recarregar as notícias agora mesmo tendo sido atualizadas há menos de 3 horas.",
+                        ):
+                            _forcar_atualizacao_noticias(_tks_av_nw or None)
+                            st.session_state.pop("news_aviso_recente", None)
+                            st.rerun()
+            else:
+                st.session_state.pop("news_aviso_recente", None)
     if not resultados:
         st.info("Nenhum ativo encontrado no filtro atual.")
     else:

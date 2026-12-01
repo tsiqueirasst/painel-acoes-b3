@@ -731,13 +731,14 @@ def carregar_dados_usuario_nuvem(email: str):
         u = db["usuarios"].get(email.lower(), {})
         favs = [str(x).upper() for x in u.get("favoritos", [])]
         lancs = u.get("lancamentos", [])
+        provs_of = u.get("proventos_open_finance", [])
         st.session_state["favoritos"] = favs
         st.session_state["ms_favs"] = favs
         st.session_state["lancamentos"] = lancs
+        st.session_state["proventos_open_finance"] = provs_of if isinstance(provs_of, list) else []
         st.session_state["nuvem_carregada_para"] = email.lower()
     except Exception:
         st.warning("Não foi possível carregar dados da nuvem. Confira seu GITHUB_TOKEN e GIST_ID nos Secrets.")
-
 
 def salvar_dados_usuario_nuvem():
     email = st.session_state.get("usuario_email")
@@ -749,6 +750,7 @@ def salvar_dados_usuario_nuvem():
         u = db["usuarios"].get(em, {})
         u["favoritos"] = st.session_state.get("favoritos", [])
         u["lancamentos"] = st.session_state.get("lancamentos", [])
+        u["proventos_open_finance"] = st.session_state.get("proventos_open_finance", [])
         db["usuarios"][em] = u
         salvar_db_gist(db, filename)
     except Exception:
@@ -11506,6 +11508,45 @@ def _pluggy_listar_items(api_key: str, item_ids: list[str] | None = None) -> tup
     return list(items_por_id.values()), erros
 
 
+def _pluggy_listar_transacoes_investimento(api_key: str, inv: dict) -> list[dict]:
+    """Busca o histórico paginado de transações (BUY/SELL/INTEREST) de um investimento na Pluggy."""
+    txs_map: dict[str, dict] = {}
+
+    def _add_tx(tx: dict):
+        if not isinstance(tx, dict):
+            return
+        tx_id = str(tx.get("id") or "")
+        chave = tx_id or f"{tx.get('type')}|{tx.get('tradeDate') or tx.get('date')}|{tx.get('amount')}|{tx.get('quantity')}"
+        if chave not in txs_map:
+            txs_map[chave] = tx
+
+    for tx_inline in (inv.get("transactions") or []):
+        _add_tx(tx_inline)
+
+    inv_id = str(inv.get("id") or "").strip()
+    if inv_id:
+        headers = {"X-API-KEY": api_key}
+        page = 1
+        while page <= 10:
+            try:
+                url = f"https://api.pluggy.ai/investments/{inv_id}/transactions?page={page}&pageSize=500"
+                resp = requests.get(url, headers=headers, timeout=14)
+                if resp.status_code != 200:
+                    break
+                js = resp.json()
+                lote = js.get("results") or []
+                for tx in lote:
+                    _add_tx(tx)
+                total_pages = int(js.get("totalPages") or 1)
+                if page >= total_pages or not lote:
+                    break
+                page += 1
+            except Exception:
+                break
+
+    return list(txs_map.values())
+
+
 def _pluggy_listar_investimentos(
     api_key: str,
     item_ids: list[str],
@@ -11541,24 +11582,54 @@ def _pluggy_listar_investimentos(
             except Exception as exc:
                 erros.append(f"Item {it_low[:8]}…: {exc}")
                 break
+
+    # Busca histórico de movimentações (BUY/SELL/INTEREST) de cada investimento em paralelo
+    alvos_tx = [inv for inv in todos if isinstance(inv, dict) and inv.get("id")]
+    if alvos_tx:
+        with ThreadPoolExecutor(max_workers=4) as ex_tx:
+            for inv_obj, txs in zip(alvos_tx, ex_tx.map(lambda x: _pluggy_listar_transacoes_investimento(api_key, x), alvos_tx)):
+                inv_obj["_transactions"] = txs
+
     return todos, erros
 
 
-def _converter_investimentos_pluggy(investimentos: list[dict], set_acoes: set[str]) -> list[dict]:
+def _converter_investimentos_pluggy(investimentos: list[dict], set_acoes: set[str]) -> tuple[list[dict], list[dict]]:
     hoje_iso = datetime.now(BRT).strftime("%Y-%m-%d")
     convertidos: list[dict] = []
+    proventos_of: list[dict] = []
+    proventos_vistos: set[tuple[str, str, float]] = set()
+
     for inv in investimentos:
         status_s = str(inv.get("status") or "").upper()
-        if status_s == "TOTAL_WITHDRAWAL":
-            continue
-
         name_raw = str(inv.get("name") or "").strip()
         code_raw = str(inv.get("code") or "").strip()
         type_s = str(inv.get("type") or "").upper()
         subtype_s = str(inv.get("subtype") or "").upper()
         balance = float(inv.get("balance") if inv.get("balance") is not None else (inv.get("amount") or 0.0))
         amount_v = float(inv.get("amount") or 0.0)
-        if balance <= 0.0 and amount_v <= 0.0:
+        txs_raw = inv.get("_transactions") or inv.get("transactions") or []
+
+        eh_rf_pluggy = (
+            type_s in ("FIXED_INCOME", "TREASURY")
+            or any(k in subtype_s for k in ("CDB", "LCI", "LCA", "RDB", "CRI", "CRA", "DEBENTURE", "TREASURY"))
+            or any(k in name_raw.lower() for k in ("cdb", "lci", "lca", "rdb", "caixinha", "cofrinho", "tesouro"))
+        )
+
+        # Mesmo em posições já encerradas (TOTAL_WITHDRAWAL), ainda podemos resgatar histórico BUY/SELL/INTEREST
+        if not eh_rf_pluggy and txs_raw:
+            cand_tk_chk = _extrair_ticker_b3(code_raw) or _extrair_ticker_b3(name_raw)
+            if cand_tk_chk:
+                for tx in txs_raw:
+                    if str(tx.get("type") or "").upper() == "INTEREST":
+                        dt_tx = _parse_data_import(tx.get("tradeDate") or tx.get("date"))
+                        amt_tx = _parse_num_import(tx.get("amount")) or _parse_num_import(tx.get("netAmount")) or _parse_num_import(tx.get("value"))
+                        if dt_tx and amt_tx and amt_tx > 0:
+                            ch_p = (cand_tk_chk, dt_tx, round(float(amt_tx), 2))
+                            if ch_p not in proventos_vistos:
+                                proventos_vistos.add(ch_p)
+                                proventos_of.append({"ticker": cand_tk_chk, "data": dt_tx, "valor": float(amt_tx)})
+
+        if status_s == "TOTAL_WITHDRAWAL" or (balance <= 0.0 and amount_v <= 0.0):
             continue
 
         inst_dict = inv.get("institution") if isinstance(inv.get("institution"), dict) else {}
@@ -11569,12 +11640,6 @@ def _converter_investimentos_pluggy(investimentos: list[dict], set_acoes: set[st
             or inv.get("issuer")
             or ""
         ).strip()
-
-        eh_rf_pluggy = (
-            type_s in ("FIXED_INCOME", "TREASURY")
-            or any(k in subtype_s for k in ("CDB", "LCI", "LCA", "RDB", "CRI", "CRA", "DEBENTURE", "TREASURY"))
-            or any(k in name_raw.lower() for k in ("cdb", "lci", "lca", "rdb", "caixinha", "cofrinho", "tesouro"))
-        )
 
         if eh_rf_pluggy:
             txt_all = f"{name_raw} {code_raw} {subtype_s}".lower()
@@ -11615,7 +11680,13 @@ def _converter_investimentos_pluggy(investimentos: list[dict], set_acoes: set[st
             if val_ap <= 0.0:
                 continue
 
-            dt_em = _parse_data_import(inv.get("issueDate") or inv.get("date")) or hoje_iso
+            dts_buy_rf = [
+                _parse_data_import(tx.get("tradeDate") or tx.get("date"))
+                for tx in txs_raw
+                if str(tx.get("type") or "").upper() == "BUY"
+            ]
+            dts_buy_rf = [d for d in dts_buy_rf if d]
+            dt_em = _parse_data_import(inv.get("issueDate")) or (min(dts_buy_rf) if dts_buy_rf else None) or _parse_data_import(inv.get("date")) or hoje_iso
             dt_vc = _parse_data_import(inv.get("dueDate")) or ""
             isento = bool(inv.get("taxExempt")) or any(k in txt_all for k in ("lci", "lca", "cri", "cra"))
             eh_tes = "TREASURY" in type_s or "tesouro" in txt_all
@@ -11657,18 +11728,70 @@ def _converter_investimentos_pluggy(investimentos: list[dict], set_acoes: set[st
             if not qtd_v or qtd_v <= 0 or not px_v or px_v <= 0:
                 continue
 
-            dt_cand = _parse_data_import(inv.get("date") or inv.get("issueDate")) or hoje_iso
             tipo_rv = _inferir_tipo_ativo_b3(cand_tk, subtype_s.lower(), name_raw.lower(), set_acoes)
-            convertidos.append({
-                "ticker": cand_tk,
-                "tipo_ativo": tipo_rv,
-                "qtd": float(qtd_v),
-                "preco": float(px_v),
-                "custos": 0.0,
-                "data": dt_cand,
-                "tipo": "C",
-            })
-    return convertidos
+            txs_rv: list[dict] = []
+            for tx in txs_raw:
+                tx_tp = str(tx.get("type") or "").upper()
+                if tx_tp not in ("BUY", "SELL"):
+                    continue
+                dt_tx = _parse_data_import(tx.get("tradeDate") or tx.get("date"))
+                q_tx = _parse_num_import(tx.get("quantity"))
+                p_tx = _parse_num_import(tx.get("value"))
+                a_tx = _parse_num_import(tx.get("amount"))
+                if (p_tx is None or p_tx <= 0) and a_tx and a_tx > 0 and q_tx and q_tx > 0:
+                    p_tx = a_tx / q_tx
+                if (q_tx is None or q_tx <= 0) and a_tx and a_tx > 0 and p_tx and p_tx > 0:
+                    q_tx = a_tx / p_tx
+                if not dt_tx or not q_tx or q_tx <= 0 or not p_tx or p_tx <= 0:
+                    continue
+                exp_d = tx.get("expenses") if isinstance(tx.get("expenses"), dict) else {}
+                custos_tx = sum(float(_parse_num_import(v) or 0.0) for v in exp_d.values())
+                txs_rv.append({
+                    "ticker": cand_tk,
+                    "tipo_ativo": tipo_rv,
+                    "qtd": float(q_tx),
+                    "preco": float(p_tx),
+                    "custos": float(custos_tx),
+                    "data": dt_tx,
+                    "tipo": "C" if tx_tp == "BUY" else "V",
+                })
+
+            if txs_rv:
+                txs_rv.sort(key=lambda x: x["data"])
+                saldo_tx = sum(x["qtd"] if x["tipo"] == "C" else -x["qtd"] for x in txs_rv)
+                qtd_rest = float(qtd_v) - max(0.0, saldo_tx)
+                if qtd_rest > 0.001:
+                    # Ações compradas antes da janela histórica do Open Finance entram como saldo inicial anterior à 1ª transação
+                    dt_min_tx = pd.to_datetime(txs_rv[0]["data"], errors="coerce")
+                    dt_iss = _parse_data_import(inv.get("issueDate"))
+                    if dt_iss and pd.notna(dt_min_tx) and dt_iss < txs_rv[0]["data"]:
+                        dt_ini_rest = dt_iss
+                    elif pd.notna(dt_min_tx):
+                        dt_ini_rest = (dt_min_tx - timedelta(days=1)).strftime("%Y-%m-%d")
+                    else:
+                        dt_ini_rest = hoje_iso
+                    convertidos.append({
+                        "ticker": cand_tk,
+                        "tipo_ativo": tipo_rv,
+                        "qtd": float(qtd_rest),
+                        "preco": float(px_v),
+                        "custos": 0.0,
+                        "data": dt_ini_rest,
+                        "tipo": "C",
+                    })
+                convertidos.extend(txs_rv)
+            else:
+                dt_cand = _parse_data_import(inv.get("issueDate") or inv.get("date")) or hoje_iso
+                convertidos.append({
+                    "ticker": cand_tk,
+                    "tipo_ativo": tipo_rv,
+                    "qtd": float(qtd_v),
+                    "preco": float(px_v),
+                    "custos": 0.0,
+                    "data": dt_cand,
+                    "tipo": "C",
+                })
+    return convertidos, proventos_of
 
 
 @st.dialog("🔄 Sincronizar via Open Finance (Pluggy)", width="large")
@@ -12081,22 +12204,26 @@ def modal_sincronizar_pluggy(tickers_acoes: list[str]):
             )
         else:
             set_acoes_b3 = set(tickers_acoes)
-            novos_itens = _converter_investimentos_pluggy(raw_invs, set_acoes_b3)
-            if not novos_itens:
+            novos_itens, novos_proventos_of = _converter_investimentos_pluggy(raw_invs, set_acoes_b3)
+            if not novos_itens and not novos_proventos_of:
                 st.warning(
                     f"A Pluggy retornou {len(raw_invs)} registro(s), mas nenhum com saldo ativo de Renda Fixa ou ticker da B3 reconhecido."
                 )
             else:
                 n_rv = sum(1 for x in novos_itens if not _eh_renda_fixa(x.get("tipo_ativo", "")))
                 n_rf = sum(1 for x in novos_itens if _eh_renda_fixa(x.get("tipo_ativo", "")))
+                msg_prov_of = f" · 💰 {len(novos_proventos_of)} Provento(s) do histórico" if novos_proventos_of else ""
 
-                st.markdown(f"##### 📋 {len(novos_itens)} Investimento(s) Encontrado(s) — {n_rv} Renda Variável · {n_rf} Renda Fixa")
+                st.markdown(f"##### 📋 {len(novos_itens)} Lançamento(s) Encontrado(s) — {n_rv} Renda Variável · {n_rf} Renda Fixa{msg_prov_of}")
                 df_prev = pd.DataFrame([
                     {
+                        "Data": x["data"],
+                        "Op": "Compra/Aplic." if x.get("tipo", "C") == "C" else "Venda",
                         "Ativo": x["ticker"],
                         "Tipo": x["tipo_ativo"],
                         "Instituição": x.get("instituicao") or "—",
                         "Valor/Qtd": f"{x['qtd']:,.2f}",
+                        "Preço": f"R$ {x['preco']:,.2f}" if not _eh_renda_fixa(x.get("tipo_ativo", "")) else "—",
                         "Saldo Ref": f"R$ {x['valor_atual_ref']:,.2f}" if x.get("valor_atual_ref") else "—",
                     }
                     for x in novos_itens
@@ -12124,8 +12251,17 @@ def modal_sincronizar_pluggy(tickers_acoes: list[str]):
                         st.session_state["lancamentos"] = cart_rv + rf_mesclado
                     elif modo_mescla.startswith("Mesclar tudo"):
                         st.session_state["lancamentos"], _, _ = _mesclar_lancamentos(cart_atual, novos_itens)
+                        atuais_p = list(st.session_state.get("proventos_open_finance", []))
+                        vistos_p = {(str(p.get("ticker") or ""), str(p.get("data") or ""), round(float(p.get("valor") or 0.0), 2)) for p in atuais_p}
+                        for p_nv in novos_proventos_of:
+                            ch_p = (p_nv["ticker"], p_nv["data"], round(p_nv["valor"], 2))
+                            if ch_p not in vistos_p:
+                                atuais_p.append(p_nv)
+                                vistos_p.add(ch_p)
+                        st.session_state["proventos_open_finance"] = atuais_p
                     else:
                         st.session_state["lancamentos"] = novos_itens
+                        st.session_state["proventos_open_finance"] = novos_proventos_of
 
                     salvar_dados_usuario_nuvem()
                     st.session_state.pop("_pluggy_preview_investimentos", None)
@@ -12152,6 +12288,8 @@ def modal_sincronizar_pluggy(tickers_acoes: list[str]):
 # --- ESTADO INICIAL & SESSÃO ---
 if "lancamentos" not in st.session_state:
     st.session_state["lancamentos"] = []
+if "proventos_open_finance" not in st.session_state:
+    st.session_state["proventos_open_finance"] = []
 if "favoritos" not in st.session_state:
     st.session_state["favoritos"] = []
 if "comp_selecionados" not in st.session_state:
@@ -12355,6 +12493,7 @@ with st.sidebar:
                 st.session_state["favoritos"] = []
                 st.session_state["ms_favs"] = []
                 st.session_state["lancamentos"] = []
+                st.session_state["proventos_open_finance"] = []
                 if metodo == "sso":
                     st.logout()
                 st.rerun()
@@ -15981,6 +16120,7 @@ with tab3:
                     with c_limp:
                         if st.button("🧹 Limpar Tudo"):
                             st.session_state["lancamentos"] = []
+                            st.session_state["proventos_open_finance"] = []
                             salvar_dados_usuario_nuvem()
                             st.rerun()
                     with c_dl:
@@ -16027,6 +16167,7 @@ with tab3:
                                 resumo_msg = f"Importação concluída: **{n_add}** novo(s) lançamento(s) adicionado(s) e **{n_ign}** duplicata(s) ignorada(s)."
                             else:
                                 st.session_state["lancamentos"] = novos_totais
+                                st.session_state["proventos_open_finance"] = []
                                 resumo_msg = f"Carteira substituída com **{len(novos_totais)}** lançamento(s) importado(s)."
 
                             salvar_dados_usuario_nuvem()
@@ -16109,6 +16250,21 @@ with tab3:
                 proventos_a_receber_tot += calcular_proventos_a_receber(lancs_t, pags_t, hoje_norm_dt)
                 if not pags_t and "-" not in t:
                     sem_data_pagamento.append(t)
+
+            # Complementa com proventos (INTEREST) vindos direto do histórico do Open Finance (sem duplicar eventos já calculados)
+            for p_of in st.session_state.get("proventos_open_finance", []):
+                tk_of = str(p_of.get("ticker") or "").strip().upper()
+                dt_of = pd.to_datetime(p_of.get("data"), errors="coerce")
+                val_of = float(p_of.get("valor") or 0.0)
+                if not tk_of or pd.isna(dt_of) or val_of <= 0.0:
+                    continue
+                dt_of_n = dt_of.normalize()
+                if dt_of_n > hoje_norm_dt:
+                    continue
+                lista_at = proventos_por_ativo.setdefault(tk_of, [])
+                if not any(abs((dt_ex - dt_of_n).days) <= 5 for dt_ex, _ in lista_at):
+                    lista_at.append((dt_of_n, val_of))
+                    lista_at.sort(key=lambda x: x[0])
 
             serie_cdi, cdi_aa = (buscar_historico_cdi_bcb() if lotes_rf_ativos else (pd.Series(dtype=float), None))
             tem_ipca_rf = any(str(lt.get("indexador") or "") == "IPCA+" for lt in lotes_rf_ativos)

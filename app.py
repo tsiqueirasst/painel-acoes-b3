@@ -11363,6 +11363,44 @@ st.markdown(
     "details.rk-asset-card>summary.rk-asset-summary:hover>div{filter:brightness(1.07);}"
     "details.rk-asset-card .rk-chev{transition:transform 0.18s ease;display:inline-block;}"
     "details.rk-asset-card:not([open]) .rk-chev{transform:rotate(-90deg);}"
+    "div[data-testid='stElementContainer']:has(.topo-abas-anchor),"
+    "div.element-container:has(.topo-abas-anchor){display:none!important;margin:0!important;padding:0!important;height:0!important;}"
+    "div[data-testid='stElementContainer']:has(.topo-abas-anchor) + div[data-testid='stElementContainer'] [role='tablist']:not([role='tabpanel'] [role='tablist']),"
+    "div.element-container:has(.topo-abas-anchor) + div.element-container [role='tablist']:not([role='tabpanel'] [role='tablist']){"
+    "gap:10px!important;padding:2px 2px 8px 2px!important;border-bottom:none!important;align-items:center!important;}"
+    "div[data-testid='stElementContainer']:has(.topo-abas-anchor) + div[data-testid='stElementContainer'] div[data-baseweb='tab-border']:not([role='tabpanel'] *),"
+    "div.element-container:has(.topo-abas-anchor) + div.element-container div[data-baseweb='tab-border']:not([role='tabpanel'] *),"
+    "div[data-testid='stElementContainer']:has(.topo-abas-anchor) + div[data-testid='stElementContainer'] div[data-baseweb='tab-highlight']:not([role='tabpanel'] *),"
+    "div.element-container:has(.topo-abas-anchor) + div.element-container div[data-baseweb='tab-highlight']:not([role='tabpanel'] *){display:none!important;}"
+    "div[data-testid='stElementContainer']:has(.topo-abas-anchor) + div[data-testid='stElementContainer'] [role='tablist']:not([role='tabpanel'] [role='tablist']) button[role='tab'],"
+    "div.element-container:has(.topo-abas-anchor) + div.element-container [role='tablist']:not([role='tabpanel'] [role='tablist']) button[role='tab']{"
+    "background:linear-gradient(180deg, rgba(255,255,255,0.035) 0%, rgba(255,255,255,0.015) 100%)!important;"
+    "border:1px solid rgba(255,255,255,0.14)!important;border-radius:11px!important;"
+    "padding:9px 16px!important;height:auto!important;min-height:42px!important;"
+    "color:#e2e8f0!important;transition:all 0.16s ease!important;box-shadow:none!important;outline:none!important;}"
+    "div[data-testid='stElementContainer']:has(.topo-abas-anchor) + div[data-testid='stElementContainer'] [role='tablist']:not([role='tabpanel'] [role='tablist']) button[role='tab']:hover,"
+    "div.element-container:has(.topo-abas-anchor) + div.element-container [role='tablist']:not([role='tabpanel'] [role='tablist']) button[role='tab']:hover{"
+    "background:rgba(255,255,255,0.065)!important;border-color:rgba(148,163,184,0.34)!important;color:#ffffff!important;}"
+    "div[data-testid='stElementContainer']:has(.topo-abas-anchor) + div[data-testid='stElementContainer'] [role='tablist']:not([role='tabpanel'] [role='tablist']) button[role='tab'][aria-selected='true'],"
+    "div.element-container:has(.topo-abas-anchor) + div.element-container [role='tablist']:not([role='tabpanel'] [role='tablist']) button[role='tab'][aria-selected='true']{"
+    "background:linear-gradient(180deg, rgba(37,99,235,0.22) 0%, rgba(12,24,48,0.92) 100%)!important;"
+    "border:1px solid rgba(59,130,246,0.78)!important;color:#ffffff!important;"
+    "box-shadow:0 0 16px rgba(37,99,235,0.24), inset 0 -3px 0 0 #38bdf8!important;}"
+    "div[data-testid='stElementContainer']:has(.topo-abas-anchor) + div[data-testid='stElementContainer'] [role='tablist']:not([role='tabpanel'] [role='tablist']) button[role='tab'] p,"
+    "div.element-container:has(.topo-abas-anchor) + div.element-container [role='tablist']:not([role='tabpanel'] [role='tablist']) button[role='tab'] p{"
+    "margin:0!important;font-size:14.5px!important;font-weight:500!important;color:inherit!important;"
+    "display:inline-flex!important;align-items:center!important;gap:7px!important;line-height:1.25!important;}"
+    "div[data-testid='stElementContainer']:has(.topo-abas-anchor) + div[data-testid='stElementContainer'] [role='tablist']:not([role='tabpanel'] [role='tablist']) button[role='tab'][aria-selected='true'] p,"
+    "div.element-container:has(.topo-abas-anchor) + div.element-container [role='tablist']:not([role='tabpanel'] [role='tablist']) button[role='tab'][aria-selected='true'] p{"
+    "font-weight:600!important;color:#ffffff!important;}"
+    "div[data-testid='stElementContainer']:has(.topo-abas-anchor) + div[data-testid='stElementContainer'] [role='tablist']:not([role='tabpanel'] [role='tablist']) button[role='tab']:nth-of-type(1) [data-testid='stMarkdownContainer'] p > span,"
+    "div.element-container:has(.topo-abas-anchor) + div.element-container [role='tablist']:not([role='tabpanel'] [role='tablist']) button[role='tab']:nth-of-type(1) [data-testid='stMarkdownContainer'] p > span{"
+    "background:rgba(30,64,175,0.45)!important;border:1px solid rgba(59,130,246,0.52)!important;"
+    "color:#e0f2fe!important;border-radius:7px!important;padding:2px 8px!important;font-size:12px!important;font-weight:600!important;line-height:1.25!important;}"
+    "div[data-testid='stElementContainer']:has(.topo-abas-anchor) + div[data-testid='stElementContainer'] [role='tablist']:not([role='tabpanel'] [role='tablist']) button[role='tab']:nth-of-type(3) [data-testid='stMarkdownContainer'] p > span,"
+    "div.element-container:has(.topo-abas-anchor) + div.element-container [role='tablist']:not([role='tabpanel'] [role='tablist']) button[role='tab']:nth-of-type(3) [data-testid='stMarkdownContainer'] p > span{"
+    "background:rgba(153,27,27,0.82)!important;border:1px solid rgba(248,113,113,0.45)!important;"
+    "color:#ffffff!important;border-radius:7px!important;padding:2px 8px!important;font-size:12px!important;font-weight:600!important;line-height:1.25!important;}"
     "</style>",
     unsafe_allow_html=True,
 )
@@ -12375,10 +12413,12 @@ if "tab1_max_linhas" not in st.session_state:
         st.session_state["tab1_max_linhas"] = 50
 
 with slot_topo_abas:
+    st.markdown("<span class='topo-abas-anchor' style='display:none;'></span>", unsafe_allow_html=True)
+    _lbl_carteira_tab = f"{len(posicoes_carteira)}" if usuario_atual else "Login"
     tab1, tab2, tab3 = st.tabs([
-        f"📊 Tabela & Raio-X ({len(resultados)} ativos)",
+        f"📊 Tabela & Raio-X :blue-background[({len(resultados)} ativos)]",
         "⚖️ Comparar Ativos",
-        f"🔒 Minha Carteira ({len(posicoes_carteira) if usuario_atual else 'Login'})",
+        f"🔒 Minha Carteira :red-background[({_lbl_carteira_tab})]",
     ])
 
 # ==================== ABA 1: TABELA, RAIO-X, RANKING E NOTÍCIAS ====================

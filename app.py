@@ -12407,6 +12407,913 @@ if "tab1_max_linhas" not in st.session_state:
     except Exception:
         st.session_state["tab1_max_linhas"] = 50
 
+_CSS_PAINEL_ANALISE = (
+    "<style>"
+    "div[data-testid='stVerticalBlockBorderWrapper']:has(.painel-analise-host){"
+    "padding:10px 14px!important;}"
+    "div[data-testid='stVerticalBlock']:has(> div .painel-analise-host),"
+    "div[data-testid='stVerticalBlock']:has(> div > div .painel-analise-host){"
+    "gap:8px!important;}"
+    "div[data-testid='stElementContainer']:has(.painel-analise-host),"
+    "div[data-testid='stElementContainer']:has(.painel-modo-host),"
+    "div[data-testid='stElementContainer']:has(.painel-link-host){"
+    "display:none!important;margin:0!important;padding:0!important;height:0!important;}"
+    "div[data-testid='stHorizontalBlock']:has(.painel-modo-host) button{"
+    "border-radius:8px!important;min-height:36px!important;padding:4px 10px!important;font-size:13.5px!important;transition:all 0.15s ease!important;}"
+    "div[data-testid='stHorizontalBlock']:has(.painel-modo-host) button[kind='primary']{"
+    "background:rgba(16,185,129,0.16)!important;border:1px solid rgba(16,185,129,0.62)!important;"
+    "color:#34d399!important;font-weight:600!important;box-shadow:none!important;}"
+    "div[data-testid='stHorizontalBlock']:has(.painel-modo-host) button[kind='primary']:hover{"
+    "background:rgba(16,185,129,0.24)!important;border-color:rgba(16,185,129,0.82)!important;}"
+    "div[data-testid='stHorizontalBlock']:has(.painel-modo-host) button[kind='secondary']{"
+    "background:rgba(128,128,129,0.12)!important;border:1px solid rgba(128,128,129,0.25)!important;"
+    "color:inherit!important;font-weight:500!important;}"
+    "div[data-testid='stHorizontalBlock']:has(.painel-modo-host) button[kind='secondary']:hover{"
+    "background:rgba(128,128,129,0.20)!important;border-color:rgba(128,128,129,0.42)!important;}"
+    "div[data-testid='stColumn']:has(.painel-link-host){display:flex;justify-content:flex-end;align-items:center;}"
+    "div[data-testid='stColumn']:has(.painel-link-host) button{"
+    "background:transparent!important;border:none!important;box-shadow:none!important;"
+    "color:#60a5fa!important;padding:0px 4px!important;min-height:0!important;width:auto!important;font-size:13px!important;font-weight:500!important;}"
+    "div[data-testid='stColumn']:has(.painel-link-host) button:hover{"
+    "color:#93c5fd!important;text-decoration:underline!important;background:transparent!important;}"
+    "</style>"
+)
+
+_CSS_TABELA_RAIOX = (
+    "<style>"
+    "div[data-testid='stElementContainer']:has(input[aria-label='raiox_bridge_input']),"
+    "div.element-container:has(input[aria-label='raiox_bridge_input']),"
+    "div[data-testid='stElementContainer']:has(input[aria-label='comp_bridge_input']),"
+    "div.element-container:has(input[aria-label='comp_bridge_input']),"
+    "div[data-testid='stElementContainer']:has(input[aria-label='rank_bridge_input']),"
+    "div.element-container:has(input[aria-label='rank_bridge_input']),"
+    "div[data-testid='stElementContainer']:has(input[aria-label='cart_raiox_bridge_input']),"
+    "div.element-container:has(input[aria-label='cart_raiox_bridge_input']),"
+    "div[data-testid='stElementContainer']:has(input[aria-label='cart_comp_bridge_input']),"
+    "div.element-container:has(input[aria-label='cart_comp_bridge_input']),"
+    "div[data-testid='stElementContainer']:has(input[aria-label='cart_rank_bridge_input']),"
+    "div.element-container:has(input[aria-label='cart_rank_bridge_input']),"
+    "div[data-testid='stElementContainer']:has(iframe[height='0']),"
+    "div.element-container:has(iframe[height='0']){"
+    "position:fixed!important;left:-9999px!important;top:0!important;"
+    "width:1px!important;height:1px!important;opacity:0!important;"
+    "pointer-events:none!important;overflow:hidden!important;margin:0!important;padding:0!important;}"
+    "div[data-testid='stElementContainer']:has(.raiox-table-host),"
+    "div.element-container:has(.raiox-table-host),"
+    "div[data-testid='stElementContainer']:has(.raiox-current-marker),"
+    "div.element-container:has(.raiox-current-marker){"
+    "display:none!important;margin:0!important;padding:0!important;height:0!important;}"
+    "div[data-testid='stVerticalBlock']:has(> div .raiox-table-host),"
+    "div[data-testid='stVerticalBlock']:has(> div > div .raiox-table-host){gap:0!important;}"
+    ".val-table-wrap{width:100%;overflow-x:auto;overflow-y:hidden;margin:0;padding:0;}"
+    ".val-table-wrap-top{margin-top:12px;}"
+    ".val-table-wrap-top:last-child,.val-table-wrap-bot{margin-bottom:12px;}"
+    ".val-table{width:100%;border-collapse:collapse;font-size:13px;line-height:1.4;margin:0;}"
+    ".val-table th{position:relative;user-select:none;background-color:rgba(128,128,128,0.18);text-align:left;padding:8px 8px;border-bottom:2px solid rgba(128,128,128,0.35);border-right:1px solid rgba(128,128,128,0.22);font-weight:600;font-size:12px;overflow:hidden;text-overflow:ellipsis;}"
+    ".val-table td{padding:8px 8px;border-bottom:1px solid rgba(128,128,128,0.22);border-right:1px solid rgba(128,128,128,0.12);vertical-align:middle;overflow-wrap:break-word;}"
+    ".val-table tbody tr.raiox-row{cursor:pointer;}"
+    ".val-table tr:hover td{background-color:rgba(128,128,128,0.08);}"
+    ".val-table tr.raiox-active-row td{background-color:rgba(59,130,246,0.14)!important;border-bottom-color:rgba(59,130,246,0.45)!important;}"
+    ".val-table th.col-sticky-0,.val-table td.col-sticky-0,.val-table th.col-sticky-1,.val-table td.col-sticky-1{"
+    "position:sticky!important;background-clip:padding-box!important;}"
+    ".val-table th.col-sticky-0,.val-table th.col-sticky-1{"
+    "z-index:25!important;background-color:var(--val-sticky-bg,var(--background-color,#0e1117))!important;"
+    "background-image:linear-gradient(rgba(128,128,128,0.18),rgba(128,128,128,0.18))!important;}"
+    ".val-table td.col-sticky-0,.val-table td.col-sticky-1{"
+    "z-index:15!important;background-color:var(--val-sticky-bg,var(--background-color,#0e1117))!important;}"
+    ".val-table tr:hover td.col-sticky-0,.val-table tr:hover td.col-sticky-1{"
+    "background-color:var(--val-sticky-bg,var(--background-color,#0e1117))!important;"
+    "background-image:linear-gradient(rgba(128,128,128,0.08),rgba(128,128,128,0.08))!important;}"
+    ".val-table tr.raiox-active-row td.col-sticky-0,.val-table tr.raiox-active-row td.col-sticky-1{"
+    "background-color:var(--val-sticky-bg,var(--background-color,#0e1117))!important;"
+    "background-image:linear-gradient(rgba(59,130,246,0.14),rgba(59,130,246,0.14))!important;}"
+    ".val-table th.col-sticky-1,.val-table td.col-sticky-1{"
+    "box-shadow:3px 0 8px rgba(0,0,0,0.32)!important;}"
+    ".col-resizer{position:absolute;top:0;right:0;width:8px;height:100%;cursor:col-resize;z-index:10;}"
+    ".col-resizer:hover,.col-resizer.resizing{background:rgba(96,165,250,0.55);}"
+    ".comp-chk-btn{position:relative;display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;min-width:18px;min-height:18px;border-radius:4px!important;border:1.5px solid rgba(148,163,184,0.75);background:transparent;cursor:pointer;user-select:none;outline:none!important;transition:background-color 0.12s ease,border-color 0.12s ease;}"
+    ".comp-chk-btn:hover{border-color:#60a5fa;}"
+    ".comp-chk-btn.checked{background:#3b82f6!important;border-color:#3b82f6!important;}"
+    ".comp-chk-btn.checked::after{content:'';display:block;width:5px;height:9px;border:solid #ffffff;border-width:0 2.2px 2.2px 0;transform:rotate(45deg);margin-bottom:2px;}"
+    ".rank-action-btn{display:inline-flex;align-items:center;gap:4px;padding:3px 9px;border-radius:6px;font-size:11px;font-weight:700;line-height:1.2;cursor:pointer;white-space:nowrap;flex-shrink:0;border:1px solid rgba(59,130,246,0.55);background:rgba(59,130,246,0.18);color:#93c5fd;transition:all 0.15s ease;}"
+    ".rank-action-btn:hover{background:rgba(59,130,246,0.32);border-color:#60a5fa;color:#ffffff;}"
+    ".rank-action-btn.active{border-color:rgba(34,197,94,0.55);background:rgba(34,197,94,0.18);color:#4ade80;}"
+    ".rank-action-btn.active:hover{background:rgba(34,197,94,0.28);border-color:#4ade80;color:#ffffff;}"
+    ".rank-action-btn:disabled{opacity:0.75;cursor:wait;}"
+    "</style>"
+)
+
+def _executar_rankear(atualizar_noticias: bool, exibir_tks: list[str] | None = None, mesclar: bool = False):
+    if exibir_tks is None:
+        exibir_tks = list(st.session_state.get("_tab1_exibir_tickers", []))
+    estava_interrompido = st.session_state.get("bg_estado") in ("pausado", "parado")
+    st.session_state["bg_estado"] = "running"
+    st.session_state.pop("bg_paused_sig", None)
+    st.session_state["bg_aviso_parado_oculto"] = False
+    st.session_state["news_pausado"] = False
+    st.session_state["news_parado"] = False
+    st.session_state["news_aviso_parado_oculto"] = False
+    st.session_state.pop("news_aviso_recente", None)
+
+    meta_nw = _ESTADO["news_meta"]
+    sem_news_set = set(st.session_state.get("rankear_sem_news_tickers", set()))
+    if atualizar_noticias:
+        sem_news_set.difference_update(exibir_tks)
+        if exibir_tks:
+            _CACHE_NEWS.delete_keys(exibir_tks)
+            with meta_nw["lock"]:
+                for t_nw in exibir_tks:
+                    meta_nw["ts_por_ticker"].pop(t_nw, None)
+    else:
+        for t_nw in exibir_tks:
+            if _CACHE_NEWS.get(t_nw) is _CACHE_MISS:
+                sem_news_set.add(t_nw)
+            else:
+                sem_news_set.discard(t_nw)
+    st.session_state["rankear_sem_news_tickers"] = sem_news_set
+
+    if not estava_interrompido and exibir_tks:
+        prev_job_rk = st.session_state.pop("_bg_job", None)
+        if prev_job_rk is not None:
+            prev_job_rk.stop()
+        for c_mem in (_CACHE_YF, _CACHE_I10):
+            c_mem.delete_keys(exibir_tks)
+        try:
+            _carregar_todos_ativos_b3_cached.clear()
+        except Exception:
+            pass
+        try:
+            buscar_ret_ibov_30d.clear()
+        except Exception:
+            pass
+        gc.collect()
+
+    if mesclar:
+        st.session_state["rankear_tickers"] = set(st.session_state.get("rankear_tickers", set())) | set(exibir_tks)
+    else:
+        st.session_state["rankear_tickers"] = set(exibir_tks)
+
+@st.dialog("📰 Atualizar Notícias ao Rankear?")
+def modal_confirmar_rankear(exibir_tks: list[str], mesclar: bool = False):
+    meta_nw = _ESTADO["news_meta"]
+    with meta_nw["lock"]:
+        ts_tks = [
+            float(meta_nw["ts_por_ticker"][t])
+            for t in exibir_tks
+            if t in meta_nw["ts_por_ticker"] and _CACHE_NEWS.get(t) is not _CACHE_MISS
+        ]
+        ts_global = meta_nw.get("ultima_atualizacao")
+    n_tot = len(exibir_tks)
+    n_com_cache = len(ts_tks)
+
+    if ts_tks:
+        ts_ref = max(ts_tks)
+        dt_str = datetime.fromtimestamp(ts_ref, tz=BRT).strftime("%d/%m/%Y às %H:%M:%S")
+        idade_min = max(0, int((time.time() - ts_ref) // 60))
+        h_id, m_id = divmod(idade_min, 60)
+        idade_txt = f"{h_id}h {m_id:02d}min" if h_id else f"{m_id}min"
+        msg_status = (
+            f"🕒 **Última atualização das notícias:** **{dt_str} BRT** (há **{idade_txt}**).\n\n"
+            f"📊 **{n_com_cache} de {n_tot}** ativo(s) desta tabela já possuem notícias em cache."
+        )
+    elif ts_global:
+        dt_str = datetime.fromtimestamp(float(ts_global), tz=BRT).strftime("%d/%m/%Y às %H:%M:%S")
+        idade_min = max(0, int((time.time() - float(ts_global)) // 60))
+        h_id, m_id = divmod(idade_min, 60)
+        idade_txt = f"{h_id}h {m_id:02d}min" if h_id else f"{m_id}min"
+        msg_status = (
+            f"🕒 **Última atualização das notícias (na sessão):** **{dt_str} BRT** (há **{idade_txt}**).\n\n"
+            f"📊 **0 de {n_tot}** ativo(s) desta tabela possuem notícias em cache no momento."
+        )
+    else:
+        msg_status = (
+            "🕒 **Última atualização das notícias:** **ainda não realizada** nesta sessão.\n\n"
+            f"📊 Nenhum dos **{n_tot}** ativo(s) desta tabela possui notícias carregadas."
+        )
+
+    st.info(msg_status)
+    st.markdown("Deseja **atualizar as notícias** agora?")
+
+    c_sim, c_nao = st.columns(2)
+    with c_sim:
+        if st.button("🔄 Sim, atualizar notícias", type="primary", use_container_width=True, key="btn_rk_modal_sim"):
+            _executar_rankear(atualizar_noticias=True, exibir_tks=exibir_tks, mesclar=mesclar)
+            st.rerun()
+    with c_nao:
+        if st.button("⏭️ Não atualizar notícias", use_container_width=True, key="btn_rk_modal_nao"):
+            _executar_rankear(atualizar_noticias=False, exibir_tks=exibir_tks, mesclar=mesclar)
+            st.rerun()
+    if st.button("Cancelar", use_container_width=True, key="btn_rk_modal_cancel"):
+        st.rerun()
+
+@st.fragment
+def render_tabela_e_raiox(
+    exibir_rows: list[dict],
+    opcoes_rx: list[str],
+    mapa_res: dict[str, dict],
+    comp_ativos: set[str],
+    modo_score_chave: str = "score_geral",
+    scope: str = "tab1",
+):
+    is_cart_sc = (scope != "tab1")
+    rx_vis_key = "cart_raiox_visivel" if is_cart_sc else "raiox_visivel"
+    rx_sel_key = "cart_raiox_ativo_sel" if is_cart_sc else "raiox_ativo_sel"
+    rx_bridge_key = "cart_raiox_bridge" if is_cart_sc else "raiox_bridge"
+    rx_bridge_lbl = "cart_raiox_bridge_input" if is_cart_sc else "raiox_bridge_input"
+    rx_chart_prefix = "cart_rx_chart_open_" if is_cart_sc else "tab1_chart_open_"
+    rx_key_prefix = "cart_rx" if is_cart_sc else "tab1"
+    rx_box_prefix = "cart_rx_box_" if is_cart_sc else "rx_box_"
+
+    def _ao_clicar_ticker_tabela():
+        raw_rx = st.session_state.get(rx_bridge_key, "").strip().upper()
+        st.session_state[rx_bridge_key] = ""
+        if not raw_rx:
+            return
+        tk_clicado = raw_rx.split("|")[0].strip()
+        if not tk_clicado:
+            return
+        for _k_co in [k for k in st.session_state.keys() if k.startswith(rx_chart_prefix)]:
+            st.session_state.pop(_k_co, None)
+        if st.session_state.get(rx_vis_key, False) and st.session_state.get(rx_sel_key) == tk_clicado:
+            st.session_state[rx_vis_key] = False
+        else:
+            st.session_state[rx_sel_key] = tk_clicado
+            st.session_state[rx_vis_key] = True
+
+    st.text_input(
+        rx_bridge_lbl,
+        key=rx_bridge_key,
+        label_visibility="collapsed",
+        on_change=_ao_clicar_ticker_tabela,
+    )
+
+    url_rx_init = ativo_url if scope == "tab1" else ""
+    if rx_sel_key not in st.session_state:
+        st.session_state[rx_sel_key] = url_rx_init if url_rx_init in opcoes_rx else opcoes_rx[0]
+        if url_rx_init and url_rx_init in opcoes_rx:
+            st.session_state[rx_vis_key] = True
+    elif st.session_state[rx_sel_key] not in opcoes_rx:
+        st.session_state[rx_sel_key] = opcoes_rx[0]
+
+    visivel = st.session_state.get(rx_vis_key, False)
+    ativo_escolhido = st.session_state.get(rx_sel_key, opcoes_rx[0])
+
+    fav_set = set(st.session_state["favoritos"])
+    linhas_html = []
+    idx_split = None
+    for i_row, r in enumerate(exibir_rows):
+        cot = r["cotacao"]
+        sufixo_6a = "*" if 0 < r["anos_hist"] < 6 else ""
+
+        pl_txt = fmt_num(r["pl"]) if r["pl"] is not None else "N/A"
+        if r["pvp"] is not None:
+            cor_pvp = "#22c55e" if r["pvp"] < 1 else "#ef4444"
+            emoji_pvp = "🟢" if r["pvp"] < 1 else "🔴"
+            pvp_html = f"<span style='color:{cor_pvp}; font-weight:600;'>{fmt_num(r['pvp'])} {emoji_pvp}</span>"
+        else:
+            pvp_html = "N/A"
+        roe_txt = f"{fmt_num(r['roe'], 1)}%" if r["roe"] is not None else "N/A"
+
+        lpa_txt = f"R$ {fmt_num(r['lpa'])}" if r["lpa"] is not None else "N/A"
+        vpa_txt = f"R$ {fmt_num(r['vpa'])}" if r["vpa"] is not None else "N/A"
+        dpa6_txt = f"R$ {fmt_num(r['dpa_med_6a'])}" if r["dpa_med_6a"] is not None else "—"
+        dpap_txt = f"R$ {fmt_num(r['dpa_proj'])}" if r["dpa_proj"] is not None else "—"
+
+        nome_esc = html.escape(r["nome"])
+        setor_exib_r = r.get("setor_nome") or SETOR_CURTO.get(r.get("setor_t", ""), r.get("setor_t", ""))
+        setor_badge = f"<br><small style='opacity:0.72;'>{html.escape(setor_exib_r)}</small>" if setor_exib_r else ""
+        estrela = " ⭐" if r["ticker"] in fav_set else ""
+        chk_cls = "comp-chk-btn checked" if r["ticker"] in comp_ativos else "comp-chk-btn"
+        eh_linha_rx = visivel and r["ticker"] == ativo_escolhido
+        tr_cls = " class='raiox-row raiox-active-row'" if eh_linha_rx else " class='raiox-row'"
+        if eh_linha_rx:
+            idx_split = i_row
+
+        score_at = r.get("score_ativo", r.get(modo_score_chave, r.get("score_geral", r["score"])))
+        veredito_r = r.get("veredito", "🟡 Regular (Neutro)")
+        badge_v = badge_veredito_html(veredito_r)
+        ifr_val = r.get("ifr_14")
+        if ifr_val is None:
+            ifr_ic = "📊 —"
+        elif 30.0 <= ifr_val <= 48.0:
+            ifr_ic = f"🎯 {fmt_num(ifr_val, 0)}"
+        elif ifr_val < 30.0:
+            ifr_ic = f"🧊 {fmt_num(ifr_val, 0)}"
+        elif ifr_val >= 70.0:
+            ifr_ic = f"🔥 {fmt_num(ifr_val, 0)}"
+        else:
+            ifr_ic = f"📊 {fmt_num(ifr_val, 0)}"
+        news_res_r = r.get("news_resumo", "⚪ Neutro")
+        news_sc_r = float(r.get("news_score") or 0.0)
+        if r.get("news_indisponivel"):
+            news_ic = "📰⚠️ s/ dados"
+        elif not r.get("tem_news") and r.get("_rankeado"):
+            news_ic = "📰— s/ busca"
+        elif "🚨" in news_res_r:
+            news_ic = f"🚨 {news_sc_r:+.0f}"
+        elif "🔴" in news_res_r:
+            news_ic = f"📰🔴 {news_sc_r:+.0f}"
+        elif "🟢" in news_res_r:
+            news_ic = f"📰🟢 {news_sc_r:+.0f}"
+        else:
+            news_ic = "📰⚪ 0"
+
+        var_d = r.get("var_dia_pct")
+        if var_d is not None:
+            if var_d > 0.004:
+                cor_vd, sinal_vd = "#22c55e", "+"
+            elif var_d < -0.004:
+                cor_vd, sinal_vd = "#ef4444", ""
+            else:
+                cor_vd, sinal_vd = "#94a3b8", ""
+            var_dia_html = (
+                f"<div title='Variação no dia em relação ao fechamento anterior' "
+                f"style='flex-shrink:0; font-size:12.5px; font-weight:700; color:{cor_vd}; white-space:nowrap; text-align:left;'>"
+                f"{sinal_vd}{fmt_num(var_d, 2)}%</div>"
+            )
+        else:
+            var_dia_html = ""
+
+        if r.get("_rankeado", False):
+            pos_rk_ex = f"{r['pos_ranking']}º · " if r.get("pos_ranking") else ""
+            _modo_tag = {"score_lp": "LP", "score_cp": "CP"}.get(modo_score_chave, "")
+            tag_modo_rk = f" <small style='opacity:0.7; font-weight:600;'>{_modo_tag}</small>" if _modo_tag else ""
+            tit_sc_rk = html.escape(
+                f"Posição no Ranking e Score Ativo (0 a 100) · Geral {fmt_num(r.get('score_geral') or 0.0, 1)} | LP {fmt_num(r.get('score_lp') or 0.0, 1)} | CP {fmt_num(r.get('score_cp') or 0.0, 1)}. O selo de veredito é sempre calculado sobre o Score Geral.",
+                quote=True,
+            )
+            rank_cell_html = (
+                f"<td style='text-align:center; line-height:1.35;'>"
+                f"<span style='font-weight:700;' title='{tit_sc_rk}'>{pos_rk_ex}<strong>{fmt_num(score_at, 1)}</strong>{tag_modo_rk}</span>"
+                f"<br>{badge_v}"
+                f"<br><small style='opacity:0.85; white-space:nowrap;' title='IFR 14 dias (RSI): {ifr_ic} | Notícias 30d: {html.escape(news_res_r)}'>{ifr_ic} | {news_ic}</small>"
+                f"</td>"
+            )
+        else:
+            rank_cell_html = (
+                "<td style='text-align:center; line-height:1.35;'>"
+                "<span style='opacity:0.72; font-size:12px; font-weight:600;' title='Clique em 🏆 Rankear na coluna Rank / Score para calcular o Ranking'>⏳ —</span>"
+                "<br><small style='opacity:0.65; white-space:nowrap;'>Não rankeado</small>"
+                "</td>"
+            )
+
+        logo_td = html_logo_ativo(r["ticker"], r.get("logo_i10", ""), size=36, radius=7)
+        linha = (
+            f"<tr{tr_cls} data-raiox-ticker='{r['ticker']}'>"
+            f"<td class='col-sticky-0' style='text-align:center;'><span class='{chk_cls}' data-comp-ticker='{r['ticker']}' role='checkbox' aria-checked='{'true' if r['ticker'] in comp_ativos else 'false'}' title='Selecionar para Comparar Ativos'></span></td>"
+            f"<td class='col-sticky-1'>"
+            f"<div style='display:flex; align-items:center; gap:10px;'>"
+            f"{logo_td}"
+            f"<div style='min-width:0;'><span style='color:#60a5fa; font-weight:700;'>{r['ticker']}</span>{estrela}<br><small style='opacity:0.88;'>{nome_esc}</small>{setor_badge}</div>"
+            f"</div>"
+            f"</td>"
+            f"{rank_cell_html}"
+            f"<td>"
+            f"<div style='display:flex; justify-content:flex-start; align-items:center; gap:10px;'>"
+            f"<div style='min-width:0;'><strong>R$ {fmt_num(cot)}</strong><br><small title='Dividend Yield (12 meses): percentual pago em dividendos/JCP sobre a cotação atual'>DY: {fmt_num(r['dy_12m'])}%</small></div>"
+            f"{var_dia_html}"
+            f"</div>"
+            f"</td>"
+            f"<td><span title='Preço sobre Lucro: anos para reaver o investimento via lucro'>P/L:</span> {pl_txt}<br><span title='Preço sobre Valor Patrimonial: abaixo de 1,0 indica desconto contábil'>P/VP:</span> {pvp_html}<br><span title='Retorno sobre Patrimônio Líquido: eficiência na geração de lucro'>ROE:</span> {roe_txt}</td>"
+            f"<td><span title='Lucro por Ação (12m)'>LPA:</span> {lpa_txt} | <span title='Valor Patrimonial por Ação'>VPA:</span> {vpa_txt}<br><span title='Dividendo por Ação pago nos últimos 12 meses e média anual de 6 anos'>12m: R$ {fmt_num(r['dpa_12m'])} | 6a: {dpa6_txt}</span><br><span title='Dividendo por Ação projetado'>Proj: {dpap_txt}</span></td>"
+            f"<td>{html_preco_ms(r['pt_med'], cot, sufixo_6a)}</td>"
+            f"<td>{html_preco_ms(r['pt_proj'], cot)}</td>"
+            f"<td>{html_preco_ms(r['pt_bazin'], cot)}</td>"
+            f"<td>{html_preco_ms(r['graham'], cot)}</td>"
+            "</tr>"
+        )
+        linhas_html.append(linha)
+
+    exibir_todos_rankeados = bool(exibir_rows) and all(r.get("_rankeado", False) for r in exibir_rows)
+    rank_btn_cls = "rank-action-btn active" if exibir_todos_rankeados else "rank-action-btn"
+    rank_btn_lbl = "✅ Rankeado" if exibir_todos_rankeados else "🏆 Rankear"
+    rank_btn_title = (
+        "Ações desta tabela rankeadas (clique para atualizar cotações, indicadores e notícias do ranking)"
+        if exibir_todos_rankeados
+        else "Calcular Score, IFR, Notícias e Ranking apenas para as ações desta tabela (economiza memória)"
+    )
+
+    thead_html = (
+        "<thead><tr>"
+        "<th class='col-sticky-0' style='text-align:center;' title='Marque os ativos para comparar lado a lado na aba Comparar Ativos'>⚖️</th>"
+        "<th class='col-sticky-1' title='Código na B3, nome da empresa e setor de atuação'>Ticker / Empresa</th>"
+        "<th style='text-align:center;' title='Posição no Ranking, Score Ativo (0 a 100), Veredito do Modelo, IFR 14 dias e Sentimento de Notícias (30d)'>"
+        "<div style='display:flex; flex-direction:column; align-items:center; gap:3px;'>"
+        "<div style='display:flex; align-items:center; justify-content:center; gap:6px; flex-wrap:wrap;'>"
+        "<span>Rank / Score</span>"
+        f"<button type='button' class='{rank_btn_cls}' style='padding:2px 7px; font-size:10.5px;' title='{html.escape(rank_btn_title, quote=True)}'>{rank_btn_lbl}</button>"
+        "</div>"
+        "<small>Veredito | IFR | News</small>"
+        "</div>"
+        "</th>"
+        f"<th title='Cotação atual da ação, variação diária (%) e DY (Dividend Yield 12 meses)'>Cotação &amp; DY<br><small>({datetime.now(BRT).strftime('%d/%m/%Y %H:%M')})</small></th>"
+        "<th title='P/L: Preço/Lucro | P/VP: Preço/Valor Patrimonial | ROE: Retorno sobre Patrimônio Líquido'>Indicadores<br><small>(P/L | P/VP | ROE)</small></th>"
+        "<th title='LPA: Lucro por Ação | VPA: Valor Patrimonial por Ação | DPA: Dividendo por Ação (12m, média 6 anos e projetivo)'>Dados Base<br><small>(LPA | VPA | DPAs)</small></th>"
+        "<th title='Preço-Teto Médio (6a): teto para 6% de yield usando a média de dividendos de 6 anos | MS: Margem de Segurança'>Preço Teto Médio (6a) & MS</th>"
+        "<th title='Preço-Teto Projetivo: teto para 6% de yield considerando o dividendo projetado | MS: Margem de Segurança'>Preço Teto Projetivo & MS</th>"
+        "<th title='Preço-Teto Bazin (12m): DPA dos últimos 12 meses dividido por 6% (método Décio Bazin) | MS: Margem de Segurança'>Preço-Teto Bazin (12m) & MS</th>"
+        "<th title='Preço Justo de Graham: valor intrínseco pela fórmula √(22,5 × LPA × VPA) | MS: Margem de Segurança'>Preço Justo Graham & MS</th>"
+        "</tr></thead>"
+    )
+
+    with st.container():
+        st.markdown(f"<span class='raiox-table-host' data-vt-scope='{scope}' style='display:none;'></span>", unsafe_allow_html=True)
+        if idx_split is None:
+            st.markdown(
+                f"<div class='val-table-wrap val-table-wrap-top'><table class='val-table val-table-top' data-vt-scope='{scope}'>{thead_html}<tbody>{''.join(linhas_html)}</tbody></table></div>",
+                unsafe_allow_html=True,
+            )
+            st.markdown(
+                f"<span class='raiox-current-marker' id='raiox-closed-{scope}' style='display:none;'></span>",
+                unsafe_allow_html=True,
+            )
+        else:
+            st.markdown(
+                f"<div class='val-table-wrap val-table-wrap-top'><table class='val-table val-table-top' data-vt-scope='{scope}'>{thead_html}<tbody>{''.join(linhas_html[:idx_split + 1])}</tbody></table></div>",
+                unsafe_allow_html=True,
+            )
+            _rx_ctx = st.container(key=f"{rx_box_prefix}{ativo_escolhido}") if "key" in inspect.signature(st.container).parameters else st.container()
+            with _rx_ctx:
+                st.markdown(
+                    f"<span class='raiox-current-marker' id='raiox-current-{scope}-{ativo_escolhido}' style='display:none;'></span>"
+                    "<span class='raiox-indent-host' style='display:none;'></span>",
+                    unsafe_allow_html=True,
+                )
+                item_raiox = mapa_res[ativo_escolhido]
+                render_grafico_e_tabela_ativo(
+                    ativo_escolhido,
+                    item_raiox["nome"],
+                    base_ativo=item_raiox,
+                    key_prefix=rx_key_prefix,
+                    modo_score_chave=modo_score_chave,
+                    mostrar_cabecalho=False,
+                    expandir_padrao=False,
+                )
+
+            if idx_split + 1 < len(linhas_html):
+                st.markdown(
+                    f"<div class='val-table-wrap val-table-wrap-bot'><table class='val-table val-table-bot' data-vt-scope='{scope}'><tbody>{''.join(linhas_html[idx_split + 1:])}</tbody></table></div>",
+                    unsafe_allow_html=True,
+                )
+
+def _emitir_js_tabela_raiox():
+    _usa_st_html = hasattr(st, "html") and "unsafe_allow_javascript" in inspect.signature(st.html).parameters
+    _js_tabela = """
+    <script>
+    (function() {
+        const pWin = __USE_PARENT__ ? window.parent : window;
+        const pDoc = pWin.document;
+        const STORAGE_KEY = "painel_b3_val_col_widths_v5";
+
+        function applyStickyBgVars() {
+            const refEl = pDoc.querySelector('[data-testid="stAppViewContainer"]') || pDoc.body;
+            if (!refEl) return;
+            const bg = pWin.getComputedStyle(refEl).backgroundColor;
+            if (bg && bg !== "rgba(0, 0, 0, 0)" && bg !== "transparent") {
+                pDoc.documentElement.style.setProperty("--val-sticky-bg", bg);
+            }
+        }
+
+        function syncStickyCols(tbl, col0W) {
+            if (!tbl) return;
+            const w0 = Math.max(36, Math.round(col0W || 42));
+            tbl.querySelectorAll(".col-sticky-0").forEach(function(el) { el.style.left = "0px"; });
+            tbl.querySelectorAll(".col-sticky-1").forEach(function(el) { el.style.left = w0 + "px"; });
+        }
+
+        function sendBridgeInput(ariaLabel, payload) {
+            const inp = pDoc.querySelector('input[aria-label="' + ariaLabel + '"]');
+            if (!inp) return;
+            const setter = Object.getOwnPropertyDescriptor(pWin.HTMLInputElement.prototype, "value").set;
+            try { inp.focus({ preventScroll: true }); } catch (e) {}
+            setter.call(inp, payload);
+            inp.dispatchEvent(new Event("input", { bubbles: true }));
+            inp.dispatchEvent(new Event("change", { bubbles: true }));
+            setTimeout(function() {
+                const evInit = {
+                    key: "Enter",
+                    code: "Enter",
+                    keyCode: 13,
+                    which: 13,
+                    bubbles: true,
+                    cancelable: true
+                };
+                inp.dispatchEvent(new KeyboardEvent("keydown", evInit));
+                inp.dispatchEvent(new KeyboardEvent("keypress", evInit));
+                inp.dispatchEvent(new KeyboardEvent("keyup", evInit));
+                inp.dispatchEvent(new FocusEvent("blur", { bubbles: true }));
+            }, 50);
+        }
+
+        pWin.__raioxSyncBridge = function(ticker, scope) {
+            const sc = scope || "tab1";
+            const host = pDoc.querySelector('.raiox-table-host[data-vt-scope="' + sc + '"]');
+            const scopeRoot = host ? host.closest('[data-testid="stVerticalBlock"]') : null;
+            const marker = scopeRoot ? scopeRoot.querySelector(".raiox-current-marker") : pDoc.querySelector(".raiox-current-marker");
+            const pref = "raiox-current-" + sc + "-";
+            const atual = (marker && marker.id && marker.id.startsWith(pref))
+                ? marker.id.replace(pref, "").trim().toUpperCase()
+                : "";
+            const vaiFechar = (atual === ticker);
+            pWin.__raioxPendingScroll = vaiFechar ? null : { scope: sc, ticker: ticker };
+            if (!vaiFechar) {
+                setTimeout(function() {
+                    if (pWin.__raioxPendingScroll && pWin.__raioxPendingScroll.scope === sc && pWin.__raioxPendingScroll.ticker === ticker) {
+                        pWin.__raioxPendingScroll = null;
+                    }
+                }, 3000);
+            }
+            const inputLbl = (sc === "cart") ? "cart_raiox_bridge_input" : "raiox_bridge_input";
+            sendBridgeInput(inputLbl, ticker + "|" + Date.now());
+        };
+
+        pWin.__compSyncBridge = function(ticker, scope) {
+            const inputLbl = (scope === "cart") ? "cart_comp_bridge_input" : "comp_bridge_input";
+            sendBridgeInput(inputLbl, ticker + "|" + Date.now());
+        };
+
+        pWin.__rankSyncBridge = function(scope) {
+            const inputLbl = (scope === "cart") ? "cart_rank_bridge_input" : "rank_bridge_input";
+            sendBridgeInput(inputLbl, "RANKEAR|" + Date.now());
+        };
+
+        function calcAutoFitColWidth(topTbl, botTbl, colIdx) {
+            const wrap = pDoc.createElement("div");
+            wrap.style.cssText = "position:fixed;left:-99999px;top:0;visibility:hidden;pointer-events:none;width:max-content;";
+            const tmp = pDoc.createElement("table");
+            tmp.className = "val-table";
+            tmp.style.tableLayout = "auto";
+            tmp.style.width = "auto";
+            tmp.style.minWidth = "0";
+
+            const thead = pDoc.createElement("thead");
+            const trH = pDoc.createElement("tr");
+            const origTh = topTbl.querySelectorAll("thead tr th")[colIdx];
+            if (origTh) {
+                const clTh = origTh.cloneNode(true);
+                clTh.style.width = "";
+                clTh.style.left = "";
+                const rz = clTh.querySelector(".col-resizer");
+                if (rz) rz.remove();
+                trH.appendChild(clTh);
+            }
+            thead.appendChild(trH);
+            tmp.appendChild(thead);
+
+            const tbody = pDoc.createElement("tbody");
+            [topTbl, botTbl].forEach(function(srcTbl) {
+                if (!srcTbl) return;
+                srcTbl.querySelectorAll("tbody tr").forEach(function(srcTr) {
+                    const origTd = srcTr.children[colIdx];
+                    if (!origTd) return;
+                    const trC = pDoc.createElement("tr");
+                    const clTd = origTd.cloneNode(true);
+                    clTd.style.width = "";
+                    clTd.style.left = "";
+                    trC.appendChild(clTd);
+                    tbody.appendChild(trC);
+                });
+            });
+            tmp.appendChild(tbody);
+            wrap.appendChild(tmp);
+            pDoc.body.appendChild(wrap);
+            const measured = Math.ceil(tmp.getBoundingClientRect().width);
+            wrap.remove();
+            const minW = colIdx === 0 ? 42 : 54;
+            return Math.max(minW, measured + 2);
+        }
+
+        function applyColgroupToTable(tbl, widthsArr, totW) {
+            if (!tbl) return;
+            let cg = tbl.querySelector("colgroup");
+            if (!cg) {
+                cg = pDoc.createElement("colgroup");
+                tbl.insertBefore(cg, tbl.firstChild);
+            }
+            cg.innerHTML = "";
+            widthsArr.forEach(function(w) {
+                const col = pDoc.createElement("col");
+                col.style.width = w + "px";
+                cg.appendChild(col);
+            });
+            tbl.style.tableLayout = "fixed";
+            tbl.style.width = totW + "px";
+            tbl.style.minWidth = totW + "px";
+            if (widthsArr.length >= 2) {
+                syncStickyCols(tbl, widthsArr[0]);
+            }
+        }
+
+        function syncWrapScroll(scopeRoot) {
+            if (!scopeRoot) return;
+            const wrapTop = scopeRoot.querySelector(".val-table-wrap-top");
+            const wrapBot = scopeRoot.querySelector(".val-table-wrap-bot");
+            if (!wrapTop || !wrapBot) return;
+            if (!wrapTop.dataset.scrollSync) {
+                wrapTop.dataset.scrollSync = "1";
+                wrapTop.addEventListener("scroll", function() {
+                    if (wrapBot && wrapBot.scrollLeft !== wrapTop.scrollLeft) {
+                        wrapBot.scrollLeft = wrapTop.scrollLeft;
+                    }
+                });
+            }
+            if (!wrapBot.dataset.scrollSync) {
+                wrapBot.dataset.scrollSync = "1";
+                wrapBot.addEventListener("scroll", function() {
+                    if (wrapTop && wrapTop.scrollLeft !== wrapBot.scrollLeft) {
+                        wrapTop.scrollLeft = wrapBot.scrollLeft;
+                    }
+                });
+            }
+        }
+
+        function initScopeTable(scopeRoot) {
+            if (!scopeRoot) return;
+            const topTable = scopeRoot.querySelector("table.val-table-top") || scopeRoot.querySelector("table.val-table");
+            if (!topTable || topTable.offsetParent === null) return;
+            const rectTop = topTable.getBoundingClientRect();
+            if (!rectTop || rectTop.width === 0 || rectTop.height === 0) return;
+            const botTable = scopeRoot.querySelector("table.val-table-bot");
+            const ths = Array.from(topTable.querySelectorAll("thead tr th"));
+            if (!ths.length) return;
+
+            syncWrapScroll(scopeRoot);
+
+            if (topTable.dataset.resizeReady === "5" && (!botTable || botTable.dataset.resizeReady === "5")) return;
+
+            let widths = [];
+            let totalW = 0;
+
+            if (topTable.dataset.resizeReady === "5") {
+                const colsTop = Array.from(topTable.querySelectorAll("colgroup col"));
+                widths = colsTop.map(function(c, i) {
+                    return Math.max(40, Math.round(parseFloat(c.style.width) || ths[i].getBoundingClientRect().width));
+                });
+                totalW = widths.reduce(function(a, b) { return a + b; }, 0);
+                if (botTable && botTable.dataset.resizeReady !== "5") {
+                    applyColgroupToTable(botTable, widths, totalW);
+                    botTable.dataset.resizeReady = "5";
+                }
+                return;
+            }
+
+            let saved = {};
+            try {
+                saved = JSON.parse(pWin.localStorage.getItem(STORAGE_KEY) || "{}") || {};
+            } catch (err) {
+                saved = {};
+            }
+            const hasSaved = Object.keys(saved).length === ths.length;
+
+            if (hasSaved) {
+                widths = ths.map((_, i) => Math.max(40, Number(saved[i]) || 90));
+            } else {
+                topTable.style.tableLayout = "auto";
+                widths = ths.map((th, i) => Math.max(i === 0 ? 42 : (i === 1 ? 235 : 54), Math.round(th.getBoundingClientRect().width)));
+            }
+
+            totalW = widths.reduce((a, b) => a + b, 0);
+            applyColgroupToTable(topTable, widths, totalW);
+            widths.forEach((w, idx) => { ths[idx].style.width = w + "px"; });
+
+            if (botTable) {
+                applyColgroupToTable(botTable, widths, totalW);
+                botTable.dataset.resizeReady = "5";
+            }
+
+            ths.forEach((th, idx) => {
+                if (th.querySelector(".col-resizer")) return;
+                const resizer = pDoc.createElement("div");
+                resizer.className = "col-resizer";
+                resizer.title = "Arraste para redimensionar (duplo clique para ajustar esta coluna)";
+
+                resizer.addEventListener("dblclick", function(ev) {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    const bTbl = scopeRoot.querySelector("table.val-table-bot");
+                    const cgCols = Array.from(topTable.querySelectorAll("colgroup col"));
+                    const widthsNow = ths.map(function(t, i) {
+                        return Math.max(40, Math.round((cgCols[i] ? parseFloat(cgCols[i].style.width) : 0) || t.getBoundingClientRect().width));
+                    });
+                    const fitW = calcAutoFitColWidth(topTable, bTbl, idx);
+                    widthsNow[idx] = fitW;
+                    const newTotal = widthsNow.reduce(function(a, b) { return a + b; }, 0);
+                    applyColgroupToTable(topTable, widthsNow, newTotal);
+                    widthsNow.forEach(function(w, i) { ths[i].style.width = w + "px"; });
+                    if (bTbl) {
+                        applyColgroupToTable(bTbl, widthsNow, newTotal);
+                        bTbl.dataset.resizeReady = "5";
+                    }
+                    if (idx === 0) {
+                        syncStickyCols(topTable, fitW);
+                        if (bTbl) syncStickyCols(bTbl, fitW);
+                    }
+                    const obj = {};
+                    widthsNow.forEach(function(w, i) { obj[i] = w; });
+                    try {
+                        pWin.localStorage.setItem(STORAGE_KEY, JSON.stringify(obj));
+                    } catch (e) {}
+                });
+
+                resizer.addEventListener("mousedown", function(ev) {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    const startX = ev.clientX;
+                    const cgCols = Array.from(topTable.querySelectorAll("colgroup col"));
+                    const startW = cgCols[idx] ? parseFloat(cgCols[idx].style.width) : th.getBoundingClientRect().width;
+                    const startTotalW = cgCols.reduce(function(acc, c) {
+                        return acc + (parseFloat(c.style.width) || 80);
+                    }, 0);
+                    resizer.classList.add("resizing");
+                    pDoc.body.style.cursor = "col-resize";
+
+                    function onMove(mv) {
+                        const delta = mv.clientX - startX;
+                        const newW = Math.max(40, Math.round(startW + delta));
+                        const diff = newW - startW;
+                        const newTotal = Math.max(200, Math.round(startTotalW + diff));
+                        if (cgCols[idx]) cgCols[idx].style.width = newW + "px";
+                        th.style.width = newW + "px";
+                        topTable.style.width = newTotal + "px";
+                        topTable.style.minWidth = newTotal + "px";
+
+                        const bTbl = scopeRoot.querySelector("table.val-table-bot");
+                        if (bTbl) {
+                            const bCols = Array.from(bTbl.querySelectorAll("colgroup col"));
+                            if (bCols[idx]) bCols[idx].style.width = newW + "px";
+                            bTbl.style.width = newTotal + "px";
+                            bTbl.style.minWidth = newTotal + "px";
+                        }
+                        if (idx === 0) {
+                            syncStickyCols(topTable, newW);
+                            if (bTbl) syncStickyCols(bTbl, newW);
+                        }
+                    }
+
+                    function onUp() {
+                        resizer.classList.remove("resizing");
+                        pDoc.body.style.cursor = "";
+                        pDoc.removeEventListener("mousemove", onMove);
+                        pDoc.removeEventListener("mouseup", onUp);
+                        const obj = {};
+                        const colsNow = Array.from(topTable.querySelectorAll("colgroup col"));
+                        colsNow.forEach(function(c, i) {
+                            obj[i] = Math.max(40, Math.round(parseFloat(c.style.width) || ths[i].getBoundingClientRect().width));
+                        });
+                        try {
+                            pWin.localStorage.setItem(STORAGE_KEY, JSON.stringify(obj));
+                        } catch (e) {}
+                    }
+
+                    pDoc.addEventListener("mousemove", onMove);
+                    pDoc.addEventListener("mouseup", onUp);
+                });
+
+                th.appendChild(resizer);
+            });
+
+            topTable.dataset.resizeReady = "5";
+        }
+
+        pWin.__initValTableResize = function() {
+            applyStickyBgVars();
+            pDoc.querySelectorAll(".raiox-table-host").forEach(function(host) {
+                const scopeRoot = host.closest('[data-testid="stVerticalBlock"]');
+                if (scopeRoot) initScopeTable(scopeRoot);
+            });
+        };
+
+        pWin.__initValTableResize();
+
+        if (!pWin.__valTableObserver) {
+            let resizeTimer = null;
+            pWin.__valTableObserver = new MutationObserver(function() {
+                if (resizeTimer) {
+                    clearTimeout(resizeTimer);
+                }
+                resizeTimer = setTimeout(function() {
+                    resizeTimer = null;
+                    pWin.requestAnimationFrame(function() {
+                        if (pWin.__initValTableResize) {
+                            pWin.__initValTableResize();
+                        }
+                        if (pWin.__raioxPendingScroll) {
+                            const pend = pWin.__raioxPendingScroll;
+                            const mk = pDoc.getElementById("raiox-current-" + pend.scope + "-" + pend.ticker);
+                            if (mk) {
+                                pWin.__raioxPendingScroll = null;
+                                const sr = mk.closest('[data-testid="stVerticalBlock"]');
+                                const activeRow = sr ? sr.querySelector("tr.raiox-active-row") : pDoc.querySelector("tr.raiox-active-row");
+                                if (activeRow) {
+                                    setTimeout(function() {
+                                        activeRow.scrollIntoView({ behavior: "smooth", block: "start" });
+                                    }, 80);
+                                }
+                            }
+                        }
+                    });
+                }, 60);
+            });
+            pWin.__valTableObserver.observe(pDoc.body, { childList: true, subtree: true });
+        }
+
+        pDoc.querySelectorAll(".rank-action-btn").forEach(function(b) {
+            b.disabled = false;
+            b.textContent = b.classList.contains("active") ? "✅ Rankeado" : "🏆 Rankear";
+        });
+
+        pWin.__onRankBtnClick = function(rankBtn) {
+            if (!rankBtn) return;
+            rankBtn.disabled = true;
+            setTimeout(function() {
+                if (rankBtn && rankBtn.isConnected) {
+                    rankBtn.disabled = false;
+                    rankBtn.textContent = rankBtn.classList.contains("active") ? "✅ Rankeado" : "🏆 Rankear";
+                }
+            }, 1500);
+            const tbl = rankBtn.closest("table.val-table");
+            const scope = (tbl && tbl.getAttribute("data-vt-scope")) || "tab1";
+            if (pWin.__rankSyncBridge) {
+                pWin.__rankSyncBridge(scope);
+            }
+        };
+
+        if (!pWin.__rankActionClickAttached) {
+            pWin.__rankActionClickAttached = true;
+            pWin.addEventListener("click", function(e) {
+                const rankBtn = e.target && e.target.closest ? e.target.closest(".rank-action-btn") : null;
+                if (!rankBtn) return;
+                e.preventDefault();
+                e.stopPropagation();
+                if (typeof e.stopImmediatePropagation === "function") {
+                    e.stopImmediatePropagation();
+                }
+                if (pWin.__onRankBtnClick) {
+                    pWin.__onRankBtnClick(rankBtn);
+                }
+            }, true);
+        }
+
+        if (!pWin.__raioxClickHandlerAttached) {
+            pWin.__raioxClickHandlerAttached = true;
+            pDoc.addEventListener("click", function(e) {
+                const chk = e.target && e.target.closest ? e.target.closest(".comp-chk-btn") : null;
+                if (chk) {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    chk.classList.toggle("checked");
+                    chk.setAttribute("aria-checked", chk.classList.contains("checked") ? "true" : "false");
+                    const tkCmp = (chk.getAttribute("data-comp-ticker") || "").trim().toUpperCase();
+                    const tbl = chk.closest("table.val-table");
+                    const scope = (tbl && tbl.getAttribute("data-vt-scope")) || "tab1";
+                    if (tkCmp && pWin.__compSyncBridge) {
+                        pWin.__compSyncBridge(tkCmp, scope);
+                    }
+                    return;
+                }
+
+                const tdCell = e.target && e.target.closest ? e.target.closest("table.val-table tbody tr td") : null;
+                if (tdCell && tdCell.cellIndex === 0) {
+                    const innerChk = tdCell.querySelector(".comp-chk-btn");
+                    if (innerChk) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        innerChk.classList.toggle("checked");
+                        innerChk.setAttribute("aria-checked", innerChk.classList.contains("checked") ? "true" : "false");
+                        const tkCmp = (innerChk.getAttribute("data-comp-ticker") || "").trim().toUpperCase();
+                        const tbl = innerChk.closest("table.val-table");
+                        const scope = (tbl && tbl.getAttribute("data-vt-scope")) || "tab1";
+                        if (tkCmp && pWin.__compSyncBridge) {
+                            pWin.__compSyncBridge(tkCmp, scope);
+                        }
+                    }
+                    return;
+                }
+
+                if (e.target && e.target.closest && e.target.closest("a, button, input, select, textarea, .col-resizer, .rank-action-btn, .raiox-blocks-host, .raiox-indent-host")) return;
+                const rowRx = e.target && e.target.closest ? e.target.closest("table.val-table tbody tr[data-raiox-ticker]") : null;
+                if (rowRx) {
+                    const selTxt = pWin.getSelection ? pWin.getSelection().toString() : "";
+                    if (selTxt && selTxt.length > 0) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const tickerRx = (rowRx.getAttribute("data-raiox-ticker") || "").trim().toUpperCase();
+                    const tbl = rowRx.closest("table.val-table");
+                    const scope = (tbl && tbl.getAttribute("data-vt-scope")) || "tab1";
+                    if (tickerRx && pWin.__raioxSyncBridge) {
+                        pWin.__raioxSyncBridge(tickerRx, scope);
+                    }
+                }
+            }, true);
+        }
+    })();
+    </script>
+    """.replace("__USE_PARENT__", "false" if _usa_st_html else "true")
+
+    if _usa_st_html:
+        st.html(_js_tabela, unsafe_allow_javascript=True)
+    else:
+        components.html(_js_tabela, height=0)
 with slot_topo_abas:
     st.markdown("<span class='topo-abas-anchor' style='display:none;'></span>", unsafe_allow_html=True)
     _lbl_carteira_tab = f"{len(posicoes_carteira)}" if usuario_atual else "Login"
@@ -12847,105 +13754,6 @@ with tab1:
             st.session_state["comp_selecionados"] = sel_c
             st.session_state["ms_comp"] = sel_c
 
-        def _executar_rankear(atualizar_noticias: bool):
-            exibir_tks = list(st.session_state.get("_tab1_exibir_tickers", []))
-            estava_interrompido = st.session_state.get("bg_estado") in ("pausado", "parado")
-            st.session_state["bg_estado"] = "running"
-            st.session_state.pop("bg_paused_sig", None)
-            st.session_state["bg_aviso_parado_oculto"] = False
-            st.session_state["news_pausado"] = False
-            st.session_state["news_parado"] = False
-            st.session_state["news_aviso_parado_oculto"] = False
-            st.session_state.pop("news_aviso_recente", None)
-
-            meta_nw = _ESTADO["news_meta"]
-            sem_news_set = set(st.session_state.get("rankear_sem_news_tickers", set()))
-            if atualizar_noticias:
-                sem_news_set.difference_update(exibir_tks)
-                if exibir_tks:
-                    _CACHE_NEWS.delete_keys(exibir_tks)
-                    with meta_nw["lock"]:
-                        for t_nw in exibir_tks:
-                            meta_nw["ts_por_ticker"].pop(t_nw, None)
-            else:
-                for t_nw in exibir_tks:
-                    if _CACHE_NEWS.get(t_nw) is _CACHE_MISS:
-                        sem_news_set.add(t_nw)
-                    else:
-                        sem_news_set.discard(t_nw)
-            st.session_state["rankear_sem_news_tickers"] = sem_news_set
-
-            if not estava_interrompido and exibir_tks:
-                prev_job_rk = st.session_state.pop("_bg_job", None)
-                if prev_job_rk is not None:
-                    prev_job_rk.stop()
-                for c_mem in (_CACHE_YF, _CACHE_I10):
-                    c_mem.delete_keys(exibir_tks)
-                try:
-                    _carregar_todos_ativos_b3_cached.clear()
-                except Exception:
-                    pass
-                try:
-                    buscar_ret_ibov_30d.clear()
-                except Exception:
-                    pass
-                gc.collect()
-
-            st.session_state["rankear_tickers"] = set(exibir_tks)
-
-        @st.dialog("📰 Atualizar Notícias ao Rankear?")
-        def modal_confirmar_rankear(exibir_tks: list[str]):
-            meta_nw = _ESTADO["news_meta"]
-            with meta_nw["lock"]:
-                ts_tks = [
-                    float(meta_nw["ts_por_ticker"][t])
-                    for t in exibir_tks
-                    if t in meta_nw["ts_por_ticker"] and _CACHE_NEWS.get(t) is not _CACHE_MISS
-                ]
-                ts_global = meta_nw.get("ultima_atualizacao")
-            n_tot = len(exibir_tks)
-            n_com_cache = len(ts_tks)
-
-            if ts_tks:
-                ts_ref = max(ts_tks)
-                dt_str = datetime.fromtimestamp(ts_ref, tz=BRT).strftime("%d/%m/%Y às %H:%M:%S")
-                idade_min = max(0, int((time.time() - ts_ref) // 60))
-                h_id, m_id = divmod(idade_min, 60)
-                idade_txt = f"{h_id}h {m_id:02d}min" if h_id else f"{m_id}min"
-                msg_status = (
-                    f"🕒 **Última atualização das notícias:** **{dt_str} BRT** (há **{idade_txt}**).\n\n"
-                    f"📊 **{n_com_cache} de {n_tot}** ativo(s) desta tabela já possuem notícias em cache."
-                )
-            elif ts_global:
-                dt_str = datetime.fromtimestamp(float(ts_global), tz=BRT).strftime("%d/%m/%Y às %H:%M:%S")
-                idade_min = max(0, int((time.time() - float(ts_global)) // 60))
-                h_id, m_id = divmod(idade_min, 60)
-                idade_txt = f"{h_id}h {m_id:02d}min" if h_id else f"{m_id}min"
-                msg_status = (
-                    f"🕒 **Última atualização das notícias (na sessão):** **{dt_str} BRT** (há **{idade_txt}**).\n\n"
-                    f"📊 **0 de {n_tot}** ativo(s) desta tabela possuem notícias em cache no momento."
-                )
-            else:
-                msg_status = (
-                    "🕒 **Última atualização das notícias:** **ainda não realizada** nesta sessão.\n\n"
-                    f"📊 Nenhum dos **{n_tot}** ativo(s) desta tabela possui notícias carregadas."
-                )
-
-            st.info(msg_status)
-            st.markdown("Deseja **atualizar as notícias** agora?")
-
-            c_sim, c_nao = st.columns(2)
-            with c_sim:
-                if st.button("🔄 Sim, atualizar notícias", type="primary", use_container_width=True, key="btn_rk_modal_sim"):
-                    _executar_rankear(atualizar_noticias=True)
-                    st.rerun()
-            with c_nao:
-                if st.button("⏭️ Não atualizar notícias", use_container_width=True, key="btn_rk_modal_nao"):
-                    _executar_rankear(atualizar_noticias=False)
-                    st.rerun()
-            if st.button("Cancelar", use_container_width=True, key="btn_rk_modal_cancel"):
-                st.rerun()
-
         def _ao_clicar_rankear_tabela():
             raw_rk = st.session_state.get("rank_bridge", "").strip()
             st.session_state["rank_bridge"] = ""
@@ -12967,64 +13775,7 @@ with tab1:
         )
         if st.session_state.pop("_abrir_modal_rankear", False):
             modal_confirmar_rankear(list(st.session_state.get("_tab1_exibir_tickers", [])))
-        st.markdown(
-            "<style>"
-            "div[data-testid='stElementContainer']:has(input[aria-label='raiox_bridge_input']),"
-            "div.element-container:has(input[aria-label='raiox_bridge_input']),"
-            "div[data-testid='stElementContainer']:has(input[aria-label='comp_bridge_input']),"
-            "div.element-container:has(input[aria-label='comp_bridge_input']),"
-            "div[data-testid='stElementContainer']:has(input[aria-label='rank_bridge_input']),"
-            "div.element-container:has(input[aria-label='rank_bridge_input']),"
-            "div[data-testid='stElementContainer']:has(iframe[height='0']),"
-            "div.element-container:has(iframe[height='0']){"
-            "position:fixed!important;left:-9999px!important;top:0!important;"
-            "width:1px!important;height:1px!important;opacity:0!important;"
-            "pointer-events:none!important;overflow:hidden!important;margin:0!important;padding:0!important;}"
-            "div[data-testid='stElementContainer']:has(.raiox-table-host),"
-            "div.element-container:has(.raiox-table-host),"
-            "div[data-testid='stElementContainer']:has(.raiox-current-marker),"
-            "div.element-container:has(.raiox-current-marker){"
-            "display:none!important;margin:0!important;padding:0!important;height:0!important;}"
-            "div[data-testid='stVerticalBlock']:has(> div .raiox-table-host),"
-            "div[data-testid='stVerticalBlock']:has(> div > div .raiox-table-host){gap:0!important;}"
-            ".val-table-wrap{width:100%;overflow-x:auto;overflow-y:hidden;margin:0;padding:0;}"
-            ".val-table-wrap-top{margin-top:12px;}"
-            ".val-table-wrap-top:last-child,.val-table-wrap-bot{margin-bottom:12px;}"
-            ".val-table{width:100%;border-collapse:collapse;font-size:13px;line-height:1.4;margin:0;}"
-            ".val-table th{position:relative;user-select:none;background-color:rgba(128,128,128,0.18);text-align:left;padding:8px 8px;border-bottom:2px solid rgba(128,128,128,0.35);border-right:1px solid rgba(128,128,128,0.22);font-weight:600;font-size:12px;overflow:hidden;text-overflow:ellipsis;}"
-            ".val-table td{padding:8px 8px;border-bottom:1px solid rgba(128,128,128,0.22);border-right:1px solid rgba(128,128,128,0.12);vertical-align:middle;overflow-wrap:break-word;}"
-            ".val-table tbody tr.raiox-row{cursor:pointer;}"
-            ".val-table tr:hover td{background-color:rgba(128,128,128,0.08);}"
-            ".val-table tr.raiox-active-row td{background-color:rgba(59,130,246,0.14)!important;border-bottom-color:rgba(59,130,246,0.45)!important;}"
-            ".val-table th.col-sticky-0,.val-table td.col-sticky-0,.val-table th.col-sticky-1,.val-table td.col-sticky-1{"
-            "position:sticky!important;background-clip:padding-box!important;}"
-            ".val-table th.col-sticky-0,.val-table th.col-sticky-1{"
-            "z-index:25!important;background-color:var(--val-sticky-bg,var(--background-color,#0e1117))!important;"
-            "background-image:linear-gradient(rgba(128,128,128,0.18),rgba(128,128,128,0.18))!important;}"
-            ".val-table td.col-sticky-0,.val-table td.col-sticky-1{"
-            "z-index:15!important;background-color:var(--val-sticky-bg,var(--background-color,#0e1117))!important;}"
-            ".val-table tr:hover td.col-sticky-0,.val-table tr:hover td.col-sticky-1{"
-            "background-color:var(--val-sticky-bg,var(--background-color,#0e1117))!important;"
-            "background-image:linear-gradient(rgba(128,128,128,0.08),rgba(128,128,128,0.08))!important;}"
-            ".val-table tr.raiox-active-row td.col-sticky-0,.val-table tr.raiox-active-row td.col-sticky-1{"
-            "background-color:var(--val-sticky-bg,var(--background-color,#0e1117))!important;"
-            "background-image:linear-gradient(rgba(59,130,246,0.14),rgba(59,130,246,0.14))!important;}"
-            ".val-table th.col-sticky-1,.val-table td.col-sticky-1{"
-            "box-shadow:3px 0 8px rgba(0,0,0,0.32)!important;}"
-            ".col-resizer{position:absolute;top:0;right:0;width:8px;height:100%;cursor:col-resize;z-index:10;}"
-            ".col-resizer:hover,.col-resizer.resizing{background:rgba(96,165,250,0.55);}"
-            ".comp-chk-btn{position:relative;display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;min-width:18px;min-height:18px;border-radius:4px!important;border:1.5px solid rgba(148,163,184,0.75);background:transparent;cursor:pointer;user-select:none;outline:none!important;transition:background-color 0.12s ease,border-color 0.12s ease;}"
-            ".comp-chk-btn:hover{border-color:#60a5fa;}"
-            ".comp-chk-btn.checked{background:#3b82f6!important;border-color:#3b82f6!important;}"
-            ".comp-chk-btn.checked::after{content:'';display:block;width:5px;height:9px;border:solid #ffffff;border-width:0 2.2px 2.2px 0;transform:rotate(45deg);margin-bottom:2px;}"
-            ".rank-action-btn{display:inline-flex;align-items:center;gap:4px;padding:3px 9px;border-radius:6px;font-size:11px;font-weight:700;line-height:1.2;cursor:pointer;white-space:nowrap;flex-shrink:0;border:1px solid rgba(59,130,246,0.55);background:rgba(59,130,246,0.18);color:#93c5fd;transition:all 0.15s ease;}"
-            ".rank-action-btn:hover{background:rgba(59,130,246,0.32);border-color:#60a5fa;color:#ffffff;}"
-            ".rank-action-btn.active{border-color:rgba(34,197,94,0.55);background:rgba(34,197,94,0.18);color:#4ade80;}"
-            ".rank-action-btn.active:hover{background:rgba(34,197,94,0.28);border-color:#4ade80;color:#ffffff;}"
-            ".rank-action-btn:disabled{opacity:0.75;cursor:wait;}"
-            "</style>",
-            unsafe_allow_html=True,
-        )
+        st.markdown(_CSS_TABELA_RAIOX, unsafe_allow_html=True)
 
         if len(resultados_rankeados_tab) >= 2:
             with st.expander("📡 Radar de Destaques Rápidos — clique para minimizar/maximizar", expanded=True):
@@ -13298,35 +14049,7 @@ with tab1:
             with st.container(border=True):
                 st.markdown(
                     "<span class='painel-analise-host' style='display:none;'></span>"
-                    "<style>"
-                    "div[data-testid='stVerticalBlockBorderWrapper']:has(.painel-analise-host){"
-                    "padding:10px 14px!important;}"
-                    "div[data-testid='stVerticalBlock']:has(> div .painel-analise-host),"
-                    "div[data-testid='stVerticalBlock']:has(> div > div .painel-analise-host){"
-                    "gap:8px!important;}"
-                    "div[data-testid='stElementContainer']:has(.painel-analise-host),"
-                    "div[data-testid='stElementContainer']:has(.painel-modo-host),"
-                    "div[data-testid='stElementContainer']:has(.painel-link-host){"
-                    "display:none!important;margin:0!important;padding:0!important;height:0!important;}"
-                    "div[data-testid='stHorizontalBlock']:has(.painel-modo-host) button{"
-                    "border-radius:8px!important;min-height:36px!important;padding:4px 10px!important;font-size:13.5px!important;transition:all 0.15s ease!important;}"
-                    "div[data-testid='stHorizontalBlock']:has(.painel-modo-host) button[kind='primary']{"
-                    "background:rgba(16,185,129,0.16)!important;border:1px solid rgba(16,185,129,0.62)!important;"
-                    "color:#34d399!important;font-weight:600!important;box-shadow:none!important;}"
-                    "div[data-testid='stHorizontalBlock']:has(.painel-modo-host) button[kind='primary']:hover{"
-                    "background:rgba(16,185,129,0.24)!important;border-color:rgba(16,185,129,0.82)!important;}"
-                    "div[data-testid='stHorizontalBlock']:has(.painel-modo-host) button[kind='secondary']{"
-                    "background:rgba(128,128,129,0.12)!important;border:1px solid rgba(128,128,129,0.25)!important;"
-                    "color:inherit!important;font-weight:500!important;}"
-                    "div[data-testid='stHorizontalBlock']:has(.painel-modo-host) button[kind='secondary']:hover{"
-                    "background:rgba(128,128,129,0.20)!important;border-color:rgba(128,128,129,0.42)!important;}"
-                    "div[data-testid='stColumn']:has(.painel-link-host){display:flex;justify-content:flex-end;align-items:center;}"
-                    "div[data-testid='stColumn']:has(.painel-link-host) button{"
-                    "background:transparent!important;border:none!important;box-shadow:none!important;"
-                    "color:#60a5fa!important;padding:0px 4px!important;min-height:0!important;width:auto!important;font-size:13px!important;font-weight:500!important;}"
-                    "div[data-testid='stColumn']:has(.painel-link-host) button:hover{"
-                    "color:#93c5fd!important;text-decoration:underline!important;background:transparent!important;}"
-                    "</style>",
+                    + _CSS_PAINEL_ANALISE,
                     unsafe_allow_html=True,
                 )
 
@@ -13465,682 +14188,18 @@ with tab1:
                             st.session_state["ms_comp"] = []
                             st.rerun()
 
-                @st.fragment
-                def render_tabela_e_raiox(exibir_rows: list[dict], opcoes_rx: list[str], mapa_res: dict[str, dict], comp_ativos: set[str], modo_score_chave: str = "score_geral"):
-                    def _ao_clicar_ticker_tabela():
-                        raw_rx = st.session_state.get("raiox_bridge", "").strip().upper()
-                        st.session_state["raiox_bridge"] = ""
-                        if not raw_rx:
-                            return
-                        tk_clicado = raw_rx.split("|")[0].strip()
-                        if not tk_clicado:
-                            return
-                        for _k_co in [k for k in st.session_state.keys() if k.startswith("tab1_chart_open_")]:
-                            st.session_state.pop(_k_co, None)
-                        if st.session_state.get("raiox_visivel", False) and st.session_state.get("raiox_ativo_sel") == tk_clicado:
-                            st.session_state["raiox_visivel"] = False
-                        else:
-                            st.session_state["raiox_ativo_sel"] = tk_clicado
-                            st.session_state["raiox_visivel"] = True
-
-                    st.text_input(
-                        "raiox_bridge_input",
-                        key="raiox_bridge",
-                        label_visibility="collapsed",
-                        on_change=_ao_clicar_ticker_tabela,
-                    )
-
-                    if "raiox_ativo_sel" not in st.session_state:
-                        st.session_state["raiox_ativo_sel"] = ativo_url if ativo_url in opcoes_rx else opcoes_rx[0]
-                        if ativo_url and ativo_url in opcoes_rx:
-                            st.session_state["raiox_visivel"] = True
-                    elif st.session_state["raiox_ativo_sel"] not in opcoes_rx:
-                        st.session_state["raiox_ativo_sel"] = opcoes_rx[0]
-
-                    visivel = st.session_state.get("raiox_visivel", False)
-                    ativo_escolhido = st.session_state.get("raiox_ativo_sel", opcoes_rx[0])
-
-                    fav_set = set(st.session_state["favoritos"])
-                    linhas_html = []
-                    idx_split = None
-                    for i_row, r in enumerate(exibir_rows):
-                        cot = r["cotacao"]
-                        sufixo_6a = "*" if 0 < r["anos_hist"] < 6 else ""
-
-                        pl_txt = fmt_num(r["pl"]) if r["pl"] is not None else "N/A"
-                        if r["pvp"] is not None:
-                            cor_pvp = "#22c55e" if r["pvp"] < 1 else "#ef4444"
-                            emoji_pvp = "🟢" if r["pvp"] < 1 else "🔴"
-                            pvp_html = f"<span style='color:{cor_pvp}; font-weight:600;'>{fmt_num(r['pvp'])} {emoji_pvp}</span>"
-                        else:
-                            pvp_html = "N/A"
-                        roe_txt = f"{fmt_num(r['roe'], 1)}%" if r["roe"] is not None else "N/A"
-
-                        lpa_txt = f"R$ {fmt_num(r['lpa'])}" if r["lpa"] is not None else "N/A"
-                        vpa_txt = f"R$ {fmt_num(r['vpa'])}" if r["vpa"] is not None else "N/A"
-                        dpa6_txt = f"R$ {fmt_num(r['dpa_med_6a'])}" if r["dpa_med_6a"] is not None else "—"
-                        dpap_txt = f"R$ {fmt_num(r['dpa_proj'])}" if r["dpa_proj"] is not None else "—"
-
-                        nome_esc = html.escape(r["nome"])
-                        setor_badge = f"<br><small style='opacity:0.72;'>{html.escape(r['setor_nome'])}</small>" if r["setor_nome"] else ""
-                        estrela = " ⭐" if r["ticker"] in fav_set else ""
-                        chk_cls = "comp-chk-btn checked" if r["ticker"] in comp_ativos else "comp-chk-btn"
-                        eh_linha_rx = visivel and r["ticker"] == ativo_escolhido
-                        tr_cls = " class='raiox-row raiox-active-row'" if eh_linha_rx else " class='raiox-row'"
-                        if eh_linha_rx:
-                            idx_split = i_row
-
-                        score_at = r.get("score_ativo", r.get(modo_score_chave, r.get("score_geral", r["score"])))
-                        veredito_r = r.get("veredito", "🟡 Regular (Neutro)")
-                        badge_v = badge_veredito_html(veredito_r)
-                        ifr_val = r.get("ifr_14")
-                        if ifr_val is None:
-                            ifr_ic = "📊 —"
-                        elif 30.0 <= ifr_val <= 48.0:
-                            ifr_ic = f"🎯 {fmt_num(ifr_val, 0)}"
-                        elif ifr_val < 30.0:
-                            ifr_ic = f"🧊 {fmt_num(ifr_val, 0)}"
-                        elif ifr_val >= 70.0:
-                            ifr_ic = f"🔥 {fmt_num(ifr_val, 0)}"
-                        else:
-                            ifr_ic = f"📊 {fmt_num(ifr_val, 0)}"
-                        news_res_r = r.get("news_resumo", "⚪ Neutro")
-                        news_sc_r = float(r.get("news_score") or 0.0)
-                        if r.get("news_indisponivel"):
-                            news_ic = "📰⚠️ s/ dados"
-                        elif not r.get("tem_news") and r.get("_rankeado"):
-                            news_ic = "📰— s/ busca"
-                        elif "🚨" in news_res_r:
-                            news_ic = f"🚨 {news_sc_r:+.0f}"
-                        elif "🔴" in news_res_r:
-                            news_ic = f"📰🔴 {news_sc_r:+.0f}"
-                        elif "🟢" in news_res_r:
-                            news_ic = f"📰🟢 {news_sc_r:+.0f}"
-                        else:
-                            news_ic = "📰⚪ 0"
-
-                        var_d = r.get("var_dia_pct")
-                        if var_d is not None:
-                            if var_d > 0.004:
-                                cor_vd, sinal_vd = "#22c55e", "+"
-                            elif var_d < -0.004:
-                                cor_vd, sinal_vd = "#ef4444", ""
-                            else:
-                                cor_vd, sinal_vd = "#94a3b8", ""
-                            var_dia_html = (
-                                f"<div title='Variação no dia em relação ao fechamento anterior' "
-                                f"style='flex-shrink:0; font-size:12.5px; font-weight:700; color:{cor_vd}; white-space:nowrap; text-align:left;'>"
-                                f"{sinal_vd}{fmt_num(var_d, 2)}%</div>"
-                            )
-                        else:
-                            var_dia_html = ""
-
-                        if r.get("_rankeado", False):
-                            pos_rk_ex = f"{r['pos_ranking']}º · " if r.get("pos_ranking") else ""
-                            _modo_tag = {"score_lp": "LP", "score_cp": "CP"}.get(modo_score_chave, "")
-                            tag_modo_rk = f" <small style='opacity:0.7; font-weight:600;'>{_modo_tag}</small>" if _modo_tag else ""
-                            tit_sc_rk = html.escape(
-                                f"Posição no Ranking e Score Ativo (0 a 100) · Geral {fmt_num(r.get('score_geral') or 0.0, 1)} | LP {fmt_num(r.get('score_lp') or 0.0, 1)} | CP {fmt_num(r.get('score_cp') or 0.0, 1)}. O selo de veredito é sempre calculado sobre o Score Geral.",
-                                quote=True,
-                            )
-                            rank_cell_html = (
-                                f"<td style='text-align:center; line-height:1.35;'>"
-                                f"<span style='font-weight:700;' title='{tit_sc_rk}'>{pos_rk_ex}<strong>{fmt_num(score_at, 1)}</strong>{tag_modo_rk}</span>"
-                                f"<br>{badge_v}"
-                                f"<br><small style='opacity:0.85; white-space:nowrap;' title='IFR 14 dias (RSI): {ifr_ic} | Notícias 30d: {html.escape(news_res_r)}'>{ifr_ic} | {news_ic}</small>"
-                                f"</td>"
-                            )
-                        else:
-                            rank_cell_html = (
-                                "<td style='text-align:center; line-height:1.35;'>"
-                                "<span style='opacity:0.72; font-size:12px; font-weight:600;' title='Clique em 🏆 Rankear na coluna Rank / Score para calcular o Ranking'>⏳ —</span>"
-                                "<br><small style='opacity:0.65; white-space:nowrap;'>Não rankeado</small>"
-                                "</td>"
-                            )
-
-                        logo_td = html_logo_ativo(r["ticker"], r.get("logo_i10", ""), size=36, radius=7)
-                        linha = (
-                            f"<tr{tr_cls} data-raiox-ticker='{r['ticker']}'>"
-                            f"<td class='col-sticky-0' style='text-align:center;'><span class='{chk_cls}' data-comp-ticker='{r['ticker']}' role='checkbox' aria-checked='{'true' if r['ticker'] in comp_ativos else 'false'}' title='Selecionar para Comparar Ativos'></span></td>"
-                            f"<td class='col-sticky-1'>"
-                            f"<div style='display:flex; align-items:center; gap:10px;'>"
-                            f"{logo_td}"
-                            f"<div style='min-width:0;'><span style='color:#60a5fa; font-weight:700;'>{r['ticker']}</span>{estrela}<br><small style='opacity:0.88;'>{nome_esc}</small>{setor_badge}</div>"
-                            f"</div>"
-                            f"</td>"
-                            f"{rank_cell_html}"
-                            f"<td>"
-                            f"<div style='display:flex; justify-content:flex-start; align-items:center; gap:10px;'>"
-                            f"<div style='min-width:0;'><strong>R$ {fmt_num(cot)}</strong><br><small title='Dividend Yield (12 meses): percentual pago em dividendos/JCP sobre a cotação atual'>DY: {fmt_num(r['dy_12m'])}%</small></div>"
-                            f"{var_dia_html}"
-                            f"</div>"
-                            f"</td>"
-                            f"<td><span title='Preço sobre Lucro: anos para reaver o investimento via lucro'>P/L:</span> {pl_txt}<br><span title='Preço sobre Valor Patrimonial: abaixo de 1,0 indica desconto contábil'>P/VP:</span> {pvp_html}<br><span title='Retorno sobre Patrimônio Líquido: eficiência na geração de lucro'>ROE:</span> {roe_txt}</td>"
-                            f"<td><span title='Lucro por Ação (12m)'>LPA:</span> {lpa_txt} | <span title='Valor Patrimonial por Ação'>VPA:</span> {vpa_txt}<br><span title='Dividendo por Ação pago nos últimos 12 meses e média anual de 6 anos'>12m: R$ {fmt_num(r['dpa_12m'])} | 6a: {dpa6_txt}</span><br><span title='Dividendo por Ação projetado'>Proj: {dpap_txt}</span></td>"
-                            f"<td>{html_preco_ms(r['pt_med'], cot, sufixo_6a)}</td>"
-                            f"<td>{html_preco_ms(r['pt_proj'], cot)}</td>"
-                            f"<td>{html_preco_ms(r['pt_bazin'], cot)}</td>"
-                            f"<td>{html_preco_ms(r['graham'], cot)}</td>"
-                            "</tr>"
-                        )
-                        linhas_html.append(linha)
-
-                    exibir_todos_rankeados = bool(exibir_rows) and all(r.get("_rankeado", False) for r in exibir_rows)
-                    rank_btn_cls = "rank-action-btn active" if exibir_todos_rankeados else "rank-action-btn"
-                    rank_btn_lbl = "✅ Rankeado" if exibir_todos_rankeados else "🏆 Rankear"
-                    rank_btn_title = (
-                        "Ações desta tabela rankeadas (clique para atualizar cotações, indicadores e notícias do ranking)"
-                        if exibir_todos_rankeados
-                        else "Calcular Score, IFR, Notícias e Ranking apenas para as ações desta tabela (economiza memória)"
-                    )
-
-                    thead_html = (
-                        "<thead><tr>"
-                        "<th class='col-sticky-0' style='text-align:center;' title='Marque os ativos para comparar lado a lado na aba Comparar Ativos'>⚖️</th>"
-                        "<th class='col-sticky-1' title='Código na B3, nome da empresa e setor de atuação'>Ticker / Empresa</th>"
-                        "<th style='text-align:center;' title='Posição no Ranking, Score Ativo (0 a 100), Veredito do Modelo, IFR 14 dias e Sentimento de Notícias (30d)'>"
-                        "<div style='display:flex; flex-direction:column; align-items:center; gap:3px;'>"
-                        "<div style='display:flex; align-items:center; justify-content:center; gap:6px; flex-wrap:wrap;'>"
-                        "<span>Rank / Score</span>"
-                        f"<button type='button' class='{rank_btn_cls}' style='padding:2px 7px; font-size:10.5px;' title='{html.escape(rank_btn_title, quote=True)}'>{rank_btn_lbl}</button>"
-                        "</div>"
-                        "<small>Veredito | IFR | News</small>"
-                        "</div>"
-                        "</th>"
-                        f"<th title='Cotação atual da ação, variação diária (%) e DY (Dividend Yield 12 meses)'>Cotação &amp; DY<br><small>({datetime.now(BRT).strftime('%d/%m/%Y %H:%M')})</small></th>"
-                        "<th title='P/L: Preço/Lucro | P/VP: Preço/Valor Patrimonial | ROE: Retorno sobre Patrimônio Líquido'>Indicadores<br><small>(P/L | P/VP | ROE)</small></th>"
-                        "<th title='LPA: Lucro por Ação | VPA: Valor Patrimonial por Ação | DPA: Dividendo por Ação (12m, média 6 anos e projetivo)'>Dados Base<br><small>(LPA | VPA | DPAs)</small></th>"
-                        "<th title='Preço-Teto Médio (6a): teto para 6% de yield usando a média de dividendos de 6 anos | MS: Margem de Segurança'>Preço Teto Médio (6a) & MS</th>"
-                        "<th title='Preço-Teto Projetivo: teto para 6% de yield considerando o dividendo projetado | MS: Margem de Segurança'>Preço Teto Projetivo & MS</th>"
-                        "<th title='Preço-Teto Bazin (12m): DPA dos últimos 12 meses dividido por 6% (método Décio Bazin) | MS: Margem de Segurança'>Preço-Teto Bazin (12m) & MS</th>"
-                        "<th title='Preço Justo de Graham: valor intrínseco pela fórmula √(22,5 × LPA × VPA) | MS: Margem de Segurança'>Preço Justo Graham & MS</th>"
-                        "</tr></thead>"
-                    )
-
-                    with st.container():
-                        st.markdown("<span class='raiox-table-host' style='display:none;'></span>", unsafe_allow_html=True)
-                        if idx_split is None:
-                            st.markdown(
-                                f"<div class='val-table-wrap val-table-wrap-top'><table class='val-table val-table-top'>{thead_html}<tbody>{''.join(linhas_html)}</tbody></table></div>",
-                                unsafe_allow_html=True,
-                            )
-                        else:
-                            st.markdown(
-                                f"<div class='val-table-wrap val-table-wrap-top'><table class='val-table val-table-top'>{thead_html}<tbody>{''.join(linhas_html[:idx_split + 1])}</tbody></table></div>",
-                                unsafe_allow_html=True,
-                            )
-                            _rx_ctx = st.container(key=f"rx_box_{ativo_escolhido}") if "key" in inspect.signature(st.container).parameters else st.container()
-                            with _rx_ctx:
-                                st.markdown(
-                                    f"<span class='raiox-current-marker' id='raiox-current-{ativo_escolhido}' style='display:none;'></span>"
-                                    "<span class='raiox-indent-host' style='display:none;'></span>",
-                                    unsafe_allow_html=True,
-                                )
-                                item_raiox = mapa_res[ativo_escolhido]
-                                render_grafico_e_tabela_ativo(
-                                    ativo_escolhido,
-                                    item_raiox["nome"],
-                                    base_ativo=item_raiox,
-                                    key_prefix="tab1",
-                                    modo_score_chave=modo_score_chave,
-                                    mostrar_cabecalho=False,
-                                    expandir_padrao=False,
-                                )
-
-                            if idx_split + 1 < len(linhas_html):
-                                st.markdown(
-                                    f"<div class='val-table-wrap val-table-wrap-bot'><table class='val-table val-table-bot'><tbody>{''.join(linhas_html[idx_split + 1:])}</tbody></table></div>",
-                                    unsafe_allow_html=True,
-                                )
-
-                    if idx_split is None:
-                        st.markdown(
-                            "<span class='raiox-current-marker' id='raiox-closed' style='display:none;'></span>",
-                            unsafe_allow_html=True,
-                        )
-
                 render_tabela_e_raiox(
                     exibir,
                     [r["ticker"] for r in exibir],
                     mapa_res_tab,
                     comp_set,
                     chave_score_ativo,
+                    scope="tab1",
                 )
 
         st.markdown("<div id='raiox'></div>", unsafe_allow_html=True)
 
-        _usa_st_html = hasattr(st, "html") and "unsafe_allow_javascript" in inspect.signature(st.html).parameters
-        _js_tabela = """
-        <script>
-        (function() {
-            const pWin = __USE_PARENT__ ? window.parent : window;
-            const pDoc = pWin.document;
-            const STORAGE_KEY = "painel_b3_val_col_widths_v5";
-
-            function applyStickyBgVars() {
-                const refEl = pDoc.querySelector('[data-testid="stAppViewContainer"]') || pDoc.body;
-                if (!refEl) return;
-                const bg = pWin.getComputedStyle(refEl).backgroundColor;
-                if (bg && bg !== "rgba(0, 0, 0, 0)" && bg !== "transparent") {
-                    pDoc.documentElement.style.setProperty("--val-sticky-bg", bg);
-                }
-            }
-
-            function syncStickyCols(tbl, col0W) {
-                if (!tbl) return;
-                const w0 = Math.max(36, Math.round(col0W || 42));
-                tbl.querySelectorAll(".col-sticky-0").forEach(function(el) { el.style.left = "0px"; });
-                tbl.querySelectorAll(".col-sticky-1").forEach(function(el) { el.style.left = w0 + "px"; });
-            }
-
-            function sendBridgeInput(ariaLabel, payload) {
-                const inp = pDoc.querySelector('input[aria-label="' + ariaLabel + '"]');
-                if (!inp) return;
-                const setter = Object.getOwnPropertyDescriptor(pWin.HTMLInputElement.prototype, "value").set;
-                try { inp.focus({ preventScroll: true }); } catch (e) {}
-                setter.call(inp, payload);
-                inp.dispatchEvent(new Event("input", { bubbles: true }));
-                inp.dispatchEvent(new Event("change", { bubbles: true }));
-                setTimeout(function() {
-                    const evInit = {
-                        key: "Enter",
-                        code: "Enter",
-                        keyCode: 13,
-                        which: 13,
-                        bubbles: true,
-                        cancelable: true
-                    };
-                    inp.dispatchEvent(new KeyboardEvent("keydown", evInit));
-                    inp.dispatchEvent(new KeyboardEvent("keypress", evInit));
-                    inp.dispatchEvent(new KeyboardEvent("keyup", evInit));
-                    inp.dispatchEvent(new FocusEvent("blur", { bubbles: true }));
-                }, 50);
-            }
-
-            pWin.__raioxSyncBridge = function(ticker) {
-                const marker = pDoc.querySelector(".raiox-current-marker");
-                const atual = marker && marker.id.startsWith("raiox-current-")
-                    ? marker.id.replace("raiox-current-", "").trim().toUpperCase()
-                    : "";
-                const vaiFechar = (atual === ticker);
-                pWin.__raioxPendingScroll = vaiFechar ? null : ticker;
-                if (!vaiFechar) {
-                    setTimeout(function() {
-                        if (pWin.__raioxPendingScroll === ticker) {
-                            pWin.__raioxPendingScroll = null;
-                        }
-                    }, 3000);
-                }
-                sendBridgeInput("raiox_bridge_input", ticker + "|" + Date.now());
-            };
-
-            pWin.__compSyncBridge = function(ticker) {
-                sendBridgeInput("comp_bridge_input", ticker + "|" + Date.now());
-            };
-
-            pWin.__rankSyncBridge = function() {
-                sendBridgeInput("rank_bridge_input", "RANKEAR|" + Date.now());
-            };
-
-            function calcAutoFitColWidth(topTbl, botTbl, colIdx) {
-                const wrap = pDoc.createElement("div");
-                wrap.style.cssText = "position:fixed;left:-99999px;top:0;visibility:hidden;pointer-events:none;width:max-content;";
-                const tmp = pDoc.createElement("table");
-                tmp.className = "val-table";
-                tmp.style.tableLayout = "auto";
-                tmp.style.width = "auto";
-                tmp.style.minWidth = "0";
-
-                const thead = pDoc.createElement("thead");
-                const trH = pDoc.createElement("tr");
-                const origTh = topTbl.querySelectorAll("thead tr th")[colIdx];
-                if (origTh) {
-                    const clTh = origTh.cloneNode(true);
-                    clTh.style.width = "";
-                    clTh.style.left = "";
-                    const rz = clTh.querySelector(".col-resizer");
-                    if (rz) rz.remove();
-                    trH.appendChild(clTh);
-                }
-                thead.appendChild(trH);
-                tmp.appendChild(thead);
-
-                const tbody = pDoc.createElement("tbody");
-                [topTbl, botTbl].forEach(function(srcTbl) {
-                    if (!srcTbl) return;
-                    srcTbl.querySelectorAll("tbody tr").forEach(function(srcTr) {
-                        const origTd = srcTr.children[colIdx];
-                        if (!origTd) return;
-                        const trC = pDoc.createElement("tr");
-                        const clTd = origTd.cloneNode(true);
-                        clTd.style.width = "";
-                        clTd.style.left = "";
-                        trC.appendChild(clTd);
-                        tbody.appendChild(trC);
-                    });
-                });
-                tmp.appendChild(tbody);
-                wrap.appendChild(tmp);
-                pDoc.body.appendChild(wrap);
-                const measured = Math.ceil(tmp.getBoundingClientRect().width);
-                wrap.remove();
-                const minW = colIdx === 0 ? 42 : 54;
-                return Math.max(minW, measured + 2);
-            }
-
-            function applyColgroupToTable(tbl, widthsArr, totW) {
-                if (!tbl) return;
-                let cg = tbl.querySelector("colgroup");
-                if (!cg) {
-                    cg = pDoc.createElement("colgroup");
-                    tbl.insertBefore(cg, tbl.firstChild);
-                }
-                cg.innerHTML = "";
-                widthsArr.forEach(function(w) {
-                    const col = pDoc.createElement("col");
-                    col.style.width = w + "px";
-                    cg.appendChild(col);
-                });
-                tbl.style.tableLayout = "fixed";
-                tbl.style.width = totW + "px";
-                tbl.style.minWidth = totW + "px";
-                if (widthsArr.length >= 2) {
-                    syncStickyCols(tbl, widthsArr[0]);
-                }
-            }
-
-            function syncWrapScroll() {
-                const wrapTop = pDoc.querySelector(".val-table-wrap-top");
-                const wrapBot = pDoc.querySelector(".val-table-wrap-bot");
-                if (!wrapTop || !wrapBot) return;
-                if (!wrapTop.dataset.scrollSync) {
-                    wrapTop.dataset.scrollSync = "1";
-                    wrapTop.addEventListener("scroll", function() {
-                        if (wrapBot && wrapBot.scrollLeft !== wrapTop.scrollLeft) {
-                            wrapBot.scrollLeft = wrapTop.scrollLeft;
-                        }
-                    });
-                }
-                if (!wrapBot.dataset.scrollSync) {
-                    wrapBot.dataset.scrollSync = "1";
-                    wrapBot.addEventListener("scroll", function() {
-                        if (wrapTop && wrapTop.scrollLeft !== wrapBot.scrollLeft) {
-                            wrapTop.scrollLeft = wrapBot.scrollLeft;
-                        }
-                    });
-                }
-            }
-
-            pWin.__initValTableResize = function() {
-                const topTable = pDoc.querySelector("table.val-table-top") || pDoc.querySelector("table.val-table");
-                if (!topTable || topTable.offsetParent === null) return;
-                const rectTop = topTable.getBoundingClientRect();
-                if (!rectTop || rectTop.width === 0 || rectTop.height === 0) return;
-                const botTable = pDoc.querySelector("table.val-table-bot");
-                const ths = Array.from(topTable.querySelectorAll("thead tr th"));
-                if (!ths.length) return;
-
-                applyStickyBgVars();
-                syncWrapScroll();
-
-                if (topTable.dataset.resizeReady === "5" && (!botTable || botTable.dataset.resizeReady === "5")) return;
-
-                let widths = [];
-                let totalW = 0;
-
-                if (topTable.dataset.resizeReady === "5") {
-                    const colsTop = Array.from(topTable.querySelectorAll("colgroup col"));
-                    widths = colsTop.map(function(c, i) {
-                        return Math.max(40, Math.round(parseFloat(c.style.width) || ths[i].getBoundingClientRect().width));
-                    });
-                    totalW = widths.reduce(function(a, b) { return a + b; }, 0);
-                    if (botTable && botTable.dataset.resizeReady !== "5") {
-                        applyColgroupToTable(botTable, widths, totalW);
-                        botTable.dataset.resizeReady = "5";
-                    }
-                    return;
-                }
-
-                let saved = {};
-                try {
-                    saved = JSON.parse(pWin.localStorage.getItem(STORAGE_KEY) || "{}") || {};
-                } catch (err) {
-                    saved = {};
-                }
-                const hasSaved = Object.keys(saved).length === ths.length;
-
-                if (hasSaved) {
-                    widths = ths.map((_, i) => Math.max(40, Number(saved[i]) || 90));
-                } else {
-                    topTable.style.tableLayout = "auto";
-                    widths = ths.map((th, i) => Math.max(i === 0 ? 42 : (i === 1 ? 235 : 54), Math.round(th.getBoundingClientRect().width)));
-                }
-
-                totalW = widths.reduce((a, b) => a + b, 0);
-                applyColgroupToTable(topTable, widths, totalW);
-                widths.forEach((w, idx) => { ths[idx].style.width = w + "px"; });
-
-                if (botTable) {
-                    applyColgroupToTable(botTable, widths, totalW);
-                    botTable.dataset.resizeReady = "5";
-                }
-
-                ths.forEach((th, idx) => {
-                    if (th.querySelector(".col-resizer")) return;
-                    const resizer = pDoc.createElement("div");
-                    resizer.className = "col-resizer";
-                    resizer.title = "Arraste para redimensionar (duplo clique para ajustar esta coluna)";
-
-                    resizer.addEventListener("dblclick", function(ev) {
-                        ev.preventDefault();
-                        ev.stopPropagation();
-                        const bTbl = pDoc.querySelector("table.val-table-bot");
-                        const cgCols = Array.from(topTable.querySelectorAll("colgroup col"));
-                        const widthsNow = ths.map(function(t, i) {
-                            return Math.max(40, Math.round((cgCols[i] ? parseFloat(cgCols[i].style.width) : 0) || t.getBoundingClientRect().width));
-                        });
-                        const fitW = calcAutoFitColWidth(topTable, bTbl, idx);
-                        widthsNow[idx] = fitW;
-                        const newTotal = widthsNow.reduce(function(a, b) { return a + b; }, 0);
-                        applyColgroupToTable(topTable, widthsNow, newTotal);
-                        widthsNow.forEach(function(w, i) { ths[i].style.width = w + "px"; });
-                        if (bTbl) {
-                            applyColgroupToTable(bTbl, widthsNow, newTotal);
-                            bTbl.dataset.resizeReady = "5";
-                        }
-                        if (idx === 0) {
-                            syncStickyCols(topTable, fitW);
-                            if (bTbl) syncStickyCols(bTbl, fitW);
-                        }
-                        const obj = {};
-                        widthsNow.forEach(function(w, i) { obj[i] = w; });
-                        try {
-                            pWin.localStorage.setItem(STORAGE_KEY, JSON.stringify(obj));
-                        } catch (e) {}
-                    });
-
-                    resizer.addEventListener("mousedown", function(ev) {
-                        ev.preventDefault();
-                        ev.stopPropagation();
-                        const startX = ev.clientX;
-                        const cgCols = Array.from(topTable.querySelectorAll("colgroup col"));
-                        const startW = cgCols[idx] ? parseFloat(cgCols[idx].style.width) : th.getBoundingClientRect().width;
-                        const startTotalW = cgCols.reduce(function(acc, c) {
-                            return acc + (parseFloat(c.style.width) || 80);
-                        }, 0);
-                        resizer.classList.add("resizing");
-                        pDoc.body.style.cursor = "col-resize";
-
-                        function onMove(mv) {
-                            const delta = mv.clientX - startX;
-                            const newW = Math.max(40, Math.round(startW + delta));
-                            const diff = newW - startW;
-                            const newTotal = Math.max(200, Math.round(startTotalW + diff));
-                            if (cgCols[idx]) cgCols[idx].style.width = newW + "px";
-                            th.style.width = newW + "px";
-                            topTable.style.width = newTotal + "px";
-                            topTable.style.minWidth = newTotal + "px";
-
-                            const bTbl = pDoc.querySelector("table.val-table-bot");
-                            if (bTbl) {
-                                const bCols = Array.from(bTbl.querySelectorAll("colgroup col"));
-                                if (bCols[idx]) bCols[idx].style.width = newW + "px";
-                                bTbl.style.width = newTotal + "px";
-                                bTbl.style.minWidth = newTotal + "px";
-                            }
-                            if (idx === 0) {
-                                syncStickyCols(topTable, newW);
-                                if (bTbl) syncStickyCols(bTbl, newW);
-                            }
-                        }
-
-                        function onUp() {
-                            resizer.classList.remove("resizing");
-                            pDoc.body.style.cursor = "";
-                            pDoc.removeEventListener("mousemove", onMove);
-                            pDoc.removeEventListener("mouseup", onUp);
-                            const obj = {};
-                            const colsNow = Array.from(topTable.querySelectorAll("colgroup col"));
-                            colsNow.forEach(function(c, i) {
-                                obj[i] = Math.max(40, Math.round(parseFloat(c.style.width) || ths[i].getBoundingClientRect().width));
-                            });
-                            try {
-                                pWin.localStorage.setItem(STORAGE_KEY, JSON.stringify(obj));
-                            } catch (e) {}
-                        }
-
-                        pDoc.addEventListener("mousemove", onMove);
-                        pDoc.addEventListener("mouseup", onUp);
-                    });
-
-                    th.appendChild(resizer);
-                });
-
-                topTable.dataset.resizeReady = "5";
-            };
-
-            pWin.__initValTableResize();
-
-            if (!pWin.__valTableObserver) {
-                let resizeTimer = null;
-                pWin.__valTableObserver = new MutationObserver(function() {
-                    if (resizeTimer) {
-                        clearTimeout(resizeTimer);
-                    }
-                    resizeTimer = setTimeout(function() {
-                        resizeTimer = null;
-                        pWin.requestAnimationFrame(function() {
-                            if (pWin.__initValTableResize) {
-                                pWin.__initValTableResize();
-                            }
-                            if (pWin.__raioxPendingScroll) {
-                                const mk = pDoc.getElementById("raiox-current-" + pWin.__raioxPendingScroll);
-                                if (mk) {
-                                    pWin.__raioxPendingScroll = null;
-                                    const activeRow = pDoc.querySelector("tr.raiox-active-row");
-                                    if (activeRow) {
-                                        setTimeout(function() {
-                                            activeRow.scrollIntoView({ behavior: "smooth", block: "start" });
-                                        }, 80);
-                                    }
-                                }
-                            }
-                        });
-                    }, 60);
-                });
-                pWin.__valTableObserver.observe(pDoc.body, { childList: true, subtree: true });
-            }
-
-            /* rank-action-v8 */
-            pDoc.querySelectorAll(".rank-action-btn").forEach(function(b) {
-                b.disabled = false;
-                b.textContent = b.classList.contains("active") ? "✅ Rankeado" : "🏆 Rankear";
-            });
-
-            pWin.__onRankBtnClick = function(rankBtn) {
-                if (!rankBtn) return;
-                rankBtn.disabled = true;
-                setTimeout(function() {
-                    if (rankBtn && rankBtn.isConnected) {
-                        rankBtn.disabled = false;
-                        rankBtn.textContent = rankBtn.classList.contains("active") ? "✅ Rankeado" : "🏆 Rankear";
-                    }
-                }, 1500);
-                if (pWin.__rankSyncBridge) {
-                    pWin.__rankSyncBridge();
-                }
-            };
-
-            if (!pWin.__rankActionClickAttached) {
-                pWin.__rankActionClickAttached = true;
-                pWin.addEventListener("click", function(e) {
-                    const rankBtn = e.target && e.target.closest ? e.target.closest(".rank-action-btn") : null;
-                    if (!rankBtn) return;
-                    e.preventDefault();
-                    e.stopPropagation();
-                    if (typeof e.stopImmediatePropagation === "function") {
-                        e.stopImmediatePropagation();
-                    }
-                    if (pWin.__onRankBtnClick) {
-                        pWin.__onRankBtnClick(rankBtn);
-                    }
-                }, true);
-            }
-
-            if (!pWin.__raioxClickHandlerAttached) {
-                pWin.__raioxClickHandlerAttached = true;
-                pDoc.addEventListener("click", function(e) {
-                    const chk = e.target && e.target.closest ? e.target.closest(".comp-chk-btn") : null;
-                    if (chk) {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        chk.classList.toggle("checked");
-                        chk.setAttribute("aria-checked", chk.classList.contains("checked") ? "true" : "false");
-                        const tkCmp = (chk.getAttribute("data-comp-ticker") || "").trim().toUpperCase();
-                        if (tkCmp && pWin.__compSyncBridge) {
-                            pWin.__compSyncBridge(tkCmp);
-                        }
-                        return;
-                    }
-
-                    const tdCell = e.target && e.target.closest ? e.target.closest("table.val-table tbody tr td") : null;
-                    if (tdCell && tdCell.cellIndex === 0) {
-                        const innerChk = tdCell.querySelector(".comp-chk-btn");
-                        if (innerChk) {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            innerChk.classList.toggle("checked");
-                            innerChk.setAttribute("aria-checked", innerChk.classList.contains("checked") ? "true" : "false");
-                            const tkCmp = (innerChk.getAttribute("data-comp-ticker") || "").trim().toUpperCase();
-                            if (tkCmp && pWin.__compSyncBridge) {
-                                pWin.__compSyncBridge(tkCmp);
-                            }
-                        }
-                        return;
-                    }
-
-                    if (e.target && e.target.closest && e.target.closest("a, button, input, select, textarea, .col-resizer, .rank-action-btn, .raiox-blocks-host, .raiox-indent-host")) return;
-                    const rowRx = e.target && e.target.closest ? e.target.closest("table.val-table tbody tr[data-raiox-ticker]") : null;
-                    if (rowRx) {
-                        const selTxt = pWin.getSelection ? pWin.getSelection().toString() : "";
-                        if (selTxt && selTxt.length > 0) return;
-                        e.preventDefault();
-                        e.stopPropagation();
-                        const tickerRx = (rowRx.getAttribute("data-raiox-ticker") || "").trim().toUpperCase();
-                        if (tickerRx && pWin.__raioxSyncBridge) {
-                            pWin.__raioxSyncBridge(tickerRx);
-                        }
-                    }
-                }, true);
-            }
-        })();
-        </script>
-        """.replace("__USE_PARENT__", "false" if _usa_st_html else "true")
-
-        if _usa_st_html:
-            st.html(_js_tabela, unsafe_allow_javascript=True)
-        else:
-            components.html(_js_tabela, height=0)
+        _emitir_js_tabela_raiox()
 
         # --- RANKING DE ATRATIVIDADE (EXPANDER + QUANTIDADE ESCOLHÍVEL) ---
         lista_rank_base = [
@@ -14864,6 +14923,13 @@ with tab3:
                 faltantes_cn = tuple(t for t in tickers_cart if t not in dados_news)
                 if faltantes_cn:
                     dados_news.update(_ler_sentimento_noticias_cache_lote(faltantes_cn))
+                _sem_nw_cart = st.session_state.get("rankear_sem_news_tickers", set())
+                faltantes_cn_rk = tuple(
+                    t for t in tickers_cart
+                    if t in rankear_tickers and t not in _sem_nw_cart and _CACHE_NEWS.get(t) is _CACHE_MISS
+                )
+                if faltantes_cn_rk:
+                    dados_news.update(buscar_sentimento_noticias_lote(faltantes_cn_rk))
                 faltantes_ci = tuple(t for t in tickers_cart if t not in dados_i10)
                 if faltantes_ci:
                     dados_i10.update(buscar_investidor10_lote(faltantes_ci))
@@ -15159,9 +15225,7 @@ with tab3:
 
             if itens_tabela_cart:
                 rows_c = []
-                base_params_c = {"liq": liq_label}
-                if len(filtro_setores) == 1:
-                    base_params_c["setor"] = filtro_setores[0]
+                fav_set_c = set(st.session_state.get("favoritos", []))
                 for r in itens_tabela_cart:
                     cot = r["cotacao"]
                     pct_cart = (r["saldo"] / total_atual * 100) if total_atual > 0 else 0.0
@@ -15181,12 +15245,16 @@ with tab3:
                     dpap_txt = f"R$ {fmt_num(r['dpa_proj'])}" if r["dpa_proj"] is not None else "—"
                     sufixo_6a = "*" if 0 < r["anos_hist"] < 6 else ""
 
-                    href_c = f"?{urlencode({**base_params_c, 'ativo': r['ticker']})}#raiox"
+                    nome_esc_c = html.escape(r["nome"])
+                    setor_exib_c = r.get("setor_nome") or SETOR_CURTO.get(r["setor_t"], r["setor_t"])
+                    setor_badge_c = f"<br><small style='opacity:0.72;'>{html.escape(setor_exib_c)}</small>" if setor_exib_c else ""
+                    estrela_c = " ⭐" if r["ticker"] in fav_set_c else ""
+                    logo_c = html_logo_ativo(r["ticker"], r.get("logo_i10", ""), size=36, radius=7)
                     qtd_fmt = int(r["qtd"]) if float(r["qtd"]).is_integer() else r["qtd"]
 
                     rows_c.append(
                         "<tr>"
-                        f"<td><a href='{href_c}' target='_self' style='color:#60a5fa; text-decoration:none; font-weight:700;'>🔎 {r['ticker']}</a><br><small style='opacity:0.75;'>{html.escape(r['setor_t'])}</small><br><small>Score: <strong>{r['score']}</strong></small></td>"
+                        f"<td><div style='display:flex; align-items:center; gap:10px;'>{logo_c}<div style='min-width:0;'><span style='color:#60a5fa; font-weight:700;'>{html.escape(r['ticker'])}</span>{estrela_c}<br><small style='opacity:0.88;'>{nome_esc_c}</small>{setor_badge_c}</div></div></td>"
                         f"<td>Qtd: <strong>{qtd_fmt}</strong><br>PM: R$ {fmt_num(r['pm'])}<br>Atual: <strong>R$ {fmt_num(cot)}</strong></td>"
                         f"<td>Saldo: <strong>R$ {fmt_num(r['saldo'])}</strong><br>Peso: {fmt_num(pct_cart, 1)}%<br>Var: <span style='color:{cor_var}; font-weight:600;'>{r['var_pct']:+.2f}%</span> | Rent: <span style='color:{cor_rent}; font-weight:600;'>{r['rent_pct']:+.2f}%</span></td>"
                         f"<td>P/L: {pl_txt}<br>P/VP: {pvp_html}<br>ROE: {roe_txt} | DY: {fmt_num(r['dy_12m'])}%</td>"
@@ -15346,13 +15414,25 @@ with tab3:
 
             with st.expander("🧭 Assistente de Aporte Inteligente — Sugestão de Onde Aportar este Mês", expanded=False):
                 st.markdown(
+                    "<span class='ap-ctrl-anchor' style='display:none;'></span>"
                     "<style>"
                     "div[data-testid='stElementContainer']:has(.ap-ctrl-anchor),"
-                    "div.element-container:has(.ap-ctrl-anchor){display:none!important;margin:0!important;padding:0!important;height:0!important;}"
+                    "div.element-container:has(.ap-ctrl-anchor),"
+                    "div[data-testid='stExpander']:has(.ap-ctrl-anchor) div[data-testid='stElementContainer']:has(> div[data-testid='stMarkdownContainer'] > style),"
+                    "div[data-testid='stExpander']:has(.ap-ctrl-anchor) div.element-container:has(style:only-child){"
+                    "display:none!important;margin:0!important;padding:0!important;height:0!important;}"
+                    "div[data-testid='stExpander']:has(.ap-ctrl-anchor) div[data-testid='stExpanderDetails']{"
+                    "padding:16px 16px 16px 16px!important;}"
+                    "div[data-testid='stExpander']:has(.ap-ctrl-anchor) div[data-testid='stExpanderDetails'] > div[data-testid='stVerticalBlock']{"
+                    "gap:14px!important;row-gap:14px!important;margin:0!important;padding:0!important;}"
+                    "div[data-testid='stExpander']:has(.ap-ctrl-anchor) div[data-testid='stExpanderDetails'] > div[data-testid='stVerticalBlock'] > div[data-testid='stElementContainer'],"
+                    "div[data-testid='stExpander']:has(.ap-ctrl-anchor) div[data-testid='stExpanderDetails'] > div[data-testid='stVerticalBlock'] > div[data-testid='stHorizontalBlock']{"
+                    "margin-top:0!important;margin-bottom:0!important;}"
+                    "div[data-testid='stHorizontalBlock']:has(.ap-ctrl-card){align-items:stretch!important;}"
                     "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card){"
                     "background:linear-gradient(155deg, rgba(22,36,68,0.48) 0%, rgba(10,14,24,0.96) 100%)!important;"
                     "border:1px solid rgba(59,130,246,0.28)!important;border-radius:13px!important;"
-                    "padding:12px 16px!important;min-height:96px!important;"
+                    "padding:12px 16px!important;min-height:96px!important;height:100%!important;"
                     "box-shadow:0 4px 16px rgba(0,0,0,0.26)!important;}"
                     "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) [data-testid='stVerticalBlock']{gap:6px!important;}"
                     "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) [data-testid='stNumberInput'] label p{"
@@ -15368,7 +15448,7 @@ with tab3:
                     "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) button[data-testid='stNumberInputStepDown']:hover,"
                     "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) button[data-testid='stNumberInputStepUp']:hover{"
                     "background:rgba(37,99,235,0.45)!important;color:#ffffff!important;}"
-                    "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) div[role='radiogroup']{gap:14px!important;padding-top:4px!important;}"
+                    "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) div[role='radiogroup']{gap:10px 14px!important;padding-top:4px!important;flex-wrap:wrap!important;}"
                     "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) div[role='radiogroup'] label p{"
                     "color:#e2e8f0!important;font-size:13px!important;font-weight:500!important;}"
                     "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) div[role='radiogroup'] label:has(input:checked) > div:first-child{"
@@ -15378,7 +15458,7 @@ with tab3:
                     "</style>",
                     unsafe_allow_html=True,
                 )
-                ca1, ca2 = st.columns([1.0, 1.15], vertical_alignment="top")
+                ca1, ca2 = st.columns([1.0, 1.35], vertical_alignment="top")
                 with ca1:
                     with st.container(border=True):
                         st.markdown("<span class='ap-ctrl-anchor ap-ctrl-card' style='display:none;'></span>", unsafe_allow_html=True)
@@ -15417,6 +15497,7 @@ with tab3:
                         op_origem_ap = [
                             "Aportar apenas em ativos já presentes na carteira",
                             "Permitir sugestões incluindo minhas Ações Favoritas",
+                            "Permitir sugestões incluindo Setor BESST",
                         ]
                         origem_ap = st.radio(
                             "Universo de sugestões:",
@@ -15427,7 +15508,14 @@ with tab3:
                             label_visibility="collapsed",
                         )
 
+                chave_sc_ap = {
+                    "🏆 Geral (Melhor Compra Equilibrada)": "score_geral",
+                    "🏛️ Longo Prazo (Fundamentos & Dividendos)": "score_lp",
+                    "⚡ Curto Prazo (Timing & Catalisadores)": "score_cp",
+                }.get(st.session_state.get("tab1_modo_score_val", ""), "score_geral")
+
                 incluir_favs_ap = (origem_ap == op_origem_ap[1])
+                incluir_besst_ap = (origem_ap == op_origem_ap[2])
                 pool_bruto = [dict(x) for x in itens_tabela_cart]
                 tks_no_pool = {x["ticker"] for x in pool_bruto}
 
@@ -15446,13 +15534,78 @@ with tab3:
                         for tf in favs_extras:
                             it_fav_ap = montar_item_completo(mapa_todos[tf])
                             it_fav_ap["saldo"] = 0.0
+                            it_fav_ap["_origem_extra"] = "Favoritas"
                             pool_bruto.append(it_fav_ap)
 
-                chave_sc_ap = {
-                    "🏆 Geral (Melhor Compra Equilibrada)": "score_geral",
-                    "🏛️ Longo Prazo (Fundamentos & Dividendos)": "score_lp",
-                    "⚡ Curto Prazo (Timing & Catalisadores)": "score_cp",
-                }.get(st.session_state.get("tab1_modo_score_val", ""), "score_geral")
+                if incluir_besst_ap:
+                    ids_besst_ap = tuple(sorted({setores_dict[s] for s in BESST_SETORES if s in setores_dict}))
+                    mapa_besst_ap = carregar_tickers_por_setor(ids_besst_ap) if ids_besst_ap else {}
+                    for tk_b_map, st_b_map in mapa_besst_ap.items():
+                        if st_b_map and not mapa_setores_ativos.get(tk_b_map):
+                            mapa_setores_ativos[tk_b_map] = st_b_map
+                    cands_besst_pre = []
+                    for a_b in todos_ativos:
+                        tk_b = a_b["ticker"]
+                        if tk_b in tks_no_pool:
+                            continue
+                        setor_b = mapa_besst_ap.get(tk_b) or mapa_setores_full.get(tk_b) or mapa_setores_ativos.get(tk_b, "")
+                        if setor_b not in BESST_SETORES:
+                            continue
+                        if tk_b not in dados_yf and float(a_b.get("liq_2m") or 0.0) < max(100_000.0, float(liq_min or 0.0)):
+                            continue
+                        cot_b = float(a_b.get("cotacao") or 0.0)
+                        if cot_b <= 0.0:
+                            continue
+                        trilha_b = mapear_trilha(setor_b, ticker=tk_b)
+                        lpa_b = a_b.get("lpa")
+                        vpa_b = a_b.get("vpa")
+                        roe_b = a_b.get("roe")
+                        pl_b = (cot_b / lpa_b) if (lpa_b is not None and lpa_b > 0) else None
+                        pvp_b = (cot_b / vpa_b) if (vpa_b is not None and vpa_b > 0) else None
+                        a_b_pre = {
+                            **a_b,
+                            "pl": pl_b,
+                            "pvp": pvp_b,
+                            "setor_nome": setor_b,
+                            "setor_oficial": setor_b,
+                            "trilha": trilha_b,
+                            "eh_banco_seg": (trilha_b == "FINANCEIRO") or (tk_b in mapa_fin_seg),
+                            "eh_transmissora": tk_b in TRANSMISSORAS_B3,
+                        }
+                        pt_bz_b = (a_b["dpa_12m"] / yield_bazin_din) if a_b["dpa_12m"] > 0 else None
+                        gr_b = calcular_graham(lpa_b, vpa_b, roe_b, trilha_b == "COMMODITIES_CICLICAS")
+                        res_b_pre = calcular_score(a_b_pre, None, None, pt_bz_b, gr_b)
+                        if res_b_pre.get("eh_value_trap"):
+                            continue
+                        cands_besst_pre.append((res_b_pre[chave_sc_ap], tk_b))
+
+                    cands_besst_pre.sort(key=lambda pair: pair[0], reverse=True)
+                    besst_extras = []
+                    emps_besst_vistas = set()
+                    for _, tk_b in cands_besst_pre:
+                        emp_b = _mapa_tk_cnpj_div.get(tk_b) or tk_b[:4]
+                        if emp_b in emps_besst_vistas and tk_b not in dados_yf:
+                            continue
+                        emps_besst_vistas.add(emp_b)
+                        besst_extras.append(tk_b)
+                        if len(besst_extras) >= 15:
+                            break
+                    if besst_extras:
+                        falt_by = tuple(t for t in besst_extras if t not in dados_yf)
+                        if falt_by:
+                            dados_yf.update(buscar_yahoo_lote(falt_by))
+                        falt_bn = tuple(t for t in besst_extras if t not in dados_news)
+                        if falt_bn:
+                            dados_news.update(_ler_sentimento_noticias_cache_lote(falt_bn))
+                        falt_bi = tuple(t for t in besst_extras if t not in dados_i10)
+                        if falt_bi:
+                            dados_i10.update(buscar_investidor10_lote(falt_bi))
+                        for tb in besst_extras:
+                            if tb in mapa_todos:
+                                it_b_ap = montar_item_completo(mapa_todos[tb])
+                                it_b_ap["saldo"] = 0.0
+                                it_b_ap["_origem_extra"] = "Setor BESST"
+                                pool_bruto.append(it_b_ap)
 
                 elegiveis_ap = [
                     x for x in pool_bruto
@@ -15462,7 +15615,7 @@ with tab3:
                 ]
 
                 if not pool_bruto:
-                    st.info("Adicione ações/FIIs à sua carteira ou marque **Permitir sugestões incluindo minhas Ações Favoritas** para receber sugestões de aporte em Renda Variável.")
+                    st.info("Adicione ações/FIIs à sua carteira ou marque **Permitir sugestões incluindo minhas Ações Favoritas** ou **Permitir sugestões incluindo Setor BESST** para receber sugestões de aporte em Renda Variável.")
                 elif not elegiveis_ap:
                     st.warning(
                         "⚠️ Nenhum ativo elegível para aporte seguro no momento: os ativos avaliados estão "
@@ -15553,7 +15706,8 @@ with tab3:
                                 else:
                                     motivos_ap.append(f"{fmt_num(abs(dt_pct), 1)}% acima do teto conservador")
                             if cand_a["_eh_novo_fav"]:
-                                motivos_ap.append("nova entrada via Favoritas")
+                                origem_extra_lbl = cand_a.get("_origem_extra") or "Favoritas"
+                                motivos_ap.append(f"nova entrada via {origem_extra_lbl}")
                             elif cand_a["_peso_atual"] < peso_alvo_eq:
                                 motivos_ap.append(f"rebalanceamento (peso atual {fmt_num(cand_a['_peso_atual'], 1)}%)")
                             ifr_a = cand_a.get("ifr_14")
@@ -15573,7 +15727,7 @@ with tab3:
 
                         pct_alocado = (total_alocado / valor_aporte * 100.0) if valor_aporte > 0 else 0.0
                         kpis_ap_html = (
-                            "<div style='display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px;margin:10px 0 14px 0;align-items:stretch;'>"
+                            "<div style='display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px;margin:0;align-items:stretch;'>"
                             "<div style='background:linear-gradient(160deg, rgba(16,185,129,0.16) 0%, rgba(10,16,26,0.96) 58%, rgba(6,78,59,0.42) 100%);"
                             "border:1px solid rgba(16,185,129,0.48);border-radius:14px;padding:15px 18px;"
                             "box-shadow:0 4px 18px rgba(0,0,0,0.30), inset 0 -3px 0 0 #10b981;display:flex;align-items:center;gap:16px;'>"
@@ -15698,10 +15852,211 @@ with tab3:
                         )
 
             if itens_tabela_cart:
-                with st.expander("🔎 Abrir Gráfico & Histórico Fundamentalista de um ativo da carteira", expanded=False):
-                    tk_c_sel = st.selectbox("Escolha o ativo da carteira:", options=[x["ticker"] for x in itens_tabela_cart], key="cart_raiox_sel")
-                    it_c_sel = next(x for x in itens_tabela_cart if x["ticker"] == tk_c_sel)
-                    render_grafico_e_tabela_ativo(tk_c_sel, it_c_sel["nome"], base_ativo=it_c_sel, key_prefix="cart_rx")
+                if "cart_tab_modo_score_val" not in st.session_state or st.session_state["cart_tab_modo_score_val"] not in MODO_SCORE_OPCOES:
+                    st.session_state["cart_tab_modo_score_val"] = list(MODO_SCORE_OPCOES.keys())[0]
+                if "cart_tab_filtro_ver_tab" not in st.session_state:
+                    st.session_state["cart_tab_filtro_ver_tab"] = []
+
+                _ord_keys_c = list(_TAB1_ORD_OPCOES.keys())
+                if "cart_tab_ord_col" not in st.session_state or st.session_state["cart_tab_ord_col"] not in _ord_keys_c:
+                    st.session_state["cart_tab_ord_col"] = _ord_keys_c[0]
+                if "cart_tab_ord_dir" not in st.session_state or st.session_state["cart_tab_ord_dir"] not in _TAB1_DIR_OPCOES:
+                    st.session_state["cart_tab_ord_dir"] = _TAB1_DIR_OPCOES[1 if st.session_state["cart_tab_ord_col"] in ("P/L", "P/VP", "Ticker (A-Z)") else 0]
+                if "cart_tab_max_linhas" not in st.session_state:
+                    st.session_state["cart_tab_max_linhas"] = 50
+
+                _chave_sc_cart = MODO_SCORE_OPCOES.get(st.session_state["cart_tab_modo_score_val"], "score_geral")
+                _res_cart_ord = sorted(
+                    itens_tabela_cart,
+                    key=lambda x: (1 if x.get("_rankeado") else 0, _score_ordem(x, _chave_sc_cart), _score_ordem(x, "score_lp"), _score_ordem(x, "score_geral")),
+                    reverse=True,
+                )
+                _idx_rk_cart = 0
+                resultados_cart_tab = []
+                for _rc in _res_cart_ord:
+                    if _rc.get("_rankeado"):
+                        _idx_rk_cart += 1
+                        _pos_rk_c = _idx_rk_cart
+                    else:
+                        _pos_rk_c = None
+                    _it_c_tab = {**_rc, "pos_ranking": _pos_rk_c, "score_ativo": _rc[_chave_sc_cart]}
+                    if not _rc.get("_rankeado"):
+                        _it_c_tab["_ord_score_ativo"] = _score_ordem(_rc, _chave_sc_cart)
+                    resultados_cart_tab.append(_it_c_tab)
+
+                _ver_cart = st.session_state["cart_tab_filtro_ver_tab"]
+                if _ver_cart:
+                    _ver_pref_c = tuple(" ".join(v.split()[:2]) for v in _ver_cart)
+                    resultados_cart_tab = [r for r in resultados_cart_tab if str(r.get("veredito", "")).startswith(_ver_pref_c)]
+
+                def _ao_clicar_comparar_cart():
+                    raw_cc = st.session_state.get("cart_comp_bridge", "").strip().upper()
+                    st.session_state["cart_comp_bridge"] = ""
+                    if not raw_cc:
+                        return
+                    tk_cc = raw_cc.split("|")[0].strip()
+                    if not tk_cc:
+                        return
+                    sel_cc = list(st.session_state.get("comp_selecionados", []))
+                    if tk_cc in sel_cc:
+                        sel_cc.remove(tk_cc)
+                    else:
+                        sel_cc.append(tk_cc)
+                    st.session_state["comp_selecionados"] = sel_cc
+                    st.session_state["ms_comp"] = sel_cc
+
+                def _ao_clicar_rankear_cart():
+                    raw_rkc = st.session_state.get("cart_rank_bridge", "").strip()
+                    st.session_state["cart_rank_bridge"] = ""
+                    if not raw_rkc:
+                        return
+                    st.session_state["_abrir_modal_rankear_cart"] = True
+
+                st.text_input(
+                    "cart_comp_bridge_input",
+                    key="cart_comp_bridge",
+                    label_visibility="collapsed",
+                    on_change=_ao_clicar_comparar_cart,
+                )
+                st.text_input(
+                    "cart_rank_bridge_input",
+                    key="cart_rank_bridge",
+                    label_visibility="collapsed",
+                    on_change=_ao_clicar_rankear_cart,
+                )
+                if st.session_state.pop("_abrir_modal_rankear_cart", False):
+                    modal_confirmar_rankear(list(st.session_state.get("_cart_exibir_tickers", [])), mesclar=True)
+                st.markdown(_CSS_TABELA_RAIOX, unsafe_allow_html=True)
+
+                with st.expander(f"📋 Tabela Comparativa ({len(resultados_cart_tab)} ativos no filtro) — clique para minimizar/maximizar | clique em qualquer linha para abrir/fechar o Raio-X", expanded=True):
+                    with st.container(border=True):
+                        st.markdown(
+                            "<span class='painel-analise-host' style='display:none;'></span>"
+                            + _CSS_PAINEL_ANALISE,
+                            unsafe_allow_html=True,
+                        )
+                        c_pa_tit_c, c_pa_dic_c = st.columns([3.5, 1.0], vertical_alignment="center")
+                        with c_pa_tit_c:
+                            st.markdown("<div style='font-size:13.5px; font-weight:700; letter-spacing:0.5px; line-height:1.2;'>MODO DE ANÁLISE</div>", unsafe_allow_html=True)
+                        with c_pa_dic_c:
+                            st.markdown("<span class='painel-link-host' style='display:none;'></span>", unsafe_allow_html=True)
+                            if st.button("📖 Dicionário", key="btn_dic_cart_tab"):
+                                modal_dicionario()
+
+                        modos_ui_c = [
+                            ("🏆 Geral", "🏆 Geral (Melhor Compra Equilibrada)"),
+                            ("🏛️ Longo Prazo", "🏛️ Longo Prazo (Fundamentos & Dividendos)"),
+                            ("⚡ Curto Prazo", "⚡ Curto Prazo (Timing & Catalisadores)"),
+                        ]
+                        cols_modo_ui_c = st.columns(3, gap="small")
+                        for idx_mc, (col_mc, (lbl_curto_mc, lbl_full_mc)) in enumerate(zip(cols_modo_ui_c, modos_ui_c)):
+                            with col_mc:
+                                if idx_mc == 0:
+                                    st.markdown("<span class='painel-modo-host' style='display:none;'></span>", unsafe_allow_html=True)
+                                eh_modo_sel_c = (st.session_state["cart_tab_modo_score_val"] == lbl_full_mc)
+                                if st.button(
+                                    lbl_curto_mc,
+                                    key=f"btn_modo_cart_ui_{idx_mc}",
+                                    type="primary" if eh_modo_sel_c else "secondary",
+                                    use_container_width=True,
+                                ):
+                                    if not eh_modo_sel_c:
+                                        st.session_state["cart_tab_modo_score_val"] = lbl_full_mc
+                                        st.rerun()
+
+                        st.markdown("<div style='margin:2px 0; border-top:1px solid rgba(128,128,128,0.22);'></div>", unsafe_allow_html=True)
+
+                        c_busca_c, c_ver_c, c_ord1_c, c_ord2_c, c_ord3_c = st.columns([1.35, 1.35, 1.25, 1.05, 0.8], vertical_alignment="bottom")
+                        with c_busca_c:
+                            busca_reset_id_c = st.session_state.get("cart_tab_busca_reset", 0)
+                            busca_key_c = "cart_busca_live" if busca_reset_id_c == 0 else f"cart_busca_live_{busca_reset_id_c}"
+                            if "value" in inspect.signature(st_keyup).parameters:
+                                busca_tabela_c = st_keyup("Buscar ativo", value="", placeholder="🔍 PETR, BBAS...", debounce=200, key=busca_key_c)
+                            else:
+                                busca_tabela_c = st_keyup("Buscar ativo", placeholder="🔍 PETR, BBAS...", debounce=200, key=busca_key_c)
+                        with c_ver_c:
+                            st.multiselect(
+                                "Veredito",
+                                options=VEREDITOS_OPCOES,
+                                placeholder="Todos os vereditos",
+                                key="cart_tab_filtro_ver_tab",
+                            )
+                        with c_ord1_c:
+                            col_escolhida_c = st.selectbox(
+                                "Ordenar por",
+                                _ord_keys_c,
+                                key="cart_tab_ord_col",
+                                format_func=lambda x: x.split(" (")[0],
+                            )
+                        with c_ord2_c:
+                            direcao_c = st.selectbox(
+                                "Ordem",
+                                _TAB1_DIR_OPCOES,
+                                key="cart_tab_ord_dir",
+                                format_func=lambda x: x.split(" (")[0],
+                            )
+                        with c_ord3_c:
+                            max_linhas_c = st.number_input("Exibir", min_value=0, max_value=1000, step=10, key="cart_tab_max_linhas")
+
+                        lista_tab_c = resultados_cart_tab
+                        if busca_tabela_c and busca_tabela_c.strip():
+                            termo_c = busca_tabela_c.strip().upper()
+                            lista_tab_c = [r for r in resultados_cart_tab if termo_c in r["ticker"] or termo_c in r["nome"].upper()]
+
+                        chave_ord_c = _TAB1_ORD_OPCOES[col_escolhida_c]
+                        reverso_c = direcao_c.startswith("Decrescente")
+                        _cart_tem_rk = any(r.get("_rankeado") for r in lista_tab_c)
+                        if chave_ord_c in ("score_ativo", "score_geral", "score_lp", "score_cp") and _cart_tem_rk:
+                            rk_part_c = sort_resultados([r for r in lista_tab_c if r.get("_rankeado")], chave_ord_c, reverso_c)
+                            un_part_c = sort_resultados([r for r in lista_tab_c if not r.get("_rankeado")], chave_ord_c, reverso_c)
+                            resultados_ordenados_c = rk_part_c + un_part_c
+                        else:
+                            resultados_ordenados_c = sort_resultados(lista_tab_c, chave_ord_c, reverso_c)
+                        exibir_c = resultados_ordenados_c if max_linhas_c == 0 else resultados_ordenados_c[:int(max_linhas_c)]
+                        st.session_state["_cart_exibir_tickers"] = [r["ticker"] for r in exibir_c]
+
+                        c_ft_cnt_c, c_ft_limp_c = st.columns([3.0, 1.2], vertical_alignment="center")
+                        with c_ft_cnt_c:
+                            st.markdown(f"<div style='font-size:13px; opacity:0.75;'>{len(exibir_c)} de {len(lista_tab_c)} ativos</div>", unsafe_allow_html=True)
+                        with c_ft_limp_c:
+                            st.markdown("<span class='painel-link-host' style='display:none;'></span>", unsafe_allow_html=True)
+                            if st.button("Limpar filtros ↺", key="btn_limpar_filtros_cart_tab"):
+                                st.session_state["cart_tab_busca_reset"] = st.session_state.get("cart_tab_busca_reset", 0) + 1
+                                st.session_state["cart_tab_filtro_ver_tab"] = []
+                                st.session_state["cart_tab_ord_col"] = _ord_keys_c[0]
+                                st.session_state["cart_tab_ord_dir"] = _TAB1_DIR_OPCOES[0]
+                                st.session_state["cart_tab_max_linhas"] = 50
+                                st.rerun()
+
+                    mapa_res_cart = {r["ticker"]: r for r in resultados_cart_tab}
+                    if not exibir_c:
+                        st.warning("Nenhum ativo corresponde à busca digitada na tabela.")
+                    else:
+                        comp_set_c = set(st.session_state.get("comp_selecionados", []))
+                        if comp_set_c:
+                            c_info_cmp_c, c_btn_cmp_c = st.columns([4, 1], vertical_alignment="center")
+                            with c_info_cmp_c:
+                                st.info(
+                                    f"⚖️ **{len(comp_set_c)} ativo(s) selecionado(s) para comparar:** "
+                                    f"{', '.join(st.session_state['comp_selecionados'])} — "
+                                    "acesse a aba **⚖️ Comparar Ativos** para visualizar (e adicionar mais se quiser)."
+                                )
+                            with c_btn_cmp_c:
+                                if st.button("🧹 Limpar seleção", key="btn_limpar_comp_cart", use_container_width=True):
+                                    st.session_state["comp_selecionados"] = []
+                                    st.session_state["ms_comp"] = []
+                                    st.rerun()
+
+                        render_tabela_e_raiox(
+                            exibir_c,
+                            [r["ticker"] for r in exibir_c],
+                            mapa_res_cart,
+                            comp_set_c,
+                            _chave_sc_cart,
+                            scope="cart",
+                        )
+
+                _emitir_js_tabela_raiox()
 
         st.markdown("---")
         c_l1, c_l2 = st.columns([3.5, 1.3], vertical_alignment="top")

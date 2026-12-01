@@ -11347,6 +11347,13 @@ st.markdown(
     "min-height:0!important;overflow-anchor:none!important;overscroll-behavior-y:contain;}"
     "[data-testid='stMainBlockContainer']{"
     "overflow:visible!important;height:auto!important;max-height:none!important;}"
+    "header[data-testid='stHeader']{background:transparent!important;pointer-events:none!important;}"
+    "header[data-testid='stHeader'] *{pointer-events:auto!important;}"
+    "[data-testid='stMainBlockContainer'] div[data-testid='stVerticalBlock']:has([data-testid='stTabs']:not([role='tabpanel'] *)),"
+    "div[data-testid='stElementContainer']:has([data-testid='stTabs']:not([role='tabpanel'] *)),"
+    "[data-testid='stTabs']:not([role='tabpanel'] *),"
+    "[data-testid='stTabs']:not([role='tabpanel'] *) > div{"
+    "overflow:visible!important;}"
     "div[data-testid='stExpander']{margin-bottom:10px;border-radius:8px;}"
     "div[data-testid='stElementContainer']:has(.rk-filtros-host),"
     "div.element-container:has(.rk-filtros-host){display:none!important;margin:0!important;padding:0!important;height:0!important;}"
@@ -11368,8 +11375,11 @@ st.markdown(
     "div[data-testid='stElementContainer']:has(.topo-abas-anchor),"
     "div.element-container:has(.topo-abas-anchor){display:none!important;margin:0!important;padding:0!important;height:0!important;}"
     "[data-testid='stTabs']:not([role='tabpanel'] *) [role='tablist']:not([role='tabpanel'] *){"
-    "gap:10px!important;padding:6px 4px 10px 4px!important;border-bottom:none!important;"
-    "box-shadow:none!important;overflow:visible!important;flex-wrap:wrap!important;align-items:center!important;background:transparent!important;}"
+    "position:sticky!important;top:0px!important;z-index:999!important;"
+    "background:rgba(14,17,23,0.96)!important;backdrop-filter:blur(8px)!important;"
+    "gap:10px!important;padding:10px 4px 12px 4px!important;margin-bottom:4px!important;"
+    "border-bottom:1px solid rgba(255,255,255,0.08)!important;"
+    "box-shadow:0 4px 14px rgba(0,0,0,0.28)!important;overflow:visible!important;flex-wrap:wrap!important;align-items:center!important;}"
     "[data-testid='stTabs']:not([role='tabpanel'] *) [data-baseweb='tab-border']:not([role='tabpanel'] *),"
     "[data-testid='stTabs']:not([role='tabpanel'] *) [data-baseweb='tab-highlight']:not([role='tabpanel'] *){"
     "display:none!important;height:0!important;opacity:0!important;}"
@@ -12455,6 +12465,8 @@ _CSS_TABELA_RAIOX = (
     "div.element-container:has(input[aria-label='cart_comp_bridge_input']),"
     "div[data-testid='stElementContainer']:has(input[aria-label='cart_rank_bridge_input']),"
     "div.element-container:has(input[aria-label='cart_rank_bridge_input']),"
+    "div[data-testid='stElementContainer']:has(input[aria-label='cart_rv_raiox_bridge_input']),"
+    "div.element-container:has(input[aria-label='cart_rv_raiox_bridge_input']),"
     "div[data-testid='stElementContainer']:has(iframe[height='0']),"
     "div.element-container:has(iframe[height='0']){"
     "position:fixed!important;left:-9999px!important;top:0!important;"
@@ -12462,11 +12474,15 @@ _CSS_TABELA_RAIOX = (
     "pointer-events:none!important;overflow:hidden!important;margin:0!important;padding:0!important;}"
     "div[data-testid='stElementContainer']:has(.raiox-table-host),"
     "div.element-container:has(.raiox-table-host),"
+    "div[data-testid='stElementContainer']:has(.cart-rv-table-host),"
+    "div.element-container:has(.cart-rv-table-host),"
     "div[data-testid='stElementContainer']:has(.raiox-current-marker),"
     "div.element-container:has(.raiox-current-marker){"
     "display:none!important;margin:0!important;padding:0!important;height:0!important;}"
     "div[data-testid='stVerticalBlock']:has(> div .raiox-table-host),"
-    "div[data-testid='stVerticalBlock']:has(> div > div .raiox-table-host){gap:0!important;}"
+    "div[data-testid='stVerticalBlock']:has(> div > div .raiox-table-host),"
+    "div[data-testid='stVerticalBlock']:has(> div .cart-rv-table-host),"
+    "div[data-testid='stVerticalBlock']:has(> div > div .cart-rv-table-host){gap:0!important;}"
     ".val-table-wrap{width:100%;overflow-x:auto;overflow-y:hidden;margin:0;padding:0;}"
     ".val-table-wrap-top{margin-top:12px;}"
     ".val-table-wrap-top:last-child,.val-table-wrap-bot{margin-bottom:12px;}"
@@ -12909,7 +12925,10 @@ def _emitir_js_tabela_raiox():
 
         pWin.__raioxSyncBridge = function(ticker, scope) {
             const sc = scope || "tab1";
-            const host = pDoc.querySelector('.raiox-table-host[data-vt-scope="' + sc + '"]');
+            const hostSel = (sc === "cart_rv")
+                ? '.cart-rv-table-host[data-vt-scope="cart_rv"]'
+                : '.raiox-table-host[data-vt-scope="' + sc + '"]';
+            const host = pDoc.querySelector(hostSel);
             const scopeRoot = host ? host.closest('[data-testid="stVerticalBlock"]') : null;
             const marker = scopeRoot ? scopeRoot.querySelector(".raiox-current-marker") : pDoc.querySelector(".raiox-current-marker");
             const pref = "raiox-current-" + sc + "-";
@@ -12925,7 +12944,9 @@ def _emitir_js_tabela_raiox():
                     }
                 }, 3000);
             }
-            const inputLbl = (sc === "cart") ? "cart_raiox_bridge_input" : "raiox_bridge_input";
+            const inputLbl = (sc === "cart")
+                ? "cart_raiox_bridge_input"
+                : ((sc === "cart_rv") ? "cart_rv_raiox_bridge_input" : "raiox_bridge_input");
             sendBridgeInput(inputLbl, ticker + "|" + Date.now());
         };
 
@@ -13318,13 +13339,221 @@ def _emitir_js_tabela_raiox():
             tbl.dataset.resizeReady = "2";
         }
 
+        function syncCartWrapScroll(scopeRoot) {
+            if (!scopeRoot) return;
+            const wrapTop = scopeRoot.querySelector(".cart-wrap-top");
+            const wrapBot = scopeRoot.querySelector(".cart-wrap-bot");
+            if (!wrapTop || !wrapBot) return;
+            if (!wrapTop.dataset.scrollSync) {
+                wrapTop.dataset.scrollSync = "1";
+                wrapTop.addEventListener("scroll", function() {
+                    if (wrapBot && wrapBot.scrollLeft !== wrapTop.scrollLeft) {
+                        wrapBot.scrollLeft = wrapTop.scrollLeft;
+                    }
+                });
+            }
+            if (!wrapBot.dataset.scrollSync) {
+                wrapBot.dataset.scrollSync = "1";
+                wrapBot.addEventListener("scroll", function() {
+                    if (wrapTop && wrapTop.scrollLeft !== wrapBot.scrollLeft) {
+                        wrapTop.scrollLeft = wrapBot.scrollLeft;
+                    }
+                });
+            }
+        }
+
+        function calcAutoFitCartSplitWidth(topTbl, botTbl, colIdx) {
+            const wrap = pDoc.createElement("div");
+            wrap.style.cssText = "position:fixed;left:-99999px;top:0;visibility:hidden;pointer-events:none;width:max-content;";
+            const tmp = pDoc.createElement("table");
+            tmp.className = "cart-table";
+            tmp.style.tableLayout = "auto";
+            tmp.style.width = "auto";
+            tmp.style.minWidth = "0";
+
+            const thead = pDoc.createElement("thead");
+            const trH = pDoc.createElement("tr");
+            const origTh = topTbl.querySelectorAll("thead tr th")[colIdx];
+            if (origTh) {
+                const clTh = origTh.cloneNode(true);
+                clTh.style.width = "";
+                const rz = clTh.querySelector(".col-resizer");
+                if (rz) rz.remove();
+                trH.appendChild(clTh);
+            }
+            thead.appendChild(trH);
+            tmp.appendChild(thead);
+
+            const tbody = pDoc.createElement("tbody");
+            [topTbl, botTbl].forEach(function(srcTbl) {
+                if (!srcTbl) return;
+                srcTbl.querySelectorAll("tbody tr").forEach(function(srcTr) {
+                    const origTd = srcTr.children[colIdx];
+                    if (!origTd) return;
+                    const trC = pDoc.createElement("tr");
+                    const clTd = origTd.cloneNode(true);
+                    clTd.style.width = "";
+                    trC.appendChild(clTd);
+                    tbody.appendChild(trC);
+                });
+            });
+            tmp.appendChild(tbody);
+            wrap.appendChild(tmp);
+            pDoc.body.appendChild(wrap);
+            const measured = Math.ceil(tmp.getBoundingClientRect().width);
+            wrap.remove();
+            return Math.max(60, measured + 2);
+        }
+
+        function initCartScopeTable(scopeRoot) {
+            if (!scopeRoot) return;
+            const topTable = scopeRoot.querySelector("table.cart-rv-table-top");
+            if (!topTable || topTable.offsetParent === null) return;
+            const rectTop = topTable.getBoundingClientRect();
+            if (!rectTop || rectTop.width === 0 || rectTop.height === 0) return;
+            const botTable = scopeRoot.querySelector("table.cart-rv-table-bot");
+            const ths = Array.from(topTable.querySelectorAll("thead tr th"));
+            if (!ths.length) return;
+
+            syncCartWrapScroll(scopeRoot);
+
+            if (topTable.dataset.resizeReady === "2" && (!botTable || botTable.dataset.resizeReady === "2")) return;
+
+            const storageKey = topTable.getAttribute("data-cart-resize-key") || "painel_b3_cart_rv_col_widths_v1";
+            let widths = [];
+            let totalW = 0;
+
+            if (topTable.dataset.resizeReady === "2") {
+                const colsTop = Array.from(topTable.querySelectorAll("colgroup col"));
+                widths = colsTop.map(function(c, i) {
+                    return Math.max(54, Math.round(parseFloat(c.style.width) || ths[i].getBoundingClientRect().width));
+                });
+                totalW = widths.reduce(function(a, b) { return a + b; }, 0);
+                if (botTable && botTable.dataset.resizeReady !== "2") {
+                    applyColgroupToTable(botTable, widths, totalW);
+                    botTable.dataset.resizeReady = "2";
+                }
+                return;
+            }
+
+            let saved = {};
+            try {
+                saved = JSON.parse(pWin.localStorage.getItem(storageKey) || "{}") || {};
+            } catch (err) {
+                saved = {};
+            }
+            const hasSaved = Object.keys(saved).length === ths.length;
+            if (hasSaved) {
+                widths = ths.map((_, i) => Math.max(54, Number(saved[i]) || 90));
+            } else {
+                topTable.style.tableLayout = "auto";
+                widths = ths.map((th, i) => Math.max(i === 0 ? 250 : 70, Math.round(th.getBoundingClientRect().width)));
+            }
+
+            totalW = widths.reduce((a, b) => a + b, 0);
+            applyColgroupToTable(topTable, widths, totalW);
+            widths.forEach((w, idx) => { ths[idx].style.width = w + "px"; });
+            if (botTable) {
+                applyColgroupToTable(botTable, widths, totalW);
+                botTable.dataset.resizeReady = "2";
+            }
+
+            ths.forEach((th, idx) => {
+                if (th.querySelector(".col-resizer")) return;
+                const resizer = pDoc.createElement("div");
+                resizer.className = "col-resizer";
+                resizer.title = "Arraste para redimensionar (duplo clique para ajustar esta coluna)";
+
+                resizer.addEventListener("dblclick", function(ev) {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    const bTbl = scopeRoot.querySelector("table.cart-rv-table-bot");
+                    const cgCols = Array.from(topTable.querySelectorAll("colgroup col"));
+                    const widthsNow = ths.map(function(t, i) {
+                        return Math.max(54, Math.round((cgCols[i] ? parseFloat(cgCols[i].style.width) : 0) || t.getBoundingClientRect().width));
+                    });
+                    widthsNow[idx] = calcAutoFitCartSplitWidth(topTable, bTbl, idx);
+                    const newTotal = widthsNow.reduce(function(a, b) { return a + b; }, 0);
+                    applyColgroupToTable(topTable, widthsNow, newTotal);
+                    widthsNow.forEach(function(w, i) { ths[i].style.width = w + "px"; });
+                    if (bTbl) {
+                        applyColgroupToTable(bTbl, widthsNow, newTotal);
+                        bTbl.dataset.resizeReady = "2";
+                    }
+                    const obj = {};
+                    widthsNow.forEach(function(w, i) { obj[i] = w; });
+                    try {
+                        pWin.localStorage.setItem(storageKey, JSON.stringify(obj));
+                    } catch (e) {}
+                });
+
+                resizer.addEventListener("mousedown", function(ev) {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    const startX = ev.clientX;
+                    const cgCols = Array.from(topTable.querySelectorAll("colgroup col"));
+                    const startW = cgCols[idx] ? parseFloat(cgCols[idx].style.width) : th.getBoundingClientRect().width;
+                    const startTotalW = cgCols.reduce(function(acc, c) {
+                        return acc + (parseFloat(c.style.width) || 80);
+                    }, 0);
+                    resizer.classList.add("resizing");
+                    pDoc.body.style.cursor = "col-resize";
+
+                    function onMove(mv) {
+                        const delta = mv.clientX - startX;
+                        const newW = Math.max(54, Math.round(startW + delta));
+                        const diff = newW - startW;
+                        const newTotal = Math.max(200, Math.round(startTotalW + diff));
+                        if (cgCols[idx]) cgCols[idx].style.width = newW + "px";
+                        th.style.width = newW + "px";
+                        topTable.style.width = newTotal + "px";
+                        topTable.style.minWidth = newTotal + "px";
+
+                        const bTbl = scopeRoot.querySelector("table.cart-rv-table-bot");
+                        if (bTbl) {
+                            const bCols = Array.from(bTbl.querySelectorAll("colgroup col"));
+                            if (bCols[idx]) bCols[idx].style.width = newW + "px";
+                            bTbl.style.width = newTotal + "px";
+                            bTbl.style.minWidth = newTotal + "px";
+                        }
+                    }
+
+                    function onUp() {
+                        resizer.classList.remove("resizing");
+                        pDoc.body.style.cursor = "";
+                        pDoc.removeEventListener("mousemove", onMove);
+                        pDoc.removeEventListener("mouseup", onUp);
+                        const obj = {};
+                        const colsNow = Array.from(topTable.querySelectorAll("colgroup col"));
+                        colsNow.forEach(function(c, i) {
+                            obj[i] = Math.max(54, Math.round(parseFloat(c.style.width) || ths[i].getBoundingClientRect().width));
+                        });
+                        try {
+                            pWin.localStorage.setItem(storageKey, JSON.stringify(obj));
+                        } catch (e) {}
+                    }
+
+                    pDoc.addEventListener("mousemove", onMove);
+                    pDoc.addEventListener("mouseup", onUp);
+                });
+
+                th.appendChild(resizer);
+            });
+
+            topTable.dataset.resizeReady = "2";
+        }
+
         pWin.__initValTableResize = function() {
             applyStickyBgVars();
             pDoc.querySelectorAll(".raiox-table-host").forEach(function(host) {
                 const scopeRoot = host.closest('[data-testid="stVerticalBlock"]');
                 if (scopeRoot) initScopeTable(scopeRoot);
             });
-            pDoc.querySelectorAll("table.cart-table[data-cart-resize-key]").forEach(function(ctbl) {
+            pDoc.querySelectorAll(".cart-rv-table-host").forEach(function(host) {
+                const scopeRoot = host.closest('[data-testid="stVerticalBlock"]');
+                if (scopeRoot) initCartScopeTable(scopeRoot);
+            });
+            pDoc.querySelectorAll("table.cart-table[data-cart-resize-key]:not(.cart-rv-table-top):not(.cart-rv-table-bot)").forEach(function(ctbl) {
                 initCartTable(ctbl);
             });
         };
@@ -13425,6 +13654,17 @@ def _emitir_js_tabela_raiox():
                 setTimeout(function() { if (pWin.__initValTableResize) pWin.__initValTableResize(); }, 220);
             }
 
+            const rvSum = e.target && e.target.closest ? e.target.closest(".cart-rv-summary") : null;
+            if (rvSum) {
+                e.preventDefault();
+                e.stopPropagation();
+                const box = rvSum.closest("[data-testid='stVerticalBlockBorderWrapper']");
+                if (box) {
+                    box.classList.toggle("cart-rv-collapsed");
+                }
+                return;
+            }
+
             const chk = e.target && e.target.closest ? e.target.closest(".comp-chk-btn") : null;
             if (chk) {
                 e.preventDefault();
@@ -13470,6 +13710,19 @@ def _emitir_js_tabela_raiox():
                 const scope = (tbl && tbl.getAttribute("data-vt-scope")) || "tab1";
                 if (tickerRx && pWin.__raioxSyncBridge) {
                     pWin.__raioxSyncBridge(tickerRx, scope);
+                }
+                return;
+            }
+
+            const rowRv = e.target && e.target.closest ? e.target.closest("table.cart-table tbody tr[data-rv-raiox-ticker]") : null;
+            if (rowRv) {
+                const selTxt = pWin.getSelection ? pWin.getSelection().toString() : "";
+                if (selTxt && selTxt.length > 0) return;
+                e.preventDefault();
+                e.stopPropagation();
+                const tickerRv = (rowRv.getAttribute("data-rv-raiox-ticker") || "").trim().toUpperCase();
+                if (tickerRv && pWin.__raioxSyncBridge) {
+                    pWin.__raioxSyncBridge(tickerRv, "cart_rv");
                 }
             }
         };
@@ -15353,15 +15606,31 @@ with tab3:
                 "<style>"
                 "div[data-testid='stAppViewContainer'] div[role='tabpanel']:has(.cart-sec-card) div[data-testid='stElementContainer']:has([data-testid='stMarkdownContainer']>style:only-child){"
                 "display:none!important;margin:0!important;padding:0!important;height:0!important;}"
-                "div[data-testid='stAppViewContainer'] div[role='tabpanel']:has(.cart-sec-card) div[data-testid='stVerticalBlock']:not([data-testid='stColumn'] *):not([data-testid='stExpander'] *){"
+                "div[data-testid='stAppViewContainer'] div[role='tabpanel']:has(.cart-sec-card) div[data-testid='stElementContainer']:has(input[aria-label='cart_rv_raiox_bridge_input']){"
+                "position:fixed!important;left:-9999px!important;top:0!important;width:1px!important;height:1px!important;opacity:0!important;pointer-events:none!important;overflow:hidden!important;margin:0!important;padding:0!important;}"
+                "div[data-testid='stAppViewContainer'] div[role='tabpanel']:has(.cart-sec-card) div[data-testid='stElementContainer']:has(.cart-rv-table-host),"
+                "div[data-testid='stAppViewContainer'] div[role='tabpanel']:has(.cart-sec-card) div[data-testid='stElementContainer']:has(.raiox-current-marker){"
+                "display:none!important;margin:0!important;padding:0!important;height:0!important;}"
+                "div[data-testid='stAppViewContainer'] div[role='tabpanel']:has(.cart-sec-card) div[data-testid='stVerticalBlock']:not([data-testid='stColumn'] *):not([data-testid='stExpander'] *):not([data-testid='stVerticalBlockBorderWrapper']:has(.cart-rv-card-host) *){"
                 "gap:26px!important;row-gap:26px!important;}"
-                "div[data-testid='stAppViewContainer'] div[role='tabpanel']:has(.cart-sec-card) div[data-testid='stHorizontalBlock']:not([data-testid='stColumn'] *):not([data-testid='stExpander'] *){"
+                "div[data-testid='stAppViewContainer'] div[role='tabpanel']:has(.cart-sec-card) div[data-testid='stHorizontalBlock']:not([data-testid='stColumn'] *):not([data-testid='stExpander'] *):not([data-testid='stVerticalBlockBorderWrapper']:has(.cart-rv-card-host) *){"
                 "gap:26px!important;column-gap:26px!important;row-gap:26px!important;margin-bottom:0!important;}"
                 "div[data-testid='stAppViewContainer'] div[role='tabpanel']:has(.cart-sec-card) div[data-testid='stMarkdownContainer']>div[style*='grid-template-columns']{"
                 "gap:26px!important;column-gap:26px!important;row-gap:26px!important;}"
+                "div[data-testid='stVerticalBlockBorderWrapper']:has(.cart-rv-card-host){"
+                "border:1px solid rgba(148,163,184,0.26)!important;border-radius:14px!important;background:rgba(255,255,255,0.02)!important;"
+                "margin:0!important;padding:0!important;overflow:hidden!important;box-shadow:0 4px 16px rgba(0,0,0,0.22)!important;box-sizing:border-box!important;width:100%!important;}"
+                "div[data-testid='stVerticalBlockBorderWrapper']:has(.cart-rv-card-host) div[data-testid='stVerticalBlock']:not([data-testid='stExpander'] *):not([data-testid='stColumn'] *){"
+                "gap:0!important;row-gap:0!important;}"
+                "div[data-testid='stVerticalBlockBorderWrapper']:has(.cart-rv-card-host):not(.cart-rv-collapsed) .cart-rv-summary{"
+                "border-bottom:1px solid rgba(148,163,184,0.22);}"
+                "div[data-testid='stVerticalBlockBorderWrapper']:has(.cart-rv-card-host).cart-rv-collapsed .cart-sec-chev{"
+                "transform:rotate(180deg);}"
+                "div[data-testid='stVerticalBlockBorderWrapper']:has(.cart-rv-card-host).cart-rv-collapsed > div > div[data-testid='stVerticalBlock'] > *:not(:first-child){"
+                "display:none!important;}"
                 "details.cart-sec-card{border:1px solid rgba(148,163,184,0.26);border-radius:14px;background:rgba(255,255,255,0.02);margin:0;overflow:hidden;box-shadow:0 4px 16px rgba(0,0,0,0.22);box-sizing:border-box;width:100%;}"
-                "details.cart-sec-card>summary.cart-sec-summary{list-style:none;cursor:pointer;outline:none;user-select:none;padding:13px 18px;background:linear-gradient(90deg,rgba(255,255,255,0.04) 0%,rgba(15,23,42,0.50) 100%);display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;transition:background 0.15s ease;}"
-                "details.cart-sec-card>summary.cart-sec-summary:hover{background:linear-gradient(90deg,rgba(255,255,255,0.065) 0%,rgba(30,41,59,0.58) 100%);}"
+                "details.cart-sec-card>summary.cart-sec-summary,.cart-rv-summary{list-style:none;cursor:pointer;outline:none;user-select:none;padding:13px 18px;background:linear-gradient(90deg,rgba(255,255,255,0.04) 0%,rgba(15,23,42,0.50) 100%);display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;transition:background 0.15s ease;}"
+                "details.cart-sec-card>summary.cart-sec-summary:hover,.cart-rv-summary:hover{background:linear-gradient(90deg,rgba(255,255,255,0.065) 0%,rgba(30,41,59,0.58) 100%);}"
                 "details.cart-sec-card[open]>summary.cart-sec-summary{border-bottom:1px solid rgba(148,163,184,0.22);}"
                 "details.cart-sec-card>summary.cart-sec-summary::-webkit-details-marker{display:none;}"
                 "details.cart-sec-card>summary.cart-sec-summary::marker{display:none;content:'';}"
@@ -15380,8 +15649,10 @@ with tab3:
                 ".cart-table{width:100%;border-collapse:collapse;font-size:13px;line-height:1.4;margin:0;}"
                 ".cart-table th{position:relative;user-select:none;background-color:rgba(128,128,128,0.15);text-align:left;padding:9px 10px;border-bottom:1px solid rgba(148,163,184,0.28);border-right:1px solid rgba(128,128,128,0.22);font-weight:600;font-size:12px;overflow:hidden;text-overflow:ellipsis;}"
                 ".cart-table td{padding:9px 10px;border-bottom:1px solid rgba(128,128,128,0.18);border-right:1px solid rgba(128,128,128,0.12);vertical-align:middle;overflow-wrap:break-word;}"
+                ".cart-table tbody tr[data-rv-raiox-ticker]{cursor:pointer;}"
                 ".cart-table tbody tr:last-child td{border-bottom:none;}"
                 ".cart-table tr:hover td{background-color:rgba(128,128,128,0.08);}"
+                ".cart-table tr.raiox-active-row td{background-color:rgba(59,130,246,0.14)!important;border-bottom-color:rgba(59,130,246,0.45)!important;}"
                 ".col-resizer{position:absolute;top:0;right:0;width:8px;height:100%;cursor:col-resize;z-index:10;}"
                 ".col-resizer:hover,.col-resizer.resizing{background:rgba(96,165,250,0.55);}"
                 "</style>"
@@ -15417,134 +15688,203 @@ with tab3:
             else:
                 rent_rv_bg, rent_rv_fg, rent_rv_bd, seta_rent_rv = "rgba(148,163,184,0.14)", "#ffffff", "rgba(148,163,184,0.34)", "—"
 
-            if itens_tabela_cart:
-                rows_c = []
-                fav_set_c = set(st.session_state.get("favoritos", []))
-                for r in itens_tabela_cart:
-                    cot = r["cotacao"]
-                    pct_cart = (r["saldo"] / total_atual * 100) if total_atual > 0 else 0.0
+            with st.container(border=True):
+                st.markdown(
+                    "<span class='cart-rv-card-host cart-sec-card' style='display:none;'></span>"
+                    "<div class='cart-sec-summary cart-rv-summary' title='Clique para minimizar ou maximizar'>"
+                    "<div class='cart-sec-left'>"
+                    "<span class='cart-sec-grip'>⋮⋮</span>"
+                    "<span class='cart-sec-icon' style='background:rgba(245,158,11,0.14); border:1.5px solid rgba(245,158,11,0.55); color:#fbbf24;'>S</span>"
+                    "<span class='cart-sec-title'>Ações</span>"
+                    "</div>"
+                    "<div class='cart-sec-right'>"
+                    "<div class='cart-sec-stat'>"
+                    "<span class='cart-sec-stat-lbl'>Ativos</span>"
+                    f"<span class='cart-sec-stat-val'>{len(itens_tabela_cart)}</span>"
+                    "</div>"
+                    "<div class='cart-sec-stat'>"
+                    "<span class='cart-sec-stat-lbl'>Valor total</span>"
+                    f"<span class='cart-sec-stat-val'>R$ {fmt_num(total_atual_rv)}</span>"
+                    "</div>"
+                    "<div class='cart-sec-stat' title='Variação de preço sobre o valor investido'>"
+                    "<span class='cart-sec-stat-lbl'>Variação ⓘ</span>"
+                    f"<span class='cart-sec-stat-val' style='color:{cor_var_rv};'>{fmt_num(var_rv_pct, 2)}% {seta_var_rv}</span>"
+                    "</div>"
+                    "<div class='cart-sec-stat' title='Rentabilidade total incluindo proventos recebidos'>"
+                    "<span class='cart-sec-stat-lbl'>Rentabilidade ⓘ</span>"
+                    f"<span class='cart-sec-pill' style='background:{rent_rv_bg}; color:{rent_rv_fg}; border:1px solid {rent_rv_bd};'>{fmt_num(rent_rv_pct, 2)}% {seta_rent_rv}</span>"
+                    "</div>"
+                    "<div class='cart-sec-stat'>"
+                    "<span class='cart-sec-stat-lbl'>% na carteira</span>"
+                    f"<span class='cart-sec-stat-val'>◔ {fmt_num(pct_rv_cart, 1)}%</span>"
+                    "</div>"
+                    "<span class='cart-sec-chev'>⌃</span>"
+                    "</div>"
+                    "</div>",
+                    unsafe_allow_html=True,
+                )
 
-                    pm_rnd = round(float(r["pm"]), 2)
-                    cot_rnd = round(float(cot), 2)
-                    if pm_rnd > cot_rnd:
-                        cor_pm = "#22c55e"
-                    elif pm_rnd < cot_rnd:
-                        cor_pm = "#ef4444"
-                    else:
-                        cor_pm = "#ffffff"
-                    pm_html = f"<span style='color:{cor_pm}; font-weight:600;'>R$ {fmt_num(r['pm'])}</span>"
+                if itens_tabela_cart:
+                    rows_rv_cells = []
+                    fav_set_c = set(st.session_state.get("favoritos", []))
+                    for r in itens_tabela_cart:
+                        cot = r["cotacao"]
+                        pct_cart = (r["saldo"] / total_atual * 100) if total_atual > 0 else 0.0
 
-                    var_html_c = _fmt_pct_sinal_cart(r["var_pct"], 2)
-                    rent_html_c = _fmt_pct_sinal_cart(r["rent_pct"], 2)
+                        pm_rnd = round(float(r["pm"]), 2)
+                        cot_rnd = round(float(cot), 2)
+                        if pm_rnd < cot_rnd:
+                            cor_pm = "#22c55e"
+                        elif pm_rnd > cot_rnd:
+                            cor_pm = "#ef4444"
+                        else:
+                            cor_pm = "#ffffff"
+                        pm_html = f"<span style='color:{cor_pm}; font-weight:600;'>R$ {fmt_num(r['pm'])}</span>"
 
-                    if r["pl"] is not None:
-                        pl_html_c = f"<span style='color:{_cor_sinal_cart(r['pl'], 2)}; font-weight:600;'>{fmt_num(r['pl'])}</span>"
-                    else:
-                        pl_html_c = "N/A"
-                    if r["pvp"] is not None:
-                        cor_pvp = "#22c55e" if r["pvp"] < 1 else "#ef4444"
-                        pvp_html = f"<span style='color:{cor_pvp}; font-weight:600;'>{fmt_num(r['pvp'])} {'🟢' if r['pvp'] < 1 else '🔴'}</span>"
-                    else:
-                        pvp_html = "N/A"
-                    if r["roe"] is not None:
-                        roe_html_c = f"<span style='color:{_cor_sinal_cart(r['roe'], 1)}; font-weight:600;'>{fmt_num(r['roe'], 1)}%</span>"
-                    else:
-                        roe_html_c = "N/A"
-                    dy_html_c = f"<span style='color:{_cor_sinal_cart(r['dy_12m'], 2)}; font-weight:600;'>{fmt_num(r['dy_12m'])}%</span>"
+                        var_html_c = _fmt_pct_sinal_cart(r["var_pct"], 2)
+                        rent_html_c = _fmt_pct_sinal_cart(r["rent_pct"], 2)
 
-                    if r["lpa"] is not None:
-                        lpa_html_c = f"<span style='color:{_cor_sinal_cart(r['lpa'], 2)}; font-weight:600;'>R$ {fmt_num(r['lpa'])}</span>"
-                    else:
-                        lpa_html_c = "N/A"
-                    if r["vpa"] is not None:
-                        vpa_html_c = f"<span style='color:{_cor_sinal_cart(r['vpa'], 2)}; font-weight:600;'>R$ {fmt_num(r['vpa'])}</span>"
-                    else:
-                        vpa_html_c = "N/A"
-                    dpa12_html_c = f"<span style='color:{_cor_sinal_cart(r['dpa_12m'], 2)}; font-weight:600;'>R$ {fmt_num(r['dpa_12m'])}</span>"
-                    if r["dpa_med_6a"] is not None:
-                        dpa6_html_c = f"<span style='color:{_cor_sinal_cart(r['dpa_med_6a'], 2)}; font-weight:600;'>R$ {fmt_num(r['dpa_med_6a'])}</span>"
-                    else:
-                        dpa6_html_c = "—"
-                    if r["dpa_proj"] is not None:
-                        dpap_html_c = f"<span style='color:{_cor_sinal_cart(r['dpa_proj'], 2)}; font-weight:600;'>R$ {fmt_num(r['dpa_proj'])}</span>"
-                    else:
-                        dpap_html_c = "—"
-                    sufixo_6a = "*" if 0 < r["anos_hist"] < 6 else ""
+                        pl_txt = fmt_num(r["pl"]) if r["pl"] is not None else "N/A"
+                        if r["pvp"] is not None:
+                            cor_pvp = "#22c55e" if r["pvp"] < 1 else "#ef4444"
+                            pvp_html = f"<span style='color:{cor_pvp}; font-weight:600;'>{fmt_num(r['pvp'])} {'🟢' if r['pvp'] < 1 else '🔴'}</span>"
+                        else:
+                            pvp_html = "N/A"
+                        roe_txt = f"{fmt_num(r['roe'], 1)}%" if r["roe"] is not None else "N/A"
+                        lpa_txt = f"R$ {fmt_num(r['lpa'])}" if r["lpa"] is not None else "N/A"
+                        vpa_txt = f"R$ {fmt_num(r['vpa'])}" if r["vpa"] is not None else "N/A"
+                        dpa6_txt = f"R$ {fmt_num(r['dpa_med_6a'])}" if r["dpa_med_6a"] is not None else "—"
+                        dpap_txt = f"R$ {fmt_num(r['dpa_proj'])}" if r["dpa_proj"] is not None else "—"
+                        sufixo_6a = "*" if 0 < r["anos_hist"] < 6 else ""
 
-                    nome_esc_c = html.escape(r["nome"])
-                    setor_exib_c = r.get("setor_nome") or SETOR_CURTO.get(r["setor_t"], r["setor_t"])
-                    setor_badge_c = f"<br><small style='opacity:0.72;'>{html.escape(setor_exib_c)}</small>" if setor_exib_c else ""
-                    estrela_c = " ⭐" if r["ticker"] in fav_set_c else ""
-                    logo_c = html_logo_ativo(r["ticker"], r.get("logo_i10", ""), size=36, radius=7)
-                    qtd_fmt = int(r["qtd"]) if float(r["qtd"]).is_integer() else r["qtd"]
+                        nome_esc_c = html.escape(r["nome"])
+                        setor_exib_c = r.get("setor_nome") or SETOR_CURTO.get(r["setor_t"], r["setor_t"])
+                        setor_badge_c = f"<br><small style='opacity:0.72;'>{html.escape(setor_exib_c)}</small>" if setor_exib_c else ""
+                        estrela_c = " ⭐" if r["ticker"] in fav_set_c else ""
+                        logo_c = html_logo_ativo(r["ticker"], r.get("logo_i10", ""), size=36, radius=7)
+                        qtd_fmt = int(r["qtd"]) if float(r["qtd"]).is_integer() else r["qtd"]
 
-                    rows_c.append(
-                        "<tr>"
-                        f"<td><div style='display:flex; align-items:center; gap:10px;'>{logo_c}<div style='min-width:0;'><span style='color:#60a5fa; font-weight:700;'>{html.escape(r['ticker'])}</span>{estrela_c}<br><small style='opacity:0.88;'>{nome_esc_c}</small>{setor_badge_c}</div></div></td>"
-                        f"<td>Qtd: <strong>{qtd_fmt}</strong><br>PM: {pm_html}<br>Atual: <strong>R$ {fmt_num(cot)}</strong></td>"
-                        f"<td>Saldo: <strong>R$ {fmt_num(r['saldo'])}</strong><br>Peso: {fmt_num(pct_cart, 1)}%<br>Var: {var_html_c} | Rent: {rent_html_c}</td>"
-                        f"<td>P/L: {pl_html_c}<br>P/VP: {pvp_html}<br>ROE: {roe_html_c} | DY: {dy_html_c}</td>"
-                        f"<td>LPA: {lpa_html_c} | VPA: {vpa_html_c}<br>12m: {dpa12_html_c} | 6a: {dpa6_html_c}<br>Proj: {dpap_html_c}</td>"
-                        f"<td>{html_preco_ms(r['pt_med'], cot, sufixo_6a)}</td>"
-                        f"<td>{html_preco_ms(r['pt_proj'], cot)}</td>"
-                        f"<td>{html_preco_ms(r['pt_bazin'], cot)}</td>"
-                        f"<td>{html_preco_ms(r['graham'], cot)}</td>"
-                        "</tr>"
+                        cells_html = (
+                            f"<td><div style='display:flex; align-items:center; gap:10px;'>{logo_c}<div style='min-width:0;'><span style='color:#60a5fa; font-weight:700;'>{html.escape(r['ticker'])}</span>{estrela_c}<br><small style='opacity:0.88;'>{nome_esc_c}</small>{setor_badge_c}</div></div></td>"
+                            f"<td>Qtd: <strong>{qtd_fmt}</strong><br>PM: {pm_html}<br>Atual: <strong>R$ {fmt_num(cot)}</strong></td>"
+                            f"<td>Saldo: <strong>R$ {fmt_num(r['saldo'])}</strong><br>Peso: {fmt_num(pct_cart, 1)}%<br>Var: {var_html_c} | Rent: {rent_html_c}</td>"
+                            f"<td>P/L: {pl_txt}<br>P/VP: {pvp_html}<br>ROE: {roe_txt} | DY: {fmt_num(r['dy_12m'])}%</td>"
+                            f"<td>LPA: {lpa_txt} | VPA: {vpa_txt}<br>12m: R$ {fmt_num(r['dpa_12m'])} | 6a: {dpa6_txt}<br>Proj: {dpap_txt}</td>"
+                            f"<td>{html_preco_ms(r['pt_med'], cot, sufixo_6a)}</td>"
+                            f"<td>{html_preco_ms(r['pt_proj'], cot)}</td>"
+                            f"<td>{html_preco_ms(r['pt_bazin'], cot)}</td>"
+                            f"<td>{html_preco_ms(r['graham'], cot)}</td>"
+                        )
+                        rows_rv_cells.append((r["ticker"], cells_html))
+
+                    thead_rv_html = (
+                        "<thead><tr>"
+                        "<th>Ativo / Setor</th><th>Posição<br><small>(Qtd | PM | Atual)</small></th>"
+                        "<th>Saldo & Retorno<br><small>(Peso | Var. | Rent.)</small></th>"
+                        "<th>Indicadores<br><small>(P/L | P/VP | ROE | DY)</small></th>"
+                        "<th>Dados Base<br><small>(LPA | VPA | DPAs)</small></th>"
+                        "<th>PT Médio (6a) & MS</th><th>PT Projetivo & MS</th>"
+                        "<th>PT Bazin (12m) & MS</th><th>Graham & MS</th>"
+                        "</tr></thead>"
+                    )
+                    mapa_rv_cart = {r["ticker"]: r for r in itens_tabela_cart}
+                    modo_sc_rv_chave = MODO_SCORE_OPCOES.get(
+                        st.session_state.get("cart_tab_modo_score_val", st.session_state.get("tab1_modo_score_val", "")),
+                        "score_geral",
                     )
 
-                corpo_rv_html = (
-                    "<div class='cart-wrap'><table class='cart-table' data-cart-resize-key='painel_b3_cart_rv_col_widths_v1'><thead><tr>"
-                    "<th>Ativo / Setor</th><th>Posição<br><small>(Qtd | PM | Atual)</small></th>"
-                    "<th>Saldo & Retorno<br><small>(Peso | Var. | Rent.)</small></th>"
-                    "<th>Indicadores<br><small>(P/L | P/VP | ROE | DY)</small></th>"
-                    "<th>Dados Base<br><small>(LPA | VPA | DPAs)</small></th>"
-                    "<th>PT Médio (6a) & MS</th><th>PT Projetivo & MS</th>"
-                    "<th>PT Bazin (12m) & MS</th><th>Graham & MS</th>"
-                    f"</tr></thead><tbody>{''.join(rows_c)}</tbody></table></div>"
-                )
-            else:
-                corpo_rv_html = (
-                    "<div style='padding:14px 18px; font-size:13px; color:rgba(203,213,225,0.78);'>"
-                    "Nenhuma ação na carteira."
-                    "</div>"
-                )
+                    @st.fragment
+                    def render_acoes_cart_e_raiox(
+                        rows_pairs: list[tuple[str, str]],
+                        mapa_rv: dict[str, dict],
+                        modo_score_rv: str,
+                    ):
+                        def _ao_clicar_rv_ticker():
+                            raw_rv = st.session_state.get("cart_rv_raiox_bridge", "").strip().upper()
+                            st.session_state["cart_rv_raiox_bridge"] = ""
+                            if not raw_rv:
+                                return
+                            tk_rv = raw_rv.split("|")[0].strip()
+                            if not tk_rv:
+                                return
+                            for _k_co in [k for k in st.session_state.keys() if k.startswith("cart_rv_rx_chart_open_")]:
+                                st.session_state.pop(_k_co, None)
+                            if st.session_state.get("cart_rv_raiox_visivel", False) and st.session_state.get("cart_rv_raiox_ativo_sel") == tk_rv:
+                                st.session_state["cart_rv_raiox_visivel"] = False
+                            else:
+                                st.session_state["cart_rv_raiox_ativo_sel"] = tk_rv
+                                st.session_state["cart_rv_raiox_visivel"] = True
 
-            html_card_rv = (
-                "<details class='cart-sec-card' open>"
-                "<summary class='cart-sec-summary' title='Clique para minimizar ou maximizar'>"
-                "<div class='cart-sec-left'>"
-                "<span class='cart-sec-grip'>⋮⋮</span>"
-                "<span class='cart-sec-icon' style='background:rgba(245,158,11,0.14); border:1.5px solid rgba(245,158,11,0.55); color:#fbbf24;'>S</span>"
-                "<span class='cart-sec-title'>Ações</span>"
-                "</div>"
-                "<div class='cart-sec-right'>"
-                "<div class='cart-sec-stat'>"
-                "<span class='cart-sec-stat-lbl'>Ativos</span>"
-                f"<span class='cart-sec-stat-val'>{len(itens_tabela_cart)}</span>"
-                "</div>"
-                "<div class='cart-sec-stat'>"
-                "<span class='cart-sec-stat-lbl'>Valor total</span>"
-                f"<span class='cart-sec-stat-val'>R$ {fmt_num(total_atual_rv)}</span>"
-                "</div>"
-                "<div class='cart-sec-stat' title='Variação de preço sobre o valor investido'>"
-                "<span class='cart-sec-stat-lbl'>Variação ⓘ</span>"
-                f"<span class='cart-sec-stat-val' style='color:{cor_var_rv};'>{fmt_num(var_rv_pct, 2)}% {seta_var_rv}</span>"
-                "</div>"
-                "<div class='cart-sec-stat' title='Rentabilidade total incluindo proventos recebidos'>"
-                "<span class='cart-sec-stat-lbl'>Rentabilidade ⓘ</span>"
-                f"<span class='cart-sec-pill' style='background:{rent_rv_bg}; color:{rent_rv_fg}; border:1px solid {rent_rv_bd};'>{fmt_num(rent_rv_pct, 2)}% {seta_rent_rv}</span>"
-                "</div>"
-                "<div class='cart-sec-stat'>"
-                "<span class='cart-sec-stat-lbl'>% na carteira</span>"
-                f"<span class='cart-sec-stat-val'>◔ {fmt_num(pct_rv_cart, 1)}%</span>"
-                "</div>"
-                "<span class='cart-sec-chev'>⌃</span>"
-                "</div>"
-                "</summary>"
-                f"{corpo_rv_html}"
-                "</details>"
-            )
-            st.markdown(html_card_rv, unsafe_allow_html=True)
+                        st.text_input(
+                            "cart_rv_raiox_bridge_input",
+                            key="cart_rv_raiox_bridge",
+                            label_visibility="collapsed",
+                            on_change=_ao_clicar_rv_ticker,
+                        )
+
+                        opcoes_rv_rx = [tk for tk, _ in rows_pairs]
+                        if "cart_rv_raiox_ativo_sel" not in st.session_state or st.session_state["cart_rv_raiox_ativo_sel"] not in opcoes_rv_rx:
+                            st.session_state["cart_rv_raiox_ativo_sel"] = opcoes_rv_rx[0]
+
+                        visivel_rv = st.session_state.get("cart_rv_raiox_visivel", False)
+                        ativo_sel_rv = st.session_state.get("cart_rv_raiox_ativo_sel", opcoes_rv_rx[0])
+
+                        linhas_rv_html = []
+                        idx_split_rv = None
+                        for i_rv, (tk_rv, c_html) in enumerate(rows_pairs):
+                            eh_rx_rv = visivel_rv and tk_rv == ativo_sel_rv
+                            cls_rv = " class='raiox-row raiox-active-row'" if eh_rx_rv else " class='raiox-row'"
+                            if eh_rx_rv:
+                                idx_split_rv = i_rv
+                            linhas_rv_html.append(f"<tr{cls_rv} data-rv-raiox-ticker='{html.escape(tk_rv)}'>{c_html}</tr>")
+
+                        with st.container():
+                            st.markdown("<span class='cart-rv-table-host' data-vt-scope='cart_rv' style='display:none;'></span>", unsafe_allow_html=True)
+                            if idx_split_rv is None:
+                                st.markdown(
+                                    f"<div class='cart-wrap cart-wrap-top'><table class='cart-table cart-rv-table-top' data-cart-resize-key='painel_b3_cart_rv_col_widths_v1' data-vt-scope='cart_rv'>{thead_rv_html}<tbody>{''.join(linhas_rv_html)}</tbody></table></div>",
+                                    unsafe_allow_html=True,
+                                )
+                                st.markdown(
+                                    "<span class='raiox-current-marker' id='raiox-closed-cart_rv' style='display:none;'></span>",
+                                    unsafe_allow_html=True,
+                                )
+                            else:
+                                st.markdown(
+                                    f"<div class='cart-wrap cart-wrap-top'><table class='cart-table cart-rv-table-top' data-cart-resize-key='painel_b3_cart_rv_col_widths_v1' data-vt-scope='cart_rv'>{thead_rv_html}<tbody>{''.join(linhas_rv_html[:idx_split_rv + 1])}</tbody></table></div>",
+                                    unsafe_allow_html=True,
+                                )
+                                _rx_rv_ctx = st.container(key=f"cart_rv_rx_box_{ativo_sel_rv}") if "key" in inspect.signature(st.container).parameters else st.container()
+                                with _rx_rv_ctx:
+                                    st.markdown(
+                                        f"<span class='raiox-current-marker' id='raiox-current-cart_rv-{ativo_sel_rv}' style='display:none;'></span>"
+                                        "<span class='raiox-indent-host' style='display:none;'></span>",
+                                        unsafe_allow_html=True,
+                                    )
+                                    item_rx_rv = mapa_rv[ativo_sel_rv]
+                                    render_grafico_e_tabela_ativo(
+                                        ativo_sel_rv,
+                                        item_rx_rv["nome"],
+                                        base_ativo=item_rx_rv,
+                                        key_prefix="cart_rv_rx",
+                                        modo_score_chave=modo_score_rv,
+                                        mostrar_cabecalho=False,
+                                        expandir_padrao=False,
+                                    )
+                                if idx_split_rv + 1 < len(linhas_rv_html):
+                                    st.markdown(
+                                        f"<div class='cart-wrap cart-wrap-bot'><table class='cart-table cart-rv-table-bot' data-cart-resize-key='painel_b3_cart_rv_col_widths_v1' data-vt-scope='cart_rv'><tbody>{''.join(linhas_rv_html[idx_split_rv + 1:])}</tbody></table></div>",
+                                        unsafe_allow_html=True,
+                                    )
+
+                    render_acoes_cart_e_raiox(rows_rv_cells, mapa_rv_cart, modo_sc_rv_chave)
+                else:
+                    st.markdown(
+                        "<div style='padding:14px 18px; font-size:13px; color:rgba(203,213,225,0.78);'>"
+                        "Nenhuma ação na carteira."
+                        "</div>",
+                        unsafe_allow_html=True,
+                    )
 
             itens_tabela_rf.sort(key=lambda x: x["valor_liquido"], reverse=True)
             rent_rf_tot_pct = ((total_liquido_rf / total_investido_rf) - 1) * 100 if total_investido_rf > 0 else 0.0

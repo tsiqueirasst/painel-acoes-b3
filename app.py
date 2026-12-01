@@ -10701,33 +10701,65 @@ JS_MEMORIA_INTERFACE = """
         });
     }
 
+    function encontrarScroller(el) {
+        let cur = el ? el.parentElement : null;
+        while (cur && cur !== pDoc.documentElement) {
+            const cs = pWin.getComputedStyle(cur);
+            if ((cs.overflowY === "auto" || cs.overflowY === "scroll") && cur.scrollHeight > cur.clientHeight + 2) {
+                return cur;
+            }
+            cur = cur.parentElement;
+        }
+        return pDoc.querySelector('[data-testid="stMain"], section.main') || pDoc.scrollingElement || pDoc.documentElement;
+    }
+
     // Mantém a barra de abas principal fixa no topo ao rolar a página
     function fixarAbasPrincipais() {
         if (!pDoc.getElementById("b3-abas-fixas-css")) {
             const css = pDoc.createElement("style");
             css.id = "b3-abas-fixas-css";
             css.textContent =
-                '[data-b3-fixa="1"]{position:sticky!important;top:var(--b3-topo,60px)!important;z-index:998!important;' +
-                'background:var(--b3-bg,#0e1117)!important;padding-top:6px!important;}';
+                '[data-testid="stTabs"]:not([role="tabpanel"] *) [data-b3-fixa="1"],' +
+                '[data-b3-fixa="1"]{position:sticky!important;top:var(--b3-topo,0px)!important;z-index:998!important;' +
+                'background:var(--b3-bg,#0e1117)!important;background-color:var(--b3-bg,#0e1117)!important;' +
+                'padding-top:6px!important;padding-bottom:6px!important;}';
             pDoc.head.appendChild(css);
         }
         const hdr = pDoc.querySelector('header[data-testid="stHeader"]');
-        const topo = (hdr ? hdr.getBoundingClientRect().height : 0) || 60;
-        const refEl = pDoc.querySelector('[data-testid="stAppViewContainer"]') || pDoc.body;
+        const hdrBottom = hdr ? Math.max(0, hdr.getBoundingClientRect().bottom) : 0;
+        const refEl = pDoc.querySelector('[data-testid="stMain"], [data-testid="stAppViewContainer"]') || pDoc.body;
         let bg = pWin.getComputedStyle(refEl).backgroundColor;
         if (!bg || bg === "rgba(0, 0, 0, 0)" || bg === "transparent") bg = pWin.getComputedStyle(pDoc.body).backgroundColor;
+        if (!bg || bg === "rgba(0, 0, 0, 0)" || bg === "transparent") bg = "#0e1117";
         pDoc.querySelectorAll('[role="tablist"]').forEach(function(lista) {
             if (chaveDaLista(abasDe(lista)) !== "b3_aba_principal") return;
-            // sobe até o filho direto do container das abas (sticky precisa ser filho do bloco que rola)
+            // sobe até o cabeçalho das abas sem entrar em nenhum container que englobe os tabpanels
             let alvo = lista;
-            while (alvo.parentElement && alvo.parentElement.getAttribute("data-baseweb") !== "tabs"
+            while (alvo.parentElement
+                   && !alvo.parentElement.querySelector('[role="tabpanel"]')
+                   && alvo.parentElement.getAttribute("data-baseweb") !== "tabs"
                    && alvo.parentElement.getAttribute("data-testid") !== "stTabs") {
                 alvo = alvo.parentElement;
                 if (alvo === pDoc.body) { alvo = lista; break; }
             }
+            const scroller = encontrarScroller(alvo);
+            let anc = alvo.parentElement;
+            while (anc && anc !== scroller && anc !== pDoc.body && anc !== pDoc.documentElement) {
+                anc.style.setProperty("overflow", "visible", "important");
+                anc.style.setProperty("overflow-x", "visible", "important");
+                anc.style.setProperty("overflow-y", "visible", "important");
+                anc = anc.parentElement;
+            }
+            const scrollerTop = (scroller && scroller.getBoundingClientRect) ? Math.max(0, scroller.getBoundingClientRect().top) : 0;
+            const topo = Math.max(0, Math.round(hdrBottom - scrollerTop));
             alvo.setAttribute("data-b3-fixa", "1");
             alvo.style.setProperty("--b3-topo", topo + "px");
             alvo.style.setProperty("--b3-bg", bg);
+            alvo.style.setProperty("position", "sticky", "important");
+            alvo.style.setProperty("top", topo + "px", "important");
+            alvo.style.setProperty("z-index", "998", "important");
+            alvo.style.setProperty("background", bg, "important");
+            alvo.style.setProperty("background-color", bg, "important");
         });
     }
 
@@ -10791,6 +10823,7 @@ JS_MEMORIA_INTERFACE = """
     new pWin.MutationObserver(agendar).observe(pDoc.body, {
         childList: true, subtree: true, attributes: true, attributeFilter: ["aria-selected"]
     });
+    pWin.addEventListener("resize", agendar);
     agendar();
 })();
 </script>
@@ -12353,9 +12386,16 @@ st.markdown(
     "details.rk-asset-card:not([open]) .rk-chev{transform:rotate(-90deg);}"
     "div[data-testid='stElementContainer']:has(.topo-abas-anchor),"
     "div.element-container:has(.topo-abas-anchor){display:none!important;margin:0!important;padding:0!important;height:0!important;}"
+    "[data-testid='stVerticalBlock']:has(.topo-abas-anchor),"
+    "[data-testid='stLayoutWrapper']:has(.topo-abas-anchor),"
+    "[data-testid='stVerticalBlockBorderWrapper']:has(.topo-abas-anchor),"
+    "div[data-testid='stElementContainer']:has(> [data-testid='stTabs']:not([role='tabpanel'] *)),"
+    "[data-testid='stTabs']:not([role='tabpanel'] *),"
+    "[data-testid='stTabs']:not([role='tabpanel'] *) > [data-baseweb='tabs']{"
+    "overflow:visible!important;}"
     "[data-testid='stTabs']:not([role='tabpanel'] *) [role='tablist']:not([role='tabpanel'] *){"
     "gap:10px!important;padding:6px 4px 10px 4px!important;border-bottom:none!important;"
-    "box-shadow:none!important;overflow:visible!important;flex-wrap:wrap!important;align-items:center!important;background:transparent!important;}"
+    "box-shadow:none!important;overflow:visible!important;flex-wrap:wrap!important;align-items:center!important;}"
     "[data-testid='stTabs']:not([role='tabpanel'] *) [data-baseweb='tab-border']:not([role='tabpanel'] *),"
     "[data-testid='stTabs']:not([role='tabpanel'] *) [data-baseweb='tab-highlight']:not([role='tabpanel'] *){"
     "display:none!important;height:0!important;opacity:0!important;}"
@@ -16693,14 +16733,15 @@ with tab3:
                         return v
                 return None
 
-            def _cel_num(v, casas: int = 2, prefixo: str = "", sufixo: str = "", vazio: str = "—") -> str:
+            def _cel_num(v, casas: int = 2, prefixo: str = "", sufixo: str = "", vazio: str = "—", colorir: bool = True) -> str:
                 if not _ok(v):
                     return f"<span class='cv'>{vazio}</span>"
                 try:
                     fv = float(v)
                 except (TypeError, ValueError):
                     return f"<span class='cv'>{vazio}</span>"
-                return f"<span class='cv' style='color:{_cor_sinal_cart(fv, casas)}; font-weight:600;'>{prefixo}{fmt_num(fv, casas)}{sufixo}</span>"
+                cor_c = _cor_sinal_cart(fv, casas) if colorir else "#ffffff"
+                return f"<span class='cv' style='color:{cor_c}; font-weight:600;'>{prefixo}{fmt_num(fv, casas)}{sufixo}</span>"
 
             def _td_excluir(ticker: str, lanc_idx: int | None = None) -> str:
                 tk_attr = html.escape(ticker, quote=True)
@@ -16722,7 +16763,7 @@ with tab3:
 
             def _html_pm(pm_v: float, cot_v: float) -> str:
                 pm_rnd, cot_rnd = round(float(pm_v), 2), round(float(cot_v), 2)
-                cor_pm = "#22c55e" if pm_rnd > cot_rnd else ("#ef4444" if pm_rnd < cot_rnd else "#ffffff")
+                cor_pm = "#22c55e" if pm_rnd < cot_rnd else ("#ef4444" if pm_rnd > cot_rnd else "#ffffff")
                 return f"<span style='color:{cor_pm}; font-weight:600;'>R$ {fmt_num(pm_v)}</span>"
 
             def _resumo_secao(itens: list[dict]) -> dict:
@@ -16784,8 +16825,8 @@ with tab3:
                         f"<td><div style='display:flex; align-items:center; gap:10px;'>{logo_c}<div style='min-width:0;'><span style='color:#60a5fa; font-weight:700;'>{html.escape(r['ticker'])}</span>{estrela_c}<br><small style='opacity:0.88;'>{nome_esc_c}</small>{setor_badge_c}</div></div></td>"
                         f"<td>Qtd: <strong>{_fmt_qtd_cart(r['qtd'])}</strong><br>PM: {_html_pm(r['pm'], cot)}<br>Atual: <strong>R$ {fmt_num(cot)}</strong></td>"
                         f"<td>Saldo: <strong>R$ {fmt_num(r['saldo'])}</strong><br>Peso: {fmt_num(pct_cart, 1)}%<br>Var: {_fmt_pct_sinal_cart(r['var_pct'], 2)} | Rent: {_fmt_pct_sinal_cart(r['rent_pct'], 2)}</td>"
-                        f"<td>P/L: {_cel_num(pl_v)}<br>P/VP: {pvp_html}<br>ROE: {_cel_num(roe_v, 1, sufixo='%')} | DY: {_cel_num(dy_v, 2, sufixo='%')}</td>"
-                        f"<td>LPA: {_cel_num(lpa_v, 2, 'R$ ')} | VPA: {_cel_num(vpa_v, 2, 'R$ ')}<br>12m: {_cel_num(dpa12_v, 2, 'R$ ')} | 6a: {_cel_num(r.get('dpa_med_6a'), 2, 'R$ ')}<br>Proj: {_cel_num(r.get('dpa_proj'), 2, 'R$ ')}</td>"
+                        f"<td>P/L: {_cel_num(pl_v, colorir=False)}<br>P/VP: {pvp_html}<br>ROE: {_cel_num(roe_v, 1, sufixo='%', colorir=False)} | DY: {_cel_num(dy_v, 2, sufixo='%', colorir=False)}</td>"
+                        f"<td>LPA: {_cel_num(lpa_v, 2, 'R$ ', colorir=False)} | VPA: {_cel_num(vpa_v, 2, 'R$ ', colorir=False)}<br>12m: {_cel_num(dpa12_v, 2, 'R$ ', colorir=False)} | 6a: {_cel_num(r.get('dpa_med_6a'), 2, 'R$ ', colorir=False)}<br>Proj: {_cel_num(r.get('dpa_proj'), 2, 'R$ ', colorir=False)}</td>"
                         f"<td>{html_preco_ms(r['pt_med'], cot, sufixo_6a)}</td>"
                         f"<td>{html_preco_ms(r['pt_proj'], cot)}</td>"
                         f"<td>{html_preco_ms(r['pt_bazin'], cot)}</td>"

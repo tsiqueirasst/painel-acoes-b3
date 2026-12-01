@@ -5718,20 +5718,30 @@ def buscar_divs_e_precos_carteira(tickers_tuple: tuple[str, ...]) -> dict[str, d
         return {}
 
     def _one(t: str):
+        px = pd.Series(dtype=float)
+        divs = pd.Series(dtype=float)
         try:
             tk = yf.Ticker(_yf_sym(t))
-            hist = tk.history(period="5y", interval="1d", auto_adjust=False)
-            px = hist["Close"].dropna() if (hist is not None and not hist.empty) else pd.Series(dtype=float)
-            if not px.empty:
-                px.index = pd.to_datetime(px.index).tz_localize(None)
-            divs = tk.dividends
-            if divs is not None and not divs.empty:
-                divs.index = pd.to_datetime(divs.index).tz_localize(None)
-            else:
-                divs = pd.Series(dtype=float)
-            return t, {"px": px, "divs": divs}
+            try:
+                hist = tk.history(period="5y", interval="1d", auto_adjust=False)
+                if hist is not None and not hist.empty and "Close" in hist.columns:
+                    px = hist["Close"].dropna()
+                    if not px.empty:
+                        px.index = _idx_para_brt_naive(px.index)
+            except Exception:
+                pass
+            try:
+                d_raw = tk.dividends
+                if d_raw is not None and not d_raw.empty:
+                    d_raw = d_raw[d_raw > 0].dropna()
+                    if not d_raw.empty:
+                        d_raw.index = _idx_para_brt_naive(d_raw.index)
+                        divs = d_raw.sort_index()
+            except Exception:
+                pass
         except Exception:
-            return t, {"px": pd.Series(dtype=float), "divs": pd.Series(dtype=float)}
+            pass
+        return t, {"px": px, "divs": divs}
 
     out: dict[str, dict] = {}
     faltantes: list[str] = []
@@ -5749,7 +5759,8 @@ def buscar_divs_e_precos_carteira(tickers_tuple: tuple[str, ...]) -> dict[str, d
     if faltantes:
         with ThreadPoolExecutor(max_workers=4) as ex:
             for t, res in ex.map(_one, faltantes):
-                _CACHE_DIVS_CART.set(t, res)
+                ttl_res = None if (not res["px"].empty or not res["divs"].empty) else 120
+                _CACHE_DIVS_CART.set(t, res, ttl=ttl_res)
                 out[t] = res
         gc.collect()
     return out
@@ -10065,15 +10076,22 @@ def consolidar_carteira_por_ativo(lancamentos: list[dict]) -> dict[str, dict]:
 
 # --- CARTEIRA: PROVENTOS, RENTABILIDADE E COMPONENTES VISUAIS ---
 def _extrair_pagamentos_fundamentus(soup) -> list[tuple[date, date | None, float]]:
-    """Lê a tabela de proventos e devolve (data-com, data de pagamento, valor por ação)."""
+    """Lê a tabela de proventos (Fundamentus ou Investidor10) e devolve (data-com, data de pagamento, valor por ação)."""
     def _data(txt: str) -> date | None:
-        try:
-            return datetime.strptime(txt.strip()[:10], "%d/%m/%Y").date()
-        except ValueError:
-            return None
+        s_dt = txt.strip()[:10]
+        for fmt_dt in ("%d/%m/%Y", "%Y-%m-%d"):
+            try:
+                return datetime.strptime(s_dt, fmt_dt).date()
+            except ValueError:
+                pass
+        return None
 
     for tbl in soup.find_all("table"):
-        ths = [_norm_txt(th.get_text(" ", strip=True)) for th in tbl.find_all("th")]
+        thead = tbl.find("thead")
+        hdr_tr = thead.find("tr") if thead else tbl.find("tr")
+        ths = [_norm_txt(th.get_text(" ", strip=True)) for th in (hdr_tr.find_all(["th", "td"]) if hdr_tr else tbl.find_all("th"))]
+        if not ths:
+            continue
         i_pag = next((i for i, h in enumerate(ths) if "pagamento" in h), None)
         i_com = next((i for i, h in enumerate(ths) if "data" in h and "pagamento" not in h), None)
         i_val = next((i for i, h in enumerate(ths) if "valor" in h), None)
@@ -10081,52 +10099,87 @@ def _extrair_pagamentos_fundamentus(soup) -> list[tuple[date, date | None, float
         i_por = next((i for i, h in enumerate(ths) if "por quantas" in h), None)
         if None in (i_pag, i_com, i_val, i_tipo):
             continue
+        min_cols = max(i_pag, i_com, i_val, i_tipo) + 1
         eventos = []
-        for tr in tbl.find_all("tr"):
+        tbody = tbl.find("tbody") or tbl
+        for tr in tbody.find_all("tr"):
             tds = [td.get_text(" ", strip=True) for td in tr.find_all("td")]
-            if len(tds) < len(ths):
+            if len(tds) < min_cols:
                 continue
             tipo = _norm_txt(tds[i_tipo])
             if any(k in tipo for k in ("rest", "bonific", "desdobr", "grup", "amortiz")):
                 continue
-            if not any(k in tipo for k in ("jcp", "jscp", "jrs", "jur", "dividendo", "rendimento")):
+            if not any(k in tipo for k in ("jcp", "jscp", "jrs", "jur", "dividendo", "rendimento", "rend.")):
                 continue
             dt_com = _data(tds[i_com])
             valor = _parse_i10_num(tds[i_val])
             if dt_com is None or valor is None or valor <= 0:
                 continue
-            por = parse_br_num(tds[i_por]) if i_por is not None else None
+            por = parse_br_num(tds[i_por]) if (i_por is not None and i_por < len(tds)) else None
             if por and por > 0:
                 valor /= por
             eventos.append((dt_com, _data(tds[i_pag]), float(valor)))
-        return eventos
+        if eventos:
+            return eventos
     return []
 
 
 def buscar_pagamentos_proventos(tickers_tuple: tuple[str, ...]) -> dict[str, list]:
-    """Proventos com data de pagamento (Fundamentus). Lista vazia = fonte indisponível."""
+    """Proventos com data de pagamento (Fundamentus, com fallback Investidor10). Lista vazia = fonte indisponível."""
     def _one(t: str):
-        soup = None
-        try:
-            url = f"https://www.fundamentus.com.br/proventos.php?papel={t}&tipo=2"
-            hdrs = {**HEADERS, "Referer": f"https://www.fundamentus.com.br/detalhes.php?papel={t}"}
-            with requests.get(url, headers=hdrs, timeout=8) as resp:
-                if resp.status_code != 200:
-                    return t, []
-                if not resp.encoding or resp.encoding.lower() in ("ascii", "utf-8"):
-                    resp.encoding = "ISO-8859-1"
-                soup = BeautifulSoup(resp.text, "lxml")
-            return t, _extrair_pagamentos_fundamentus(soup)
-        except Exception:
-            return t, []
-        finally:
-            if soup is not None:
-                soup.decompose()
+        tk_up = str(t or "").strip().upper()
+        evs: list[tuple[date, date | None, float]] = []
+        urls_fund = [f"https://www.fundamentus.com.br/proventos.php?papel={tk_up}&tipo=2"]
+        if tk_up.endswith("11"):
+            urls_fund.append(f"https://www.fundamentus.com.br/fii_proventos.php?papel={tk_up}&tipo=2")
+        for url_f in urls_fund:
+            soup = None
+            try:
+                hdrs = {**HEADERS, "Referer": f"https://www.fundamentus.com.br/detalhes.php?papel={tk_up}"}
+                with requests.get(url_f, headers=hdrs, timeout=8) as resp:
+                    if resp.status_code == 200:
+                        if not resp.encoding or resp.encoding.lower() in ("ascii", "utf-8"):
+                            resp.encoding = "ISO-8859-1"
+                        soup = BeautifulSoup(resp.text, "lxml")
+                        evs = _extrair_pagamentos_fundamentus(soup)
+                        if evs:
+                            return t, evs
+            except Exception:
+                pass
+            finally:
+                if soup is not None:
+                    soup.decompose()
+
+        urls_i10 = [f"https://investidor10.com.br/acoes/{tk_up.lower()}/"]
+        if tk_up.endswith("11"):
+            urls_i10.insert(0, f"https://investidor10.com.br/fiis/{tk_up.lower()}/")
+        hdrs_i10 = {
+            **HEADERS,
+            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            "Accept-Language": "pt-BR,pt;q=0.9,en-US;q=0.8",
+            "Referer": "https://investidor10.com.br/",
+        }
+        for url_i10 in urls_i10:
+            soup_i10 = None
+            try:
+                with requests.get(url_i10, headers=hdrs_i10, timeout=8) as r_i10:
+                    if r_i10.status_code == 200 and "cf-browser-verification" not in r_i10.text[:1500]:
+                        soup_i10 = BeautifulSoup(r_i10.text, "lxml")
+                        evs = _extrair_pagamentos_fundamentus(soup_i10)
+                        if evs:
+                            return t, evs
+            except Exception:
+                pass
+            finally:
+                if soup_i10 is not None:
+                    soup_i10.decompose()
+
+        return t, []
 
     out: dict[str, list] = {}
     faltantes = []
     for t in dict.fromkeys(tickers_tuple):
-        cached = _CACHE_DIVS_AT.get(("pagamentos_v1", t))
+        cached = _CACHE_DIVS_AT.get(("pagamentos_v2", t))
         if cached is not _CACHE_MISS:
             out[t] = cached
         else:
@@ -10134,21 +10187,24 @@ def buscar_pagamentos_proventos(tickers_tuple: tuple[str, ...]) -> dict[str, lis
     if faltantes:
         with ThreadPoolExecutor(max_workers=4) as ex:
             for t, res in ex.map(_one, faltantes):
-                _CACHE_DIVS_AT.set(("pagamentos_v1", t), res, ttl=6 * 3600 if res else 120)
+                _CACHE_DIVS_AT.set(("pagamentos_v2", t), res, ttl=6 * 3600 if res else 120)
                 out[t] = res
     return out
 
 
 def _qtd_ate(lancs: list[dict], limite: pd.Timestamp, inclusive: bool) -> float:
     qtd = 0.0
-    for l in lancs:  # já ordenados por data
-        dt_l = pd.to_datetime(l["data"]).normalize()
+    for l in sorted(lancs, key=lambda x: str(x.get("data") or "")):
+        dt_l = pd.to_datetime(l.get("data"), errors="coerce")
+        if pd.isna(dt_l):
+            continue
+        dt_l = dt_l.normalize()
         if dt_l > limite or (dt_l == limite and not inclusive):
             break
         if l.get("tipo", "C") == "C":
-            qtd += l["qtd"]
+            qtd += float(l.get("qtd") or 0.0)
         else:
-            qtd = max(0.0, qtd - l["qtd"])
+            qtd = max(0.0, qtd - float(l.get("qtd") or 0.0))
     return qtd
 
 
@@ -10157,27 +10213,53 @@ def calcular_proventos_recebidos(
 ) -> list[tuple[pd.Timestamp, float]]:
     """Devolve [(data do recebimento, valor)] somente do que o investidor tinha direito.
 
-    Com pagamentos (Fundamentus): vale a posição no fim da data-com e só conta o que já foi pago.
-    Sem eles (Yahoo): vale a posição antes da data ex, usada também como data aproximada do recebimento.
+    Com pagamentos (Fundamentus/Investidor10): vale a posição no fim da data-com e só conta o que já foi pago.
+    Complementa com Yahoo Finance eventos ainda ausentes na tabela de pagamentos.
     """
     hoje = hoje.normalize()
     recebidos = []
+    datas_com_pag = []
     if pagamentos:
         for dt_com, dt_pag, valor in pagamentos:
+            dt_com_ts = pd.Timestamp(dt_com)
+            datas_com_pag.append(dt_com_ts)
             if dt_pag is None or pd.Timestamp(dt_pag) > hoje:
                 continue
-            qtd = _qtd_ate(lancs, pd.Timestamp(dt_com), inclusive=True)
+            qtd = _qtd_ate(lancs, dt_com_ts, inclusive=True)
             if qtd > 0:
                 recebidos.append((pd.Timestamp(dt_pag), qtd * valor))
-    elif divs_yahoo is not None and not divs_yahoo.empty:
+    if divs_yahoo is not None and not divs_yahoo.empty:
         for dt_ex, valor in divs_yahoo.items():
             dt_ex = pd.Timestamp(dt_ex).normalize()
             if dt_ex > hoje:
+                continue
+            if datas_com_pag and any(abs((dt_ex - dc).days) <= 7 for dc in datas_com_pag):
                 continue
             qtd = _qtd_ate(lancs, dt_ex, inclusive=False)
             if qtd > 0:
                 recebidos.append((dt_ex, qtd * float(valor)))
     return sorted(recebidos)
+
+
+def calcular_proventos_a_receber(
+    lancs: list[dict], pagamentos: list, hoje: pd.Timestamp
+) -> float:
+    """Soma proventos já com Data-Com atingida e pagamento futuro (ou ainda sem data de pagamento)."""
+    if not pagamentos:
+        return 0.0
+    hoje = hoje.normalize()
+    limite_ant = hoje - timedelta(days=365)
+    total_rec = 0.0
+    for dt_com, dt_pag, valor in pagamentos:
+        dt_com_ts = pd.Timestamp(dt_com)
+        if dt_com_ts < limite_ant or dt_com_ts > hoje:
+            continue
+        if dt_pag is not None and pd.Timestamp(dt_pag) <= hoje:
+            continue
+        qtd = _qtd_ate(lancs, dt_com_ts, inclusive=True)
+        if qtd > 0:
+            total_rec += qtd * float(valor)
+    return total_rec
 
 
 def calcular_posicao_em(lancs_rv: list[dict], dt_ref: pd.Timestamp) -> dict[str, dict]:
@@ -10347,6 +10429,7 @@ def html_cards_carteira(
     divs_12m: float, divs_total: float, rent_12m: float, rent_total: float,
     spark_12m: list[float], spark_total: list[float],
     dica_patrimonio: str = "", dica_proventos: str = "",
+    divs_a_receber: float = 0.0,
 ) -> str:
     verde, vermelho = "#2fe6b5", "#ff6b6b"
     cor = lambda v: verde if v >= 0 else vermelho
@@ -10358,6 +10441,13 @@ def html_cards_carteira(
             f"<div><div class='pc-lbl' style='margin-top:0;'>{rotulo}</div>{_sparkline_html(spark, c)}"
             f"<span class='pc-pill' style='color:{c};background:{fundo};'>{_pct_br(valor)} {'↗' if valor >= 0 else '↘'}</span></div>"
         )
+
+    bloco_prov_sub = (
+        f"<div class='pc-duo'><div><div class='pc-lbl'>Total</div><div class='pc-sub'>R$ {fmt_num(divs_total)}</div></div>"
+        f"<div><div class='pc-lbl'>A receber</div><div class='pc-sub' style='color:#fbbf24;'>R$ {fmt_num(divs_a_receber)}</div></div></div>"
+        if divs_a_receber > 0.0
+        else f"<div class='pc-lbl'>Total</div><div class='pc-sub'>R$ {fmt_num(divs_total)}</div>"
+    )
 
     return (
         "<div class='pc-cards'>"
@@ -10376,7 +10466,7 @@ def html_cards_carteira(
         + _card_html(
             "proventos", "Proventos Recebidos (12M)",
             dica_proventos or "Dividendos e JCP (valores brutos) nos últimos 12 meses.",
-            f"<div class='pc-val'>R$ {fmt_num(divs_12m)}</div><div class='pc-lbl'>Total</div><div class='pc-sub'>R$ {fmt_num(divs_total)}</div>",
+            f"<div class='pc-val'>R$ {fmt_num(divs_12m)}</div>{bloco_prov_sub}",
         )
         + _card_html(
             "rentab", "Rentabilidade", "Rentabilidade ponderada pelo tempo, com proventos. Aportes e resgates não contam como ganho.",
@@ -15997,20 +16087,27 @@ with tab3:
             hoje_norm_dt = hoje_dt.normalize()
             inicio_12m_dt = hoje_norm_dt - pd.DateOffset(months=12)
 
-            lanc_ord_rv = sorted([l for l in st.session_state["lancamentos"] if not _eh_renda_fixa(l.get("tipo_ativo", ""))], key=lambda x: x["data"])
+            lanc_ord_rv = sorted(
+                [l for l in st.session_state["lancamentos"] if not _eh_renda_fixa(l.get("tipo_ativo", ""))],
+                key=lambda x: str(x.get("data") or ""),
+            )
             tickers_hist = tuple(dict.fromkeys(l["ticker"] for l in lanc_ord_rv))
             vendidos = tuple(t for t in tickers_hist if t not in posicoes_rv)
             if vendidos:
                 hist_cart = {**hist_cart, **buscar_divs_e_precos_carteira(vendidos)}
             pagamentos_cart = buscar_pagamentos_proventos(tuple(t for t in tickers_hist if "-" not in t))
             proventos_por_ativo: dict[str, list] = {}
+            proventos_a_receber_tot = 0.0
             sem_data_pagamento = []
             for t in tickers_hist:
+                lancs_t = [l for l in lanc_ord_rv if l["ticker"] == t]
                 divs_yh = hist_cart.get(t, {}).get("divs", pd.Series(dtype=float))
+                pags_t = pagamentos_cart.get(t, [])
                 proventos_por_ativo[t] = calcular_proventos_recebidos(
-                    [l for l in lanc_ord_rv if l["ticker"] == t], pagamentos_cart.get(t, []), divs_yh, hoje_norm_dt
+                    lancs_t, pags_t, divs_yh, hoje_norm_dt
                 )
-                if not pagamentos_cart.get(t) and "-" not in t:
+                proventos_a_receber_tot += calcular_proventos_a_receber(lancs_t, pags_t, hoje_norm_dt)
+                if not pags_t and "-" not in t:
                     sem_data_pagamento.append(t)
 
             serie_cdi, cdi_aa = (buscar_historico_cdi_bcb() if lotes_rf_ativos else (pd.Series(dtype=float), None))
@@ -16186,11 +16283,21 @@ with tab3:
                     total_atual, total_investido, var_cart_pct, lucro_total, ganho_cap_tot,
                     divs_12m_recebidos, divs_total_recebidos, rent_12m, rent_desde_inicio,
                     spark_12m, serie_rent.tolist(), dica_pat, dica_prov,
+                    divs_a_receber=proventos_a_receber_tot,
                 ),
                 unsafe_allow_html=True,
             )
             if sem_data_pagamento:
                 st.caption(f"⚠️ Proventos de {', '.join(sem_data_pagamento)} sem data de pagamento disponível: estimados pela data ex.")
+            if divs_total_recebidos == 0.0 and lanc_ord_rv:
+                dts_rv_v = [pd.to_datetime(l.get("data"), errors="coerce") for l in lanc_ord_rv]
+                dts_rv_v = [d for d in dts_rv_v if pd.notna(d)]
+                dt_min_rv_s = min(dts_rv_v).strftime("%d/%m/%Y") if dts_rv_v else "—"
+                st.caption(
+                    f"ℹ️ Proventos recebidos somam apenas pagamentos com Data-Com e Data de Pagamento após a data de compra "
+                    f"(compra mais antiga registrada em Renda Variável: **{dt_min_rv_s}**). Se importou via *Extrato de Posição*, "
+                    f"as datas ficam como o dia da importação — importe o *Extrato de Negociação* ou edite as datas em **🧾 Lançamentos**."
+                )
 
             def _classe_ativo(l: dict) -> str:
                 tipo = l.get("tipo_ativo", "Ações")

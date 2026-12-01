@@ -7341,29 +7341,29 @@ def render_grafico_e_tabela_ativo(
         "div[data-testid='stElementContainer']:has(.raiox-indent-host),"
         "div.element-container:has(.raiox-indent-host){"
         "display:none!important;margin:0!important;padding:0!important;height:0!important;}"
-        "div[data-testid='stVerticalBlock']:has(> div[data-testid='stElementContainer'] .raiox-blocks-host),"
-        "div[data-testid='stVerticalBlock']:has(> div.element-container .raiox-blocks-host){"
+        "div[data-testid='stVerticalBlock']:has(> div .raiox-blocks-host),"
+        "div[data-testid='stVerticalBlock']:has(> div > div .raiox-blocks-host){"
         "gap:0!important;margin:0!important;padding:0!important;}"
-        "div[data-testid='stVerticalBlock']:has(> div[data-testid='stElementContainer'] .raiox-blocks-host) > div[data-testid='stElementContainer'],"
-        "div[data-testid='stVerticalBlock']:has(> div.element-container .raiox-blocks-host) > div.element-container{"
+        "div[data-testid='stVerticalBlock']:has(> div .raiox-blocks-host) > div[data-testid='stElementContainer'],"
+        "div[data-testid='stVerticalBlock']:has(> div > div .raiox-blocks-host) > div.element-container{"
         "margin:0!important;padding:0!important;}"
-        "div[data-testid='stVerticalBlock']:has(> div[data-testid='stElementContainer'] .raiox-blocks-host) > div[data-testid='stExpander'],"
-        "div[data-testid='stVerticalBlock']:has(> div.element-container .raiox-blocks-host) > div > div[data-testid='stExpander']{"
+        "div[data-testid='stVerticalBlock']:has(> div .raiox-blocks-host) > div[data-testid='stExpander'],"
+        "div[data-testid='stVerticalBlock']:has(> div > div .raiox-blocks-host) > div > div[data-testid='stExpander']{"
         "border:1px solid rgba(59,130,246,0.42)!important;"
         "border-left:4px solid #3b82f6!important;"
         "border-radius:0!important;"
         "margin-top:-1px!important;"
         "margin-bottom:0!important;"
         "overflow:hidden;}"
-        "div[data-testid='stVerticalBlock']:has(> div[data-testid='stElementContainer'] .raiox-indent-host) > div[data-testid='stExpander'],"
-        "div[data-testid='stVerticalBlock']:has(> div.element-container .raiox-indent-host) > div > div[data-testid='stExpander']{"
+        "div[data-testid='stVerticalBlock']:has(> div .raiox-indent-host) > div[data-testid='stExpander'],"
+        "div[data-testid='stVerticalBlock']:has(> div > div .raiox-indent-host) > div > div[data-testid='stExpander']{"
         "margin-left:16px!important;width:calc(100% - 16px)!important;}"
-        "div[data-testid='stVerticalBlock']:has(> div[data-testid='stElementContainer'] .raiox-blocks-host) > div[data-testid='stExpander'] details > summary,"
-        "div[data-testid='stVerticalBlock']:has(> div.element-container .raiox-blocks-host) > div > div[data-testid='stExpander'] details > summary{"
+        "div[data-testid='stVerticalBlock']:has(> div .raiox-blocks-host) > div[data-testid='stExpander'] details > summary,"
+        "div[data-testid='stVerticalBlock']:has(> div > div .raiox-blocks-host) > div > div[data-testid='stExpander'] details > summary{"
         "background:linear-gradient(90deg, rgba(59,130,246,0.22) 0%, rgba(59,130,246,0.08) 100%)!important;"
         "font-weight:600!important;}"
-        "div[data-testid='stVerticalBlock']:has(> div[data-testid='stElementContainer'] .raiox-blocks-host) > div[data-testid='stExpander'] details > summary:hover,"
-        "div[data-testid='stVerticalBlock']:has(> div.element-container .raiox-blocks-host) > div > div[data-testid='stExpander'] details > summary:hover{"
+        "div[data-testid='stVerticalBlock']:has(> div .raiox-blocks-host) > div[data-testid='stExpander'] details > summary:hover,"
+        "div[data-testid='stVerticalBlock']:has(> div > div .raiox-blocks-host) > div > div[data-testid='stExpander'] details > summary:hover{"
         "background:linear-gradient(90deg, rgba(59,130,246,0.32) 0%, rgba(59,130,246,0.14) 100%)!important;}"
         "</style>",
         unsafe_allow_html=True,
@@ -10858,50 +10858,100 @@ def modal_adicionar_lancamento(tickers_acoes: list[str]):
                 st.rerun()
 
 
+_PLUGGY_API = "https://api.pluggy.ai"
+_PLUGGY_UUID_RE = re.compile(r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+
+
+def _pluggy_cfg_usuario() -> dict:
+    """Config Pluggy do usuário (nuvem + sessão): client_id, client_secret, item_ids."""
+    cfg: dict = {}
+    em = st.session_state.get("usuario_email", "").lower()
+    if em and gist_configurado():
+        try:
+            db, _ = ler_db_gist()
+            cfg = dict(db.get("usuarios", {}).get(em, {}).get("pluggy", {}) or {})
+        except Exception:
+            cfg = {}
+    ids_ss = st.session_state.get("pluggy_item_ids")
+    if isinstance(ids_ss, list):
+        merged = list(dict.fromkeys([*(cfg.get("item_ids") or []), *ids_ss]))
+        cfg["item_ids"] = merged
+    return cfg
+
+
+def _pluggy_cfg_salvar(**updates):
+    """Atualiza (merge) a config Pluggy do usuário sem sobrescrever os demais campos."""
+    if "client_id" in updates:
+        st.session_state["pluggy_client_id"] = updates["client_id"]
+    if "client_secret" in updates:
+        st.session_state["pluggy_client_secret"] = updates["client_secret"]
+    if "item_ids" in updates:
+        st.session_state["pluggy_item_ids"] = list(updates["item_ids"])
+    em = st.session_state.get("usuario_email", "").lower()
+    if em and gist_configurado():
+        try:
+            db, filename = ler_db_gist()
+            u = db.setdefault("usuarios", {}).setdefault(em, {})
+            pl = u.setdefault("pluggy", {})
+            pl.update(updates)
+            salvar_db_gist(db, filename)
+        except Exception:
+            pass
+
+
 def _obter_credenciais_pluggy() -> tuple[str, str]:
     cid = str(get_secret("PLUGGY_CLIENT_ID", "") or "").strip()
     csec = str(get_secret("PLUGGY_CLIENT_SECRET", "") or "").strip()
     if cid and csec:
         return cid, csec
-    em = st.session_state.get("usuario_email", "").lower()
-    if em and gist_configurado():
-        try:
-            db, _ = ler_db_gist()
-            u_cfg = db.get("usuarios", {}).get(em, {}).get("pluggy", {})
-            if u_cfg.get("client_id") and u_cfg.get("client_secret"):
-                return str(u_cfg["client_id"]).strip(), str(u_cfg["client_secret"]).strip()
-        except Exception:
-            pass
+    cfg = _pluggy_cfg_usuario()
+    if cfg.get("client_id") and cfg.get("client_secret"):
+        return str(cfg["client_id"]).strip(), str(cfg["client_secret"]).strip()
     cid_ss = str(st.session_state.get("pluggy_client_id", "") or "").strip()
     csec_ss = str(st.session_state.get("pluggy_client_secret", "") or "").strip()
     return cid_ss, csec_ss
 
 
 def _salvar_credenciais_pluggy(client_id: str, client_secret: str):
-    cid = str(client_id or "").strip()
-    csec = str(client_secret or "").strip()
-    st.session_state["pluggy_client_id"] = cid
-    st.session_state["pluggy_client_secret"] = csec
-    em = st.session_state.get("usuario_email", "").lower()
-    if em and gist_configurado():
-        try:
-            db, filename = ler_db_gist()
-            u = db.setdefault("usuarios", {}).setdefault(em, {})
-            u["pluggy"] = {"client_id": cid, "client_secret": csec}
-            salvar_db_gist(db, filename)
-        except Exception:
-            pass
+    _pluggy_cfg_salvar(client_id=str(client_id or "").strip(), client_secret=str(client_secret or "").strip())
+
+
+def _pluggy_obter_item_ids() -> list[str]:
+    ids = _pluggy_cfg_usuario().get("item_ids") or []
+    return [str(i).strip() for i in ids if _PLUGGY_UUID_RE.fullmatch(str(i).strip())]
+
+
+def _pluggy_registrar_item_id(item_id: str) -> bool:
+    item_id = str(item_id or "").strip()
+    if not _PLUGGY_UUID_RE.fullmatch(item_id):
+        return False
+    ids = _pluggy_obter_item_ids()
+    if item_id not in ids:
+        ids.append(item_id)
+    _pluggy_cfg_salvar(item_ids=ids)
+    return True
+
+
+def _pluggy_remover_item_id(item_id: str):
+    _pluggy_cfg_salvar(item_ids=[i for i in _pluggy_obter_item_ids() if i != item_id])
 
 
 def _pluggy_autenticar(client_id: str, client_secret: str) -> tuple[str | None, str | None]:
+    """apiKey vale ~2h; cacheada na sessão por 100 min."""
+    cache = st.session_state.get("_pluggy_apikey_cache") or {}
+    if cache.get("cid") == client_id and cache.get("key") and time.time() - cache.get("ts", 0) < 6000:
+        return cache["key"], None
     try:
-        url = "https://api.pluggy.ai/auth"
-        payload = {"clientId": client_id, "clientSecret": client_secret}
-        resp = requests.post(url, json=payload, headers={"Content-Type": "application/json"}, timeout=12)
+        resp = requests.post(
+            f"{_PLUGGY_API}/auth",
+            json={"clientId": client_id, "clientSecret": client_secret},
+            headers={"Content-Type": "application/json"},
+            timeout=15,
+        )
         if resp.status_code == 200:
-            js = resp.json()
-            api_key = js.get("apiKey")
+            api_key = resp.json().get("apiKey")
             if api_key:
+                st.session_state["_pluggy_apikey_cache"] = {"cid": client_id, "key": api_key, "ts": time.time()}
                 return api_key, None
         return None, f"HTTP {resp.status_code}: {resp.text[:140]}"
     except Exception as exc:
@@ -10909,60 +10959,80 @@ def _pluggy_autenticar(client_id: str, client_secret: str) -> tuple[str | None, 
 
 
 def _pluggy_gerar_connect_token(api_key: str, client_user_id: str = "") -> tuple[str | None, str | None]:
+    """Token do widget (válido ~30 min). Cacheado para não recarregar o iframe a cada rerun."""
+    cache = st.session_state.get("_pluggy_ct_cache") or {}
+    if cache.get("tok") and cache.get("uid") == client_user_id and time.time() - cache.get("ts", 0) < 1500:
+        return cache["tok"], None
     try:
-        url = "https://api.pluggy.ai/connect_token"
         headers = {"Content-Type": "application/json", "X-API-KEY": api_key}
         payload = {}
         if client_user_id:
             safe_uid = hashlib.sha256(client_user_id.encode("utf-8")).hexdigest()[:24]
             payload["options"] = {"clientUserId": safe_uid}
-        resp = requests.post(url, json=payload, headers=headers, timeout=12)
+        resp = requests.post(f"{_PLUGGY_API}/connect_token", json=payload, headers=headers, timeout=15)
         if resp.status_code in (200, 201):
-            js = resp.json()
-            tok = js.get("accessToken")
+            tok = resp.json().get("accessToken")
             if tok:
+                st.session_state["_pluggy_ct_cache"] = {"tok": tok, "uid": client_user_id, "ts": time.time()}
                 return tok, None
         return None, f"HTTP {resp.status_code}: {resp.text[:180]}"
     except Exception as exc:
         return None, str(exc)
 
 
-def _pluggy_listar_items(api_key: str) -> list[dict]:
+def _pluggy_buscar_item(api_key: str, item_id: str) -> tuple[dict | None, str | None]:
     try:
-        url = "https://api.pluggy.ai/items"
-        headers = {"X-API-KEY": api_key}
-        resp = requests.get(url, headers=headers, timeout=14)
+        resp = requests.get(f"{_PLUGGY_API}/items/{item_id}", headers={"X-API-KEY": api_key}, timeout=15)
         if resp.status_code == 200:
-            js = resp.json()
-            return js.get("results") or []
-        return []
-    except Exception:
-        return []
+            return resp.json(), None
+        return None, f"HTTP {resp.status_code}: {resp.text[:140]}"
+    except Exception as exc:
+        return None, str(exc)
 
 
-def _pluggy_listar_investimentos(api_key: str, item_ids: list[str] | None = None) -> list[dict]:
+def _pluggy_atualizar_item(api_key: str, item_id: str) -> str | None:
+    """Dispara nova coleta (PATCH /items/{id}). Retorna msg de erro ou None."""
+    try:
+        resp = requests.patch(f"{_PLUGGY_API}/items/{item_id}", json={}, headers={"X-API-KEY": api_key, "Content-Type": "application/json"}, timeout=15)
+        if resp.status_code in (200, 201, 202):
+            return None
+        return f"HTTP {resp.status_code}: {resp.text[:140]}"
+    except Exception as exc:
+        return str(exc)
+
+
+def _pluggy_listar_investimentos_item(api_key: str, item_id: str) -> tuple[list[dict], str | None]:
+    """GET /investments exige itemId e é paginado."""
     headers = {"X-API-KEY": api_key}
     todos: list[dict] = []
-    if item_ids:
-        for it_id in item_ids:
-            try:
-                url = f"https://api.pluggy.ai/investments?itemId={it_id}"
-                resp = requests.get(url, headers=headers, timeout=14)
-                if resp.status_code == 200:
-                    js = resp.json()
-                    todos.extend(js.get("results") or [])
-            except Exception:
-                continue
-    else:
-        try:
-            url = "https://api.pluggy.ai/investments"
-            resp = requests.get(url, headers=headers, timeout=16)
-            if resp.status_code == 200:
-                js = resp.json()
-                todos.extend(js.get("results") or [])
-        except Exception:
-            pass
-    return todos
+    pagina, total_pag = 1, 1
+    try:
+        while pagina <= total_pag and pagina <= 20:
+            resp = requests.get(
+                f"{_PLUGGY_API}/investments",
+                params={"itemId": item_id, "page": pagina, "pageSize": 500},
+                headers=headers,
+                timeout=20,
+            )
+            if resp.status_code != 200:
+                return todos, f"HTTP {resp.status_code}: {resp.text[:140]}"
+            js = resp.json()
+            todos.extend(js.get("results") or [])
+            total_pag = int(js.get("totalPages") or 1)
+            pagina += 1
+        return todos, None
+    except Exception as exc:
+        return todos, str(exc)
+
+
+def _pluggy_listar_contas_item(api_key: str, item_id: str) -> list[dict]:
+    try:
+        resp = requests.get(f"{_PLUGGY_API}/accounts", params={"itemId": item_id}, headers={"X-API-KEY": api_key}, timeout=15)
+        if resp.status_code == 200:
+            return resp.json().get("results") or []
+    except Exception:
+        pass
+    return []
 
 
 def _converter_investimentos_pluggy(investimentos: list[dict], set_acoes: set[str]) -> list[dict]:
@@ -10973,39 +11043,46 @@ def _converter_investimentos_pluggy(investimentos: list[dict], set_acoes: set[st
         code_raw = str(inv.get("code") or "").strip()
         type_s = str(inv.get("type") or "").upper()
         subtype_s = str(inv.get("subtype") or "").upper()
-        balance = float(inv.get("balance") or inv.get("amount") or 0.0)
+        rate_type = str(inv.get("rateType") or "").upper()
+        balance = _parse_num_import(inv.get("balance"))
+        if balance is None:
+            balance = _parse_num_import(inv.get("amount")) or 0.0
         inst_dict = inv.get("institution") or {}
-        inst_nome = str(inst_dict.get("name") or inv.get("institutionName") or "").strip()
+        inst_nome = str(inst_dict.get("name") or inv.get("_instituicao") or "").strip()
+        nome_l = name_raw.lower()
 
         eh_rf_pluggy = (
             type_s in ("FIXED_INCOME", "TREASURY")
-            or any(k in subtype_s for k in ("CDB", "LCI", "LCA", "LC", "RDB", "CRI", "CRA", "DEBENTURE", "TREASURY"))
-            or any(k in name_raw.lower() for k in ("cdb", "lci", "lca", "rdb", "caixinha", "cofrinho", "tesouro"))
-        )
+            or any(k in subtype_s for k in ("CDB", "LCI", "LCA", "LC", "RDB", "CRI", "CRA", "DEBENTURE", "TREASURY", "TESOURO"))
+            or any(k in nome_l for k in ("cdb", "lci", "lca", "rdb", "caixinha", "cofrinho", "tesouro", "renda fixa", "dinheiro guardado"))
+        ) and type_s not in ("EQUITY", "ETF")
 
         if eh_rf_pluggy:
-            txt_all = f"{name_raw} {code_raw} {subtype_s}".lower()
-            if "ipca" in txt_all:
+            txt_all = f"{name_raw} {code_raw} {subtype_s} {rate_type}".lower()
+            if "ipca" in txt_all or "inflation" in txt_all:
                 idx_code = "IPCA+"
-            elif "pre" in txt_all:
+            elif "pre" in txt_all or "fixed" in txt_all:
                 idx_code = "Prefixado"
             elif "+" in txt_all and any(k in txt_all for k in ("cdi", "di", "selic")):
                 idx_code = "CDI+"
             else:
                 idx_code = "CDI"
 
-            taxa_raw = inv.get("rate") or inv.get("fixedAnnualRate") or inv.get("annualRate")
-            taxa_val = _parse_num_import(taxa_raw)
-            if taxa_val is None:
+            taxa_val = None
+            for campo in ("rate", "fixedAnnualRate", "annualRate"):
+                taxa_val = _parse_num_import(inv.get(campo))
+                if taxa_val:
+                    break
+            if not taxa_val:
                 m_tx = re.search(r"(\d+(?:[.,]\d+)?)\s*%", name_raw)
                 taxa_val = _parse_num_import(m_tx.group(1)) if m_tx else (100.0 if idx_code == "CDI" else 0.0)
             elif idx_code == "CDI" and 0.0 < taxa_val <= 3.0:
                 taxa_val *= 100.0
 
-            val_ap = float(inv.get("amountOriginal") or inv.get("amount") or balance)
-            if val_ap <= 0.0:
+            val_ap = _parse_num_import(inv.get("amountOriginal")) or _parse_num_import(inv.get("amount")) or balance
+            if not val_ap or val_ap <= 0.0:
                 val_ap = balance
-            if val_ap <= 0.0:
+            if not val_ap or val_ap <= 0.0:
                 continue
 
             dt_em = _parse_data_import(inv.get("issueDate") or inv.get("date")) or hoje_iso
@@ -11025,7 +11102,7 @@ def _converter_investimentos_pluggy(investimentos: list[dict], set_acoes: set[st
             convertidos.append({
                 "ticker": rotulo_rf,
                 "tipo_ativo": tipo_at,
-                "qtd": val_ap,
+                "qtd": float(val_ap),
                 "preco": 1.0,
                 "custos": 0.0,
                 "data": dt_em,
@@ -11035,7 +11112,7 @@ def _converter_investimentos_pluggy(investimentos: list[dict], set_acoes: set[st
                 "taxa": float(taxa_val),
                 "vencimento": dt_vc,
                 "isento_ir": isento,
-                "valor_atual_ref": balance,
+                "valor_atual_ref": float(balance or 0.0),
             })
         else:
             cand_tk = _extrair_ticker_b3(code_raw) or _extrair_ticker_b3(name_raw)
@@ -11051,7 +11128,7 @@ def _converter_investimentos_pluggy(investimentos: list[dict], set_acoes: set[st
                 continue
 
             dt_cand = _parse_data_import(inv.get("date") or inv.get("issueDate")) or hoje_iso
-            tipo_rv = _inferir_tipo_ativo_b3(cand_tk, subtype_s.lower(), name_raw.lower(), set_acoes)
+            tipo_rv = _inferir_tipo_ativo_b3(cand_tk, subtype_s.lower(), nome_l, set_acoes)
             convertidos.append({
                 "ticker": cand_tk,
                 "tipo_ativo": tipo_rv,
@@ -11060,16 +11137,78 @@ def _converter_investimentos_pluggy(investimentos: list[dict], set_acoes: set[st
                 "custos": 0.0,
                 "data": dt_cand,
                 "tipo": "C",
+                "instituicao": inst_nome,
             })
     return convertidos
+
+
+def _pluggy_html_widget(token: str) -> str:
+    tok_js = json.dumps(token)
+    return """<!DOCTYPE html><html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="https://cdn.pluggy.ai/pluggy-connect/v2.8.2/pluggy-connect.js"></script>
+<style>
+html,body{margin:0;padding:0;background:transparent;color:#e4e4e7;font-family:system-ui,-apple-system,sans-serif;}
+#st{padding:10px 14px;font-size:13px;color:#94a3b8;text-align:center;}
+#st code{background:rgba(255,255,255,.08);padding:2px 6px;border-radius:5px;user-select:all;}
+</style></head><body><div id="st">Carregando conector seguro de bancos...</div>
+<script>
+(function(){
+  var st = document.getElementById("st");
+  function msg(h){ st.innerHTML = h; }
+  function enviar(id){
+    try {
+      var P = window.parent, doc = P.document;
+      var inp = doc.querySelector('input[aria-label="ID do item (preenchido automaticamente)"]');
+      if (!inp) return false;
+      var setter = Object.getOwnPropertyDescriptor(P.HTMLInputElement.prototype, "value").set;
+      setter.call(inp, id);
+      inp.dispatchEvent(new P.Event("input", {bubbles:true}));
+      inp.dispatchEvent(new P.KeyboardEvent("keydown", {key:"Enter", code:"Enter", keyCode:13, which:13, bubbles:true}));
+      inp.blur();
+      return true;
+    } catch(e) { return false; }
+  }
+  if (typeof PluggyConnect === "undefined") { msg("<span style='color:#f87171'>Falha ao carregar o script da Pluggy. Verifique a conexão/bloqueadores.</span>"); return; }
+  try {
+    var pc = new PluggyConnect({
+      connectToken: __TOKEN__,
+      includeSandbox: false,
+      onSuccess: function(data){
+        var item = (data && data.item) ? data.item : data;
+        var id = item && item.id;
+        if (!id) { msg("<span style='color:#fbbf24'>Conectado, mas não consegui ler o ID do item.</span>"); return; }
+        if (enviar(id)) msg("<span style='color:#4ade80;font-weight:700'>✓ Banco conectado e registrado! Aguarde a atualização do painel.</span>");
+        else msg("<span style='color:#4ade80;font-weight:700'>✓ Banco conectado.</span> Cole este ID no campo manual abaixo: <code>" + id + "</code>");
+      },
+      onError: function(err){ console.error("Pluggy erro", err); msg("<span style='color:#f87171'>Erro no conector: " + ((err && err.message) || "tente novamente") + "</span>"); },
+      onClose: function(){ if (st.innerHTML.indexOf("✓") === -1) msg("Conector fechado."); }
+    });
+    pc.init();
+    setTimeout(function(){ if (st.textContent.indexOf("Carregando") !== -1) st.style.display = "none"; }, 2500);
+  } catch(e) { msg("<span style='color:#f87171'>Erro ao iniciar: " + e.message + "</span>"); }
+})();
+</script></body></html>""".replace("__TOKEN__", tok_js)
 
 
 @st.dialog("🔄 Sincronizar via Open Finance (Pluggy)", width="large")
 def modal_sincronizar_pluggy(tickers_acoes: list[str]):
     st.caption(
-        "Conecte e sincronize automaticamente seus investimentos do **Nubank**, **PicPay**, **Banco BV** e outros bancos "
-        "usando o Open Finance oficial via Pluggy (gratuito para uso pessoal)."
+        "Conecte e sincronize seus investimentos do **Nubank**, **PicPay**, **Banco BV** e outros bancos "
+        "usando o Open Finance oficial via Pluggy."
     )
+
+    # Processa ID recebido do widget (antes de instanciar o campo-ponte)
+    id_recebido = str(st.session_state.get("_pluggy_bridge_item", "") or "").strip()
+    if id_recebido:
+        st.session_state["_pluggy_bridge_item"] = ""
+        if _pluggy_registrar_item_id(id_recebido):
+            st.session_state["_pluggy_widget_ativo"] = False
+            st.session_state.pop("_pluggy_ct_cache", None)
+            st.session_state.pop("_pluggy_preview_investimentos", None)
+            st.toast("Banco conectado e salvo!", icon="✅")
+        else:
+            st.warning("O ID informado não parece válido (esperado formato UUID).")
 
     client_id, client_secret = _obter_credenciais_pluggy()
 
@@ -11086,219 +11225,226 @@ def modal_sincronizar_pluggy(tickers_acoes: list[str]):
         with st.form("form_pluggy_creds"):
             cid_in = st.text_input("Client ID:", value=client_id, placeholder="Ex: 4a2b9c8d-...").strip()
             csec_in = st.text_input("Client Secret:", value=client_secret, type="password", placeholder="Ex: 9f8e7d6c-...").strip()
-            salvar_nuvem = st.checkbox("Salvar credenciais na minha conta na nuvem", value=True)
             if st.form_submit_button("💾 Salvar e Conectar", type="primary", use_container_width=True):
                 if not cid_in or not csec_in:
                     st.error("Preencha Client ID e Client Secret.")
                 else:
                     _salvar_credenciais_pluggy(cid_in, csec_in)
-                    st.success("Credenciais salvas!")
-                    st.rerun()
+                    st.rerun(scope="fragment")
         return
 
-    with st.spinner("Autenticando na Pluggy..."):
-        api_key, err_auth = _pluggy_autenticar(client_id, client_secret)
-
+    api_key, err_auth = _pluggy_autenticar(client_id, client_secret)
     if not api_key:
         st.error(f"Erro ao autenticar na Pluggy: {err_auth}")
-        st.caption("Verifique se seu Client ID e Client Secret estão corretos em dashboard.pluggy.ai.")
-        if st.button("✏️ Alterar Credenciais da Pluggy", use_container_width=True):
-            st.session_state["pluggy_client_id"] = ""
-            st.session_state["pluggy_client_secret"] = ""
-            st.rerun()
+        st.caption("Verifique se o Client ID e o Client Secret estão corretos em dashboard.pluggy.ai.")
+        if st.button("✏️ Alterar credenciais da Pluggy", use_container_width=True):
+            _pluggy_cfg_salvar(client_id="", client_secret="")
+            st.session_state.pop("_pluggy_apikey_cache", None)
+            st.rerun(scope="fragment")
         return
 
-    items_pluggy = _pluggy_listar_items(api_key)
-
-    st.markdown("##### 🏦 Bancos e Corretoras Conectados")
-    if items_pluggy:
-        cards_bancos = []
-        for it in items_pluggy:
-            conn = it.get("connector") or {}
-            banco_nm = conn.get("name") or "Instituição"
-            banco_status = str(it.get("status") or "").upper()
-            status_cor = "#22c55e" if banco_status in ("UPDATED", "COMPLETED") else "#f59e0b"
-            cards_bancos.append(
-                f"<span style='display:inline-flex; align-items:center; gap:6px; padding:4px 10px; border-radius:8px; "
-                f"background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.12); font-size:12.5px;'>"
-                f"<span style='width:8px; height:8px; border-radius:50%; background:{status_cor};'></span>"
-                f"<strong>{html.escape(banco_nm)}</strong> ({html.escape(banco_status)})"
-                f"</span>"
-            )
-        st.markdown(
-            f"<div style='display:flex; flex-wrap:wrap; gap:8px; margin-bottom:12px;'>{''.join(cards_bancos)}</div>",
-            unsafe_allow_html=True,
-        )
-    else:
-        st.info("Nenhuma conta bancária conectada ainda na sua aplicação da Pluggy.")
-
-    c_btn_conn, c_btn_sync = st.columns([1.3, 1.0])
-    with c_btn_conn:
-        abrir_conector = st.button("🔗 Conectar Novo Banco / Corretora", type="primary", use_container_width=True)
-    with c_btn_sync:
-        disparar_sync = st.button("⚡ Puxar Investimentos", use_container_width=True)
-
-    if abrir_conector or st.session_state.get("_pluggy_widget_ativo"):
-        st.session_state["_pluggy_widget_ativo"] = True
-        em_user = st.session_state.get("usuario_email", "")
-        tok_widget, err_tok = _pluggy_gerar_connect_token(api_key, client_user_id=em_user)
-        if not tok_widget:
-            st.error(f"⚠️ Erro ao gerar token de conexão com a Pluggy: {err_tok}")
+    # ---------- Conexões salvas ----------
+    item_ids = _pluggy_obter_item_ids()
+    itens_info: dict[str, dict] = {}
+    erros_item: dict[str, str] = {}
+    for iid in item_ids:
+        it, err = _pluggy_buscar_item(api_key, iid)
+        if it:
+            itens_info[iid] = it
         else:
-            tok_esc = html.escape(tok_widget, quote=True)
-            html_widget = f"""
-            <!DOCTYPE html>
-            <html>
-            <head>
-              <meta charset="utf-8">
-              <meta name="viewport" content="width=device-width, initial-scale=1">
-              <script src="https://cdn.pluggy.ai/pluggy-connect/v2.8.2/pluggy-connect.js"></script>
-              <style>
-                html, body {{
-                  margin: 0;
-                  padding: 0;
-                  width: 100%;
-                  height: 100%;
-                  background: #111114;
-                  color: #e4e4e7;
-                  font-family: system-ui, -apple-system, sans-serif;
-                  overflow: hidden;
-                }}
-                #pluggy-status {{
-                  padding: 12px 16px;
-                  font-size: 13px;
-                  color: #94a3b8;
-                  text-align: center;
-                }}
-              </style>
-            </head>
-            <body>
-              <div id="pluggy-status">Carregando conector seguro de bancos...</div>
-              <script>
-                window.onerror = function(msg, url, line) {{
-                  const st = document.getElementById("pluggy-status");
-                  if (st) st.innerHTML = "<span style='color:#f87171;'>Erro ao carregar conector: " + msg + "</span>";
-                }};
+            erros_item[iid] = err or "erro desconhecido"
 
-                (function() {{
-                  const token = "{tok_esc}";
-                  if (!token) {{
-                    document.getElementById("pluggy-status").innerHTML = "<span style='color:#f87171;'>Token de conexão inválido.</span>";
-                    return;
-                  }}
-                  if (typeof PluggyConnect === "undefined") {{
-                    document.getElementById("pluggy-status").innerHTML = "<span style='color:#f87171;'>Falha ao carregar script da Pluggy. Verifique sua conexão com a internet.</span>";
-                    return;
-                  }}
+    st.markdown("##### 🏦 Bancos e corretoras conectados")
+    if not item_ids:
+        st.info(
+            "Nenhum banco registrado neste painel ainda. Clique em **Conectar novo banco** e autorize. "
+            "No MeuPluggy cada autorização vale para **um banco** — repita o processo para cada um (ex.: Nubank, depois PicPay)."
+        )
+    status_ok = ("UPDATED", "PARTIAL_SUCCESS")
+    status_andamento = ("UPDATING", "LOGIN_IN_PROGRESS", "WAITING_USER_INPUT", "WAITING_USER_ACTION")
+    algum_andamento = False
+    for iid in item_ids:
+        it = itens_info.get(iid)
+        c_info, c_up, c_del = st.columns([5, 1.6, 1.2])
+        if it:
+            conn = it.get("connector") or {}
+            nome = conn.get("name") or "Instituição"
+            stt = str(it.get("status") or "").upper()
+            exec_st = str(it.get("executionStatus") or "")
+            cor = "#22c55e" if stt in status_ok else ("#f59e0b" if stt in status_andamento else "#ef4444")
+            algum_andamento = algum_andamento or stt in status_andamento
+            extra = ""
+            if stt in ("LOGIN_ERROR", "OUTDATED"):
+                extra = " — reconecte este banco (autorização expirada ou inválida)"
+            elif stt == "PARTIAL_SUCCESS":
+                extra = " — alguns produtos não foram coletados"
+            with c_info:
+                st.markdown(
+                    f"<span style='display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:8px;"
+                    f"background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.12);font-size:12.5px;'>"
+                    f"<span style='width:8px;height:8px;border-radius:50%;background:{cor};'></span>"
+                    f"<strong>{html.escape(nome)}</strong> ({html.escape(stt)}{(' · ' + html.escape(exec_st)) if exec_st and exec_st != stt else ''}){html.escape(extra)}"
+                    f"</span>",
+                    unsafe_allow_html=True,
+                )
+            with c_up:
+                if st.button("↻ Atualizar", key=f"plg_up_{iid}", use_container_width=True):
+                    e_up = _pluggy_atualizar_item(api_key, iid)
+                    if e_up:
+                        st.toast(f"Não foi possível atualizar: {e_up}", icon="⚠️")
+                    else:
+                        st.toast("Atualização solicitada. Aguarde e clique em Verificar status.", icon="⏳")
+                    st.rerun(scope="fragment")
+        else:
+            with c_info:
+                st.markdown(f"<span style='font-size:12.5px;color:#f87171;'>Item {iid[:8]}… indisponível ({html.escape(erros_item.get(iid, ''))})</span>", unsafe_allow_html=True)
+            with c_up:
+                st.write("")
+        with c_del:
+            if st.button("🗑️", key=f"plg_del_{iid}", use_container_width=True, help="Remover este banco do painel"):
+                _pluggy_remover_item_id(iid)
+                st.session_state.pop("_pluggy_preview_investimentos", None)
+                st.rerun(scope="fragment")
 
-                  try {{
-                    const pluggyConnect = new PluggyConnect({{
-                      connectToken: token,
-                      includeSandbox: false,
-                      onSuccess: function(itemData) {{
-                        const st = document.getElementById("pluggy-status");
-                        if (st) {{
-                          st.innerHTML = "<span style='color:#4ade80;font-weight:700;'>✓ Banco conectado com sucesso! Clique em 'Fechar Conector' e depois em 'Puxar Investimentos'.</span>";
-                        }}
-                      }},
-                      onError: function(err) {{
-                        console.error("Pluggy Connect erro:", err);
-                      }},
-                      onClose: function() {{
-                        const st = document.getElementById("pluggy-status");
-                        if (st) st.textContent = "Conector fechado. Se já conectou o banco, clique em 'Puxar Investimentos'.";
-                      }}
-                    }});
-                    pluggyConnect.init();
-                    setTimeout(function() {{
-                      const st = document.getElementById("pluggy-status");
-                      if (st && st.textContent.indexOf("Carregando") !== -1) {{
-                        st.style.display = "none";
-                      }}
-                    }}, 2500);
-                  }} catch (e) {{
-                    document.getElementById("pluggy-status").innerHTML = "<span style='color:#f87171;'>Erro ao iniciar: " + e.message + "</span>";
-                  }}
-                }})();
-              </script>
-            </body>
-            </html>
-            """
-            components.html(html_widget, height=620)
-            if st.button("✖️ Fechar Conector de Bancos", use_container_width=True):
-                st.session_state["_pluggy_widget_ativo"] = False
-                st.rerun()
+    if algum_andamento:
+        st.caption("⏳ Alguma conexão ainda está sendo atualizada. Clique em **Verificar status** em alguns segundos.")
 
-    if disparar_sync or st.session_state.get("_pluggy_preview_investimentos"):
-        with st.spinner("Buscando investimentos no Open Finance..."):
-            if disparar_sync:
-                raw_invs = _pluggy_listar_investimentos(api_key)
-                st.session_state["_pluggy_preview_investimentos"] = raw_invs
+    c_btn_conn, c_btn_sync, c_btn_chk = st.columns([1.5, 1.3, 1.0])
+    with c_btn_conn:
+        if st.button("🔗 Conectar novo banco", type="primary", use_container_width=True):
+            st.session_state["_pluggy_widget_ativo"] = True
+    with c_btn_sync:
+        disparar_sync = st.button("⚡ Puxar investimentos", use_container_width=True, disabled=not item_ids)
+    with c_btn_chk:
+        if st.button("🔄 Verificar status", use_container_width=True):
+            st.rerun(scope="fragment")
+
+    # ---------- Widget (contêiner fixo; token em cache para não recarregar) ----------
+    slot_widget = st.container()
+    with slot_widget:
+        if st.session_state.get("_pluggy_widget_ativo"):
+            tok_widget, err_tok = _pluggy_gerar_connect_token(api_key, client_user_id=st.session_state.get("usuario_email", ""))
+            if not tok_widget:
+                st.error(f"⚠️ Erro ao gerar token de conexão: {err_tok}")
             else:
-                raw_invs = st.session_state.get("_pluggy_preview_investimentos", [])
+                components.html(_pluggy_html_widget(tok_widget), height=640)
+                if st.button("✖️ Fechar conector", use_container_width=True):
+                    st.session_state["_pluggy_widget_ativo"] = False
+                    st.rerun(scope="fragment")
 
+    with st.expander("Não apareceu o banco conectado? Informe o ID do item manualmente"):
+        st.caption("Normalmente é preenchido sozinho ao concluir a conexão. Se não for, cole aqui o ID (formato UUID) exibido pelo conector.")
+        st.text_input("ID do item (preenchido automaticamente)", key="_pluggy_bridge_item", placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx")
+
+    # ---------- Busca de investimentos ----------
+    if disparar_sync:
+        raw_invs: list[dict] = []
+        diag: list[str] = []
+        with st.spinner("Buscando investimentos no Open Finance..."):
+            for iid in item_ids:
+                it = itens_info.get(iid) or {}
+                nome = (it.get("connector") or {}).get("name") or iid[:8]
+                stt = str(it.get("status") or "?").upper()
+                invs, err = _pluggy_listar_investimentos_item(api_key, iid)
+                for inv in invs:
+                    inv.setdefault("_instituicao", nome)
+                raw_invs.extend(invs)
+                linha = f"{nome} [{stt}]: {len(invs)} investimento(s)"
+                if err:
+                    linha += f" — erro: {err}"
+                contas = _pluggy_listar_contas_item(api_key, iid)
+                if contas:
+                    linha += f" · {len(contas)} conta(s): " + ", ".join(
+                        f"{c.get('name') or c.get('type')} R$ {float(c.get('balance') or 0):,.2f}" for c in contas[:4]
+                    )
+                if it.get("error"):
+                    linha += f" · erro do item: {(it.get('error') or {}).get('message', '')}"
+                diag.append(linha)
+        st.session_state["_pluggy_preview_investimentos"] = raw_invs
+        st.session_state["_pluggy_diag"] = diag
+
+    raw_invs = st.session_state.get("_pluggy_preview_investimentos")
+    diag_txt = st.session_state.get("_pluggy_diag")
+    if diag_txt:
+        with st.expander("🔍 Diagnóstico da sincronização", expanded=not raw_invs):
+            for l in diag_txt:
+                st.markdown(f"- {l}")
+            st.caption(
+                "Se um banco retorna 0 investimentos: confirme que o consentimento de **investimentos** foi marcado na autorização "
+                "e que o status está UPDATED. Contas correntes/caixinhas simples podem não ser classificadas como investimento."
+            )
+
+    if raw_invs is not None:
         if not raw_invs:
-            st.warning("Nenhum investimento retornado pelas conexões da Pluggy. Verifique se o consentimento de investimentos foi marcado ao autorizar seu banco.")
+            st.warning("Nenhum investimento retornado pelas conexões. Veja o diagnóstico acima.")
         else:
             set_acoes_b3 = set(tickers_acoes)
             novos_itens = _converter_investimentos_pluggy(raw_invs, set_acoes_b3)
+            ignorados = len(raw_invs) - len(novos_itens)
             n_rv = sum(1 for x in novos_itens if not _eh_renda_fixa(x.get("tipo_ativo", "")))
             n_rf = sum(1 for x in novos_itens if _eh_renda_fixa(x.get("tipo_ativo", "")))
 
-            st.markdown(f"##### 📋 {len(novos_itens)} Investimento(s) Encontrado(s) — {n_rv} Renda Variável · {n_rf} Renda Fixa")
-            df_prev = pd.DataFrame([
-                {
-                    "Ativo": x["ticker"],
-                    "Tipo": x["tipo_ativo"],
-                    "Instituição": x.get("instituicao") or "—",
-                    "Valor/Qtd": f"{x['qtd']:,.2f}",
-                    "Saldo Ref": f"R$ {x['valor_atual_ref']:,.2f}" if x.get("valor_atual_ref") else "—",
-                }
-                for x in novos_itens
-            ])
-            st.dataframe(df_prev, use_container_width=True, height=210)
+            st.markdown(f"##### 📋 {len(novos_itens)} investimento(s) — {n_rv} Renda Variável · {n_rf} Renda Fixa")
+            if ignorados > 0:
+                st.caption(f"{ignorados} item(ns) ignorado(s) (sem ticker B3 reconhecível, fundos ou saldo zerado).")
+            if novos_itens:
+                df_prev = pd.DataFrame([
+                    {
+                        "Ativo": x["ticker"],
+                        "Tipo": x["tipo_ativo"],
+                        "Instituição": x.get("instituicao") or "—",
+                        "Valor/Qtd": f"{x['qtd']:,.2f}",
+                        "Saldo Ref": f"R$ {x['valor_atual_ref']:,.2f}" if x.get("valor_atual_ref") else "—",
+                    }
+                    for x in novos_itens
+                ])
+                st.dataframe(df_prev, use_container_width=True, height=210)
 
-            modo_mescla = st.radio(
-                "Como deseja atualizar sua carteira:",
-                [
-                    "Adicionar / Atualizar apenas Renda Fixa (CDBs) — preserva Preço Médio histórico das ações da B3",
-                    "Mesclar tudo com a carteira atual (evitando duplicatas exatas)",
-                    "Substituir todos os lançamentos da carteira",
-                ],
-                index=0,
-            )
+                modo_mescla = st.radio(
+                    "Como deseja atualizar sua carteira:",
+                    [
+                        "Adicionar / Atualizar apenas Renda Fixa — preserva o Preço Médio histórico das ações da B3",
+                        "Mesclar tudo com a carteira atual (evitando duplicatas exatas)",
+                        "Substituir todos os lançamentos da carteira",
+                    ],
+                    index=0,
+                )
+                if modo_mescla.startswith("Mesclar tudo") or modo_mescla.startswith("Substituir"):
+                    st.caption("⚠️ Posições de renda variável vindas do Open Finance entram com a data de hoje e o preço atual, não o seu preço médio histórico.")
 
-            if st.button("✅ Confirmar e Salvar na Minha Carteira", type="primary", use_container_width=True):
-                cart_atual = list(st.session_state.get("lancamentos", []))
-                if modo_mescla.startswith("Adicionar / Atualizar apenas Renda Fixa"):
-                    # Mantém todas as ações/FIIs/ETFs intactas e mescla os CDBs/Renda Fixa
-                    cart_rv = [x for x in cart_atual if not _eh_renda_fixa(x.get("tipo_ativo", ""))]
-                    itens_rf = [x for x in novos_itens if _eh_renda_fixa(x.get("tipo_ativo", ""))]
-                    cart_rf_ant = [x for x in cart_atual if _eh_renda_fixa(x.get("tipo_ativo", ""))]
-                    rf_mesclado, _, _ = _mesclar_lancamentos(cart_rf_ant, itens_rf)
-                    st.session_state["lancamentos"] = cart_rv + rf_mesclado
-                elif modo_mescla.startswith("Mesclar tudo"):
-                    st.session_state["lancamentos"], _, _ = _mesclar_lancamentos(cart_atual, novos_itens)
-                else:
-                    st.session_state["lancamentos"] = novos_itens
+                if st.button("✅ Confirmar e Salvar na Minha Carteira", type="primary", use_container_width=True):
+                    cart_atual = list(st.session_state.get("lancamentos", []))
+                    if modo_mescla.startswith("Adicionar / Atualizar apenas Renda Fixa"):
+                        cart_rv = [x for x in cart_atual if not _eh_renda_fixa(x.get("tipo_ativo", ""))]
+                        itens_rf = [x for x in novos_itens if _eh_renda_fixa(x.get("tipo_ativo", ""))]
+                        cart_rf_ant = [x for x in cart_atual if _eh_renda_fixa(x.get("tipo_ativo", ""))]
+                        rf_mesclado, _, _ = _mesclar_lancamentos(cart_rf_ant, itens_rf)
+                        st.session_state["lancamentos"] = cart_rv + rf_mesclado
+                    elif modo_mescla.startswith("Mesclar tudo"):
+                        st.session_state["lancamentos"], _, _ = _mesclar_lancamentos(cart_atual, novos_itens)
+                    else:
+                        st.session_state["lancamentos"] = novos_itens
 
-                salvar_dados_usuario_nuvem()
-                st.session_state.pop("_pluggy_preview_investimentos", None)
-                st.success("Carteira atualizada com sucesso via Open Finance!")
-                st.rerun()
+                    salvar_dados_usuario_nuvem()
+                    st.session_state.pop("_pluggy_preview_investimentos", None)
+                    st.session_state.pop("_pluggy_diag", None)
+                    st.success("Carteira atualizada com sucesso via Open Finance!")
+                    st.rerun()
 
     st.markdown("---")
     c_m_fechar, c_m_reset = st.columns([2.0, 1.0])
     with c_m_fechar:
         if st.button("Fechar", use_container_width=True):
             st.session_state.pop("_pluggy_preview_investimentos", None)
+            st.session_state.pop("_pluggy_diag", None)
+            st.session_state["_pluggy_widget_ativo"] = False
             st.rerun()
     with c_m_reset:
-        if st.button("Trocar Chaves da Pluggy", use_container_width=True):
-            st.session_state["pluggy_client_id"] = ""
-            st.session_state["pluggy_client_secret"] = ""
-            st.session_state.pop("_pluggy_preview_investimentos", None)
-            st.rerun()
+        if st.button("Trocar chaves da Pluggy", use_container_width=True):
+            _pluggy_cfg_salvar(client_id="", client_secret="")
+            for k in ("_pluggy_preview_investimentos", "_pluggy_apikey_cache", "_pluggy_ct_cache", "_pluggy_diag"):
+                st.session_state.pop(k, None)
+            st.rerun(scope="fragment")
 
 
 # --- ESTADO INICIAL & SESSÃO ---
@@ -12465,8 +12611,8 @@ _CSS_TABELA_RAIOX = (
     "div[data-testid='stElementContainer']:has(.raiox-current-marker),"
     "div.element-container:has(.raiox-current-marker){"
     "display:none!important;margin:0!important;padding:0!important;height:0!important;}"
-    "div[data-testid='stVerticalBlock']:has(> div[data-testid='stElementContainer'] .raiox-table-host),"
-    "div[data-testid='stVerticalBlock']:has(> div.element-container .raiox-table-host){gap:0!important;}"
+    "div[data-testid='stVerticalBlock']:has(> div .raiox-table-host),"
+    "div[data-testid='stVerticalBlock']:has(> div > div .raiox-table-host){gap:0!important;}"
     ".val-table-wrap{width:100%;overflow-x:auto;overflow-y:hidden;margin:0;padding:0;}"
     ".val-table-wrap-top{margin-top:12px;}"
     ".val-table-wrap-top:last-child,.val-table-wrap-bot{margin-bottom:12px;}"
@@ -12502,20 +12648,6 @@ _CSS_TABELA_RAIOX = (
     ".rank-action-btn.active{border-color:rgba(34,197,94,0.55);background:rgba(34,197,94,0.18);color:#4ade80;}"
     ".rank-action-btn.active:hover{background:rgba(34,197,94,0.28);border-color:#4ade80;color:#ffffff;}"
     ".rank-action-btn:disabled{opacity:0.75;cursor:wait;}"
-    "</style>"
-)
-
-_CSS_CARTEIRA_ACOES = (
-    "<style>"
-    "div[data-testid='stElementContainer']:has(.cart-sec-head),div.element-container:has(.cart-sec-head){margin-bottom:0!important;}"
-    ".cart-sec-head{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;cursor:pointer;user-select:none;"
-    "padding:13px 18px;border:1px solid rgba(148,163,184,0.26);border-radius:14px 14px 0 0;"
-    "background:linear-gradient(90deg,rgba(255,255,255,0.04) 0%,rgba(15,23,42,0.50) 100%);}"
-    ".cart-sec-head:hover{background:linear-gradient(90deg,rgba(255,255,255,0.065) 0%,rgba(30,41,59,0.58) 100%);}"
-    ".cart-sec-head.fechado{border-radius:14px;}"
-    ".cart-sec-head.fechado .cart-sec-chev{transform:rotate(180deg);}"
-    "table.val-table[data-vt-scope='cart'] td{padding:9px 10px;}"
-    "div[data-testid='stMarkdownContainer']>.val-table-wrap-top:has(table[data-vt-scope='cart']){margin-top:0!important;margin-bottom:0!important;}"
     "</style>"
 )
 
@@ -12630,9 +12762,6 @@ def render_tabela_e_raiox(
     comp_ativos: set[str],
     modo_score_chave: str = "score_geral",
     scope: str = "tab1",
-    montar_linha=None,
-    thead_custom: str | None = None,
-    secao_html: str | None = None,
 ):
     is_cart_sc = (scope != "tab1")
     rx_vis_key = "cart_raiox_visivel" if is_cart_sc else "raiox_visivel"
@@ -12650,9 +12779,6 @@ def render_tabela_e_raiox(
             return
         tk_clicado = raw_rx.split("|")[0].strip()
         if not tk_clicado:
-            return
-        if tk_clicado == "__SECAO__":
-            st.session_state["cart_rv_aberto"] = not st.session_state.get("cart_rv_aberto", True)
             return
         for _k_co in [k for k in st.session_state.keys() if k.startswith(rx_chart_prefix)]:
             st.session_state.pop(_k_co, None)
@@ -12677,26 +12803,6 @@ def render_tabela_e_raiox(
     elif st.session_state[rx_sel_key] not in opcoes_rx:
         st.session_state[rx_sel_key] = opcoes_rx[0]
 
-    if is_cart_sc and st.session_state.get("cart_rv_aberto", True):
-        pills_key = "cart_rx_pills"
-        st.session_state[pills_key] = (
-            st.session_state[rx_sel_key] if st.session_state.get(rx_vis_key, False) else None
-        )
-
-        def _ao_escolher_pill():
-            escolhido = st.session_state.get(pills_key)
-            for _k_co in [k for k in st.session_state.keys() if k.startswith(rx_chart_prefix)]:
-                st.session_state.pop(_k_co, None)
-            st.session_state[rx_vis_key] = bool(escolhido)
-            if escolhido:
-                st.session_state[rx_sel_key] = escolhido
-
-        rotulo_rx = "🔍 Raio-X do ativo (clique no código para abrir ou fechar):"
-        if hasattr(st, "pills"):
-            st.pills(rotulo_rx, opcoes_rx, key=pills_key, on_change=_ao_escolher_pill)
-        else:
-            st.selectbox(rotulo_rx, opcoes_rx, index=None, key=pills_key, on_change=_ao_escolher_pill)
-
     visivel = st.session_state.get(rx_vis_key, False)
     ativo_escolhido = st.session_state.get(rx_sel_key, opcoes_rx[0])
 
@@ -12704,21 +12810,6 @@ def render_tabela_e_raiox(
     linhas_html = []
     idx_split = None
     for i_row, r in enumerate(exibir_rows):
-        if montar_linha is not None:
-            eh_linha_rx = visivel and r["ticker"] == ativo_escolhido
-            if eh_linha_rx:
-                idx_split = i_row
-            tr_cls = "raiox-row raiox-active-row" if eh_linha_rx else "raiox-row"
-            marcado = r["ticker"] in comp_ativos
-            chk_cls = "comp-chk-btn checked" if marcado else "comp-chk-btn"
-            chk_td = (
-                f"<td class='col-sticky-0' style='text-align:center;'><span class='{chk_cls}' data-comp-ticker='{html.escape(r['ticker'])}' "
-                f"role='checkbox' aria-checked='{'true' if marcado else 'false'}' title='Selecionar para Comparar Ativos'></span></td>"
-            )
-            linhas_html.append(
-                f"<tr class='{tr_cls}' data-raiox-ticker='{html.escape(r['ticker'])}'>{chk_td}{montar_linha(r)}</tr>"
-            )
-            continue
         cot = r["cotacao"]
         sufixo_6a = "*" if 0 < r["anos_hist"] < 6 else ""
 
@@ -12873,27 +12964,11 @@ def render_tabela_e_raiox(
         "</tr></thead>"
     )
 
-    attr_key = ""
-    if thead_custom is not None:
-        thead_html = thead_custom
-        attr_key = " data-vt-key='painel_b3_cart_rv_col_widths_v2'"
-    secao_aberta = True
-    if secao_html is not None:
-        secao_aberta = st.session_state.get("cart_rv_aberto", True)
-
     with st.container():
         st.markdown(f"<span class='raiox-table-host' data-vt-scope='{scope}' style='display:none;'></span>", unsafe_allow_html=True)
-        if secao_html is not None:
-            cls_sec = "cart-sec-head" if secao_aberta else "cart-sec-head fechado"
-            st.markdown(
-                f"<div class='{cls_sec}' data-sec-toggle='{scope}' title='Clique para minimizar ou maximizar'>{secao_html}</div>",
-                unsafe_allow_html=True,
-            )
-        if not secao_aberta:
-            return
         if idx_split is None:
             st.markdown(
-                f"<div class='val-table-wrap val-table-wrap-top'><table class='val-table val-table-top' data-vt-scope='{scope}'{attr_key}>{thead_html}<tbody>{''.join(linhas_html)}</tbody></table></div>",
+                f"<div class='val-table-wrap val-table-wrap-top'><table class='val-table val-table-top' data-vt-scope='{scope}'>{thead_html}<tbody>{''.join(linhas_html)}</tbody></table></div>",
                 unsafe_allow_html=True,
             )
             st.markdown(
@@ -12902,7 +12977,7 @@ def render_tabela_e_raiox(
             )
         else:
             st.markdown(
-                f"<div class='val-table-wrap val-table-wrap-top'><table class='val-table val-table-top' data-vt-scope='{scope}'{attr_key}>{thead_html}<tbody>{''.join(linhas_html[:idx_split + 1])}</tbody></table></div>",
+                f"<div class='val-table-wrap val-table-wrap-top'><table class='val-table val-table-top' data-vt-scope='{scope}'>{thead_html}<tbody>{''.join(linhas_html[:idx_split + 1])}</tbody></table></div>",
                 unsafe_allow_html=True,
             )
             _rx_ctx = st.container(key=f"{rx_box_prefix}{ativo_escolhido}") if "key" in inspect.signature(st.container).parameters else st.container()
@@ -13130,10 +13205,9 @@ def _emitir_js_tabela_raiox():
                 return;
             }
 
-            const keyW = topTable.getAttribute("data-vt-key") || STORAGE_KEY;
             let saved = {};
             try {
-                saved = JSON.parse(pWin.localStorage.getItem(keyW) || "{}") || {};
+                saved = JSON.parse(pWin.localStorage.getItem(STORAGE_KEY) || "{}") || {};
             } catch (err) {
                 saved = {};
             }
@@ -13185,7 +13259,7 @@ def _emitir_js_tabela_raiox():
                     const obj = {};
                     widthsNow.forEach(function(w, i) { obj[i] = w; });
                     try {
-                        pWin.localStorage.setItem(keyW, JSON.stringify(obj));
+                        pWin.localStorage.setItem(STORAGE_KEY, JSON.stringify(obj));
                     } catch (e) {}
                 });
 
@@ -13235,7 +13309,7 @@ def _emitir_js_tabela_raiox():
                             obj[i] = Math.max(40, Math.round(parseFloat(c.style.width) || ths[i].getBoundingClientRect().width));
                         });
                         try {
-                            pWin.localStorage.setItem(keyW, JSON.stringify(obj));
+                            pWin.localStorage.setItem(STORAGE_KEY, JSON.stringify(obj));
                         } catch (e) {}
                     }
 
@@ -13495,14 +13569,6 @@ def _emitir_js_tabela_raiox():
             if (tabBtn) {
                 setTimeout(function() { if (pWin.__initValTableResize) pWin.__initValTableResize(); }, 60);
                 setTimeout(function() { if (pWin.__initValTableResize) pWin.__initValTableResize(); }, 220);
-            }
-
-            const secHead = e.target && e.target.closest ? e.target.closest("[data-sec-toggle]") : null;
-            if (secHead) {
-                e.preventDefault();
-                e.stopPropagation();
-                sendBridgeInput("cart_raiox_bridge_input", "__SECAO__|" + Date.now());
-                return;
             }
 
             const chk = e.target && e.target.closest ? e.target.closest(".comp-chk-btn") : null;
@@ -15150,105 +15216,22 @@ with tab3:
     if not usuario_atual:
         render_tela_login(key_prefix="tab_cart")
     else:
-        c_head, c_btn_sync = st.columns([2.4, 1.6], vertical_alignment="center")
+        c_head, c_btn_sync, c_btn_top = st.columns([2.4, 1.3, 1.3], vertical_alignment="center")
         with c_head:
             st.subheader(f"💼 Minha Carteira — {usuario_atual}")
         with c_btn_sync:
             if st.button("🔄 Sincronizar (Open Finance)", use_container_width=True, key="btn_sync_top", help="Sincronizar investimentos via Open Finance (Pluggy / Nubank, PicPay, Banco BV...)"):
                 modal_sincronizar_pluggy(tickers_b3)
-
-        with st.expander(f"🧾 Lançamentos ({len(st.session_state['lancamentos'])}), Importar B3 (.xlsx) & Backup CSV", expanded=False):
-            if st.session_state["lancamentos"]:
-                df_l = pd.DataFrame(st.session_state["lancamentos"])
-                st.dataframe(df_l, use_container_width=True)
-                c_del, c_limp, c_dl = st.columns([2, 1, 1.2], vertical_alignment="bottom")
-                with c_del:
-                    op_del = []
-                    for i, x in enumerate(st.session_state["lancamentos"]):
-                        if _eh_renda_fixa(x.get("tipo_ativo", "")):
-                            acao_lbl = "Aplicação" if x.get("tipo", "C") == "C" else "Resgate"
-                            op_del.append(f"{i}: {x['data']} | {acao_lbl} R$ {fmt_num(float(x['qtd']) * float(x['preco']))} {x['ticker']}")
-                        else:
-                            acao_lbl = "Compra" if x.get("tipo", "C") == "C" else "Venda"
-                            op_del.append(f"{i}: {x['data']} | {acao_lbl} {x['qtd']:g} {x['ticker']} @ R$ {x['preco']:.2f}")
-                    esc_del = st.selectbox("Excluir lançamento:", ["—"] + op_del)
-                    if esc_del != "—" and st.button("🗑️ Excluir"):
-                        idx_d = int(esc_del.split(":")[0])
-                        st.session_state["lancamentos"].pop(idx_d)
-                        salvar_dados_usuario_nuvem()
-                        st.rerun()
-                with c_limp:
-                    if st.button("🧹 Limpar Tudo"):
-                        st.session_state["lancamentos"] = []
-                        salvar_dados_usuario_nuvem()
-                        st.rerun()
-                with c_dl:
-                    st.download_button(
-                        "📥 Baixar CSV",
-                        data=df_l.to_csv(index=False).encode("utf-8"),
-                        file_name="lancamentos_carteira_b3.csv",
-                        mime="text/csv",
-                        use_container_width=True,
-                    )
-
-            st.markdown("##### 📥 Importar Extrato da B3 (.xlsx) ou Backup (.csv)")
-            st.caption(
-                "💡 **Como baixar suas ações (Nubank e outras corretoras):** acesse **investidor.b3.com.br** → "
-                "**Extratos** → **Negociação** (recomendado para Preço Médio exato) ou **Posição** (inclui Ações, FIIs, ETFs, BDRs e CDBs registrados na B3) e baixe em **Excel (.xlsx)**."
-            )
-            modo_imp = st.radio(
-                "Modo de importação:",
-                ["Mesclar com lançamentos atuais (evita duplicatas)", "Substituir toda a carteira"],
-                index=0,
-                horizontal=True,
-                key="cart_modo_import",
-            )
-            arqs_imp = st.file_uploader(
-                "📤 Enviar arquivo(s) da B3 (.xlsx) ou Backup (.csv):",
-                type=["xlsx", "xls", "csv"],
-                accept_multiple_files=True,
-                key="cart_uploader_arquivos",
-            )
-            if arqs_imp:
-                if st.button("⚡ Processar e Importar Arquivo(s)", type="primary", key="btn_processar_import"):
-                    try:
-                        set_acoes_b3 = {a["ticker"] for a in todos_ativos}
-                        novos_totais: list[dict] = []
-                        avisos_totais: list[str] = []
-                        for arq_u in arqs_imp:
-                            itens_a, av_a = _importar_arquivo_carteira(arq_u.getvalue(), arq_u.name, set_acoes_b3)
-                            novos_totais.extend(itens_a)
-                            avisos_totais.extend(f"[{arq_u.name}] {msg}" for msg in av_a)
-
-                        if modo_imp.startswith("Mesclar"):
-                            nova_cart, n_add, n_ign = _mesclar_lancamentos(st.session_state["lancamentos"], novos_totais)
-                            st.session_state["lancamentos"] = nova_cart
-                            resumo_msg = f"Importação concluída: **{n_add}** novo(s) lançamento(s) adicionado(s) e **{n_ign}** duplicata(s) ignorada(s)."
-                        else:
-                            st.session_state["lancamentos"] = novos_totais
-                            resumo_msg = f"Carteira substituída com **{len(novos_totais)}** lançamento(s) importado(s)."
-
-                        salvar_dados_usuario_nuvem()
-                        st.session_state["_cart_import_feedback"] = (resumo_msg, avisos_totais)
-                        st.rerun()
-                    except Exception as exc:
-                        st.error(f"Erro ao importar arquivo: {exc}")
-
-            fb_imp = st.session_state.pop("_cart_import_feedback", None)
-            if fb_imp:
-                st.success(fb_imp[0])
-                for av_m in fb_imp[1]:
-                    st.info(av_m)
-
-        if st.button("➕ Adicionar Lançamento", type="primary", use_container_width=True, key="btn_add_top"):
-            modal_adicionar_lancamento(tickers_b3)
+        with c_btn_top:
+            if st.button("➕ Adicionar Lançamento", type="primary", use_container_width=True, key="btn_add_top"):
+                modal_adicionar_lancamento(tickers_b3)
 
         posicoes_rv = {t: p for t, p in posicoes_carteira.items() if not _eh_renda_fixa(p.get("tipo_ativo", ""))}
         lotes_rf_ativos = consolidar_lotes_rf(st.session_state["lancamentos"])
         if not posicoes_rv and not lotes_rf_ativos:
             st.info(
                 "Sua carteira ainda está vazia. Clique em **➕ Adicionar Lançamento** ou abra "
-                "**🧾 Lançamentos, Importar B3 (.xlsx) & Backup CSV** acima para subir seu extrato da B3!"
+                "**🧾 Lançamentos, Importar B3 (.xlsx) & Backup CSV** abaixo para subir seu extrato da B3!"
             )
         else:
             mapa_todos = {a["ticker"]: a for a in todos_ativos}
@@ -15270,8 +15253,6 @@ with tab3:
                 faltantes_ci = tuple(t for t in tickers_cart if t not in dados_i10)
                 if faltantes_ci:
                     dados_i10.update(buscar_investidor10_lote(faltantes_ci))
-                if ibov_ret_30d_global is None:
-                    ibov_ret_30d_global = buscar_ret_ibov_30d()
                 hist_cart = buscar_divs_e_precos_carteira(tickers_cart)
                 mapa_setores_full = carregar_mapa_todos_setores()
             else:
@@ -15519,11 +15500,11 @@ with tab3:
                 "div[data-testid='stAppViewContainer'] div[role='tabpanel']:has(.cart-sec-card) div[data-testid='stElementContainer']:has([data-testid='stMarkdownContainer']>style:only-child){"
                 "display:none!important;margin:0!important;padding:0!important;height:0!important;}"
                 "div[data-testid='stAppViewContainer'] div[role='tabpanel']:has(.cart-sec-card) div[data-testid='stVerticalBlock']:not([data-testid='stColumn'] *):not([data-testid='stExpander'] *){"
-                "gap:18px!important;row-gap:18px!important;}"
+                "gap:26px!important;row-gap:26px!important;}"
                 "div[data-testid='stAppViewContainer'] div[role='tabpanel']:has(.cart-sec-card) div[data-testid='stHorizontalBlock']:not([data-testid='stColumn'] *):not([data-testid='stExpander'] *){"
-                "gap:18px!important;column-gap:18px!important;row-gap:18px!important;margin-bottom:0!important;}"
+                "gap:26px!important;column-gap:26px!important;row-gap:26px!important;margin-bottom:0!important;}"
                 "div[data-testid='stAppViewContainer'] div[role='tabpanel']:has(.cart-sec-card) div[data-testid='stMarkdownContainer']>div[style*='grid-template-columns']{"
-                "gap:18px!important;column-gap:18px!important;row-gap:18px!important;}"
+                "gap:26px!important;column-gap:26px!important;row-gap:26px!important;}"
                 "details.cart-sec-card{border:1px solid rgba(148,163,184,0.26);border-radius:14px;background:rgba(255,255,255,0.02);margin:0;overflow:hidden;box-shadow:0 4px 16px rgba(0,0,0,0.22);box-sizing:border-box;width:100%;}"
                 "details.cart-sec-card>summary.cart-sec-summary{list-style:none;cursor:pointer;outline:none;user-select:none;padding:13px 18px;background:linear-gradient(90deg,rgba(255,255,255,0.04) 0%,rgba(15,23,42,0.50) 100%);display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;transition:background 0.15s ease;}"
                 "details.cart-sec-card>summary.cart-sec-summary:hover{background:linear-gradient(90deg,rgba(255,255,255,0.065) 0%,rgba(30,41,59,0.58) 100%);}"
@@ -15541,10 +15522,6 @@ with tab3:
                 ".cart-sec-pill{display:inline-flex;align-items:center;gap:4px;padding:2px 10px;border-radius:999px;font-size:13px;font-weight:700;line-height:1.3;white-space:nowrap;}"
                 ".cart-sec-chev{width:30px;height:30px;border-radius:50%;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.14);color:#cbd5e1;display:inline-flex;align-items:center;justify-content:center;font-size:14px;transition:transform 0.18s ease,background 0.15s ease;flex-shrink:0;}"
                 "details.cart-sec-card:not([open]) .cart-sec-chev{transform:rotate(180deg);}"
-                # sem a margem negativa do markdown, os blocos não invadem o espaço uns dos outros
-                "div[data-testid='stAppViewContainer'] div[role='tabpanel']:has(.cart-sec-card) div[data-testid='stMarkdownContainer']:not([data-testid='stExpander'] *){margin-bottom:0!important;}"
-                # tabela de Ações e blocos do Raio-X ficam colados (sem o espaçamento das seções)
-                "div[data-testid='stAppViewContainer'] div[role='tabpanel']:has(.cart-sec-card) div[data-testid='stVerticalBlock']:not([data-testid='stColumn'] *):not([data-testid='stExpander'] *):has(> div[data-testid='stElementContainer'] .raiox-table-host),div[data-testid='stAppViewContainer'] div[role='tabpanel']:has(.cart-sec-card) div[data-testid='stVerticalBlock']:not([data-testid='stColumn'] *):not([data-testid='stExpander'] *):has(> div.element-container .raiox-table-host),div[data-testid='stAppViewContainer'] div[role='tabpanel']:has(.cart-sec-card) div[data-testid='stVerticalBlock']:not([data-testid='stColumn'] *):not([data-testid='stExpander'] *):has(> div[data-testid='stElementContainer'] .raiox-blocks-host),div[data-testid='stAppViewContainer'] div[role='tabpanel']:has(.cart-sec-card) div[data-testid='stVerticalBlock']:not([data-testid='stColumn'] *):not([data-testid='stExpander'] *):has(> div.element-container .raiox-blocks-host){gap:0!important;row-gap:0!important;}"
                 ".cart-wrap{width:100%;overflow-x:auto;overflow-y:hidden;margin:0;}"
                 ".cart-table{width:100%;border-collapse:collapse;font-size:13px;line-height:1.4;margin:0;}"
                 ".cart-table th{position:relative;user-select:none;background-color:rgba(128,128,128,0.15);text-align:left;padding:9px 10px;border-bottom:1px solid rgba(148,163,184,0.28);border-right:1px solid rgba(128,128,128,0.22);font-weight:600;font-size:12px;overflow:hidden;text-overflow:ellipsis;}"
@@ -15587,17 +15564,17 @@ with tab3:
                 rent_rv_bg, rent_rv_fg, rent_rv_bd, seta_rent_rv = "rgba(148,163,184,0.14)", "#ffffff", "rgba(148,163,184,0.34)", "—"
 
             if itens_tabela_cart:
+                rows_c = []
                 fav_set_c = set(st.session_state.get("favoritos", []))
-
-                def _montar_linha_cart(r: dict) -> str:
+                for r in itens_tabela_cart:
                     cot = r["cotacao"]
                     pct_cart = (r["saldo"] / total_atual * 100) if total_atual > 0 else 0.0
 
                     pm_rnd = round(float(r["pm"]), 2)
                     cot_rnd = round(float(cot), 2)
-                    if pm_rnd < cot_rnd:
+                    if pm_rnd > cot_rnd:
                         cor_pm = "#22c55e"
-                    elif pm_rnd > cot_rnd:
+                    elif pm_rnd < cot_rnd:
                         cor_pm = "#ef4444"
                     else:
                         cor_pm = "#ffffff"
@@ -15606,19 +15583,38 @@ with tab3:
                     var_html_c = _fmt_pct_sinal_cart(r["var_pct"], 2)
                     rent_html_c = _fmt_pct_sinal_cart(r["rent_pct"], 2)
 
-                    pl_html_c = fmt_num(r["pl"]) if r["pl"] is not None else "N/A"
+                    if r["pl"] is not None:
+                        pl_html_c = f"<span style='color:{_cor_sinal_cart(r['pl'], 2)}; font-weight:600;'>{fmt_num(r['pl'])}</span>"
+                    else:
+                        pl_html_c = "N/A"
                     if r["pvp"] is not None:
                         cor_pvp = "#22c55e" if r["pvp"] < 1 else "#ef4444"
                         pvp_html = f"<span style='color:{cor_pvp}; font-weight:600;'>{fmt_num(r['pvp'])} {'🟢' if r['pvp'] < 1 else '🔴'}</span>"
                     else:
                         pvp_html = "N/A"
-                    roe_html_c = f"{fmt_num(r['roe'], 1)}%" if r["roe"] is not None else "N/A"
-                    dy_html_c = f"{fmt_num(r['dy_12m'])}%"
-                    lpa_html_c = f"R$ {fmt_num(r['lpa'])}" if r["lpa"] is not None else "N/A"
-                    vpa_html_c = f"R$ {fmt_num(r['vpa'])}" if r["vpa"] is not None else "N/A"
-                    dpa12_html_c = f"R$ {fmt_num(r['dpa_12m'])}"
-                    dpa6_html_c = f"R$ {fmt_num(r['dpa_med_6a'])}" if r["dpa_med_6a"] is not None else "—"
-                    dpap_html_c = f"R$ {fmt_num(r['dpa_proj'])}" if r["dpa_proj"] is not None else "—"
+                    if r["roe"] is not None:
+                        roe_html_c = f"<span style='color:{_cor_sinal_cart(r['roe'], 1)}; font-weight:600;'>{fmt_num(r['roe'], 1)}%</span>"
+                    else:
+                        roe_html_c = "N/A"
+                    dy_html_c = f"<span style='color:{_cor_sinal_cart(r['dy_12m'], 2)}; font-weight:600;'>{fmt_num(r['dy_12m'])}%</span>"
+
+                    if r["lpa"] is not None:
+                        lpa_html_c = f"<span style='color:{_cor_sinal_cart(r['lpa'], 2)}; font-weight:600;'>R$ {fmt_num(r['lpa'])}</span>"
+                    else:
+                        lpa_html_c = "N/A"
+                    if r["vpa"] is not None:
+                        vpa_html_c = f"<span style='color:{_cor_sinal_cart(r['vpa'], 2)}; font-weight:600;'>R$ {fmt_num(r['vpa'])}</span>"
+                    else:
+                        vpa_html_c = "N/A"
+                    dpa12_html_c = f"<span style='color:{_cor_sinal_cart(r['dpa_12m'], 2)}; font-weight:600;'>R$ {fmt_num(r['dpa_12m'])}</span>"
+                    if r["dpa_med_6a"] is not None:
+                        dpa6_html_c = f"<span style='color:{_cor_sinal_cart(r['dpa_med_6a'], 2)}; font-weight:600;'>R$ {fmt_num(r['dpa_med_6a'])}</span>"
+                    else:
+                        dpa6_html_c = "—"
+                    if r["dpa_proj"] is not None:
+                        dpap_html_c = f"<span style='color:{_cor_sinal_cart(r['dpa_proj'], 2)}; font-weight:600;'>R$ {fmt_num(r['dpa_proj'])}</span>"
+                    else:
+                        dpap_html_c = "—"
                     sufixo_6a = "*" if 0 < r["anos_hist"] < 6 else ""
 
                     nome_esc_c = html.escape(r["nome"])
@@ -15628,8 +15624,9 @@ with tab3:
                     logo_c = html_logo_ativo(r["ticker"], r.get("logo_i10", ""), size=36, radius=7)
                     qtd_fmt = int(r["qtd"]) if float(r["qtd"]).is_integer() else r["qtd"]
 
-                    return (
-                        f"<td class='col-sticky-1'><div style='display:flex; align-items:center; gap:10px;'>{logo_c}<div style='min-width:0;'><span style='color:#60a5fa; font-weight:700;'>{html.escape(r['ticker'])}</span>{estrela_c}<br><small style='opacity:0.88;'>{nome_esc_c}</small>{setor_badge_c}</div></div></td>"
+                    rows_c.append(
+                        "<tr>"
+                        f"<td><div style='display:flex; align-items:center; gap:10px;'>{logo_c}<div style='min-width:0;'><span style='color:#60a5fa; font-weight:700;'>{html.escape(r['ticker'])}</span>{estrela_c}<br><small style='opacity:0.88;'>{nome_esc_c}</small>{setor_badge_c}</div></div></td>"
                         f"<td>Qtd: <strong>{qtd_fmt}</strong><br>PM: {pm_html}<br>Atual: <strong>R$ {fmt_num(cot)}</strong></td>"
                         f"<td>Saldo: <strong>R$ {fmt_num(r['saldo'])}</strong><br>Peso: {fmt_num(pct_cart, 1)}%<br>Var: {var_html_c} | Rent: {rent_html_c}</td>"
                         f"<td>P/L: {pl_html_c}<br>P/VP: {pvp_html}<br>ROE: {roe_html_c} | DY: {dy_html_c}</td>"
@@ -15638,21 +15635,29 @@ with tab3:
                         f"<td>{html_preco_ms(r['pt_proj'], cot)}</td>"
                         f"<td>{html_preco_ms(r['pt_bazin'], cot)}</td>"
                         f"<td>{html_preco_ms(r['graham'], cot)}</td>"
+                        "</tr>"
                     )
 
-                thead_rv_html = (
-                    "<thead><tr>"
-                    "<th class='col-sticky-0' style='text-align:center;' title='Marque os ativos para comparar lado a lado na aba Comparar Ativos'>⚖️</th>"
-                    "<th class='col-sticky-1'>Ativo / Setor</th><th>Posição<br><small>(Qtd | PM | Atual)</small></th>"
+                corpo_rv_html = (
+                    "<div class='cart-wrap'><table class='cart-table' data-cart-resize-key='painel_b3_cart_rv_col_widths_v1'><thead><tr>"
+                    "<th>Ativo / Setor</th><th>Posição<br><small>(Qtd | PM | Atual)</small></th>"
                     "<th>Saldo & Retorno<br><small>(Peso | Var. | Rent.)</small></th>"
                     "<th>Indicadores<br><small>(P/L | P/VP | ROE | DY)</small></th>"
                     "<th>Dados Base<br><small>(LPA | VPA | DPAs)</small></th>"
                     "<th>PT Médio (6a) & MS</th><th>PT Projetivo & MS</th>"
                     "<th>PT Bazin (12m) & MS</th><th>Graham & MS</th>"
-                    "</tr></thead>"
+                    f"</tr></thead><tbody>{''.join(rows_c)}</tbody></table></div>"
+                )
+            else:
+                corpo_rv_html = (
+                    "<div style='padding:14px 18px; font-size:13px; color:rgba(203,213,225,0.78);'>"
+                    "Nenhuma ação na carteira."
+                    "</div>"
                 )
 
-            html_head_rv = (
+            html_card_rv = (
+                "<details class='cart-sec-card' open>"
+                "<summary class='cart-sec-summary' title='Clique para minimizar ou maximizar'>"
                 "<div class='cart-sec-left'>"
                 "<span class='cart-sec-grip'>⋮⋮</span>"
                 "<span class='cart-sec-icon' style='background:rgba(245,158,11,0.14); border:1.5px solid rgba(245,158,11,0.55); color:#fbbf24;'>S</span>"
@@ -15681,81 +15686,11 @@ with tab3:
                 "</div>"
                 "<span class='cart-sec-chev'>⌃</span>"
                 "</div>"
+                "</summary>"
+                f"{corpo_rv_html}"
+                "</details>"
             )
-
-            if itens_tabela_cart:
-                def _ao_clicar_comparar_cart():
-                    raw_cc = st.session_state.get("cart_comp_bridge", "").strip().upper()
-                    st.session_state["cart_comp_bridge"] = ""
-                    tk_cc = raw_cc.split("|")[0].strip()
-                    if not tk_cc or tk_cc not in tickers_b3:
-                        return
-                    sel_cc = list(st.session_state.get("comp_selecionados", []))
-                    if tk_cc in sel_cc:
-                        sel_cc.remove(tk_cc)
-                    else:
-                        sel_cc.append(tk_cc)
-                    st.session_state["comp_selecionados"] = sel_cc
-                    st.session_state["ms_comp"] = sel_cc
-
-                st.text_input(
-                    "cart_comp_bridge_input",
-                    key="cart_comp_bridge",
-                    label_visibility="collapsed",
-                    on_change=_ao_clicar_comparar_cart,
-                )
-                st.markdown(_CSS_TABELA_RAIOX + _CSS_CARTEIRA_ACOES, unsafe_allow_html=True)
-
-                comp_set_c = set(st.session_state.get("comp_selecionados", []))
-                if comp_set_c:
-                    c_info_cmp_c, c_btn_cmp_c = st.columns([4, 1], vertical_alignment="center")
-                    with c_info_cmp_c:
-                        st.info(
-                            f"⚖️ **{len(comp_set_c)} ativo(s) selecionado(s) para comparar:** "
-                            f"{', '.join(st.session_state['comp_selecionados'])} — "
-                            "acesse a aba **⚖️ Comparar Ativos** para visualizar (e adicionar mais se quiser)."
-                        )
-                    with c_btn_cmp_c:
-                        if st.button("🧹 Limpar seleção", key="btn_limpar_comp_cart", use_container_width=True):
-                            st.session_state["comp_selecionados"] = []
-                            st.session_state["ms_comp"] = []
-                            st.rerun()
-
-                if st.button(
-                    "🏆 Rankear carteira (score, IFR e notícias)",
-                    key="btn_rankear_cart",
-                    help="Calcula o ranking e busca as notícias das ações da carteira para completar o Raio-X.",
-                ):
-                    modal_confirmar_rankear([r["ticker"] for r in itens_tabela_cart], mesclar=True)
-
-                posicao_rk = {
-                    r["ticker"]: n for n, r in enumerate(
-                        sorted((r for r in itens_tabela_cart if r.get("_rankeado")), key=lambda x: x["score_geral"], reverse=True), 1
-                    )
-                }
-                itens_rx_cart = [
-                    {**r, "score_ativo": r["score_geral"], "pos_ranking": posicao_rk.get(r["ticker"])} for r in itens_tabela_cart
-                ]
-                tickers_rx_cart = [r["ticker"] for r in itens_rx_cart]
-                render_tabela_e_raiox(
-                    itens_rx_cart,
-                    tickers_rx_cart,
-                    {r["ticker"]: r for r in itens_rx_cart},
-                    comp_set_c,
-                    "score_geral",
-                    scope="cart",
-                    montar_linha=_montar_linha_cart,
-                    thead_custom=thead_rv_html,
-                    secao_html=html_head_rv,
-                )
-            else:
-                st.markdown(
-                    "<details class='cart-sec-card' open><summary class='cart-sec-summary'>"
-                    f"{html_head_rv}</summary>"
-                    "<div style='padding:14px 18px; font-size:13px; color:rgba(203,213,225,0.78);'>Nenhuma ação na carteira.</div>"
-                    "</details>",
-                    unsafe_allow_html=True,
-                )
+            st.markdown(html_card_rv, unsafe_allow_html=True)
 
             itens_tabela_rf.sort(key=lambda x: x["valor_liquido"], reverse=True)
             rent_rf_tot_pct = ((total_liquido_rf / total_investido_rf) - 1) * 100 if total_investido_rf > 0 else 0.0
@@ -16203,7 +16138,7 @@ with tab3:
                             "</div></div>"
                             "</div>"
                         )
-                        st.markdown(kpis_ap_html, unsafe_allow_html=True)
+                        st.markdown(f"<div style='padding-bottom:18px;'>{kpis_ap_html}</div>", unsafe_allow_html=True)
 
                         def _pill_veredito_ap(ver_txt: str) -> str:
                             v = str(ver_txt or "")
@@ -16288,8 +16223,304 @@ with tab3:
                             unsafe_allow_html=True,
                         )
 
+            if itens_tabela_cart:
+                if "cart_tab_modo_score_val" not in st.session_state or st.session_state["cart_tab_modo_score_val"] not in MODO_SCORE_OPCOES:
+                    st.session_state["cart_tab_modo_score_val"] = list(MODO_SCORE_OPCOES.keys())[0]
+                if "cart_tab_filtro_ver_tab" not in st.session_state:
+                    st.session_state["cart_tab_filtro_ver_tab"] = []
+
+                _ord_keys_c = list(_TAB1_ORD_OPCOES.keys())
+                if "cart_tab_ord_col" not in st.session_state or st.session_state["cart_tab_ord_col"] not in _ord_keys_c:
+                    st.session_state["cart_tab_ord_col"] = _ord_keys_c[0]
+                if "cart_tab_ord_dir" not in st.session_state or st.session_state["cart_tab_ord_dir"] not in _TAB1_DIR_OPCOES:
+                    st.session_state["cart_tab_ord_dir"] = _TAB1_DIR_OPCOES[1 if st.session_state["cart_tab_ord_col"] in ("P/L", "P/VP", "Ticker (A-Z)") else 0]
+                if "cart_tab_max_linhas" not in st.session_state:
+                    st.session_state["cart_tab_max_linhas"] = 50
+
+                _chave_sc_cart = MODO_SCORE_OPCOES.get(st.session_state["cart_tab_modo_score_val"], "score_geral")
+                _res_cart_ord = sorted(
+                    itens_tabela_cart,
+                    key=lambda x: (1 if x.get("_rankeado") else 0, _score_ordem(x, _chave_sc_cart), _score_ordem(x, "score_lp"), _score_ordem(x, "score_geral")),
+                    reverse=True,
+                )
+                _idx_rk_cart = 0
+                resultados_cart_tab = []
+                for _rc in _res_cart_ord:
+                    if _rc.get("_rankeado"):
+                        _idx_rk_cart += 1
+                        _pos_rk_c = _idx_rk_cart
+                    else:
+                        _pos_rk_c = None
+                    _it_c_tab = {**_rc, "pos_ranking": _pos_rk_c, "score_ativo": _rc[_chave_sc_cart]}
+                    if not _rc.get("_rankeado"):
+                        _it_c_tab["_ord_score_ativo"] = _score_ordem(_rc, _chave_sc_cart)
+                    resultados_cart_tab.append(_it_c_tab)
+
+                _ver_cart = st.session_state["cart_tab_filtro_ver_tab"]
+                if _ver_cart:
+                    _ver_pref_c = tuple(" ".join(v.split()[:2]) for v in _ver_cart)
+                    resultados_cart_tab = [r for r in resultados_cart_tab if str(r.get("veredito", "")).startswith(_ver_pref_c)]
+
+                def _ao_clicar_comparar_cart():
+                    raw_cc = st.session_state.get("cart_comp_bridge", "").strip().upper()
+                    st.session_state["cart_comp_bridge"] = ""
+                    if not raw_cc:
+                        return
+                    tk_cc = raw_cc.split("|")[0].strip()
+                    if not tk_cc:
+                        return
+                    sel_cc = list(st.session_state.get("comp_selecionados", []))
+                    if tk_cc in sel_cc:
+                        sel_cc.remove(tk_cc)
+                    else:
+                        sel_cc.append(tk_cc)
+                    st.session_state["comp_selecionados"] = sel_cc
+                    st.session_state["ms_comp"] = sel_cc
+
+                def _ao_clicar_rankear_cart():
+                    raw_rkc = st.session_state.get("cart_rank_bridge", "").strip()
+                    st.session_state["cart_rank_bridge"] = ""
+                    if not raw_rkc:
+                        return
+                    st.session_state["_abrir_modal_rankear_cart"] = True
+
+                st.text_input(
+                    "cart_comp_bridge_input",
+                    key="cart_comp_bridge",
+                    label_visibility="collapsed",
+                    on_change=_ao_clicar_comparar_cart,
+                )
+                st.text_input(
+                    "cart_rank_bridge_input",
+                    key="cart_rank_bridge",
+                    label_visibility="collapsed",
+                    on_change=_ao_clicar_rankear_cart,
+                )
+                if st.session_state.pop("_abrir_modal_rankear_cart", False):
+                    modal_confirmar_rankear(list(st.session_state.get("_cart_exibir_tickers", [])), mesclar=True)
+                st.markdown(_CSS_TABELA_RAIOX, unsafe_allow_html=True)
+
+                with st.expander(f"📋 Tabela Comparativa ({len(resultados_cart_tab)} ativos no filtro) — clique para minimizar/maximizar | clique em qualquer linha para abrir/fechar o Raio-X", expanded=True):
+                    with st.container(border=True):
+                        st.markdown(
+                            "<span class='painel-analise-host' style='display:none;'></span>"
+                            + _CSS_PAINEL_ANALISE,
+                            unsafe_allow_html=True,
+                        )
+                        c_pa_tit_c, c_pa_dic_c = st.columns([3.5, 1.0], vertical_alignment="center")
+                        with c_pa_tit_c:
+                            st.markdown("<div style='font-size:13.5px; font-weight:700; letter-spacing:0.5px; line-height:1.2;'>MODO DE ANÁLISE</div>", unsafe_allow_html=True)
+                        with c_pa_dic_c:
+                            st.markdown("<span class='painel-link-host' style='display:none;'></span>", unsafe_allow_html=True)
+                            if st.button("📖 Dicionário", key="btn_dic_cart_tab"):
+                                modal_dicionario()
+
+                        modos_ui_c = [
+                            ("🏆 Geral", "🏆 Geral (Melhor Compra Equilibrada)"),
+                            ("🏛️ Longo Prazo", "🏛️ Longo Prazo (Fundamentos & Dividendos)"),
+                            ("⚡ Curto Prazo", "⚡ Curto Prazo (Timing & Catalisadores)"),
+                        ]
+                        cols_modo_ui_c = st.columns(3, gap="small")
+                        for idx_mc, (col_mc, (lbl_curto_mc, lbl_full_mc)) in enumerate(zip(cols_modo_ui_c, modos_ui_c)):
+                            with col_mc:
+                                if idx_mc == 0:
+                                    st.markdown("<span class='painel-modo-host' style='display:none;'></span>", unsafe_allow_html=True)
+                                eh_modo_sel_c = (st.session_state["cart_tab_modo_score_val"] == lbl_full_mc)
+                                if st.button(
+                                    lbl_curto_mc,
+                                    key=f"btn_modo_cart_ui_{idx_mc}",
+                                    type="primary" if eh_modo_sel_c else "secondary",
+                                    use_container_width=True,
+                                ):
+                                    if not eh_modo_sel_c:
+                                        st.session_state["cart_tab_modo_score_val"] = lbl_full_mc
+                                        st.rerun()
+
+                        st.markdown("<div style='margin:2px 0; border-top:1px solid rgba(128,128,128,0.22);'></div>", unsafe_allow_html=True)
+
+                        c_busca_c, c_ver_c, c_ord1_c, c_ord2_c, c_ord3_c = st.columns([1.35, 1.35, 1.25, 1.05, 0.8], vertical_alignment="bottom")
+                        with c_busca_c:
+                            busca_reset_id_c = st.session_state.get("cart_tab_busca_reset", 0)
+                            busca_key_c = "cart_busca_live" if busca_reset_id_c == 0 else f"cart_busca_live_{busca_reset_id_c}"
+                            if "value" in inspect.signature(st_keyup).parameters:
+                                busca_tabela_c = st_keyup("Buscar ativo", value="", placeholder="🔍 PETR, BBAS...", debounce=200, key=busca_key_c)
+                            else:
+                                busca_tabela_c = st_keyup("Buscar ativo", placeholder="🔍 PETR, BBAS...", debounce=200, key=busca_key_c)
+                        with c_ver_c:
+                            st.multiselect(
+                                "Veredito",
+                                options=VEREDITOS_OPCOES,
+                                placeholder="Todos os vereditos",
+                                key="cart_tab_filtro_ver_tab",
+                            )
+                        with c_ord1_c:
+                            col_escolhida_c = st.selectbox(
+                                "Ordenar por",
+                                _ord_keys_c,
+                                key="cart_tab_ord_col",
+                                format_func=lambda x: x.split(" (")[0],
+                            )
+                        with c_ord2_c:
+                            direcao_c = st.selectbox(
+                                "Ordem",
+                                _TAB1_DIR_OPCOES,
+                                key="cart_tab_ord_dir",
+                                format_func=lambda x: x.split(" (")[0],
+                            )
+                        with c_ord3_c:
+                            max_linhas_c = st.number_input("Exibir", min_value=0, max_value=1000, step=10, key="cart_tab_max_linhas")
+
+                        lista_tab_c = resultados_cart_tab
+                        if busca_tabela_c and busca_tabela_c.strip():
+                            termo_c = busca_tabela_c.strip().upper()
+                            lista_tab_c = [r for r in resultados_cart_tab if termo_c in r["ticker"] or termo_c in r["nome"].upper()]
+
+                        chave_ord_c = _TAB1_ORD_OPCOES[col_escolhida_c]
+                        reverso_c = direcao_c.startswith("Decrescente")
+                        _cart_tem_rk = any(r.get("_rankeado") for r in lista_tab_c)
+                        if chave_ord_c in ("score_ativo", "score_geral", "score_lp", "score_cp") and _cart_tem_rk:
+                            rk_part_c = sort_resultados([r for r in lista_tab_c if r.get("_rankeado")], chave_ord_c, reverso_c)
+                            un_part_c = sort_resultados([r for r in lista_tab_c if not r.get("_rankeado")], chave_ord_c, reverso_c)
+                            resultados_ordenados_c = rk_part_c + un_part_c
+                        else:
+                            resultados_ordenados_c = sort_resultados(lista_tab_c, chave_ord_c, reverso_c)
+                        exibir_c = resultados_ordenados_c if max_linhas_c == 0 else resultados_ordenados_c[:int(max_linhas_c)]
+                        st.session_state["_cart_exibir_tickers"] = [r["ticker"] for r in exibir_c]
+
+                        c_ft_cnt_c, c_ft_limp_c = st.columns([3.0, 1.2], vertical_alignment="center")
+                        with c_ft_cnt_c:
+                            st.markdown(f"<div style='font-size:13px; opacity:0.75;'>{len(exibir_c)} de {len(lista_tab_c)} ativos</div>", unsafe_allow_html=True)
+                        with c_ft_limp_c:
+                            st.markdown("<span class='painel-link-host' style='display:none;'></span>", unsafe_allow_html=True)
+                            if st.button("Limpar filtros ↺", key="btn_limpar_filtros_cart_tab"):
+                                st.session_state["cart_tab_busca_reset"] = st.session_state.get("cart_tab_busca_reset", 0) + 1
+                                st.session_state["cart_tab_filtro_ver_tab"] = []
+                                st.session_state["cart_tab_ord_col"] = _ord_keys_c[0]
+                                st.session_state["cart_tab_ord_dir"] = _TAB1_DIR_OPCOES[0]
+                                st.session_state["cart_tab_max_linhas"] = 50
+                                st.rerun()
+
+                    mapa_res_cart = {r["ticker"]: r for r in resultados_cart_tab}
+                    if not exibir_c:
+                        st.warning("Nenhum ativo corresponde à busca digitada na tabela.")
+                    else:
+                        comp_set_c = set(st.session_state.get("comp_selecionados", []))
+                        if comp_set_c:
+                            c_info_cmp_c, c_btn_cmp_c = st.columns([4, 1], vertical_alignment="center")
+                            with c_info_cmp_c:
+                                st.info(
+                                    f"⚖️ **{len(comp_set_c)} ativo(s) selecionado(s) para comparar:** "
+                                    f"{', '.join(st.session_state['comp_selecionados'])} — "
+                                    "acesse a aba **⚖️ Comparar Ativos** para visualizar (e adicionar mais se quiser)."
+                                )
+                            with c_btn_cmp_c:
+                                if st.button("🧹 Limpar seleção", key="btn_limpar_comp_cart", use_container_width=True):
+                                    st.session_state["comp_selecionados"] = []
+                                    st.session_state["ms_comp"] = []
+                                    st.rerun()
+
+                        render_tabela_e_raiox(
+                            exibir_c,
+                            [r["ticker"] for r in exibir_c],
+                            mapa_res_cart,
+                            comp_set_c,
+                            _chave_sc_cart,
+                            scope="cart",
+                        )
+
             _emitir_js_tabela_raiox()
 
+        st.markdown("---")
+        c_l1, c_l2 = st.columns([3.5, 1.3], vertical_alignment="top")
+        with c_l2:
+            if st.button("🔄 Sincronizar (Open Finance)", use_container_width=True, key="btn_sync_bot"):
+                modal_sincronizar_pluggy(tickers_b3)
+            if st.button("➕ Adicionar Lançamento", type="primary", use_container_width=True, key="btn_add_bot"):
+                modal_adicionar_lancamento(tickers_b3)
+
+        with c_l1:
+            with st.expander(f"🧾 Lançamentos ({len(st.session_state['lancamentos'])}), Importar B3 (.xlsx) & Backup CSV", expanded=False):
+                if st.session_state["lancamentos"]:
+                    df_l = pd.DataFrame(st.session_state["lancamentos"])
+                    st.dataframe(df_l, use_container_width=True)
+                    c_del, c_limp, c_dl = st.columns([2, 1, 1.2], vertical_alignment="bottom")
+                    with c_del:
+                        op_del = []
+                        for i, x in enumerate(st.session_state["lancamentos"]):
+                            if _eh_renda_fixa(x.get("tipo_ativo", "")):
+                                acao_lbl = "Aplicação" if x.get("tipo", "C") == "C" else "Resgate"
+                                op_del.append(f"{i}: {x['data']} | {acao_lbl} R$ {fmt_num(float(x['qtd']) * float(x['preco']))} {x['ticker']}")
+                            else:
+                                acao_lbl = "Compra" if x.get("tipo", "C") == "C" else "Venda"
+                                op_del.append(f"{i}: {x['data']} | {acao_lbl} {x['qtd']:g} {x['ticker']} @ R$ {x['preco']:.2f}")
+                        esc_del = st.selectbox("Excluir lançamento:", ["—"] + op_del)
+                        if esc_del != "—" and st.button("🗑️ Excluir"):
+                            idx_d = int(esc_del.split(":")[0])
+                            st.session_state["lancamentos"].pop(idx_d)
+                            salvar_dados_usuario_nuvem()
+                            st.rerun()
+                    with c_limp:
+                        if st.button("🧹 Limpar Tudo"):
+                            st.session_state["lancamentos"] = []
+                            salvar_dados_usuario_nuvem()
+                            st.rerun()
+                    with c_dl:
+                        st.download_button(
+                            "📥 Baixar CSV",
+                            data=df_l.to_csv(index=False).encode("utf-8"),
+                            file_name="lancamentos_carteira_b3.csv",
+                            mime="text/csv",
+                            use_container_width=True,
+                        )
+
+                st.markdown("##### 📥 Importar Extrato da B3 (.xlsx) ou Backup (.csv)")
+                st.caption(
+                    "💡 **Como baixar suas ações (Nubank e outras corretoras):** acesse **investidor.b3.com.br** → "
+                    "**Extratos** → **Negociação** (recomendado para Preço Médio exato) ou **Posição** (inclui Ações, FIIs, ETFs, BDRs e CDBs registrados na B3) e baixe em **Excel (.xlsx)**."
+                )
+                modo_imp = st.radio(
+                    "Modo de importação:",
+                    ["Mesclar com lançamentos atuais (evita duplicatas)", "Substituir toda a carteira"],
+                    index=0,
+                    horizontal=True,
+                    key="cart_modo_import",
+                )
+                arqs_imp = st.file_uploader(
+                    "📤 Enviar arquivo(s) da B3 (.xlsx) ou Backup (.csv):",
+                    type=["xlsx", "xls", "csv"],
+                    accept_multiple_files=True,
+                    key="cart_uploader_arquivos",
+                )
+                if arqs_imp:
+                    if st.button("⚡ Processar e Importar Arquivo(s)", type="primary", key="btn_processar_import"):
+                        try:
+                            set_acoes_b3 = {a["ticker"] for a in todos_ativos}
+                            novos_totais: list[dict] = []
+                            avisos_totais: list[str] = []
+                            for arq_u in arqs_imp:
+                                itens_a, av_a = _importar_arquivo_carteira(arq_u.getvalue(), arq_u.name, set_acoes_b3)
+                                novos_totais.extend(itens_a)
+                                avisos_totais.extend(f"[{arq_u.name}] {msg}" for msg in av_a)
+
+                            if modo_imp.startswith("Mesclar"):
+                                nova_cart, n_add, n_ign = _mesclar_lancamentos(st.session_state["lancamentos"], novos_totais)
+                                st.session_state["lancamentos"] = nova_cart
+                                resumo_msg = f"Importação concluída: **{n_add}** novo(s) lançamento(s) adicionado(s) e **{n_ign}** duplicata(s) ignorada(s)."
+                            else:
+                                st.session_state["lancamentos"] = novos_totais
+                                resumo_msg = f"Carteira substituída com **{len(novos_totais)}** lançamento(s) importado(s)."
+
+                            salvar_dados_usuario_nuvem()
+                            st.session_state["_cart_import_feedback"] = (resumo_msg, avisos_totais)
+                            st.rerun()
+                        except Exception as exc:
+                            st.error(f"Erro ao importar arquivo: {exc}")
+
+                fb_imp = st.session_state.pop("_cart_import_feedback", None)
+                if fb_imp:
+                    st.success(fb_imp[0])
+                    for av_m in fb_imp[1]:
+                        st.info(av_m)
 
 st.markdown(
     "<style>"
@@ -16313,71 +16544,6 @@ st.markdown(
     "</style>",
     unsafe_allow_html=True,
 )
-
-_JS_ABAS_FIXAS = """
-<script>
-(function() {
-    const pWin = __USE_PARENT__ ? window.parent : window;
-    const pDoc = pWin.document;
-
-    function fixarAbas() {
-        const listas = Array.from(pDoc.querySelectorAll('[data-testid="stMain"] [role="tablist"], section.main [role="tablist"]'));
-        const lista = listas.find(function(el) { return !el.closest('[role="tabpanel"]'); });
-        if (!lista) return;
-        const raiz = lista.closest('[data-testid="stTabs"]');
-        if (!raiz) return;
-
-        // sobe até o elemento que é "irmão" do conteúdo das abas; é ele que precisa ficar fixo
-        let alvo = lista;
-        while (alvo.parentElement && alvo.parentElement !== raiz && !alvo.parentElement.querySelector('[role="tabpanel"]')) {
-            alvo = alvo.parentElement;
-        }
-
-        // overflow diferente de "visible" em um elemento pai impede o position: sticky
-        let pai = alvo.parentElement;
-        while (pai && !pai.matches('[data-testid="stMain"], section.main')) {
-            const cs = pWin.getComputedStyle(pai);
-            if (cs.overflowX !== "visible" || cs.overflowY !== "visible") {
-                pai.style.setProperty("overflow", "visible", "important");
-            }
-            pai = pai.parentElement;
-        }
-
-        const rolagem = alvo.closest('[data-testid="stMain"], section.main');
-        const header = pDoc.querySelector('header[data-testid="stHeader"]');
-        let topo = 0;
-        if (header && rolagem) {
-            const h = header.getBoundingClientRect();
-            if (h.height > 0) topo = Math.max(0, Math.round(h.bottom - rolagem.getBoundingClientRect().top));
-        }
-        const app = pDoc.querySelector('[data-testid="stAppViewContainer"]') || pDoc.body;
-        let fundo = pWin.getComputedStyle(app).backgroundColor;
-        if (!fundo || fundo === "transparent" || fundo === "rgba(0, 0, 0, 0)") {
-            fundo = pWin.getComputedStyle(pDoc.querySelector('[data-testid="stApp"]') || pDoc.body).backgroundColor;
-        }
-
-        alvo.style.setProperty("position", "sticky", "important");
-        alvo.style.setProperty("top", topo + "px", "important");
-        alvo.style.setProperty("z-index", "990", "important");
-        alvo.style.setProperty("background-color", fundo, "important");
-    }
-
-    pWin.__fixarAbasImpl = fixarAbas;
-    fixarAbas();
-    [150, 600, 1500].forEach(function(ms) { setTimeout(fixarAbas, ms); });
-    if (!pWin.__abasFixasObserver) {
-        let timer = null;
-        const agendar = function() {
-            if (timer) clearTimeout(timer);
-            timer = setTimeout(function() { if (pWin.__fixarAbasImpl) pWin.__fixarAbasImpl(); }, 80);
-        };
-        pWin.__abasFixasObserver = new pWin.MutationObserver(agendar);
-        pWin.__abasFixasObserver.observe(pDoc.body, { childList: true, subtree: true });
-        pWin.addEventListener("resize", agendar);
-    }
-})();
-</script>
-"""
 
 _usa_st_html_m = hasattr(st, "html") and "unsafe_allow_javascript" in inspect.signature(st.html).parameters
 _js_chart_measure = """
@@ -17018,9 +17184,3 @@ else:
 
 st.divider()
 st.caption("Aviso: Estudo quantitativo e educacional com dados obtidos via Fundamentus, CVM Dados Abertos e Yahoo Finance. Não constitui recomendação oficial de compra ou venda.")
-
-_js_abas = _JS_ABAS_FIXAS.replace("__USE_PARENT__", "false" if _usa_st_html_m else "true")
-if _usa_st_html_m:
-    st.html(_js_abas, unsafe_allow_javascript=True)
-else:
-    components.html(_js_abas, height=0)

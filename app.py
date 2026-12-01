@@ -15345,28 +15345,87 @@ with tab3:
                 )
 
             with st.expander("🧭 Assistente de Aporte Inteligente — Sugestão de Onde Aportar este Mês", expanded=False):
-                ca1, ca2 = st.columns([1.4, 2.2], vertical_alignment="bottom")
+                st.markdown(
+                    "<style>"
+                    "div[data-testid='stElementContainer']:has(.ap-ctrl-anchor),"
+                    "div.element-container:has(.ap-ctrl-anchor){display:none!important;margin:0!important;padding:0!important;height:0!important;}"
+                    "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card){"
+                    "background:linear-gradient(155deg, rgba(22,36,68,0.48) 0%, rgba(10,14,24,0.96) 100%)!important;"
+                    "border:1px solid rgba(59,130,246,0.28)!important;border-radius:13px!important;"
+                    "padding:12px 16px!important;min-height:96px!important;"
+                    "box-shadow:0 4px 16px rgba(0,0,0,0.26)!important;}"
+                    "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) [data-testid='stVerticalBlock']{gap:6px!important;}"
+                    "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) [data-testid='stNumberInput'] label p{"
+                    "color:#f1f5f9!important;font-size:13.5px!important;font-weight:600!important;}"
+                    "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) div[data-baseweb='input']{"
+                    "background:rgba(9,15,28,0.88)!important;border:1px solid rgba(59,130,246,0.32)!important;"
+                    "border-radius:9px!important;color:#f8fafc!important;}"
+                    "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) div[data-baseweb='input'] input{"
+                    "color:#f8fafc!important;font-weight:600!important;font-size:14.5px!important;}"
+                    "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) button[data-testid='stNumberInputStepDown'],"
+                    "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) button[data-testid='stNumberInputStepUp']{"
+                    "background:rgba(30,58,138,0.32)!important;color:#93c5fd!important;border-left:1px solid rgba(59,130,246,0.22)!important;}"
+                    "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) button[data-testid='stNumberInputStepDown']:hover,"
+                    "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) button[data-testid='stNumberInputStepUp']:hover{"
+                    "background:rgba(37,99,235,0.45)!important;color:#ffffff!important;}"
+                    "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) div[role='radiogroup']{gap:14px!important;padding-top:4px!important;}"
+                    "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) div[role='radiogroup'] label p{"
+                    "color:#e2e8f0!important;font-size:13px!important;font-weight:500!important;}"
+                    "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) div[role='radiogroup'] label:has(input:checked) > div:first-child{"
+                    "border-color:#3b82f6!important;background:rgba(37,99,235,0.25)!important;box-shadow:0 0 10px rgba(59,130,246,0.65)!important;}"
+                    "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) div[role='radiogroup'] label:has(input:checked) > div:first-child > div{"
+                    "background-color:#60a5fa!important;}"
+                    "</style>",
+                    unsafe_allow_html=True,
+                )
+                ca1, ca2 = st.columns([1.0, 1.15], vertical_alignment="top")
                 with ca1:
-                    valor_aporte = st.number_input(
-                        "Valor disponível para aporte este mês (R$):",
-                        min_value=50.0,
-                        value=1500.0,
-                        step=100.0,
-                        format="%.2f",
-                        key="cart_aporte_valor",
-                    )
+                    with st.container(border=True):
+                        st.markdown("<span class='ap-ctrl-anchor ap-ctrl-card' style='display:none;'></span>", unsafe_allow_html=True)
+                        c_ap_ico, c_ap_inp = st.columns([0.16, 0.84], vertical_alignment="center")
+                        with c_ap_ico:
+                            st.markdown(
+                                "<div style='width:46px;height:46px;border-radius:11px;"
+                                "background:linear-gradient(135deg, rgba(37,99,235,0.34) 0%, rgba(15,23,42,0.95) 100%);"
+                                "border:1px solid rgba(59,130,246,0.52);box-shadow:0 0 14px rgba(37,99,235,0.22);"
+                                "display:flex;align-items:center;justify-content:center;'>"
+                                "<svg width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='#60a5fa' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'>"
+                                "<path d='M3 3v18h18'/><path d='m7 14 4-4 4 3 5-6'/><path d='M16 7h4v4'/></svg></div>",
+                                unsafe_allow_html=True,
+                            )
+                        with c_ap_inp:
+                            valor_aporte = st.number_input(
+                                "Valor Disponível para aporte este mês (R$):",
+                                min_value=50.0,
+                                value=1500.0,
+                                step=100.0,
+                                format="%.2f",
+                                key="cart_aporte_valor",
+                            )
                 with ca2:
-                    op_origem_ap = [
-                        "Aportar apenas em ativos já presentes na carteira",
-                        "Permitir sugestões incluindo minhas Ações Favoritas",
-                    ]
-                    origem_ap = st.radio(
-                        "Universo de sugestões:",
-                        options=op_origem_ap,
-                        index=0,
-                        horizontal=True,
-                        key="cart_aporte_origem",
-                    )
+                    with st.container(border=True):
+                        st.markdown(
+                            "<span class='ap-ctrl-card' style='display:none;'></span>"
+                            "<div style='display:flex;align-items:center;gap:8px;margin-bottom:2px;'>"
+                            "<svg width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='#60a5fa' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'>"
+                            "<circle cx='12' cy='12' r='3'/><path d='M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z'/>"
+                            "</svg>"
+                            "<span style='font-size:13.5px;font-weight:600;color:#f1f5f9;'>Universo de sugestões:</span>"
+                            "</div>",
+                            unsafe_allow_html=True,
+                        )
+                        op_origem_ap = [
+                            "Aportar apenas em ativos já presentes na carteira",
+                            "Permitir sugestões incluindo minhas Ações Favoritas",
+                        ]
+                        origem_ap = st.radio(
+                            "Universo de sugestões:",
+                            options=op_origem_ap,
+                            index=0,
+                            horizontal=True,
+                            key="cart_aporte_origem",
+                            label_visibility="collapsed",
+                        )
 
                 incluir_favs_ap = (origem_ap == op_origem_ap[1])
                 pool_bruto = [dict(x) for x in itens_tabela_cart]
@@ -15513,30 +15572,130 @@ with tab3:
                             })
 
                         pct_alocado = (total_alocado / valor_aporte * 100.0) if valor_aporte > 0 else 0.0
-                        ap_m1, ap_m2, ap_m3 = st.columns(3)
-                        ap_m1.metric("💵 Valor Disponível", f"R$ {fmt_num(valor_aporte)}")
-                        ap_m2.metric("✅ Total Alocado", f"R$ {fmt_num(total_alocado)}", f"{fmt_num(pct_alocado, 1)}% do aporte")
-                        ap_m3.metric("💰 Troco em Caixa", f"R$ {fmt_num(saldo_restante)}")
+                        kpis_ap_html = (
+                            "<div style='display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px;margin:10px 0 14px 0;align-items:stretch;'>"
+                            "<div style='background:linear-gradient(160deg, rgba(16,185,129,0.16) 0%, rgba(10,16,26,0.96) 58%, rgba(6,78,59,0.42) 100%);"
+                            "border:1px solid rgba(16,185,129,0.48);border-radius:14px;padding:15px 18px;"
+                            "box-shadow:0 4px 18px rgba(0,0,0,0.30), inset 0 -3px 0 0 #10b981;display:flex;align-items:center;gap:16px;'>"
+                            "<div style='flex-shrink:0;display:flex;align-items:center;justify-content:center;width:44px;height:44px;'>"
+                            "<svg width='40' height='40' viewBox='0 0 24 24' fill='none' stroke='#22c55e' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'>"
+                            "<path d='M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1'/>"
+                            "<path d='M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4'/></svg></div>"
+                            "<div style='min-width:0;'>"
+                            "<div style='font-size:13px;font-weight:600;color:#34d399;margin-bottom:2px;'>Valor Disponível</div>"
+                            f"<div style='font-size:26px;font-weight:800;color:#f8fafc;line-height:1.15;'>R$ {fmt_num(valor_aporte)}</div>"
+                            "</div></div>"
+                            "<div style='background:linear-gradient(160deg, rgba(37,99,235,0.18) 0%, rgba(10,16,28,0.96) 58%, rgba(30,58,138,0.46) 100%);"
+                            "border:1px solid rgba(59,130,246,0.52);border-radius:14px;padding:15px 18px;"
+                            "box-shadow:0 4px 18px rgba(0,0,0,0.30), inset 0 -3px 0 0 #3b82f6;display:flex;align-items:center;gap:16px;'>"
+                            "<div style='flex-shrink:0;display:flex;align-items:center;justify-content:center;width:44px;height:44px;'>"
+                            "<svg width='40' height='40' viewBox='0 0 24 24' fill='none' stroke='#3b82f6' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'>"
+                            "<path d='M4 20v-5'/><path d='M9 20v-9'/><path d='M14 20v-7'/><path d='M19 20v-11'/>"
+                            "<path d='m4 11 5-4 4 3 7-6' stroke='#60a5fa'/><path d='M16 4h4v4' stroke='#60a5fa'/></svg></div>"
+                            "<div style='min-width:0;'>"
+                            "<div style='font-size:13px;font-weight:600;color:#60a5fa;margin-bottom:2px;'>Total Alocado</div>"
+                            f"<div style='font-size:26px;font-weight:800;color:#f8fafc;line-height:1.15;'>R$ {fmt_num(total_alocado)}</div>"
+                            f"<div style='display:inline-flex;align-items:center;gap:4px;margin-top:6px;padding:3px 10px;border-radius:999px;"
+                            f"background:linear-gradient(90deg,#15803d,#22c55e);color:#ffffff;font-size:11.5px;font-weight:700;'>↑ {fmt_num(pct_alocado, 1)}% do aporte</div>"
+                            "</div></div>"
+                            "<div style='background:linear-gradient(160deg, rgba(245,158,11,0.16) 0%, rgba(18,16,14,0.96) 58%, rgba(120,53,15,0.42) 100%);"
+                            "border:1px solid rgba(245,158,11,0.48);border-radius:14px;padding:15px 18px;"
+                            "box-shadow:0 4px 18px rgba(0,0,0,0.30), inset 0 -3px 0 0 #f59e0b;display:flex;align-items:center;gap:16px;'>"
+                            "<div style='flex-shrink:0;display:flex;align-items:center;justify-content:center;width:44px;height:44px;'>"
+                            "<svg width='40' height='40' viewBox='0 0 24 24' fill='none' stroke='#fbbf24' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'>"
+                            "<ellipse cx='9' cy='6' rx='6' ry='2.5'/><path d='M3 6v5c0 1.4 2.7 2.5 6 2.5s6-1.1 6-2.5V6'/>"
+                            "<path d='M3 11v5c0 1.4 2.7 2.5 6 2.5s6-1.1 6-2.5v-5'/>"
+                            "<ellipse cx='16' cy='11' rx='5' ry='2' fill='rgba(18,16,14,0.9)'/><path d='M11 11v7c0 1.1 2.2 2 5 2s5-.9 5-2v-7'/></svg></div>"
+                            "<div style='min-width:0;'>"
+                            "<div style='font-size:13px;font-weight:600;color:#fbbf24;margin-bottom:2px;'>Troco em Caixa</div>"
+                            f"<div style='font-size:26px;font-weight:800;color:#f8fafc;line-height:1.15;'>R$ {fmt_num(saldo_restante)}</div>"
+                            "</div></div>"
+                            "</div>"
+                        )
+                        st.markdown(kpis_ap_html, unsafe_allow_html=True)
 
-                        cols_sug = st.columns(len(sugestoes_finais))
-                        for col_s, sug in zip(cols_sug, sugestoes_finais):
+                        def _pill_veredito_ap(ver_txt: str) -> str:
+                            v = str(ver_txt or "")
+                            mapa_v = [
+                                ("🟢 Excelente", "rgba(16,185,129,0.16)", "#4ade80", "rgba(34,197,94,0.55)", "Excelente", "check"),
+                                ("🔵 Bom (Desconto", "rgba(37,99,235,0.20)", "#93c5fd", "rgba(59,130,246,0.58)", "Desc. Patr.", "star"),
+                                ("🔵 Bom (Foco", "rgba(37,99,235,0.20)", "#93c5fd", "rgba(59,130,246,0.58)", "Renda Passiva", "star"),
+                                ("🔵 Bom (Empresa", "rgba(37,99,235,0.20)", "#93c5fd", "rgba(59,130,246,0.58)", "Alta Eficiência", "star"),
+                                ("🔵 Bom (Retorno", "rgba(37,99,235,0.20)", "#93c5fd", "rgba(59,130,246,0.58)", "Ret. Equilibrado", "star"),
+                                ("🔵 Bom", "rgba(37,99,235,0.20)", "#93c5fd", "rgba(59,130,246,0.58)", "Bom (LP)", "star"),
+                                ("🟣 Esticado", "rgba(168,85,247,0.18)", "#d8b4fe", "rgba(168,85,247,0.52)", "Esticado", "dot"),
+                                ("🟠 Indeciso", "rgba(249,115,22,0.18)", "#fdba74", "rgba(249,115,22,0.52)", "Indeciso", "dot"),
+                                ("🟡 Regular (Yield", "rgba(234,179,8,0.18)", "#fde047", "rgba(234,179,8,0.52)", "Yield Baixo", "dot"),
+                                ("🟡 Regular", "rgba(234,179,8,0.18)", "#fde047", "rgba(234,179,8,0.52)", "Regular", "dot"),
+                                ("🔴 Crítico", "rgba(239,68,68,0.18)", "#fca5a5", "rgba(239,68,68,0.52)", "Crítico", "dot"),
+                            ]
+                            bg_v, fg_v, bd_v, lbl_v, ico_t = ("rgba(148,163,184,0.16)", "#cbd5e1", "rgba(148,163,184,0.42)", v or "—", "dot")
+                            for pref_v, b1, f1, d1, l1, ic1 in mapa_v:
+                                if v.startswith(pref_v):
+                                    bg_v, fg_v, bd_v, lbl_v, ico_t = b1, f1, d1, l1, ic1
+                                    break
+                            if ico_t == "check":
+                                svg_v = f"<svg width='13' height='13' viewBox='0 0 24 24' fill='none' stroke='{fg_v}' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'><circle cx='12' cy='12' r='10'/><path d='m9 12 2 2 4-4'/></svg>"
+                            elif ico_t == "star":
+                                svg_v = "<svg width='13' height='13' viewBox='0 0 24 24' fill='#fbbf24' stroke='#fbbf24' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'><polygon points='12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2'/></svg>"
+                            else:
+                                svg_v = f"<span style='width:8px;height:8px;border-radius:50%;background:{fg_v};display:inline-block;'></span>"
+                            return (
+                                f"<span title='{html.escape(v)}' style='display:inline-flex;align-items:center;gap:6px;padding:4px 11px;"
+                                f"border-radius:999px;font-size:12px;font-weight:700;background:{bg_v};color:{fg_v};"
+                                f"border:1px solid {bd_v};white-space:nowrap;flex-shrink:0;'>{svg_v}{html.escape(lbl_v)}</span>"
+                            )
+
+                        cards_sug_html = []
+                        for sug in sugestoes_finais:
                             ca = sug["cand"]
-                            with col_s:
-                                with st.container(border=True):
-                                    st.markdown(
-                                        "<div style='min-height:205px; display:flex; flex-direction:column; justify-content:space-between;'>"
-                                        "<div>"
-                                        f"<div style='font-size:19px; font-weight:700; color:#60a5fa;'>{ca['ticker']}</div>"
-                                        f"<div style='font-size:12px; opacity:0.8; margin-bottom:6px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;' title='{html.escape(ca['nome'])}'>{html.escape(ca['nome'])}</div>"
-                                        f"<div style='margin-bottom:6px;'>{badge_veredito_html(ca.get('veredito', ''))}</div>"
-                                        f"<div style='font-size:15px; font-weight:700; color:#22c55e;'>Comprar: {sug['qtd']} ações</div>"
-                                        f"<div style='font-size:14px; margin-bottom:6px;'>Custo do lote: <strong>R$ {fmt_num(sug['custo'])}</strong></div>"
-                                        f"<div style='font-size:12px; opacity:0.9;'>Cotação: <strong>R$ {fmt_num(ca['cotacao'])}</strong> vs Teto: <strong>{sug['teto_txt']}</strong></div>"
-                                        "</div>"
-                                        f"<div style='font-size:12px; opacity:0.85; margin-top:8px;'>📝 {html.escape(sug['motivo'])}</div>"
-                                        "</div>",
-                                        unsafe_allow_html=True,
-                                    )
+                            logo_ap = html_logo_ativo(ca["ticker"], ca.get("logo_i10", ""), size=42, radius=9)
+                            acao_lbl_q = "ação" if sug["qtd"] == 1 else "ações"
+                            cards_sug_html.append(
+                                "<div style='background:linear-gradient(165deg, rgba(16,28,52,0.72) 0%, rgba(10,14,24,0.97) 100%);"
+                                "border:1px solid rgba(59,130,246,0.34);border-radius:14px;padding:16px;"
+                                "box-shadow:0 6px 20px rgba(0,0,0,0.32);display:flex;flex-direction:column;justify-content:space-between;gap:12px;min-width:0;'>"
+                                "<div style='display:flex;align-items:center;justify-content:space-between;gap:10px;padding-bottom:12px;border-bottom:1px solid rgba(148,163,184,0.14);'>"
+                                "<div style='display:flex;align-items:center;gap:11px;min-width:0;'>"
+                                f"{logo_ap}"
+                                "<div style='min-width:0;'>"
+                                f"<div style='font-size:18px;font-weight:800;color:#f8fafc;line-height:1.15;'>{html.escape(ca['ticker'])}</div>"
+                                f"<div style='font-size:12px;color:rgba(148,163,184,0.90);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;' title='{html.escape(ca['nome'])}'>{html.escape(ca['nome'])}</div>"
+                                "</div></div>"
+                                f"{_pill_veredito_ap(ca.get('veredito', ''))}"
+                                "</div>"
+                                "<div style='display:flex;flex-direction:column;gap:8px;'>"
+                                "<div style='display:flex;align-items:center;gap:9px;'>"
+                                "<svg width='17' height='17' viewBox='0 0 24 24' fill='none' stroke='#4ade80' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round' style='flex-shrink:0;'>"
+                                "<circle cx='8' cy='21' r='1'/><circle cx='19' cy='21' r='1'/><path d='M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12'/></svg>"
+                                f"<span style='font-size:15.5px;font-weight:700;color:#4ade80;'>Comprar: {sug['qtd']} {acao_lbl_q}</span>"
+                                "</div>"
+                                "<div style='display:flex;align-items:center;gap:9px;'>"
+                                "<svg width='17' height='17' viewBox='0 0 24 24' fill='none' stroke='#fbbf24' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' style='flex-shrink:0;'>"
+                                "<ellipse cx='12' cy='6' rx='7' ry='2.5'/><path d='M5 6v6c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5V6'/>"
+                                "<path d='M5 12v6c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5v-6'/></svg>"
+                                f"<span style='font-size:14px;color:#cbd5e1;'>Custo do lote: <strong style='color:#f8fafc;'>R$ {fmt_num(sug['custo'])}</strong></span>"
+                                "</div>"
+                                "<div style='display:flex;align-items:center;gap:9px;'>"
+                                "<svg width='17' height='17' viewBox='0 0 24 24' fill='none' stroke='#60a5fa' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round' style='flex-shrink:0;'>"
+                                "<path d='M3 3v18h18'/><path d='m7 15 4-4 3 3 6-6'/></svg>"
+                                f"<span style='font-size:13.5px;color:#cbd5e1;'>Cotação: <strong style='color:#f8fafc;'>R$ {fmt_num(ca['cotacao'])}</strong> vs. teto: <strong style='color:#f8fafc;'>{sug['teto_txt']}</strong></span>"
+                                "</div>"
+                                "</div>"
+                                "<div style='background:rgba(30,58,138,0.22);border:1px solid rgba(59,130,246,0.28);border-radius:10px;padding:10px 12px;display:flex;align-items:flex-start;gap:9px;min-height:64px;box-sizing:border-box;'>"
+                                "<svg width='16' height='16' viewBox='0 0 24 24' fill='#38bdf8' style='flex-shrink:0;margin-top:2px;'>"
+                                "<path d='M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z'/>"
+                                "<circle cx='7.5' cy='7.5' r='1.5' fill='#0a0e18'/></svg>"
+                                f"<span style='font-size:12px;line-height:1.42;color:#cbd5e1;'>{html.escape(sug['motivo'])}</span>"
+                                "</div>"
+                                "</div>"
+                            )
+                        st.markdown(
+                            "<div style='display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px;align-items:stretch;'>"
+                            f"{''.join(cards_sug_html)}"
+                            "</div>",
+                            unsafe_allow_html=True,
+                        )
 
             if itens_tabela_cart:
                 with st.expander("🔎 Abrir Gráfico & Histórico Fundamentalista de um ativo da carteira", expanded=False):

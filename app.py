@@ -12885,12 +12885,11 @@ def modal_sincronizar_pluggy(tickers_acoes: list[str]):
                         "Mesclar apenas Ações com a carteira atual (evita duplicatas)",
                         "Substituir apenas as Ações da carteira (preserva seus CDBs/Renda Fixa e demais classes)",
                     ]
-else:
+                else:
                     op_mescla_of = [
                         "Mesclar tudo com a carteira atual (evitando duplicatas exatas)",
                         "Substituir todos os lançamentos da carteira",
                     ]
-
                 modo_mescla = st.radio(
                     "Como deseja atualizar sua carteira:",
                     op_mescla_of,

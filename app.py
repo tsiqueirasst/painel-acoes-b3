@@ -10714,6 +10714,9 @@ def html_cards_carteira(
     spark_12m: list[float], spark_total: list[float],
     dica_patrimonio: str = "", dica_proventos: str = "",
     divs_a_receber: float = 0.0, modo_liquido: bool = True,
+    patrimonio_com_fgts: float | None = None,
+    tem_fgts: bool = False,
+    tem_cartao: bool = False,
 ) -> str:
     verde, vermelho = "#2fe6b5", "#ff6b6b"
     cor = lambda v: verde if v >= 0 else vermelho
@@ -10748,13 +10751,33 @@ def html_cards_carteira(
         else "Rentabilidade bruta ponderada pelo tempo, com proventos e sem desconto de impostos. Aportes e resgates não contam como ganho."
     )
 
+    if tem_fgts or tem_cartao:
+        pat_aj = patrimonio if patrimonio_com_fgts is None else float(patrimonio_com_fgts)
+        if tem_fgts and tem_cartao:
+            lbl_aj = "Com FGTS (- Cartão)"
+        elif tem_fgts:
+            lbl_aj = "Com FGTS"
+        else:
+            lbl_aj = "Líquido (- Cartão)"
+        sub_topo_pat = "<div style='font-size:11px;color:#94a3b8;margin-top:2px;'>Sem FGTS</div>" if tem_fgts else ""
+        corpo_patrimonio = (
+            f"<div><span class='pc-val'>R$ {fmt_num(patrimonio)}</span><span class='pc-pct' style='color:{cor(var_pct)};'>{_pct_br(var_pct)} {'▲' if var_pct >= 0 else '▼'}</span></div>"
+            f"{sub_topo_pat}"
+            f"<div class='pc-duo'><div><div class='pc-lbl'>Valor investido</div><div class='pc-sub'>R$ {fmt_num(investido)}</div></div>"
+            f"<div><div class='pc-lbl'>{lbl_aj}</div><div class='pc-sub' style='color:#60a5fa;'>R$ {fmt_num(pat_aj)}</div></div></div>"
+        )
+    else:
+        corpo_patrimonio = (
+            f"<div><span class='pc-val'>R$ {fmt_num(patrimonio)}</span><span class='pc-pct' style='color:{cor(var_pct)};'>{_pct_br(var_pct)} {'▲' if var_pct >= 0 else '▼'}</span></div>"
+            f"<div class='pc-lbl'>Valor investido</div><div class='pc-sub'>R$ {fmt_num(investido)}</div>"
+        )
+
     return (
         "<div class='pc-cards'>"
         + _card_html(
             "patrimonio", "Patrimônio total",
             dica_patrimonio or "Valor atual da carteira e variação sobre o valor investido.",
-            f"<div><span class='pc-val'>R$ {fmt_num(patrimonio)}</span><span class='pc-pct' style='color:{cor(var_pct)};'>{_pct_br(var_pct)} {'▲' if var_pct >= 0 else '▼'}</span></div>"
-            f"<div class='pc-lbl'>Valor investido</div><div class='pc-sub'>R$ {fmt_num(investido)}</div>",
+            corpo_patrimonio,
         )
         + _card_html(
             "lucro", "Lucro total", dica_lucro,
@@ -16925,7 +16948,8 @@ with tab3:
             val_cartao_cfg = float(st.session_state.get("cart_valor_cartao", 0.0) or 0.0)
 
             total_investido = total_investido_rv + total_investido_rf
-            total_atual = max(0.0, total_atual_rv + total_liquido_rf + val_fgts_cfg - val_cartao_cfg)
+            total_atual = total_atual_rv + total_liquido_rf
+            patrimonio_com_fgts = max(0.0, total_atual + val_fgts_cfg - val_cartao_cfg)
             ganho_cap_rv = total_atual_rv - total_investido_rv
             ganho_liq_rf = total_liquido_rf - total_investido_rf
             ganho_cap_tot = total_atual - total_investido
@@ -17029,6 +17053,9 @@ with tab3:
                     divs_12m_recebidos, divs_total_recebidos, rent_12m, rent_desde_inicio,
                     spark_12m, serie_rent.tolist(), dica_pat, dica_prov,
                     divs_a_receber=proventos_a_receber_tot, modo_liquido=descontar_ir_cart,
+                    patrimonio_com_fgts=patrimonio_com_fgts,
+                    tem_fgts=val_fgts_cfg > 0.0,
+                    tem_cartao=val_cartao_cfg > 0.0,
                 ),
                 unsafe_allow_html=True,
             )

@@ -11016,6 +11016,7 @@ def calcular_ganho_aproximado_carteira(
     ipca = float(ipca12_pct or 0.0) / 100.0
     res = {
         "rf_m_bru": 0.0, "rf_m_liq": 0.0, "rv_m_bru": 0.0, "rv_m_liq": 0.0,
+        "rf_a_bru": 0.0, "rf_a_liq": 0.0, "rv_a_bru": 0.0, "rv_a_liq": 0.0,
         "base_bru": 0.0, "base_liq": 0.0, "det_rf": [], "det_rv": [], "classes_rv": set(),
     }
     for it in itens_rf:
@@ -11044,6 +11045,8 @@ def calcular_ganho_aproximado_carteira(
         gm_l = gm_b * (1.0 - aliq_ir)
         res["rf_m_bru"] += gm_b
         res["rf_m_liq"] += gm_l
+        res["rf_a_bru"] += vb * ra
+        res["rf_a_liq"] += vb * ra * (1.0 - aliq_ir)
         res["base_bru"] += vb
         res["base_liq"] += vl
         res["det_rf"].append((str(it.get("ticker") or "RF"), desc, ra * 100.0, gm_b, gm_l))
@@ -11058,12 +11061,16 @@ def calcular_ganho_aproximado_carteira(
         gm_l = gm_b * fator_liq_prov
         res["rv_m_bru"] += gm_b
         res["rv_m_liq"] += gm_l
+        res["rv_a_bru"] += sb * (dy / 100.0)
+        res["rv_a_liq"] += sb * (dy / 100.0) * fator_liq_prov
         res["base_bru"] += sb
         res["base_liq"] += sl
         res["classes_rv"].add(classe)
         res["det_rv"].append((str(it.get("ticker") or ""), dy, gm_b, gm_l))
     res["m_bru"] = res["rf_m_bru"] + res["rv_m_bru"]
     res["m_liq"] = res["rf_m_liq"] + res["rv_m_liq"]
+    res["a_bru"] = res["rf_a_bru"] + res["rv_a_bru"]
+    res["a_liq"] = res["rf_a_liq"] + res["rv_a_liq"]
     for k in ("rf_m_bru", "rf_m_liq", "rv_m_bru", "rv_m_liq", "m_bru", "m_liq"):
         res[k.replace("_m_", "_d_") if k.startswith(("rf", "rv")) else k.replace("m_", "d_")] = res[k] / 30.0
     # taxa anual equivalente da carteira e ganho real sobre o IPCA 12m
@@ -11088,20 +11095,22 @@ _SVG_MACRO = {
 
 CSS_FAIXA_MACRO = (
     "<style>"
-    ".pc-cell{position:relative;padding:2px 4px 4px;color:#e8e8e8;line-height:1.3;}"
-    ".pc-cell .pc-top{padding-right:18px;}"
+    ".pc-cell{position:relative;color:#e8e8e8;line-height:1.3;}"
+    ".pc-cell .pc-top{padding-right:20px;margin-bottom:6px;}"
+    ".pc-cell .pc-info{top:2px;right:0;}"
+    ".pc-mbody{padding-left:33px;}"
     ".pc-mbig{font-size:19px;font-weight:700;white-space:nowrap;color:#f1f1f1;}"
     ".pc-msub{font-size:11.5px;color:#a9a9a9;margin-top:3px;}"
     ".pc-msub b{color:#d9d9d9;}"
     ".pc-mvar{font-size:12.5px;font-weight:700;margin-top:3px;white-space:nowrap;}"
-    ".pc-macro-foot{margin-top:6px;padding:8px 6px 2px;border-top:1px solid rgba(92,87,75,.6);"
-    "font-size:12px;color:#a9a9a9;line-height:1.5;}"
+    ".pc-macro-foot{margin:2px 0 8px;padding:0 4px;font-size:12px;color:#a9a9a9;line-height:1.5;}"
     ".pc-macro-foot b{color:#d9d9d9;}"
     ".pc-macro-foot .pc-bru-t b{color:#ff6b6b;}"
     ".pc-macro-foot .pc-liq-t b{color:#60a5fa;}"
-    "div[data-testid='stHorizontalBlock']:has(.pc-macro-host)>div[data-testid='stColumn']+div[data-testid='stColumn']{"
-    "border-left:1px solid rgba(92,87,75,.6);padding-left:14px;}"
-    "div[data-testid='stElementContainer']:has(.pc-macro-host){display:none!important;}"
+    "div[data-testid='stColumn']:has(.pc-m4-host) div[data-testid='stVerticalBlockBorderWrapper']{"
+    "background:#1e1f21!important;border:1px solid #5c574b!important;border-radius:7px!important;min-height:232px;}"
+    "div[data-testid='stColumn']:has(.pc-m4-host) div[data-testid='stVerticalBlock']{gap:.45rem;}"
+    "div[data-testid='stElementContainer']:has(.pc-m4-host){display:none!important;}"
     "</style>"
 )
 
@@ -11112,12 +11121,14 @@ def _seguro_md(h: str) -> str:
 
 
 def partes_faixa_macro_carteira(
-    macro: dict, g: dict | None, modo_liquido: bool, taxa_sel: str, moeda_sel: str,
+    macro: dict, g: dict | None, modo_liquido: bool, taxa_sel: str, moeda_sel: str, ganho_sel: str = "Diário",
 ) -> dict:
     """Partes (HTML) do bloco único: Inflação, Selic/CDI (com seletor), Moedas (com seletor) e Ganho Aproximado."""
     verde, vermelho = "#2fe6b5", "#ff6b6b"
     cor = lambda v: verde if v >= 0 else vermelho
     esc = lambda s: html.escape(str(s), quote=True)
+    per = {"Diário": "d", "Mensal": "m", "Anual": "a"}.get(ganho_sel, "d")
+    nome_per = {"d": "diário", "m": "mensal", "a": "anual"}[per]
 
     def _ico(corpo_svg: str) -> str:
         return (
@@ -11133,7 +11144,7 @@ def partes_faixa_macro_carteira(
         )
 
     def _corpo(corpo: str) -> str:
-        return _seguro_md(f"<div class='pc-cell'>{corpo}</div>")
+        return _seguro_md(f"<div class='pc-cell'><div class='pc-mbody'>{corpo}</div></div>")
 
     def _pct_aa(v: float | None, casas: int = 2) -> str:
         return "—" if v is None else f"{fmt_num(v, casas)}%"
@@ -11189,8 +11200,8 @@ def partes_faixa_macro_carteira(
     # --- Ganhos
     if g is None:
         vazio = "<div class='pc-mbig'>—</div><div class='pc-msub'>Sem Renda Fixa ou Ações na carteira</div>"
-        c_gd = _cab(_ICONES_CARD["lucro"], "Ganho aproximado diário", "Sem dados.") + _corpo(vazio)
-        c_gm = _cab(_ICONES_CARD["rentab"], "Ganho aproximado mensal", "Sem dados.") + _corpo(vazio)
+        gn_cab = _cab(_ICONES_CARD["lucro"], f"Ganho aproximado {nome_per}", "Sem dados.")
+        gn_corpo = _corpo(vazio)
         foot = ""
     else:
         classes_rv = g.get("classes_rv") or set()
@@ -11223,7 +11234,7 @@ def partes_faixa_macro_carteira(
             "  Líquido: desconta o IR regressivo atual de cada título (LCI/LCA isentos).",
             f"• {rot_rv} (Opção A – Dividend Yield): saldo × DY 12m ÷ 12. Líquido: aplica a proporção líquido/bruto "
             f"dos proventos já recebidos (IRRF s/ JCP).",
-            "• Dias corridos: Mensal = valor acima; Diário = Mensal ÷ 30.",
+            "• Dias corridos: Diário = Mensal ÷ 30. Anual = saldo × taxa a.a. (Renda Fixa) + saldo × DY 12m (Ações).",
             "",
             "Composição mensal (Bruto / Líquido):",
         ]
@@ -11237,8 +11248,8 @@ def partes_faixa_macro_carteira(
             linhas.append(f"  … +{len(g['det_rv']) - 25} ativo(s) de renda variável")
         dica_g = "\n".join(linhas)
 
-        c_gd = _cab(_ICONES_CARD["lucro"], "Ganho aproximado diário", dica_g) + _corpo(_duo("d"))
-        c_gm = _cab(_ICONES_CARD["rentab"], "Ganho aproximado mensal", dica_g) + _corpo(_duo("m"))
+        gn_cab = _cab(_ICONES_CARD["lucro"], f"Ganho aproximado {nome_per}", dica_g)
+        gn_corpo = _corpo(_duo(per))
 
         def _linha_taxa(nome: str, cls: str, suf: str) -> str:
             partes = [f"<b>≈ {fmt_num(g[f'taxa_aa_{suf}'])}% a.a.</b>"]
@@ -11259,7 +11270,7 @@ def partes_faixa_macro_carteira(
 
     return {
         "inf": inf, "tx_cab": tx_cab, "tx_corpo": tx_corpo, "fx_cab": fx_cab, "fx_corpo": fx_corpo,
-        "gd": c_gd, "gm": c_gm, "foot": _seguro_md(foot) if foot else "",
+        "gn_cab": gn_cab, "gn_corpo": gn_corpo, "foot": _seguro_md(foot) if foot else "",
     }
 
 
@@ -17989,6 +18000,9 @@ with tab3:
                 _sel_taxa = _sel_taxa if _sel_taxa in _opc_taxa else "Selic"
                 _sel_moeda = st.session_state.get("cart_macro_moeda", "USD")
                 _sel_moeda = _sel_moeda if _sel_moeda in _MOEDAS_PAINEL else "USD"
+                _opc_ganho = ["Diário", "Mensal", "Anual"]
+                _sel_ganho = st.session_state.get("cart_macro_ganho", "Diário")
+                _sel_ganho = _sel_ganho if _sel_ganho in _opc_ganho else "Diário"
                 _pt = partes_faixa_macro_carteira(
                     {
                         "ipca12": _ipca12_pn, "ipca_ref": _ipca_ref_pn,
@@ -17997,31 +18011,37 @@ with tab3:
                         "cdi_diario": (float(_serie_cdi_pn.iloc[-1]) if (_serie_cdi_pn is not None and not _serie_cdi_pn.empty) else None),
                         "fx_sel": buscar_cotacao_fx_painel(_sel_moeda),
                     },
-                    _ganho_pn, descontar_ir_cart, _sel_taxa, _sel_moeda,
+                    _ganho_pn, descontar_ir_cart, _sel_taxa, _sel_moeda, _sel_ganho,
                 )
                 st.markdown(CSS_FAIXA_MACRO, unsafe_allow_html=True)
-                with st.container(border=True):
-                    _m1, _m2, _m3, _m4, _m5 = st.columns([1, 1.1, 1.15, 1.65, 1.65], gap="small")
-                    with _m1:
-                        st.markdown("<span class='pc-macro-host'></span>", unsafe_allow_html=True)
+                _m1, _m2, _m3, _m4 = st.columns(4, gap="small")
+                with _m1:
+                    with st.container(border=True):
+                        st.markdown("<span class='pc-m4-host'></span>", unsafe_allow_html=True)
                         st.markdown(_pt["inf"], unsafe_allow_html=True)
-                    with _m2:
+                with _m2:
+                    with st.container(border=True):
+                        st.markdown("<span class='pc-m4-host'></span>", unsafe_allow_html=True)
                         st.markdown(_pt["tx_cab"], unsafe_allow_html=True)
                         st.selectbox("Taxa:", _opc_taxa, key="cart_macro_taxa", label_visibility="collapsed")
                         st.markdown(_pt["tx_corpo"], unsafe_allow_html=True)
-                    with _m3:
+                with _m3:
+                    with st.container(border=True):
+                        st.markdown("<span class='pc-m4-host'></span>", unsafe_allow_html=True)
                         st.markdown(_pt["fx_cab"], unsafe_allow_html=True)
                         st.selectbox(
                             "Moeda:", list(_MOEDAS_PAINEL.keys()), key="cart_macro_moeda", label_visibility="collapsed",
                             format_func=lambda c: f"{c} · {_MOEDAS_PAINEL[c][0]}",
                         )
                         st.markdown(_pt["fx_corpo"], unsafe_allow_html=True)
-                    with _m4:
-                        st.markdown(_pt["gd"], unsafe_allow_html=True)
-                    with _m5:
-                        st.markdown(_pt["gm"], unsafe_allow_html=True)
-                    if _pt["foot"]:
-                        st.markdown(_pt["foot"], unsafe_allow_html=True)
+                with _m4:
+                    with st.container(border=True):
+                        st.markdown("<span class='pc-m4-host'></span>", unsafe_allow_html=True)
+                        st.markdown(_pt["gn_cab"], unsafe_allow_html=True)
+                        st.selectbox("Período do ganho:", _opc_ganho, key="cart_macro_ganho", label_visibility="collapsed")
+                        st.markdown(_pt["gn_corpo"], unsafe_allow_html=True)
+                if _pt["foot"]:
+                    st.markdown(_pt["foot"], unsafe_allow_html=True)
             except Exception as _exc_macro:
                 st.caption(f"⚠️ Não foi possível montar a faixa de indicadores/ganho aproximado agora: {_exc_macro}")
 

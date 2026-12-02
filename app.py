@@ -16299,32 +16299,9 @@ with tab3:
     if not usuario_atual:
         render_tela_login(key_prefix="tab_cart")
     else:
-        c_cart_hdr, c_cart_ir = st.columns([2.0, 1.45], vertical_alignment="center")
-        with c_cart_hdr:
-            st.subheader(f"💼 Minha Carteira — {usuario_atual}")
-        with c_cart_ir:
-            opcs_ir_cart = ["🧾 Líquido (c/ IR descontado)", "💰 Bruto (s/ desconto de IR)"]
-            if hasattr(st, "segmented_control"):
-                modo_ir_cart = st.segmented_control(
-                    "Exibição de Imposto de Renda:",
-                    options=opcs_ir_cart,
-                    default=opcs_ir_cart[0],
-                    label_visibility="collapsed",
-                    key="cart_modo_ir",
-                    width="stretch",
-                )
-                if not modo_ir_cart:
-                    modo_ir_cart = opcs_ir_cart[0]
-            else:
-                modo_ir_cart = st.radio(
-                    "Exibição de Imposto de Renda:",
-                    options=opcs_ir_cart,
-                    index=0,
-                    horizontal=True,
-                    label_visibility="collapsed",
-                    key="cart_modo_ir_rad",
-                )
-        descontar_ir_cart = modo_ir_cart.startswith("🧾")
+if "cart_modo_ir_flag" not in st.session_state:
+st.session_state["cart_modo_ir_flag"] = True
+descontar_ir_cart = bool(st.session_state["cart_modo_ir_flag"])
 
         c_l1 = st.container()
         with c_l1:
@@ -16413,13 +16390,14 @@ with tab3:
                     for av_m in fb_imp[1]:
                         st.info(av_m)
 
-        c_btn_sync, c_btn_top = st.columns([1.0, 1.0], vertical_alignment="center")
-        with c_btn_sync:
-            if st.button("🔄 Sincronizar (Open Finance)", use_container_width=True, key="btn_sync_top", help="Sincronizar investimentos via Open Finance (Pluggy / Nubank, PicPay, Banco BV...)"):
-                modal_sincronizar_pluggy(tickers_b3)
-        with c_btn_top:
-            if st.button("➕ Adicionar Lançamento", type="primary", use_container_width=True, key="btn_add_top"):
-                modal_adicionar_lancamento(tickers_b3)
+c_btn_sync, c_btn_top = st.columns([1.0, 1.0], gap="small", vertical_alignment="center")
+with c_btn_sync:
+st.markdown("<span class='cart-act-btns-host' style='display:none;'></span>", unsafe_allow_html=True)
+if st.button("🔄 Sincronizar (Open Finance)", use_container_width=True, key="btn_sync_top", help="Sincronizar investimentos via Open Finance (Pluggy / Nubank, PicPay, Banco BV...)"):
+modal_sincronizar_pluggy(tickers_b3)
+with c_btn_top:
+if st.button("➕ Adicionar Lançamento", type="primary", use_container_width=True, key="btn_add_top"):
+modal_adicionar_lancamento(tickers_b3)
 
         posicoes_rv = {t: p for t, p in posicoes_carteira.items() if not _eh_renda_fixa(p.get("tipo_ativo", ""))}
         lotes_rf_ativos = consolidar_lotes_rf(st.session_state["lancamentos"])

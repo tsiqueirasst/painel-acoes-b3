@@ -18936,13 +18936,15 @@ with tab3:
                                 st.success(txt_apm)
                             else:
                                 st.warning(txt_apm)
+                        def _limpar_ap_manual():
+                            st.session_state["cart_aporte_manual_ativos"] = []
+
                         c_apm_tip, c_apm_clr = st.columns([3.5, 0.9], vertical_alignment="center")
                         with c_apm_tip:
                             st.caption("💡 Você pode colar várias siglas direto na caixa acima — separadas por espaço, vírgula, `;`, quebra de linha ou até coladas sem espaço (ex: `BBAS3TAEE11PETR4`).")
                         with c_apm_clr:
-                            if tks_manual_ap and st.button("🧹 Limpar lista", key="btn_limpar_ap_manual", use_container_width=True):
-                                st.session_state["cart_aporte_manual_ativos"] = []
-                                st.rerun()
+                            if tks_manual_ap:
+                                st.button("🧹 Limpar lista", key="btn_limpar_ap_manual", use_container_width=True, on_click=_limpar_ap_manual)
 
                     _usa_st_html_apm = hasattr(st, "html") and "unsafe_allow_javascript" in inspect.signature(st.html).parameters
                     _js_ap_manual_paste = """

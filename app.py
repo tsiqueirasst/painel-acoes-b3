@@ -12885,9 +12885,8 @@ def modal_sincronizar_pluggy(tickers_acoes: list[str]):
                         "Mesclar apenas Ações com a carteira atual (evita duplicatas)",
                         "Substituir apenas as Ações da carteira (preserva seus CDBs/Renda Fixa e demais classes)",
                     ]
-                else:
+else:
                     op_mescla_of = [
-                        "Adicionar / Atualizar apenas Renda Fixa (CDBs) — preserva Preço Médio histórico das ações da B3",
                         "Mesclar tudo com a carteira atual (evitando duplicatas exatas)",
                         "Substituir todos os lançamentos da carteira",
                     ]

@@ -10313,11 +10313,12 @@ def _descontar_ir_proventos(eventos_brutos: list[tuple[pd.Timestamp, float, str]
 
 
 def calcular_proventos_recebidos(
-    lancs: list[dict], pagamentos: list, divs_yahoo: pd.Series, hoje: pd.Timestamp
+    lancs: list[dict], pagamentos: list, divs_yahoo: pd.Series, hoje: pd.Timestamp, descontar_ir: bool = True
 ) -> list[tuple[pd.Timestamp, float]]:
-    """Devolve [(data do recebimento, valor líquido)] somente do que o investidor tinha direito.
+    """Devolve [(data do recebimento, valor)] somente do que o investidor tinha direito.
 
-    Com pagamentos (Fundamentus/Investidor10): vale a posição no fim da data-com, conta apenas o que já foi pago e desconta IRRF sobre JCP.
+    Com pagamentos (Fundamentus/Investidor10): vale a posição no fim da data-com e conta apenas o que já foi pago.
+    Quando descontar_ir=True, desconta IRRF sobre JCP e dividendos > R$ 50 mil/mês.
     Complementa com Yahoo Finance eventos ainda ausentes na tabela de pagamentos.
     """
     hoje = hoje.normalize()
@@ -10344,13 +10345,15 @@ def calcular_proventos_recebidos(
             qtd = _qtd_ate(lancs, dt_ex, inclusive=False)
             if qtd > 0:
                 recebidos_brutos.append((dt_ex, qtd * float(valor), "div"))
-    return sorted(_descontar_ir_proventos(recebidos_brutos))
+    if descontar_ir:
+        return sorted(_descontar_ir_proventos(recebidos_brutos))
+    return sorted((dt_ref, float(val_b)) for dt_ref, val_b, _ in recebidos_brutos)
 
 
 def calcular_proventos_a_receber(
-    lancs: list[dict], pagamentos: list, hoje: pd.Timestamp
+    lancs: list[dict], pagamentos: list, hoje: pd.Timestamp, descontar_ir: bool = True
 ) -> float:
-    """Soma proventos líquidos (já descontando IRRF) com Data-Com atingida e pagamento futuro (ou sem data definida)."""
+    """Soma proventos (líquidos de IRRF se descontar_ir=True) com Data-Com atingida e pagamento futuro (ou sem data definida)."""
     if not pagamentos:
         return 0.0
     hoje = hoje.normalize()
@@ -10368,7 +10371,9 @@ def calcular_proventos_a_receber(
         if qtd > 0:
             dt_ref = pd.Timestamp(dt_pag) if dt_pag is not None else max(dt_com_ts, hoje)
             brutos_rec.append((dt_ref, qtd * float(valor), tp_ev))
-    return sum(v for _, v in _descontar_ir_proventos(brutos_rec))
+    if descontar_ir:
+        return sum(v for _, v in _descontar_ir_proventos(brutos_rec))
+    return sum(float(val_b) for _, val_b, _ in brutos_rec)
 
 
 def calcular_posicao_em(lancs_rv: list[dict], dt_ref: pd.Timestamp) -> dict[str, dict]:
@@ -10538,7 +10543,7 @@ def html_cards_carteira(
     divs_12m: float, divs_total: float, rent_12m: float, rent_total: float,
     spark_12m: list[float], spark_total: list[float],
     dica_patrimonio: str = "", dica_proventos: str = "",
-    divs_a_receber: float = 0.0,
+    divs_a_receber: float = 0.0, modo_liquido: bool = True,
 ) -> str:
     verde, vermelho = "#2fe6b5", "#ff6b6b"
     cor = lambda v: verde if v >= 0 else vermelho
@@ -10557,6 +10562,21 @@ def html_cards_carteira(
         if divs_a_receber > 0.0
         else f"<div class='pc-lbl'>Total</div><div class='pc-sub'>R$ {fmt_num(divs_total)}</div>"
     )
+    dica_lucro = (
+        "Ganho de capital líquido (já descontando IR/IOF estimado) da carteira atual somado aos proventos líquidos recebidos."
+        if modo_liquido
+        else "Ganho de capital bruto (sem desconto de IR/IOF) da carteira atual somado aos proventos brutos recebidos."
+    )
+    dica_prov_padrao = (
+        "Dividendos e JCP (valores líquidos, já descontando IRRF) nos últimos 12 meses."
+        if modo_liquido
+        else "Dividendos e JCP (valores brutos, sem desconto de IRRF) nos últimos 12 meses."
+    )
+    dica_rent = (
+        "Rentabilidade líquida ponderada pelo tempo, com proventos e impostos devidos estimados já descontados. Aportes e resgates não contam como ganho."
+        if modo_liquido
+        else "Rentabilidade bruta ponderada pelo tempo, com proventos e sem desconto de impostos. Aportes e resgates não contam como ganho."
+    )
 
     return (
         "<div class='pc-cards'>"
@@ -10567,18 +10587,18 @@ def html_cards_carteira(
             f"<div class='pc-lbl'>Valor investido</div><div class='pc-sub'>R$ {fmt_num(investido)}</div>",
         )
         + _card_html(
-            "lucro", "Lucro total", "Ganho de capital líquido (já descontando IR/IOF estimado) da carteira atual somado aos proventos líquidos recebidos.",
+            "lucro", "Lucro total", dica_lucro,
             f"<div class='pc-val' style='color:{cor(lucro)};'>{_brl_sinal(lucro)}</div>"
             f"<div class='pc-duo'><div><div class='pc-lbl'>Ganho de Capital</div><div class='pc-sub'>{_brl_sinal(ganho_cap)}</div></div>"
             f"<div><div class='pc-lbl'>Dividendos Recebidos</div><div class='pc-sub'>R$ {fmt_num(divs_total)}</div></div></div>",
         )
         + _card_html(
             "proventos", "Proventos Recebidos (12M)",
-            dica_proventos or "Dividendos e JCP (valores líquidos, já descontando IRRF) nos últimos 12 meses.",
+            dica_proventos or dica_prov_padrao,
             f"<div class='pc-val'>R$ {fmt_num(divs_12m)}</div>{bloco_prov_sub}",
         )
         + _card_html(
-            "rentab", "Rentabilidade", "Rentabilidade líquida ponderada pelo tempo, com proventos e impostos devidos estimados já descontados. Aportes e resgates não contam como ganho.",
+            "rentab", "Rentabilidade", dica_rent,
             "<div class='pc-duo'>"
             + _col_rent("Últimos 12 meses", rent_12m, spark_12m)
             + _col_rent("Total", rent_total, spark_total)
@@ -10719,6 +10739,7 @@ def html_card_secao_carteira(
     pct_cart: float,
     corpo_html: str,
     investido: float = 0.0,
+    modo_liquido: bool = True,
 ) -> str:
     """Card recolhível de uma classe de ativo na carteira. Todas as seções usam este mesmo markup."""
     if round(rent_pct, 2) > 0:
@@ -10727,13 +10748,29 @@ def html_card_secao_carteira(
         bg, fg, bd, seta = "rgba(239,68,68,0.18)", "#f87171", "rgba(239,68,68,0.42)", "↘"
     else:
         bg, fg, bd, seta = "rgba(148,163,184,0.14)", "#cbd5e1", "rgba(148,163,184,0.34)", "—"
+    dica_var = (
+        "Variação líquida sobre o valor investido (já descontando IR estimado)"
+        if modo_liquido
+        else "Variação bruta de preço sobre o valor investido (sem desconto de IR)"
+    )
+    lbl_val_esq = "Valor líquido" if modo_liquido else "Valor bruto"
+    dica_dif = (
+        "Diferença líquida entre o valor atual (já descontando IR/IOF estimado) e o valor investido (em R$ e %)"
+        if modo_liquido
+        else "Diferença bruta entre o valor atual (sem desconto de IR/IOF) e o valor investido (em R$ e %)"
+    )
+    dica_rent_sec = (
+        "Rentabilidade líquida total (já descontando IR/IOF estimado e incluindo proventos líquidos recebidos)"
+        if modo_liquido
+        else "Rentabilidade bruta total (sem desconto de IR/IOF e incluindo proventos brutos recebidos)"
+    )
     stat_var = ""
     if var_pct is not None:
         v_rnd = round(var_pct, 2)
         cor_v = "#22c55e" if v_rnd > 0 else ("#ef4444" if v_rnd < 0 else "#ffffff")
         seta_v = "▲" if v_rnd > 0 else ("▼" if v_rnd < 0 else "—")
         stat_var = (
-            "<div class='cart-sec-stat' title='Variação líquida sobre o valor investido (já descontando IR estimado)'>"
+            f"<div class='cart-sec-stat' title='{dica_var}'>"
             "<span class='cart-sec-stat-lbl'>Variação ⓘ</span>"
             f"<span class='cart-sec-stat-val' style='color:{cor_v};'>{fmt_num(var_pct, 2)}% {seta_v}</span>"
             "</div>"
@@ -10758,10 +10795,10 @@ def html_card_secao_carteira(
         f"<span class='cart-sec-stat-val'>R$ {fmt_num(investido)}</span>"
         "</div>"
         "<div class='cart-sec-stat-l'>"
-        "<span class='cart-sec-stat-lbl'>Valor líquido</span>"
+        f"<span class='cart-sec-stat-lbl'>{lbl_val_esq}</span>"
         f"<span class='cart-sec-stat-val'>R$ {fmt_num(valor)}</span>"
         "</div>"
-        "<div class='cart-sec-stat-l' title='Diferença líquida entre o valor atual (já descontando IR/IOF estimado) e o valor investido (em R$ e %)'>"
+        f"<div class='cart-sec-stat-l' title='{dica_dif}'>"
         "<span class='cart-sec-stat-lbl'>Diferença ⓘ</span>"
         f"<span class='cart-sec-stat-val' style='color:{cor_d};'>{diff_txt}</span>"
         "</div>"
@@ -10777,7 +10814,7 @@ def html_card_secao_carteira(
         f"<span class='cart-sec-stat-val'>R$ {fmt_num(valor)}</span>"
         "</div>"
         f"{stat_var}"
-        "<div class='cart-sec-stat' title='Rentabilidade líquida total (já descontando IR/IOF estimado e incluindo proventos líquidos recebidos)'>"
+        f"<div class='cart-sec-stat' title='{dica_rent_sec}'>"
         "<span class='cart-sec-stat-lbl'>Rentabilidade ⓘ</span>"
         f"<span class='cart-sec-pill' style='background:{bg}; color:{fg}; border:1px solid {bd};'>{fmt_num(rent_pct, 2)}% {seta}</span>"
         "</div>"
@@ -16262,7 +16299,32 @@ with tab3:
     if not usuario_atual:
         render_tela_login(key_prefix="tab_cart")
     else:
-        st.subheader(f"💼 Minha Carteira — {usuario_atual}")
+        c_cart_hdr, c_cart_ir = st.columns([2.0, 1.45], vertical_alignment="center")
+        with c_cart_hdr:
+            st.subheader(f"💼 Minha Carteira — {usuario_atual}")
+        with c_cart_ir:
+            opcs_ir_cart = ["🧾 Líquido (c/ IR descontado)", "💰 Bruto (s/ desconto de IR)"]
+            if hasattr(st, "segmented_control"):
+                modo_ir_cart = st.segmented_control(
+                    "Exibição de Imposto de Renda:",
+                    options=opcs_ir_cart,
+                    default=opcs_ir_cart[0],
+                    label_visibility="collapsed",
+                    key="cart_modo_ir",
+                    width="stretch",
+                )
+                if not modo_ir_cart:
+                    modo_ir_cart = opcs_ir_cart[0]
+            else:
+                modo_ir_cart = st.radio(
+                    "Exibição de Imposto de Renda:",
+                    options=opcs_ir_cart,
+                    index=0,
+                    horizontal=True,
+                    label_visibility="collapsed",
+                    key="cart_modo_ir_rad",
+                )
+        descontar_ir_cart = modo_ir_cart.startswith("🧾")
 
         c_l1 = st.container()
         with c_l1:
@@ -16414,9 +16476,11 @@ with tab3:
                 divs_yh = hist_cart.get(t, {}).get("divs", pd.Series(dtype=float))
                 pags_t = pagamentos_cart.get(t, [])
                 proventos_por_ativo[t] = calcular_proventos_recebidos(
-                    lancs_t, pags_t, divs_yh, hoje_norm_dt
+                    lancs_t, pags_t, divs_yh, hoje_norm_dt, descontar_ir=descontar_ir_cart
                 )
-                proventos_a_receber_tot += calcular_proventos_a_receber(lancs_t, pags_t, hoje_norm_dt)
+                proventos_a_receber_tot += calcular_proventos_a_receber(
+                    lancs_t, pags_t, hoje_norm_dt, descontar_ir=descontar_ir_cart
+                )
                 if not pags_t and "-" not in t:
                     sem_data_pagamento.append(t)
 
@@ -16517,7 +16581,7 @@ with tab3:
                     "var_pct": var_pct, "rent_pct": rent_pct, "setor_t": setor_t,
                 })
 
-            ir_rv_map = _calcular_ir_rv_posicoes(itens_tabela_cart)
+            ir_rv_map = _calcular_ir_rv_posicoes(itens_tabela_cart) if descontar_ir_cart else {}
             for it_rv in itens_tabela_cart:
                 ir_rv = ir_rv_map.get(it_rv["ticker"], 0.0)
                 saldo_liq_rv = max(0.0, it_rv["saldo_bruto"] - ir_rv)
@@ -16539,12 +16603,13 @@ with tab3:
             itens_tabela_rf = []
             for lt in lotes_rf_ativos:
                 val_r = _valorizar_lote_rf(lt, hoje_norm_dt, serie_cdi, cdi_aa, serie_ipca)
+                val_rf_exib = val_r["valor_liquido"] if descontar_ir_cart else val_r["valor_bruto"]
                 total_investido_rf += val_r["valor_aplicado"]
                 total_bruto_rf += val_r["valor_bruto"]
-                total_liquido_rf += val_r["valor_liquido"]
-                total_imposto_rf += val_r["iof"] + val_r["ir"]
-                valor_por_setor["Renda Fixa (CDB/LCI/LCA)"] = valor_por_setor.get("Renda Fixa (CDB/LCI/LCA)", 0.0) + val_r["valor_liquido"]
-                valor_por_ativo_pizza[lt["ticker"]] = valor_por_ativo_pizza.get(lt["ticker"], 0.0) + val_r["valor_liquido"]
+                total_liquido_rf += val_rf_exib
+                total_imposto_rf += (val_r["iof"] + val_r["ir"]) if descontar_ir_cart else 0.0
+                valor_por_setor["Renda Fixa (CDB/LCI/LCA)"] = valor_por_setor.get("Renda Fixa (CDB/LCI/LCA)", 0.0) + val_rf_exib
+                valor_por_ativo_pizza[lt["ticker"]] = valor_por_ativo_pizza.get(lt["ticker"], 0.0) + val_rf_exib
                 itens_tabela_rf.append({**lt, **val_r})
 
             # Totais incluem proventos de ativos que já foram vendidos
@@ -16588,13 +16653,14 @@ with tab3:
                         "saldo_bruto": v["qtd"] * px,
                     })
                 if itens_rv_dt:
-                    ir_dt_map = _calcular_ir_rv_posicoes(itens_rv_dt)
+                    ir_dt_map = _calcular_ir_rv_posicoes(itens_rv_dt) if descontar_ir_cart else {}
                     for it_dt in itens_rv_dt:
                         saldo += max(0.0, it_dt["saldo_bruto"] - ir_dt_map.get(it_dt["ticker"], 0.0))
                 dt_rf = hoje_norm_dt if eh_hoje else dt_ref.normalize()
                 for lt in consolidar_lotes_rf(lancs, dt_limite=dt_rf):
                     aplicado += float(lt["valor"])
-                    saldo += _valorizar_lote_rf(lt, dt_rf, serie_cdi, cdi_aa, serie_ipca)["valor_liquido"]
+                    val_rf_dt = _valorizar_lote_rf(lt, dt_rf, serie_cdi, cdi_aa, serie_ipca)
+                    saldo += val_rf_dt["valor_liquido"] if descontar_ir_cart else val_rf_dt["valor_bruto"]
                 return aplicado, saldo
 
             todos_proventos = sorted(ev for evs in proventos_por_ativo.values() for ev in evs)
@@ -16610,21 +16676,33 @@ with tab3:
             base_12m = (1.0 + rent_desde_inicio / 100.0) / (1.0 + rent_12m / 100.0) if rent_12m > -100 else 1.0
             spark_12m = [((1.0 + v / 100.0) / base_12m - 1.0) * 100.0 for v in ult_12m]
 
-            dica_pat = "Valor líquido estimado da carteira (já descontando impostos devidos) e variação sobre o valor investido."
-            if total_imposto_rv > 0.0:
-                dica_pat += f" IR estimado em Renda Variável: R$ {fmt_num(total_imposto_rv)}."
-            if lotes_rf_ativos:
-                dica_pat += (
-                    f" Renda Fixa líquida: R$ {fmt_num(total_liquido_rf)} "
-                    f"(rendimento {_brl_sinal(ganho_liq_rf)}; IR/IOF estimado R$ {fmt_num(total_imposto_rf)})."
-                )
-            dica_prov = "Dividendos e JCP (valores líquidos, já descontando IRRF sobre JCP) pagos até hoje, conforme a data de pagamento do Fundamentus."
-            if sem_data_pagamento:
-                dica_prov = (
-                    "Dividendos e JCP (valores líquidos após IRRF). Sem data de pagamento para "
-                    f"{', '.join(sem_data_pagamento)}: nesses ativos vale a data ex do Yahoo Finance, "
-                    "que pode incluir valores ainda não pagos."
-                )
+            if descontar_ir_cart:
+                dica_pat = "Valor líquido estimado da carteira (já descontando impostos devidos) e variação sobre o valor investido."
+                if total_imposto_rv > 0.0:
+                    dica_pat += f" IR estimado em Renda Variável: R$ {fmt_num(total_imposto_rv)}."
+                if lotes_rf_ativos:
+                    dica_pat += (
+                        f" Renda Fixa líquida: R$ {fmt_num(total_liquido_rf)} "
+                        f"(rendimento {_brl_sinal(ganho_liq_rf)}; IR/IOF estimado R$ {fmt_num(total_imposto_rf)})."
+                    )
+                dica_prov = "Dividendos e JCP (valores líquidos, já descontando IRRF sobre JCP) pagos até hoje, conforme a data de pagamento do Fundamentus."
+                if sem_data_pagamento:
+                    dica_prov = (
+                        "Dividendos e JCP (valores líquidos após IRRF). Sem data de pagamento para "
+                        f"{', '.join(sem_data_pagamento)}: nesses ativos vale a data ex do Yahoo Finance, "
+                        "que pode incluir valores ainda não pagos."
+                    )
+            else:
+                dica_pat = "Valor bruto da carteira (sem desconto de impostos) e variação sobre o valor investido."
+                if lotes_rf_ativos:
+                    dica_pat += f" Renda Fixa bruta: R$ {fmt_num(total_liquido_rf)} (rendimento bruto {_brl_sinal(ganho_liq_rf)})."
+                dica_prov = "Dividendos e JCP (valores brutos, sem desconto de IRRF sobre JCP) pagos até hoje, conforme a data de pagamento do Fundamentus."
+                if sem_data_pagamento:
+                    dica_prov = (
+                        "Dividendos e JCP (valores brutos). Sem data de pagamento para "
+                        f"{', '.join(sem_data_pagamento)}: nesses ativos vale a data ex do Yahoo Finance, "
+                        "que pode incluir valores ainda não pagos."
+                    )
 
             st.markdown(CSS_PAINEL_CARTEIRA, unsafe_allow_html=True)
             st.markdown(
@@ -16632,19 +16710,22 @@ with tab3:
                     total_atual, total_investido, var_cart_pct, lucro_total, ganho_cap_tot,
                     divs_12m_recebidos, divs_total_recebidos, rent_12m, rent_desde_inicio,
                     spark_12m, serie_rent.tolist(), dica_pat, dica_prov,
-                    divs_a_receber=proventos_a_receber_tot,
+                    divs_a_receber=proventos_a_receber_tot, modo_liquido=descontar_ir_cart,
                 ),
                 unsafe_allow_html=True,
             )
-            if total_imposto_rv > 0.0 or total_imposto_rf > 0.0:
-                partes_imp = []
-                if total_imposto_rv > 0.0:
-                    partes_imp.append(f"IR Renda Variável: R$ {fmt_num(total_imposto_rv)}")
-                if total_imposto_rf > 0.0:
-                    partes_imp.append(f"IR/IOF Renda Fixa: R$ {fmt_num(total_imposto_rf)}")
-                st.caption(
-                    f"🧾 Valores da carteira exibidos já líquidos dos impostos devidos estimados ({' · '.join(partes_imp)} · IRRF sobre proventos já descontado)."
-                )
+            if descontar_ir_cart:
+                if total_imposto_rv > 0.0 or total_imposto_rf > 0.0:
+                    partes_imp = []
+                    if total_imposto_rv > 0.0:
+                        partes_imp.append(f"IR Renda Variável: R$ {fmt_num(total_imposto_rv)}")
+                    if total_imposto_rf > 0.0:
+                        partes_imp.append(f"IR/IOF Renda Fixa: R$ {fmt_num(total_imposto_rf)}")
+                    st.caption(
+                        f"🧾 Valores da carteira exibidos já líquidos dos impostos devidos estimados ({' · '.join(partes_imp)} · IRRF sobre proventos já descontado)."
+                    )
+            else:
+                st.caption("💰 Valores da carteira exibidos no modo bruto (sem desconto de IR/IOF estimado e sem IRRF sobre proventos).")
             if sem_data_pagamento:
                 st.caption(f"⚠️ Proventos de {', '.join(sem_data_pagamento)} sem data de pagamento disponível: estimados pela data ex.")
             if divs_total_recebidos == 0.0 and lanc_ord_rv:
@@ -16990,12 +17071,13 @@ with tab3:
                     estrela_c = " ⭐" if r["ticker"] in fav_set_c else ""
                     logo_c = html_logo_ativo(r["ticker"], r.get("logo_i10", ""), size=36, radius=7)
 
-                    ir_badge_c = f" <small style='opacity:0.74;'>(IR est. -R$ {fmt_num(r['ir_est'])})</small>" if float(r.get("ir_est") or 0.0) > 0.005 else ""
+                    ir_badge_c = f" <small style='opacity:0.74;'>(IR est. -R$ {fmt_num(r['ir_est'])})</small>" if (descontar_ir_cart and float(r.get("ir_est") or 0.0) > 0.005) else ""
+                    lbl_saldo_c = "Líquido" if descontar_ir_cart else "Atual"
                     rows_c.append(
                         "<tr>"
                         f"<td><div style='display:flex; align-items:center; gap:10px;'>{logo_c}<div style='min-width:0;'><span style='color:#60a5fa; font-weight:700;'>{html.escape(r['ticker'])}</span>{estrela_c}<br><small style='opacity:0.88;'>{nome_esc_c}</small>{setor_badge_c}</div></div></td>"
                         f"<td>Qtd: <strong>{_fmt_qtd_cart(r['qtd'])}</strong><br>PM: {_html_pm(r['pm'], cot)}<br>Atual: <strong>R$ {fmt_num(cot)}</strong></td>"
-                        f"<td>Investido: <strong>R$ {fmt_num(r['inv'])}</strong><br>Líquido: <strong>R$ {fmt_num(r['saldo'])}</strong>{ir_badge_c}<br>Dif: <span style='color:{_cor_sinal_cart(r['ganho_cap'])}; font-weight:600;'>{_brl_dif_cart(r['ganho_cap'])}</span> ({_fmt_pct_sinal_cart(r['var_pct'], 2)})<br><small>Peso: {fmt_num(pct_cart, 1)}% | Rent: {_fmt_pct_sinal_cart(r['rent_pct'], 2)}</small></td>"
+                        f"<td>Investido: <strong>R$ {fmt_num(r['inv'])}</strong><br>{lbl_saldo_c}: <strong>R$ {fmt_num(r['saldo'])}</strong>{ir_badge_c}<br>Dif: <span style='color:{_cor_sinal_cart(r['ganho_cap'])}; font-weight:600;'>{_brl_dif_cart(r['ganho_cap'])}</span> ({_fmt_pct_sinal_cart(r['var_pct'], 2)})<br><small>Peso: {fmt_num(pct_cart, 1)}% | Rent: {_fmt_pct_sinal_cart(r['rent_pct'], 2)}</small></td>"
                         f"<td>P/L: {_cel_num(pl_v, colorir=False)}<br>P/VP: {pvp_html}<br>ROE: {_cel_num(roe_v, 1, sufixo='%', colorir=False)} | DY: {_cel_num(dy_v, 2, sufixo='%', colorir=False)}</td>"
                         f"<td>LPA: {_cel_num(lpa_v, 2, 'R$ ', colorir=False)} | VPA: {_cel_num(vpa_v, 2, 'R$ ', colorir=False)}<br>12m: {_cel_num(dpa12_v, 2, 'R$ ', colorir=False)} | 6a: {_cel_num(r.get('dpa_med_6a'), 2, 'R$ ', colorir=False)}<br>Proj: {_cel_num(r.get('dpa_proj'), 2, 'R$ ', colorir=False)}</td>"
                         f"<td>{html_preco_ms(r['pt_med'], cot, sufixo_6a)}</td>"
@@ -17005,10 +17087,11 @@ with tab3:
                         f"{_td_excluir(r['ticker'])}"
                         "</tr>"
                     )
+                hdr_inv_vs = "Investido vs Líquido" if descontar_ir_cart else "Investido vs Bruto"
                 corpo_rv_html = (
                     "<div class='cart-wrap'><table class='cart-table' data-cart-resize-key='painel_b3_cart_rv_col_widths_v2'><thead><tr>"
                     "<th>Ativo / Setor</th><th>Posição<br><small>(Qtd | PM | Atual)</small></th>"
-                    "<th>Investido vs Líquido<br><small>(Dif. R$/% | Peso | Rent.)</small></th>"
+                    f"<th>{hdr_inv_vs}<br><small>(Dif. R$/% | Peso | Rent.)</small></th>"
                     "<th>Indicadores<br><small>(P/L | P/VP | ROE | DY)</small></th>"
                     "<th>Dados Base<br><small>(LPA | VPA | DPAs)</small></th>"
                     "<th>PT Médio (6a) & MS</th><th>PT Projetivo & MS</th>"
@@ -17024,7 +17107,7 @@ with tab3:
                 html_card_secao_carteira(
                     "S", "background:rgba(245,158,11,0.14); border:1.5px solid rgba(245,158,11,0.55); color:#fbbf24;",
                     "Ações", "Ativos", rs_ac["n"], "Valor total", rs_ac["saldo"], rs_ac["var"], rs_ac["rent"], rs_ac["pct"], corpo_rv_html,
-                    investido=rs_ac["inv"],
+                    investido=rs_ac["inv"], modo_liquido=descontar_ir_cart,
                 ),
                 unsafe_allow_html=True,
             )
@@ -17049,14 +17132,15 @@ with tab3:
                         f"<td>DY 12m: {_cel_num(r.get('dy_12m'), 2, sufixo='%')}<br>DPA 12m: {_cel_num(r.get('dpa_12m'), 2, 'R$ ')}"
                         f"<br>Recebido: <strong>R$ {fmt_num(r['div_tot'])}</strong></td>"
                     )
-                ir_badge_l = f" <small style='opacity:0.74;'>(IR est. -R$ {fmt_num(r['ir_est'])})</small>" if float(r.get("ir_est") or 0.0) > 0.005 else ""
+                ir_badge_l = f" <small style='opacity:0.74;'>(IR est. -R$ {fmt_num(r['ir_est'])})</small>" if (descontar_ir_cart and float(r.get("ir_est") or 0.0) > 0.005) else ""
+                lbl_saldo_l = "Líquido" if descontar_ir_cart else "Atual"
                 return (
                     "<tr>"
                     f"<td><div style='display:flex; align-items:center; gap:10px;'>{logo_l}<div style='min-width:0;'>"
                     f"<span style='color:{cor_c}; font-weight:700;'>{html.escape(t_exib)}</span>{nome_sub}"
                     f"<br><small style='opacity:0.72;'>{emoji_c} {html.escape(r['classe'])}</small></div></div></td>"
                     f"<td>Qtd: <strong>{_fmt_qtd_cart(r['qtd'])}</strong><br>PM: {_html_pm(r['pm'], cot)}<br>Atual: <strong>R$ {fmt_num(cot)}</strong></td>"
-                    f"<td>Investido: <strong>R$ {fmt_num(r['inv'])}</strong><br>Líquido: <strong>R$ {fmt_num(r['saldo'])}</strong>{ir_badge_l}<br>Dif: <span style='color:{_cor_sinal_cart(r['ganho_cap'])}; font-weight:600;'>{_brl_dif_cart(r['ganho_cap'])}</span> ({_fmt_pct_sinal_cart(r['var_pct'], 2)})<br><small>Peso: {fmt_num(pct_l, 1)}% | Rent: {_fmt_pct_sinal_cart(r['rent_pct'], 2)}</small></td>"
+                    f"<td>Investido: <strong>R$ {fmt_num(r['inv'])}</strong><br>{lbl_saldo_l}: <strong>R$ {fmt_num(r['saldo'])}</strong>{ir_badge_l}<br>Dif: <span style='color:{_cor_sinal_cart(r['ganho_cap'])}; font-weight:600;'>{_brl_dif_cart(r['ganho_cap'])}</span> ({_fmt_pct_sinal_cart(r['var_pct'], 2)})<br><small>Peso: {fmt_num(pct_l, 1)}% | Rent: {_fmt_pct_sinal_cart(r['rent_pct'], 2)}</small></td>"
                     f"{cel_prov}"
                     f"{_td_excluir(t)}"
                     "</tr>"
@@ -17064,17 +17148,18 @@ with tab3:
 
             def _tabela_ativos_leve(itens: list[dict], chave_resize: str, com_prov: bool) -> str:
                 cab_prov = "<th>Proventos<br><small>(DY 12m | DPA 12m | Recebido)</small></th>" if com_prov else ""
+                hdr_inv_vs_l = "Investido vs Líquido" if descontar_ir_cart else "Investido vs Bruto"
                 return (
                     f"<div class='cart-wrap'><table class='cart-table' data-cart-resize-key='{chave_resize}'><thead><tr>"
                     "<th>Ativo / Tipo</th><th>Posição<br><small>(Qtd | PM | Atual)</small></th>"
-                    "<th>Investido vs Líquido<br><small>(Dif. R$/% | Peso | Rent.)</small></th>"
+                    f"<th>{hdr_inv_vs_l}<br><small>(Dif. R$/% | Peso | Rent.)</small></th>"
                     f"{cab_prov}"
                     "<th class='cart-col-del'>Editar / Excluir</th>"
                     f"</tr></thead><tbody>{''.join(_linha_ativo_leve(r, com_prov) for r in itens)}</tbody></table></div>"
                 )
 
             # ------------------------- RENDA FIXA -------------------------
-            itens_tabela_rf.sort(key=lambda x: x["valor_liquido"], reverse=True)
+            itens_tabela_rf.sort(key=lambda x: x["valor_liquido"] if descontar_ir_cart else x["valor_bruto"], reverse=True)
             rent_rf_tot_pct = ((total_liquido_rf / total_investido_rf) - 1) * 100 if total_investido_rf > 0 else 0.0
             pct_rf_cart = (total_liquido_rf / total_atual * 100) if total_atual > 0 else 0.0
 
@@ -17086,7 +17171,10 @@ with tab3:
                 ]
                 rows_rf = []
                 for rf in itens_tabela_rf:
-                    pct_cart_rf = (rf["valor_liquido"] / total_atual * 100) if total_atual > 0 else 0.0
+                    val_rf_row = rf["valor_liquido"] if descontar_ir_cart else rf["valor_bruto"]
+                    ganho_rf_row = rf["ganho_liquido"] if descontar_ir_cart else rf["ganho_bruto"]
+                    rent_rf_row = rf["rent_liq_pct"] if descontar_ir_cart else (((rf["valor_bruto"] / rf["valor_aplicado"]) - 1.0) * 100.0 if rf["valor_aplicado"] > 0 else 0.0)
+                    pct_cart_rf = (val_rf_row / total_atual * 100) if total_atual > 0 else 0.0
                     idx_r = rf.get("indexador", "CDI")
                     tx_r = float(rf.get("taxa") or 0.0)
                     tx_str = (
@@ -17116,6 +17204,11 @@ with tab3:
                     else:
                         inst_badge = f"<br><small style='opacity:0.78;'>🏦 {html.escape(inst_cur_rf)}</small>" if inst_cur_rf else ""
                     imp_rf = rf["iof"] + rf["ir"]
+                    imp_rf_cel = (
+                        f"<span style='opacity:0.62;'>R$ {fmt_num(imp_rf)}</span><br><small style='opacity:0.62;'>não descontado</small>"
+                        if (not descontar_ir_cart and imp_rf > 0.0)
+                        else f"R$ {fmt_num(imp_rf)}"
+                    )
                     rows_rf.append(
                         "<tr>"
                         f"<td><strong style='color:#fbbf24;'>{html.escape(rf['ticker'])}</strong>{inst_badge}<br><small style='opacity:0.72;'>{html.escape(rf['tipo_ativo'])}</small></td>"
@@ -17123,8 +17216,8 @@ with tab3:
                         f"<td>Aplic.: {dt_ap_str}<br><small>{rf['dias_corridos']} dias · {ir_str}</small></td>"
                         f"<td><strong>R$ {fmt_num(rf['valor_aplicado'])}</strong></td>"
                         f"<td><strong>R$ {fmt_num(rf['valor_bruto'])}</strong><br><small style='color:#22c55e;'>+R$ {fmt_num(rf['ganho_bruto'])}</small></td>"
-                        f"<td>R$ {fmt_num(imp_rf)}</td>"
-                        f"<td><strong style='color:#22c55e;'>R$ {fmt_num(rf['valor_liquido'])}</strong><br><small style='color:{_cor_sinal_cart(rf['ganho_liquido'])}; font-weight:600;'>{_brl_dif_cart(rf['ganho_liquido'])} ({rf['rent_liq_pct']:+.2f}%)</small><br><small>Peso {fmt_num(pct_cart_rf, 1)}%</small></td>"
+                        f"<td>{imp_rf_cel}</td>"
+                        f"<td><strong style='color:#22c55e;'>R$ {fmt_num(val_rf_row)}</strong><br><small style='color:{_cor_sinal_cart(ganho_rf_row)}; font-weight:600;'>{_brl_dif_cart(ganho_rf_row)} ({rent_rf_row:+.2f}%)</small><br><small>Peso {fmt_num(pct_cart_rf, 1)}%</small></td>"
                         f"{_td_excluir(rf['ticker'], lanc_idx_rf)}"
                         "</tr>"
                     )
@@ -17133,12 +17226,13 @@ with tab3:
                     if cdi_aa
                     else ""
                 )
+                hdr_rf_final = "Valor Líquido & Rentab." if descontar_ir_cart else "Valor Bruto & Rentab."
                 corpo_rf_html = (
                     "<div class='cart-wrap'><table class='cart-table' data-cart-resize-key='painel_b3_cart_rf_col_widths_v2'><thead><tr>"
                     "<th>Título / Instituição</th><th>Rentabilidade & Vencimento</th>"
                     "<th>Aplicação & Faixa IR</th><th>Valor Aplicado</th>"
                     "<th>Valor Bruto & Rend.</th><th>IR / IOF Est.</th>"
-                    "<th>Valor Líquido & Rentab.</th>"
+                    f"<th>{hdr_rf_final}</th>"
                     "<th class='cart-col-del'>Editar / Excluir</th>"
                     f"</tr></thead><tbody>{''.join(rows_rf)}</tbody></table></div>{cdi_rodape_rf}"
                 )
@@ -17148,8 +17242,8 @@ with tab3:
             st.markdown(
                 html_card_secao_carteira(
                     "🏦", "background:rgba(59,130,246,0.15); border:1.5px solid rgba(59,130,246,0.55); color:#60a5fa;",
-                    "Renda Fixa", "Títulos", len(itens_tabela_rf), "Valor líquido", total_liquido_rf, None, rent_rf_tot_pct, pct_rf_cart, corpo_rf_html,
-                    investido=total_investido_rf,
+                    "Renda Fixa", "Títulos", len(itens_tabela_rf), "Valor líquido" if descontar_ir_cart else "Valor bruto", total_liquido_rf, None, rent_rf_tot_pct, pct_rf_cart, corpo_rf_html,
+                    investido=total_investido_rf, modo_liquido=descontar_ir_cart,
                 ),
                 unsafe_allow_html=True,
             )
@@ -17163,7 +17257,7 @@ with tab3:
                 html_card_secao_carteira(
                     "₿", "background:rgba(251,146,60,0.14); border:1.5px solid rgba(251,146,60,0.55); color:#fb923c;",
                     "Criptomoedas", "Ativos", rs_cr["n"], "Valor total", rs_cr["saldo"], rs_cr["var"], rs_cr["rent"], rs_cr["pct"], corpo_cr_html,
-                    investido=rs_cr["inv"],
+                    investido=rs_cr["inv"], modo_liquido=descontar_ir_cart,
                 ),
                 unsafe_allow_html=True,
             )
@@ -17177,7 +17271,7 @@ with tab3:
                 html_card_secao_carteira(
                     "🏢", "background:rgba(56,189,248,0.14); border:1.5px solid rgba(56,189,248,0.55); color:#38bdf8;",
                     "FIIs, ETFs e BDRs", "Ativos", rs_fi["n"], "Valor total", rs_fi["saldo"], rs_fi["var"], rs_fi["rent"], rs_fi["pct"], corpo_fii_html,
-                    investido=rs_fi["inv"],
+                    investido=rs_fi["inv"], modo_liquido=descontar_ir_cart,
                 ),
                 unsafe_allow_html=True,
             )

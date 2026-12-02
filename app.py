@@ -18751,13 +18751,38 @@ with tab3:
                     "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) button[data-testid='stNumberInputStepDown']:hover,"
                     "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) button[data-testid='stNumberInputStepUp']:hover{"
                     "background:rgba(37,99,235,0.45)!important;color:#ffffff!important;}"
-                    "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) div[role='radiogroup']{gap:10px 14px!important;padding-top:4px!important;flex-wrap:wrap!important;}"
-                    "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) div[role='radiogroup'] label p{"
-                    "color:#e2e8f0!important;font-size:13px!important;font-weight:500!important;}"
+                    "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) div[role='radiogroup']{"
+                    "display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:10px!important;padding-top:8px!important;width:100%!important;}"
+                    "@media(max-width:760px){div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) div[role='radiogroup']{grid-template-columns:1fr!important;}}"
+                    "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) div[role='radiogroup'] > label{"
+                    "background:rgba(15,23,42,0.72)!important;border:1px solid rgba(148,163,184,0.22)!important;border-radius:11px!important;"
+                    "padding:10px 14px!important;margin:0!important;min-height:46px!important;width:100%!important;box-sizing:border-box!important;"
+                    "display:flex!important;align-items:center!important;gap:9px!important;cursor:pointer!important;transition:all 0.16s ease!important;}"
+                    "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) div[role='radiogroup'] > label:hover{"
+                    "background:rgba(22,38,72,0.68)!important;border-color:rgba(59,130,246,0.55)!important;}"
+                    "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) div[role='radiogroup'] > label:has(input:checked){"
+                    "background:linear-gradient(135deg, rgba(29,78,216,0.28) 0%, rgba(12,24,52,0.92) 100%)!important;"
+                    "border:1.5px solid #2563eb!important;box-shadow:0 0 14px rgba(37,99,235,0.38)!important;}"
+                    "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) div[role='radiogroup'] > label p{"
+                    "color:#e2e8f0!important;font-size:13px!important;font-weight:500!important;display:inline-flex!important;align-items:center!important;gap:9px!important;margin:0!important;line-height:1.25!important;}"
+                    "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) div[role='radiogroup'] > label:has(input:checked) p{"
+                    "color:#ffffff!important;font-weight:600!important;}"
+                    "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) div[role='radiogroup'] > label p::before{"
+                    "content:'';display:inline-block;width:17px;height:17px;flex-shrink:0;background-repeat:no-repeat;background-position:center;background-size:contain;opacity:0.92;}"
+                    "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) div[role='radiogroup'] > label:nth-of-type(1) p::before{"
+                    "background-image:url('data:image/svg+xml;utf8,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%2217%22 height=%2217%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23e2e8f0%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22><rect x=%222%22 y=%227%22 width=%2220%22 height=%2214%22 rx=%222%22/><path d=%22M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2%22/><path d=%22M2 13h20%22/></svg>');}"
+                    "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) div[role='radiogroup'] > label:nth-of-type(2) p::before{"
+                    "background-image:url('data:image/svg+xml;utf8,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%2217%22 height=%2217%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23e2e8f0%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22><polygon points=%2212 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2%22/></svg>');}"
+                    "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) div[role='radiogroup'] > label:nth-of-type(3) p::before{"
+                    "background-image:url('data:image/svg+xml;utf8,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%2217%22 height=%2217%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23e2e8f0%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22><path d=%22M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z%22/><path d=%22m9 12 2 2 4-4%22/></svg>');}"
+                    "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) div[role='radiogroup'] > label:nth-of-type(4) p::before{"
+                    "background-image:url('data:image/svg+xml;utf8,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%2217%22 height=%2217%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23e2e8f0%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22><line x1=%224%22 y1=%226%22 x2=%2220%22 y2=%226%22/><line x1=%224%22 y1=%2212%22 x2=%2220%22 y2=%2212%22/><line x1=%224%22 y1=%2218%22 x2=%2220%22 y2=%2218%22/><circle cx=%229%22 cy=%226%22 r=%222%22 fill=%22%230f172a%22/><circle cx=%2215%22 cy=%2212%22 r=%222%22 fill=%22%230f172a%22/><circle cx=%229%22 cy=%2218%22 r=%222%22 fill=%22%230f172a%22/></svg>');}"
+                    "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) div[role='radiogroup'] label > div:first-child{"
+                    "border-color:rgba(148,163,184,0.55)!important;background:transparent!important;flex-shrink:0!important;}"
                     "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) div[role='radiogroup'] label:has(input:checked) > div:first-child{"
-                    "border-color:#3b82f6!important;background:rgba(37,99,235,0.25)!important;box-shadow:0 0 10px rgba(59,130,246,0.65)!important;}"
+                    "border-color:#2563eb!important;background:#2563eb!important;box-shadow:0 0 10px rgba(37,99,235,0.65)!important;}"
                     "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) div[role='radiogroup'] label:has(input:checked) > div:first-child > div{"
-                    "background-color:#60a5fa!important;}"
+                    "background-color:#ffffff!important;}"
                     "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) [data-testid='stMultiSelect'] label p{"
                     "color:#f1f5f9!important;font-size:13.5px!important;font-weight:600!important;}"
                     "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) [data-testid='stMultiSelect'] div[data-baseweb='select']>div{"
@@ -18771,18 +18796,25 @@ with tab3:
                     "</style>",
                     unsafe_allow_html=True,
                 )
-                ca1, ca2 = st.columns([1.0, 1.35], vertical_alignment="top")
+                op_origem_ap = [
+                    "Aportar apenas em ativos já presentes na carteira",
+                    "Permitir sugestões incluindo minhas Ações Favoritas",
+                    "Permitir sugestões incluindo Setor BESST",
+                    "Selecionar manualmente quais ativos investir",
+                ]
+                eh_manual_pre = (st.session_state.get("cart_aporte_origem", op_origem_ap[0]) == op_origem_ap[3])
+                ca1, ca2 = st.columns([0.85, 1.65], vertical_alignment="top")
                 with ca1:
                     with st.container(border=True):
                         st.markdown("<span class='ap-ctrl-anchor ap-ctrl-card' style='display:none;'></span>", unsafe_allow_html=True)
-                        c_ap_ico, c_ap_inp = st.columns([0.16, 0.84], vertical_alignment="center")
+                        c_ap_ico, c_ap_inp = st.columns([0.18, 0.82], vertical_alignment="center")
                         with c_ap_ico:
                             st.markdown(
-                                "<div style='width:46px;height:46px;border-radius:11px;"
+                                "<div style='width:42px;height:42px;border-radius:11px;"
                                 "background:linear-gradient(135deg, rgba(37,99,235,0.34) 0%, rgba(15,23,42,0.95) 100%);"
                                 "border:1px solid rgba(59,130,246,0.52);box-shadow:0 0 14px rgba(37,99,235,0.22);"
                                 "display:flex;align-items:center;justify-content:center;'>"
-                                "<svg width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='#60a5fa' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'>"
+                                "<svg width='22' height='22' viewBox='0 0 24 24' fill='none' stroke='#60a5fa' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'>"
                                 "<path d='M3 3v18h18'/><path d='m7 14 4-4 4 3 5-6'/><path d='M16 7h4v4'/></svg></div>",
                                 unsafe_allow_html=True,
                             )
@@ -18795,24 +18827,50 @@ with tab3:
                                 format="%.2f",
                                 key="cart_aporte_valor",
                             )
+                        if not eh_manual_pre:
+                            c_qtd_ico, c_qtd_inp = st.columns([0.18, 0.82], vertical_alignment="center")
+                            with c_qtd_ico:
+                                st.markdown(
+                                    "<div style='width:42px;height:42px;border-radius:11px;"
+                                    "background:linear-gradient(135deg, rgba(37,99,235,0.28) 0%, rgba(15,23,42,0.95) 100%);"
+                                    "border:1px solid rgba(59,130,246,0.46);box-shadow:0 0 12px rgba(37,99,235,0.18);"
+                                    "display:flex;align-items:center;justify-content:center;'>"
+                                    "<svg width='20' height='20' viewBox='0 0 24 24' fill='none' stroke='#60a5fa' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'>"
+                                    "<rect x='3' y='3' width='7' height='7' rx='1.5'/><rect x='14' y='3' width='7' height='7' rx='1.5'/>"
+                                    "<rect x='3' y='14' width='7' height='7' rx='1.5'/><rect x='14' y='14' width='7' height='7' rx='1.5'/></svg></div>",
+                                    unsafe_allow_html=True,
+                                )
+                            with c_qtd_inp:
+                                qtd_rec_ap = st.number_input(
+                                    "Quantidade de ações a recomendar:",
+                                    min_value=1,
+                                    max_value=20,
+                                    value=3,
+                                    step=1,
+                                    key="cart_aporte_qtd_rec",
+                                    help="Defina quantas ações deseja que o assistente recomende comprar com o valor disponível.",
+                                )
+                        else:
+                            qtd_rec_ap = int(st.session_state.get("cart_aporte_qtd_rec", 3) or 3)
                 with ca2:
                     with st.container(border=True):
                         st.markdown(
                             "<span class='ap-ctrl-card' style='display:none;'></span>"
-                            "<div style='display:flex;align-items:center;gap:8px;margin-bottom:2px;'>"
-                            "<svg width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='#60a5fa' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'>"
+                            "<div style='display:flex;align-items:center;gap:12px;margin-bottom:4px;'>"
+                            "<div style='width:38px;height:38px;border-radius:10px;"
+                            "background:linear-gradient(135deg, rgba(37,99,235,0.34) 0%, rgba(15,23,42,0.95) 100%);"
+                            "border:1px solid rgba(59,130,246,0.55);box-shadow:0 0 14px rgba(37,99,235,0.28);"
+                            "display:flex;align-items:center;justify-content:center;flex-shrink:0;'>"
+                            "<svg width='20' height='20' viewBox='0 0 24 24' fill='none' stroke='#60a5fa' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'>"
                             "<circle cx='12' cy='12' r='3'/><path d='M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z'/>"
-                            "</svg>"
-                            "<span style='font-size:13.5px;font-weight:600;color:#f1f5f9;'>Universo de sugestões:</span>"
-                            "</div>",
+                            "</svg></div>"
+                            "<div style='width:1px;height:30px;background:rgba(148,163,184,0.24);flex-shrink:0;'></div>"
+                            "<div style='min-width:0;'>"
+                            "<div style='font-size:15.5px;font-weight:700;color:#f8fafc;line-height:1.18;'>Universo de sugestões:</div>"
+                            "<div style='font-size:12px;color:#94a3b8;line-height:1.25;margin-top:2px;'>Escolha como deseja definir o universo de sugestões</div>"
+                            "</div></div>",
                             unsafe_allow_html=True,
                         )
-                        op_origem_ap = [
-                            "Aportar apenas em ativos já presentes na carteira",
-                            "Permitir sugestões incluindo minhas Ações Favoritas",
-                            "Permitir sugestões incluindo Setor BESST",
-                            "Selecionar manualmente quais ativos investir",
-                        ]
                         origem_ap = st.radio(
                             "Universo de sugestões:",
                             options=op_origem_ap,
@@ -19134,7 +19192,7 @@ with tab3:
                             continue
                         emps_besst_vistas.add(emp_b)
                         besst_extras.append(tk_b)
-                        if len(besst_extras) >= 15:
+                        if len(besst_extras) >= max(15, int(qtd_rec_ap) + 5):
                             break
                     if besst_extras:
                         falt_by = tuple(t for t in besst_extras if t not in dados_yf)
@@ -19247,7 +19305,7 @@ with tab3:
                             f"mais acessível (R$ {fmt_num(menor_px)})."
                         )
                     else:
-                        top_ap = compraveis if modo_manual_ap else compraveis[:3]
+                        top_ap = compraveis if modo_manual_ap else compraveis[:int(qtd_rec_ap)]
                         poderes_ap = [((float(c["_forca_analise"]) / 50.0) ** 2.0) for c in top_ap]
                         soma_poderes_ap = sum(poderes_ap)
                         pesos_dist = (

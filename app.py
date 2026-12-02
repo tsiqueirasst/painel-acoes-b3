@@ -4409,37 +4409,47 @@ def buscar_selic_meta_efetiva_bcb() -> dict:
     return out
 
 
-@st.cache_data(ttl=300, show_spinner=False, max_entries=4)
-def buscar_cotacoes_fx_painel() -> dict:
-    """Dólar (USD/BRL) e Yuan (CNY/BRL) com variação do dia (%). Yahoo Finance; AwesomeAPI como reserva."""
-    out: dict = {"USD": None, "CNY": None}
-    for chave, tk in (("USD", "USDBRL=X"), ("CNY", "CNYBRL=X")):
+_MOEDAS_PAINEL = {
+    "USD": ("Dólar americano", "$", 2),
+    "EUR": ("Euro", "€", 2),
+    "CNY": ("Yuan chinês", "¥", 4),
+    "GBP": ("Libra esterlina", "£", 2),
+    "JPY": ("Iene japonês", "¥", 4),
+    "CHF": ("Franco suíço", "Fr", 2),
+    "CAD": ("Dólar canadense", "$", 2),
+    "AUD": ("Dólar australiano", "$", 2),
+    "ARS": ("Peso argentino", "$", 4),
+    "MXN": ("Peso mexicano", "$", 4),
+}
+
+
+@st.cache_data(ttl=300, show_spinner=False, max_entries=24)
+def buscar_cotacao_fx_painel(codigo: str) -> dict | None:
+    """Cotação MOEDA/BRL com variação do dia (%). Yahoo Finance; AwesomeAPI como reserva."""
+    cod = str(codigo or "").strip().upper()
+    out: dict | None = None
+    try:
+        h = yf.Ticker(f"{cod}BRL=X").history(period="10d", interval="1d")
+        if h is not None and not h.empty:
+            s = h["Close"].dropna()
+            if len(s) >= 1 and float(s.iloc[-1]) > 0:
+                valor = float(s.iloc[-1])
+                var = ((valor / float(s.iloc[-2])) - 1.0) * 100.0 if len(s) >= 2 and float(s.iloc[-2]) > 0 else None
+                out = {"valor": valor, "var_pct": var}
+    except Exception:
+        pass
+    if out is None or out.get("var_pct") is None:
         try:
-            h = yf.Ticker(tk).history(period="10d", interval="1d")
-            if h is not None and not h.empty:
-                s = h["Close"].dropna()
-                if len(s) >= 1:
-                    valor = float(s.iloc[-1])
-                    var = ((valor / float(s.iloc[-2])) - 1.0) * 100.0 if len(s) >= 2 and float(s.iloc[-2]) > 0 else None
-                    if valor > 0:
-                        out[chave] = {"valor": valor, "var_pct": var}
-        except Exception:
-            pass
-    if any(out[k] is None or out[k].get("var_pct") is None for k in ("USD", "CNY")):
-        try:
-            with requests.get(
-                "https://economia.awesomeapi.com.br/json/last/USD-BRL,CNY-BRL", headers=HEADERS, timeout=8
-            ) as resp:
+            with requests.get(f"https://economia.awesomeapi.com.br/json/last/{cod}-BRL", headers=HEADERS, timeout=8) as resp:
                 if resp.status_code == 200:
-                    js = resp.json()
-                    for chave, k_js in (("USD", "USDBRL"), ("CNY", "CNYBRL")):
-                        if isinstance(js.get(k_js), dict):
-                            v = float(js[k_js].get("bid") or 0.0)
-                            pct = float(js[k_js].get("pctChange") or 0.0)
-                            if out[chave] is None and v > 0:
-                                out[chave] = {"valor": v, "var_pct": pct}
-                            elif out[chave] is not None and out[chave].get("var_pct") is None:
-                                out[chave]["var_pct"] = pct
+                    d = resp.json().get(f"{cod}BRL")
+                    if isinstance(d, dict):
+                        v = float(d.get("bid") or 0.0)
+                        pct = float(d.get("pctChange") or 0.0)
+                        if out is None and v > 0:
+                            out = {"valor": v, "var_pct": pct}
+                        elif out is not None:
+                            out["var_pct"] = pct
         except Exception:
             pass
     return out
@@ -11074,85 +11084,113 @@ _SVG_MACRO = {
     "inflacao": "<path d='M3 17l6-6 4 4 8-8M15 7h6v6'/>",
     "selic": "<path d='M3 21h18M5 21V10M10 21V10M14 21V10M19 21V10M2 10l10-6 10 6'/>",
     "cdi": "<path d='M19 5L5 19'/><circle cx='7.5' cy='7.5' r='2'/><circle cx='16.5' cy='16.5' r='2'/>",
-    "dolar": "<text x='12' y='17' text-anchor='middle' font-size='15' font-weight='700' fill='#d4d4d4' stroke='none'>$</text>",
-    "yuan": "<text x='12' y='17' text-anchor='middle' font-size='15' font-weight='700' fill='#d4d4d4' stroke='none'>¥</text>",
 }
 
+CSS_FAIXA_MACRO = (
+    "<style>"
+    ".pc-cell{position:relative;padding:2px 4px 4px;color:#e8e8e8;line-height:1.3;}"
+    ".pc-cell .pc-top{padding-right:18px;}"
+    ".pc-mbig{font-size:19px;font-weight:700;white-space:nowrap;color:#f1f1f1;}"
+    ".pc-msub{font-size:11.5px;color:#a9a9a9;margin-top:3px;}"
+    ".pc-msub b{color:#d9d9d9;}"
+    ".pc-mvar{font-size:12.5px;font-weight:700;margin-top:3px;white-space:nowrap;}"
+    ".pc-macro-foot{margin-top:6px;padding:8px 6px 2px;border-top:1px solid rgba(92,87,75,.6);"
+    "font-size:12px;color:#a9a9a9;line-height:1.5;}"
+    ".pc-macro-foot b{color:#d9d9d9;}"
+    ".pc-macro-foot .pc-bru-t b{color:#ff6b6b;}"
+    ".pc-macro-foot .pc-liq-t b{color:#60a5fa;}"
+    "div[data-testid='stHorizontalBlock']:has(.pc-macro-host)>div[data-testid='stColumn']+div[data-testid='stColumn']{"
+    "border-left:1px solid rgba(92,87,75,.6);padding-left:14px;}"
+    "div[data-testid='stElementContainer']:has(.pc-macro-host){display:none!important;}"
+    "</style>"
+)
 
-def html_faixa_macro_carteira(
-    macro: dict, g: dict | None, modo_liquido: bool,
-) -> str:
-    """Faixa horizontal com Inflação 12m, Selic, CDI, Dólar, Yuan e Ganho Aproximado Diário/Mensal (Bruto | Líquido)."""
+
+def _seguro_md(h: str) -> str:
+    """Uma linha só e '$' como entidade: evita que o Markdown do Streamlit quebre o HTML ou o trate como LaTeX."""
+    return h.replace("\r", "").replace("\n", " ").replace("$", "&#36;")
+
+
+def partes_faixa_macro_carteira(
+    macro: dict, g: dict | None, modo_liquido: bool, taxa_sel: str, moeda_sel: str,
+) -> dict:
+    """Partes (HTML) do bloco único: Inflação, Selic/CDI (com seletor), Moedas (com seletor) e Ganho Aproximado."""
     verde, vermelho = "#2fe6b5", "#ff6b6b"
     cor = lambda v: verde if v >= 0 else vermelho
     esc = lambda s: html.escape(str(s), quote=True)
 
-    def _mini(icone: str, titulo: str, dica: str, corpo: str, extra_cls: str = "") -> str:
-        ico = _SVG_MACRO.get(icone) or _ICONES_CARD.get(icone, "")
-        dica_attr = esc(dica).replace("\n", "&#10;")
+    def _ico(corpo_svg: str) -> str:
         return (
-            f"<div class='pc-cell {extra_cls}'><div class='pc-top'><span class='pc-ico'>"
             "<svg width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='#d4d4d4' stroke-width='1.6' "
-            f"stroke-linecap='round' stroke-linejoin='round'>{ico}</svg></span>{titulo}</div>"
-            f"<span class='pc-info' title='{dica_attr}'>ⓘ</span><div class='pc-mbody'>{corpo}</div></div>"
+            f"stroke-linecap='round' stroke-linejoin='round'>{corpo_svg}</svg>"
         )
+
+    def _cab(svg_corpo: str, titulo: str, dica: str) -> str:
+        dica_attr = esc(dica).replace("\n", "&#10;")
+        return _seguro_md(
+            f"<div class='pc-cell'><div class='pc-top'><span class='pc-ico'>{_ico(svg_corpo)}</span>{titulo}</div>"
+            f"<span class='pc-info' title='{dica_attr}'>ⓘ</span></div>"
+        )
+
+    def _corpo(corpo: str) -> str:
+        return _seguro_md(f"<div class='pc-cell'>{corpo}</div>")
 
     def _pct_aa(v: float | None, casas: int = 2) -> str:
         return "—" if v is None else f"{fmt_num(v, casas)}%"
 
+    aa = "<span style='font-size:12px;font-weight:600;color:#a9a9a9;'>a.a.</span>"
+
     # --- Inflação 12m
     ipca12, ipca_ref = macro.get("ipca12"), macro.get("ipca_ref") or ""
-    c_inf = _mini(
-        "inflacao", "Inflação 12 meses",
+    inf = _cab(
+        _SVG_MACRO["inflacao"], "Inflação 12 meses",
         "IPCA acumulado dos últimos 12 meses (IBGE via Banco Central, SGS 433): produto de (1 + IPCA mensal) − 1.",
-        f"<div class='pc-mbig'>{_pct_aa(ipca12)}</div>"
-        f"<div class='pc-msub'>IPCA · acum. 12m até {ipca_ref or '—'}</div>",
+    ) + _corpo(
+        f"<div class='pc-mbig'>{_pct_aa(ipca12)}</div><div class='pc-msub'>IPCA · acum. 12m até {ipca_ref or '—'}</div>"
     )
 
-    # --- Selic
+    # --- Selic / CDI (escolha)
     sel_meta, sel_ef = macro.get("selic_meta"), macro.get("selic_efetiva")
-    sel_main = sel_meta if sel_meta is not None else sel_ef
-    sub_sel = ""
-    if sel_meta is not None:
-        sub_sel += "<div class='pc-msub'>Meta Copom (principal)</div>"
-    if sel_ef is not None:
-        sub_sel += f"<div class='pc-msub'>Efetiva (Over): <b>{_pct_aa(sel_ef)}</b> a.a.</div>"
-    c_sel = _mini(
-        "selic", "Selic hoje",
-        "Selic Meta definida pelo Copom (BCB SGS 432) é o número principal. A Selic Efetiva/Over (SGS 1178) é a taxa média "
-        "realmente praticada no overnight e fica logo abaixo da meta.",
-        f"<div class='pc-mbig'>{_pct_aa(sel_main)} <span style='font-size:12px;font-weight:600;color:#a9a9a9;'>a.a.</span></div>{sub_sel}",
-    )
-
-    # --- CDI
     cdi_aa, cdi_d = macro.get("cdi_aa"), macro.get("cdi_diario")
-    sub_cdi = f"<div class='pc-msub'>Diário: <b>{fmt_num(cdi_d, 4)}%</b> a.d.u.</div>" if cdi_d is not None else ""
-    c_cdi = _mini(
-        "cdi", "CDI hoje",
-        "Taxa DI anualizada (base 252 dias úteis), BCB SGS 4389. Ao lado, o CDI do último dia útil (SGS 12).",
-        f"<div class='pc-mbig'>{_pct_aa(cdi_aa)} <span style='font-size:12px;font-weight:600;color:#a9a9a9;'>a.a.</span></div>{sub_cdi}",
-    )
+    if taxa_sel == "CDI":
+        tx_cab = _cab(
+            _SVG_MACRO["cdi"], "CDI hoje",
+            "Taxa DI anualizada (base 252 dias úteis), BCB SGS 4389. Embaixo, o CDI do último dia útil (SGS 12).",
+        )
+        sub = f"<div class='pc-msub'>Diário: <b>{fmt_num(cdi_d, 4)}%</b> a.d.u.</div>" if cdi_d is not None else ""
+        tx_corpo = _corpo(f"<div class='pc-mbig'>{_pct_aa(cdi_aa)} {aa}</div>{sub}")
+    else:
+        tx_cab = _cab(
+            _SVG_MACRO["selic"], "Selic hoje",
+            "Selic Meta definida pelo Copom (BCB SGS 432) é o número principal. A Selic Efetiva/Over (SGS 1178) é a taxa "
+            "média realmente praticada no overnight e fica logo abaixo da meta.",
+        )
+        principal = sel_meta if sel_meta is not None else sel_ef
+        sub = "<div class='pc-msub'>Meta Copom (principal)</div>" if sel_meta is not None else ""
+        if sel_ef is not None:
+            sub += f"<div class='pc-msub'>Efetiva (Over): <b>{_pct_aa(sel_ef)}</b> a.a.</div>"
+        tx_corpo = _corpo(f"<div class='pc-mbig'>{_pct_aa(principal)} {aa}</div>{sub}")
 
-    # --- Dólar / Yuan
-    def _fx(chave: str, icone: str, titulo: str, casas: int, dica: str) -> str:
-        d = (macro.get("fx") or {}).get(chave)
-        if not d:
-            return _mini(icone, titulo, dica, "<div class='pc-mbig'>—</div><div class='pc-msub'>Cotação indisponível</div>")
+    # --- Moeda (escolha)
+    nome_m, simb_m, casas_m = _MOEDAS_PAINEL.get(moeda_sel, (moeda_sel, "$", 4))
+    svg_m = f"<text x='12' y='17' text-anchor='middle' font-size='14' font-weight='700' fill='#d4d4d4' stroke='none'>{html.escape(simb_m)}</text>"
+    fx_cab = _cab(svg_m, "Moeda hoje", f"Cotação {moeda_sel}/BRL ({nome_m}) — Yahoo Finance — e variação frente ao fechamento anterior.")
+    d = macro.get("fx_sel")
+    if not d:
+        fx_corpo = _corpo("<div class='pc-mbig'>—</div><div class='pc-msub'>Cotação indisponível</div>")
+    else:
         v = d.get("var_pct")
         var_html = (
             f"<div class='pc-mvar' style='color:{cor(v)};'>{'▲' if v >= 0 else '▼'} {'+' if v >= 0 else '−'}{fmt_num(abs(v))}% no dia</div>"
             if v is not None else "<div class='pc-msub'>Variação indisponível</div>"
         )
-        return _mini(icone, titulo, dica, f"<div class='pc-mbig'>R$ {fmt_num(d['valor'], casas)}</div>{var_html}")
-
-    c_usd = _fx("USD", "dolar", "Dólar hoje", 2, "Cotação USD/BRL (Yahoo Finance) e variação frente ao fechamento anterior.")
-    c_cny = _fx("CNY", "yuan", "Yuan hoje", 4, "Cotação CNY/BRL (Yahoo Finance) e variação frente ao fechamento anterior.")
+        fx_corpo = _corpo(f"<div class='pc-mbig'>R$ {fmt_num(d['valor'], casas_m)}</div>{var_html}")
 
     # --- Ganhos
     if g is None:
         vazio = "<div class='pc-mbig'>—</div><div class='pc-msub'>Sem Renda Fixa ou Ações na carteira</div>"
-        c_gd = _mini("lucro", "Ganho aproximado diário", "Sem dados.", vazio)
-        c_gm = _mini("rentab", "Ganho aproximado mensal", "Sem dados.", vazio, "pc-span2")
+        c_gd = _cab(_ICONES_CARD["lucro"], "Ganho aproximado diário", "Sem dados.") + _corpo(vazio)
+        c_gm = _cab(_ICONES_CARD["rentab"], "Ganho aproximado mensal", "Sem dados.") + _corpo(vazio)
         foot = ""
     else:
         classes_rv = g.get("classes_rv") or set()
@@ -11199,8 +11237,8 @@ def html_faixa_macro_carteira(
             linhas.append(f"  … +{len(g['det_rv']) - 25} ativo(s) de renda variável")
         dica_g = "\n".join(linhas)
 
-        c_gd = _mini("lucro", "Ganho aproximado diário", dica_g, _duo("d"))
-        c_gm = _mini("rentab", "Ganho aproximado mensal", dica_g, _duo("m"), "pc-span2")
+        c_gd = _cab(_ICONES_CARD["lucro"], "Ganho aproximado diário", dica_g) + _corpo(_duo("d"))
+        c_gm = _cab(_ICONES_CARD["rentab"], "Ganho aproximado mensal", dica_g) + _corpo(_duo("m"))
 
         def _linha_taxa(nome: str, cls: str, suf: str) -> str:
             partes = [f"<b>≈ {fmt_num(g[f'taxa_aa_{suf}'])}% a.a.</b>"]
@@ -11219,35 +11257,10 @@ def html_faixa_macro_carteira(
             + "</div>"
         )
 
-    css = (
-        "<style>"
-        ".pc-macro{display:grid;grid-template-columns:repeat(5,minmax(0,1fr)) repeat(2,minmax(0,1.65fr));"
-        "background:#1e1f21;border:1px solid #5c574b;border-radius:7px;margin:13px 0 8px;color:#e8e8e8;line-height:1.3;}"
-        ".pc-cell{position:relative;padding:10px 14px 12px;border-left:1px solid rgba(92,87,75,.6);min-height:100px;min-width:0;}"
-        ".pc-cell:first-child{border-left:none;}"
-        ".pc-mbody{padding-left:0;}"
-        ".pc-mbig{font-size:19px;font-weight:700;white-space:nowrap;color:#f1f1f1;}"
-        ".pc-msub{font-size:11.5px;color:#a9a9a9;margin-top:3px;}"
-        ".pc-msub b{color:#d9d9d9;}"
-        ".pc-mvar{font-size:12.5px;font-weight:700;margin-top:3px;white-space:nowrap;}"
-        ".pc-macro-foot{grid-column:1/-1;padding:8px 14px 9px;border-top:1px solid rgba(92,87,75,.6);"
-        "font-size:12px;color:#a9a9a9;line-height:1.5;}"
-        ".pc-macro-foot b{color:#d9d9d9;}"
-        ".pc-macro-foot .pc-bru-t b{color:#ff6b6b;}"
-        ".pc-macro-foot .pc-liq-t b{color:#60a5fa;}"
-        "@media(max-width:1250px){.pc-macro{grid-template-columns:repeat(2,minmax(0,1fr));}"
-        ".pc-cell,.pc-cell:first-child{border-left:none;border-top:1px solid rgba(92,87,75,.6);}"
-        ".pc-cell:nth-child(-n+2){border-top:none;}"
-        ".pc-macro .pc-span2{grid-column:span 2;}}"
-        "@media(max-width:560px){.pc-macro{grid-template-columns:1fr;}.pc-macro .pc-span2{grid-column:auto;}"
-        ".pc-cell:nth-child(2){border-top:1px solid rgba(92,87,75,.6);}}"
-        "</style>"
-    )
-    corpo_final = (
-        "<div class='pc-macro'>" + c_inf + c_sel + c_cdi + c_usd + c_cny + c_gd + c_gm + foot + "</div>"
-    )
-    # uma única linha (sem quebras) e "$" como entidade: evita que o Markdown do Streamlit quebre o HTML ou o trate como LaTeX
-    return (css + corpo_final).replace("\r", "").replace("\n", " ").replace("$", "&#36;")
+    return {
+        "inf": inf, "tx_cab": tx_cab, "tx_corpo": tx_corpo, "fx_cab": fx_cab, "fx_corpo": fx_corpo,
+        "gd": c_gd, "gm": c_gm, "foot": _seguro_md(foot) if foot else "",
+    }
 
 
 def _escala_eixo(v_min: float, v_max: float) -> tuple[float, float, float]:
@@ -17971,20 +17984,44 @@ with tab3:
                     _ganho_pn = calcular_ganho_aproximado_carteira(
                         itens_tabela_rf, itens_tabela_cart, _cdi_aa_pn, _ipca12_pn, _fator_liq_prov_pn,
                     )
-                st.markdown(
-                    html_faixa_macro_carteira(
-                        {
-                            "ipca12": _ipca12_pn, "ipca_ref": _ipca_ref_pn,
-                            "selic_meta": _sel_pn.get("meta"), "selic_efetiva": _sel_pn.get("efetiva"),
-                            "cdi_aa": _cdi_aa_pn,
-                            "cdi_diario": (float(_serie_cdi_pn.iloc[-1]) if (_serie_cdi_pn is not None and not _serie_cdi_pn.empty) else None),
-                            "fx": buscar_cotacoes_fx_painel(),
-                        },
-                        _ganho_pn,
-                        descontar_ir_cart,
-                    ),
-                    unsafe_allow_html=True,
+                _opc_taxa = ["Selic", "CDI"]
+                _sel_taxa = st.session_state.get("cart_macro_taxa", "Selic")
+                _sel_taxa = _sel_taxa if _sel_taxa in _opc_taxa else "Selic"
+                _sel_moeda = st.session_state.get("cart_macro_moeda", "USD")
+                _sel_moeda = _sel_moeda if _sel_moeda in _MOEDAS_PAINEL else "USD"
+                _pt = partes_faixa_macro_carteira(
+                    {
+                        "ipca12": _ipca12_pn, "ipca_ref": _ipca_ref_pn,
+                        "selic_meta": _sel_pn.get("meta"), "selic_efetiva": _sel_pn.get("efetiva"),
+                        "cdi_aa": _cdi_aa_pn,
+                        "cdi_diario": (float(_serie_cdi_pn.iloc[-1]) if (_serie_cdi_pn is not None and not _serie_cdi_pn.empty) else None),
+                        "fx_sel": buscar_cotacao_fx_painel(_sel_moeda),
+                    },
+                    _ganho_pn, descontar_ir_cart, _sel_taxa, _sel_moeda,
                 )
+                st.markdown(CSS_FAIXA_MACRO, unsafe_allow_html=True)
+                with st.container(border=True):
+                    _m1, _m2, _m3, _m4, _m5 = st.columns([1, 1.1, 1.15, 1.65, 1.65], gap="small")
+                    with _m1:
+                        st.markdown("<span class='pc-macro-host'></span>", unsafe_allow_html=True)
+                        st.markdown(_pt["inf"], unsafe_allow_html=True)
+                    with _m2:
+                        st.markdown(_pt["tx_cab"], unsafe_allow_html=True)
+                        st.selectbox("Taxa:", _opc_taxa, key="cart_macro_taxa", label_visibility="collapsed")
+                        st.markdown(_pt["tx_corpo"], unsafe_allow_html=True)
+                    with _m3:
+                        st.markdown(_pt["fx_cab"], unsafe_allow_html=True)
+                        st.selectbox(
+                            "Moeda:", list(_MOEDAS_PAINEL.keys()), key="cart_macro_moeda", label_visibility="collapsed",
+                            format_func=lambda c: f"{c} · {_MOEDAS_PAINEL[c][0]}",
+                        )
+                        st.markdown(_pt["fx_corpo"], unsafe_allow_html=True)
+                    with _m4:
+                        st.markdown(_pt["gd"], unsafe_allow_html=True)
+                    with _m5:
+                        st.markdown(_pt["gm"], unsafe_allow_html=True)
+                    if _pt["foot"]:
+                        st.markdown(_pt["foot"], unsafe_allow_html=True)
             except Exception as _exc_macro:
                 st.caption(f"⚠️ Não foi possível montar a faixa de indicadores/ganho aproximado agora: {_exc_macro}")
 

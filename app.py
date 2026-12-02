@@ -12975,11 +12975,29 @@ def _converter_investimentos_pluggy(investimentos: list[dict], set_acoes: set[st
                         dt_ini_rest = (dt_min_tx - timedelta(days=1)).strftime("%Y-%m-%d")
                     else:
                         dt_ini_rest = hoje_iso
+                    # Preço do saldo anterior à janela: usa o CUSTO real (amountOriginal - custo das transações),
+                    # e não a cotação atual (inv.value), que inflava o "Investido" (ex.: PETR4 1 ação a 41,83 vs ~32,61 real).
+                    px_rest = float(px_v)
+                    amt_orig = _parse_num_import(inv.get("amountOriginal"))
+                    if amt_orig and amt_orig > 0:
+                        custo_tx_liq = sum(
+                            (x["qtd"] * x["preco"]) if x["tipo"] == "C" else -(x["qtd"] * x["preco"])
+                            for x in txs_rv
+                        )
+                        px_cand = (float(amt_orig) - custo_tx_liq) / float(qtd_rest)
+                        if px_cand > 0:
+                            px_rest = px_cand
+                    else:
+                        # Sem custo informado: melhor estimativa = preço médio das compras conhecidas
+                        compras_tx = [x for x in txs_rv if x["tipo"] == "C"]
+                        q_c = sum(x["qtd"] for x in compras_tx)
+                        if q_c > 0:
+                            px_rest = sum(x["qtd"] * x["preco"] for x in compras_tx) / q_c
                     convertidos.append({
                         "ticker": cand_tk,
                         "tipo_ativo": tipo_rv,
                         "qtd": float(qtd_rest),
-                        "preco": float(px_v),
+                        "preco": float(px_rest),
                         "custos": 0.0,
                         "data": dt_ini_rest,
                         "tipo": "C",

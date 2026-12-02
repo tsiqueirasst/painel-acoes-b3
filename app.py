@@ -10503,56 +10503,62 @@ CSS_TOPO_CARTEIRA = (
     "<style>"
     "div[data-testid='stElementContainer']:has(.cart-top-css-host),"
     "div.element-container:has(.cart-top-css-host),"
-    "div[data-testid='stElementContainer']:has(.cart-top-bar-host),"
-    "div.element-container:has(.cart-top-bar-host),"
     "div[data-testid='stElementContainer']:has(.cart-lanc-exp-host),"
     "div.element-container:has(.cart-lanc-exp-host),"
     "div[data-testid='stElementContainer']:has(.cart-act-btns-host),"
     "div.element-container:has(.cart-act-btns-host){"
     "display:none!important;margin:0!important;padding:0!important;height:0!important;}"
-    "div[data-testid='stVerticalBlockBorderWrapper']:has(.cart-top-bar-host){"
-    "background:linear-gradient(90deg, rgba(14,28,60,0.68) 0%, rgba(10,16,28,0.96) 100%)!important;"
+    "div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host){"
+    "background:linear-gradient(90deg, rgba(14,28,60,0.72) 0%, rgba(10,16,28,0.96) 100%)!important;"
     "border:1px solid rgba(59,130,246,0.34)!important;border-radius:12px!important;"
-    "padding:10px 14px!important;margin-bottom:-14px!important;box-shadow:0 4px 16px rgba(0,0,0,0.24)!important;}"
-    "div[data-testid='stVerticalBlockBorderWrapper']:has(.cart-top-bar-host) [data-testid='stVerticalBlock']{"
-    "gap:0!important;}"
-    "div[data-testid='stVerticalBlockBorderWrapper']:has(.cart-top-bar-host) [data-testid='stHorizontalBlock']{"
-    "gap:10px!important;align-items:center!important;}"
-    "div[data-testid='stVerticalBlockBorderWrapper']:has(.cart-top-bar-host) [data-testid='stMarkdownContainer']{"
+    "padding:10px 14px!important;margin-bottom:-14px!important;gap:10px!important;"
+    "align-items:center!important;flex-wrap:nowrap!important;"
+    "box-shadow:0 4px 16px rgba(0,0,0,0.24)!important;}"
+    "@media(max-width:960px){div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host){flex-wrap:wrap!important;}}"
+    "div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host) [data-testid='stMarkdownContainer']{"
     "margin-bottom:0!important;}"
-    "div[data-testid='stVerticalBlockBorderWrapper']:has(.cart-top-bar-host) [data-testid='stColumn']:nth-child(2) button{"
-    "border-radius:10px!important;min-height:38px!important;font-size:12.5px!important;font-weight:600!important;"
-    "padding:4px 10px!important;transition:all 0.15s ease!important;}"
-    "div[data-testid='stVerticalBlockBorderWrapper']:has(.cart-top-bar-host) [data-testid='stColumn']:nth-child(2) button[kind='primary']{"
-    "background:linear-gradient(180deg, rgba(37,99,235,0.26) 0%, rgba(14,28,58,0.94) 100%)!important;"
-    "border:1px solid rgba(59,130,246,0.85)!important;color:#f8fafc!important;"
-    "box-shadow:0 0 12px rgba(37,99,235,0.24)!important;}"
-    "div[data-testid='stVerticalBlockBorderWrapper']:has(.cart-top-bar-host) [data-testid='stColumn']:nth-child(2) button[kind='secondary']{"
-    "background:rgba(15,23,42,0.55)!important;border:1px solid rgba(59,130,246,0.34)!important;color:#94a3b8!important;}"
-    "div[data-testid='stVerticalBlockBorderWrapper']:has(.cart-top-bar-host) [data-testid='stColumn']:nth-child(2) button:hover{"
+    "div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host) > [data-testid='stColumn']:nth-child(1){"
+    "flex:1 1 auto!important;min-width:0!important;width:auto!important;}"
+    "div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host) > [data-testid='stColumn']:nth-child(2),"
+    "div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host) > [data-testid='stColumn']:nth-child(3){"
+    "flex:0 0 auto!important;width:auto!important;min-width:max-content!important;}"
+    "div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host) > [data-testid='stColumn']:nth-child(2) button,"
+    "div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host) > [data-testid='stColumn']:nth-child(3) button{"
+    "border-radius:10px!important;min-height:36px!important;font-size:12.5px!important;font-weight:600!important;"
+    "padding:4px 14px!important;white-space:nowrap!important;transition:all 0.15s ease!important;}"
+    "div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host) > [data-testid='stColumn']:nth-child(2) button[kind='primary'],"
+    "div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host) > [data-testid='stColumn']:nth-child(2) button[data-testid='stBaseButton-primary']{"
+    "background:linear-gradient(180deg, rgba(37,99,235,0.28) 0%, rgba(14,28,58,0.95) 100%)!important;"
+    "border:1px solid rgba(59,130,246,0.90)!important;color:#f8fafc!important;"
+    "box-shadow:0 0 12px rgba(37,99,235,0.28)!important;}"
+    "div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host) > [data-testid='stColumn']:nth-child(2) button[kind='secondary'],"
+    "div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host) > [data-testid='stColumn']:nth-child(2) button[data-testid='stBaseButton-secondary']{"
+    "background:rgba(15,23,42,0.58)!important;border:1px solid rgba(59,130,246,0.34)!important;color:#94a3b8!important;}"
+    "div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host) > [data-testid='stColumn']:nth-child(2) button:hover{"
     "border-color:#60a5fa!important;color:#ffffff!important;}"
-    "div[data-testid='stVerticalBlockBorderWrapper']:has(.cart-top-bar-host) [data-testid='stColumn']:nth-child(3) button{"
-    "border-radius:10px!important;min-height:38px!important;font-size:12.5px!important;font-weight:600!important;"
-    "padding:4px 10px!important;transition:all 0.15s ease!important;}"
-    "div[data-testid='stVerticalBlockBorderWrapper']:has(.cart-top-bar-host) [data-testid='stColumn']:nth-child(3) button[kind='primary']{"
-    "background:linear-gradient(180deg, rgba(220,38,38,0.24) 0%, rgba(36,12,18,0.94) 100%)!important;"
-    "border:1px solid rgba(239,68,68,0.86)!important;color:#fecaca!important;"
-    "box-shadow:0 0 12px rgba(220,38,38,0.24)!important;}"
-    "div[data-testid='stVerticalBlockBorderWrapper']:has(.cart-top-bar-host) [data-testid='stColumn']:nth-child(3) button[kind='secondary']{"
-    "background:rgba(28,12,16,0.52)!important;border:1px solid rgba(239,68,68,0.44)!important;color:#f87171!important;}"
-    "div[data-testid='stVerticalBlockBorderWrapper']:has(.cart-top-bar-host) [data-testid='stColumn']:nth-child(3) button:hover{"
+    "div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host) > [data-testid='stColumn']:nth-child(3) button[kind='primary'],"
+    "div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host) > [data-testid='stColumn']:nth-child(3) button[data-testid='stBaseButton-primary']{"
+    "background:linear-gradient(180deg, rgba(220,38,38,0.26) 0%, rgba(36,12,18,0.95) 100%)!important;"
+    "border:1px solid rgba(239,68,68,0.90)!important;color:#fecaca!important;"
+    "box-shadow:0 0 12px rgba(220,38,38,0.28)!important;}"
+    "div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host) > [data-testid='stColumn']:nth-child(3) button[kind='secondary'],"
+    "div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host) > [data-testid='stColumn']:nth-child(3) button[data-testid='stBaseButton-secondary']{"
+    "background:rgba(28,12,16,0.56)!important;border:1px solid rgba(239,68,68,0.48)!important;color:#f87171!important;}"
+    "div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host) > [data-testid='stColumn']:nth-child(3) button:hover{"
     "border-color:#f87171!important;color:#ffffff!important;}"
     "div[data-testid='stVerticalBlock']:has(> div .cart-lanc-exp-host){"
     "margin-bottom:-14px!important;gap:0!important;}"
-    "div[data-testid='stVerticalBlock']:has(> div .cart-lanc-exp-host) > div[data-testid='stExpander']{"
+    "div[data-testid='stVerticalBlock']:has(> div .cart-lanc-exp-host) [data-testid='stExpander']{"
+    "border:none!important;background:transparent!important;margin:0!important;padding:0!important;}"
+    "div[data-testid='stVerticalBlock']:has(> div .cart-lanc-exp-host) [data-testid='stExpander'] details{"
     "border:1px solid rgba(59,130,246,0.34)!important;border-left:5px solid #2563eb!important;"
     "border-radius:11px!important;overflow:hidden!important;margin:0!important;"
-    "background:linear-gradient(90deg, rgba(20,40,80,0.48) 0%, rgba(11,17,30,0.96) 100%)!important;}"
-    "div[data-testid='stVerticalBlock']:has(> div .cart-lanc-exp-host) > div[data-testid='stExpander'] details > summary{"
-    "padding:12px 16px!important;font-weight:600!important;color:#f1f5f9!important;}"
-    "div[data-testid='stVerticalBlock']:has(> div .cart-lanc-exp-host) > div[data-testid='stExpander'] details > summary:hover{"
+    "background:linear-gradient(90deg, rgba(20,40,80,0.52) 0%, rgba(11,17,30,0.96) 100%)!important;}"
+    "div[data-testid='stVerticalBlock']:has(> div .cart-lanc-exp-host) [data-testid='stExpander'] details > summary{"
+    "padding:12px 16px!important;font-weight:600!important;color:#f1f5f9!important;background:transparent!important;}"
+    "div[data-testid='stVerticalBlock']:has(> div .cart-lanc-exp-host) [data-testid='stExpander'] details > summary:hover{"
     "background:rgba(59,130,246,0.08)!important;}"
-    "div[data-testid='stVerticalBlock']:has(> div .cart-lanc-exp-host) > div[data-testid='stExpander'] details > summary svg{"
+    "div[data-testid='stVerticalBlock']:has(> div .cart-lanc-exp-host) [data-testid='stExpander'] details > summary svg{"
     "color:#60a5fa!important;}"
     "div[data-testid='stHorizontalBlock']:has(.cart-act-btns-host){gap:12px!important;}"
     "div[data-testid='stHorizontalBlock']:has(.cart-act-btns-host) [data-testid='stColumn']:nth-child(1) button{"
@@ -10577,6 +10583,7 @@ CSS_TOPO_CARTEIRA = (
 def html_cabecalho_carteira(email: str) -> str:
     em_esc = html.escape(str(email or ""))
     return (
+        "<span class='cart-top-bar-host' style='display:none;'></span>"
         "<div style='display:flex;align-items:center;gap:12px;min-width:0;flex-wrap:wrap;'>"
         "<div style='width:34px;height:34px;border-radius:9px;background:linear-gradient(135deg,#2563eb,#1d4ed8);"
         "box-shadow:0 2px 10px rgba(37,99,235,0.38);display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;'>"
@@ -16403,21 +16410,19 @@ with tab3:
         descontar_ir_cart = bool(st.session_state["cart_modo_ir_flag"])
         st.markdown(CSS_TOPO_CARTEIRA, unsafe_allow_html=True)
 
-        with st.container(border=True):
-            st.markdown("<span class='cart-top-bar-host' style='display:none;'></span>", unsafe_allow_html=True)
-            c_cart_hdr, c_cart_b1, c_cart_b2 = st.columns([2.2, 1.05, 1.05], gap="small", vertical_alignment="center")
-            with c_cart_hdr:
-                st.markdown(html_cabecalho_carteira(usuario_atual), unsafe_allow_html=True)
-            with c_cart_b1:
-                if st.button("🧾 Líquido (c/ IR descontado)", key="cart_btn_ir_liq", type="primary" if descontar_ir_cart else "secondary", use_container_width=True):
-                    if not descontar_ir_cart:
-                        st.session_state["cart_modo_ir_flag"] = True
-                        st.rerun()
-            with c_cart_b2:
-                if st.button("💰 Bruto (s/ desconto de IR)", key="cart_btn_ir_bruto", type="primary" if not descontar_ir_cart else "secondary", use_container_width=True):
-                    if descontar_ir_cart:
-                        st.session_state["cart_modo_ir_flag"] = False
-                        st.rerun()
+        c_cart_hdr, c_cart_b1, c_cart_b2 = st.columns([2.2, 1.0, 1.0], gap="small", vertical_alignment="center")
+        with c_cart_hdr:
+            st.markdown(html_cabecalho_carteira(usuario_atual), unsafe_allow_html=True)
+        with c_cart_b1:
+            if st.button("🧾 Líquido (c/ IR descontado)", key="cart_btn_ir_liq", type="primary" if descontar_ir_cart else "secondary", use_container_width=True):
+                if not descontar_ir_cart:
+                    st.session_state["cart_modo_ir_flag"] = True
+                    st.rerun()
+        with c_cart_b2:
+            if st.button("💰 Bruto (s/ desconto de IR)", key="cart_btn_ir_bruto", type="primary" if not descontar_ir_cart else "secondary", use_container_width=True):
+                if descontar_ir_cart:
+                    st.session_state["cart_modo_ir_flag"] = False
+                    st.rerun()
 
         c_l1 = st.container()
         with c_l1:

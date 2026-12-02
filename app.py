@@ -10507,17 +10507,19 @@ CSS_TOPO_CARTEIRA = (
     "<style>"
     "div[data-testid='stElementContainer']:has(.cart-top-css-host),"
     "div.element-container:has(.cart-top-css-host),"
-    "div[data-testid='stElementContainer']:has(.cart-lanc-exp-host),"
-    "div.element-container:has(.cart-lanc-exp-host),"
+    "div[data-testid='stElementContainer']:has(.cart-exp-fgts-host),"
+    "div.element-container:has(.cart-exp-fgts-host),"
+    "div[data-testid='stElementContainer']:has(.cart-exp-lanc-host),"
+    "div.element-container:has(.cart-exp-lanc-host),"
     "div[data-testid='stElementContainer']:has(.cart-act-btns-host),"
     "div.element-container:has(.cart-act-btns-host){"
     "display:none!important;margin:0!important;padding:0!important;height:0!important;}"
     "div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host){"
-    "background:linear-gradient(90deg, rgba(14,28,60,0.72) 0%, rgba(10,16,28,0.96) 100%)!important;"
-    "border:1px solid rgba(59,130,246,0.34)!important;border-radius:12px!important;"
-    "padding:10px 14px!important;margin-bottom:-14px!important;gap:10px!important;"
+    "background:linear-gradient(90deg, rgba(8,16,36,0.88) 0%, rgba(6,11,24,0.98) 100%)!important;"
+    "border:1.5px solid rgba(59,130,246,0.52)!important;border-radius:16px!important;"
+    "padding:12px 18px!important;margin-bottom:0!important;gap:12px!important;"
     "align-items:center!important;flex-wrap:nowrap!important;"
-    "box-shadow:0 4px 16px rgba(0,0,0,0.24)!important;}"
+    "box-shadow:0 0 20px rgba(37,99,235,0.25), 0 4px 18px rgba(0,0,0,0.45)!important;}"
     "@media(max-width:960px){div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host){flex-wrap:wrap!important;}}"
     "div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host) [data-testid='stMarkdownContainer']{"
     "margin-bottom:0!important;}"
@@ -10528,58 +10530,95 @@ CSS_TOPO_CARTEIRA = (
     "flex:0 0 auto!important;width:auto!important;min-width:max-content!important;}"
     "div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host) > [data-testid='stColumn']:nth-child(2) button,"
     "div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host) > [data-testid='stColumn']:nth-child(3) button{"
-    "border-radius:10px!important;min-height:36px!important;font-size:12.5px!important;font-weight:600!important;"
-    "padding:4px 14px!important;white-space:nowrap!important;transition:all 0.15s ease!important;}"
-    "div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host) > [data-testid='stColumn']:nth-child(2) button[kind='primary'],"
-    "div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host) > [data-testid='stColumn']:nth-child(2) button[data-testid='stBaseButton-primary']{"
-    "background:linear-gradient(180deg, rgba(37,99,235,0.28) 0%, rgba(14,28,58,0.95) 100%)!important;"
-    "border:1px solid rgba(59,130,246,0.90)!important;color:#f8fafc!important;"
-    "box-shadow:0 0 12px rgba(37,99,235,0.28)!important;}"
-    "div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host) > [data-testid='stColumn']:nth-child(2) button[kind='secondary'],"
-    "div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host) > [data-testid='stColumn']:nth-child(2) button[data-testid='stBaseButton-secondary']{"
-    "background:rgba(15,23,42,0.58)!important;border:1px solid rgba(59,130,246,0.34)!important;color:#94a3b8!important;}"
+    "border-radius:12px!important;min-height:42px!important;font-size:13px!important;font-weight:600!important;"
+    "padding:6px 16px!important;white-space:nowrap!important;transition:all 0.15s ease!important;}"
+    "div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host) > [data-testid='stColumn']:nth-child(2) button{"
+    "background:linear-gradient(135deg, rgba(14,28,58,0.92) 0%, rgba(8,16,38,0.98) 100%)!important;"
+    "border:1.5px solid rgba(59,130,246,0.85)!important;color:#f8fafc!important;"
+    "box-shadow:0 0 14px rgba(37,99,235,0.45)!important;}"
     "div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host) > [data-testid='stColumn']:nth-child(2) button:hover{"
-    "border-color:#60a5fa!important;color:#ffffff!important;}"
-    "div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host) > [data-testid='stColumn']:nth-child(3) button[kind='primary'],"
-    "div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host) > [data-testid='stColumn']:nth-child(3) button[data-testid='stBaseButton-primary']{"
-    "background:linear-gradient(180deg, rgba(220,38,38,0.26) 0%, rgba(36,12,18,0.95) 100%)!important;"
-    "border:1px solid rgba(239,68,68,0.90)!important;color:#fecaca!important;"
-    "box-shadow:0 0 12px rgba(220,38,38,0.28)!important;}"
-    "div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host) > [data-testid='stColumn']:nth-child(3) button[kind='secondary'],"
-    "div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host) > [data-testid='stColumn']:nth-child(3) button[data-testid='stBaseButton-secondary']{"
-    "background:rgba(28,12,16,0.56)!important;border:1px solid rgba(239,68,68,0.48)!important;color:#f87171!important;}"
+    "border-color:#60a5fa!important;box-shadow:0 0 18px rgba(59,130,246,0.65)!important;color:#ffffff!important;}"
+    "div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host) > [data-testid='stColumn']:nth-child(3) button{"
+    "background:linear-gradient(135deg, #b91c1c 0%, #dc2626 50%, #ef4444 100%)!important;"
+    "border:1.5px solid #f87171!important;color:#ffffff!important;"
+    "box-shadow:0 0 16px rgba(239,68,68,0.55)!important;}"
     "div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host) > [data-testid='stColumn']:nth-child(3) button:hover{"
-    "border-color:#f87171!important;color:#ffffff!important;}"
-    "div[data-testid='stVerticalBlock']:has(> div .cart-lanc-exp-host){"
-    "margin-bottom:-14px!important;gap:0!important;}"
-    "div[data-testid='stVerticalBlock']:has(> div .cart-lanc-exp-host) [data-testid='stExpander']{"
+    "filter:brightness(1.1)!important;box-shadow:0 0 20px rgba(239,68,68,0.75)!important;color:#ffffff!important;}"
+    "div[data-testid='stVerticalBlock']:has(> div .cart-exp-fgts-host) [data-testid='stExpander'],"
+    "div[data-testid='stVerticalBlock']:has(> div .cart-exp-lanc-host) [data-testid='stExpander']{"
     "border:none!important;background:transparent!important;margin:0!important;padding:0!important;}"
-    "div[data-testid='stVerticalBlock']:has(> div .cart-lanc-exp-host) [data-testid='stExpander'] details{"
-    "border:1px solid rgba(59,130,246,0.34)!important;border-left:5px solid #2563eb!important;"
-    "border-radius:11px!important;overflow:hidden!important;margin:0!important;"
-    "background:linear-gradient(90deg, rgba(20,40,80,0.52) 0%, rgba(11,17,30,0.96) 100%)!important;}"
-    "div[data-testid='stVerticalBlock']:has(> div .cart-lanc-exp-host) [data-testid='stExpander'] details > summary{"
-    "padding:12px 16px!important;font-weight:600!important;color:#f1f5f9!important;background:transparent!important;}"
-    "div[data-testid='stVerticalBlock']:has(> div .cart-lanc-exp-host) [data-testid='stExpander'] details > summary:hover{"
+    "div[data-testid='stVerticalBlock']:has(> div .cart-exp-fgts-host) [data-testid='stExpander'] details,"
+    "div[data-testid='stVerticalBlock']:has(> div .cart-exp-lanc-host) [data-testid='stExpander'] details{"
+    "border-radius:16px!important;overflow:hidden!important;margin:0!important;transition:all 0.18s ease!important;}"
+    "div[data-testid='stVerticalBlock']:has(> div .cart-exp-fgts-host) [data-testid='stExpander'] details{"
+    "border:1.5px solid rgba(59,130,246,0.68)!important;"
+    "background:linear-gradient(135deg, rgba(16,36,75,0.78) 0%, rgba(8,14,28,0.98) 100%)!important;"
+    "box-shadow:0 0 18px rgba(37,99,235,0.32)!important;}"
+    "div[data-testid='stVerticalBlock']:has(> div .cart-exp-lanc-host) [data-testid='stExpander'] details{"
+    "border:1.5px solid rgba(168,85,247,0.68)!important;"
+    "background:linear-gradient(135deg, rgba(42,16,78,0.78) 0%, rgba(14,10,26,0.98) 100%)!important;"
+    "box-shadow:0 0 18px rgba(124,58,237,0.32)!important;}"
+    "div[data-testid='stVerticalBlock']:has(> div .cart-exp-fgts-host) [data-testid='stExpander'] details > summary,"
+    "div[data-testid='stVerticalBlock']:has(> div .cart-exp-lanc-host) [data-testid='stExpander'] details > summary{"
+    "min-height:86px!important;padding:14px 18px!important;display:flex!important;flex-direction:row!important;"
+    "align-items:center!important;gap:16px!important;background:transparent!important;cursor:pointer!important;"
+    "position:relative!important;list-style:none!important;}"
+    "div[data-testid='stVerticalBlock']:has(> div .cart-exp-fgts-host) [data-testid='stExpander'] details > summary:hover{"
     "background:rgba(59,130,246,0.08)!important;}"
-    "div[data-testid='stVerticalBlock']:has(> div .cart-lanc-exp-host) [data-testid='stExpander'] details > summary svg{"
-    "color:#60a5fa!important;}"
-    "div[data-testid='stHorizontalBlock']:has(.cart-act-btns-host){gap:12px!important;}"
+    "div[data-testid='stVerticalBlock']:has(> div .cart-exp-lanc-host) [data-testid='stExpander'] details > summary:hover{"
+    "background:rgba(168,85,247,0.08)!important;}"
+    "div[data-testid='stVerticalBlock']:has(> div .cart-exp-fgts-host) [data-testid='stExpander'] details > summary::before{"
+    "content:''!important;display:inline-flex!important;width:50px!important;height:50px!important;min-width:50px!important;"
+    "border-radius:12px!important;"
+    "background:linear-gradient(135deg, rgba(29,78,216,0.35) 0%, rgba(15,23,42,0.85) 100%) url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28' viewBox='0 0 24 24' fill='none' stroke='%2338bdf8' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolygon points='12 2 2 7 22 7 12 2' fill='%2338bdf8' stroke='%2338bdf8'/%3E%3Cline x1='5' y1='10' x2='5' y2='17'/%3E%3Cline x1='9' y1='10' x2='9' y2='17'/%3E%3Cline x1='15' y1='10' x2='15' y2='17'/%3E%3Cline x1='19' y1='10' x2='19' y2='17'/%3E%3Crect x='2' y='18' width='20' height='3' rx='1' fill='%2338bdf8'/%3E%3C/svg%3E\") center / 28px no-repeat!important;"
+    "border:1.5px solid rgba(59,130,246,0.48)!important;box-shadow:0 0 14px rgba(37,99,235,0.32)!important;"
+    "order:1!important;flex-shrink:0!important;}"
+    "div[data-testid='stVerticalBlock']:has(> div .cart-exp-lanc-host) [data-testid='stExpander'] details > summary::before{"
+    "content:''!important;display:inline-flex!important;width:50px!important;height:50px!important;min-width:50px!important;"
+    "border-radius:12px!important;"
+    "background:linear-gradient(135deg, rgba(124,58,237,0.35) 0%, rgba(24,14,48,0.85) 100%) url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28' viewBox='0 0 24 24' fill='none' stroke='%23c084fc' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z' fill='rgba(192,132,252,0.18)'/%3E%3Cpolyline points='14 2 14 8 20 8'/%3E%3Cline x1='16' y1='13' x2='8' y2='13'/%3E%3Cline x1='16' y1='17' x2='8' y2='17'/%3E%3Cline x1='10' y1='9' x2='8' y2='9'/%3E%3C/svg%3E\") center / 28px no-repeat!important;"
+    "border:1.5px solid rgba(168,85,247,0.48)!important;box-shadow:0 0 14px rgba(124,58,237,0.32)!important;"
+    "order:1!important;flex-shrink:0!important;}"
+    "div[data-testid='stVerticalBlock']:has(> div .cart-exp-fgts-host) [data-testid='stExpander'] details > summary p,"
+    "div[data-testid='stVerticalBlock']:has(> div .cart-exp-lanc-host) [data-testid='stExpander'] details > summary p,"
+    "div[data-testid='stVerticalBlock']:has(> div .cart-exp-fgts-host) [data-testid='stExpander'] details > summary [data-testid='stMarkdownContainer'],"
+    "div[data-testid='stVerticalBlock']:has(> div .cart-exp-lanc-host) [data-testid='stExpander'] details > summary [data-testid='stMarkdownContainer']{"
+    "order:2!important;flex:1 1 auto!important;min-width:0!important;margin:0!important;padding:0!important;"
+    "display:flex!important;flex-direction:column!important;align-items:flex-start!important;justify-content:center!important;gap:3px!important;}"
+    "div[data-testid='stVerticalBlock']:has(> div .cart-exp-fgts-host) [data-testid='stExpander'] details > summary strong,"
+    "div[data-testid='stVerticalBlock']:has(> div .cart-exp-lanc-host) [data-testid='stExpander'] details > summary strong{"
+    "font-size:17.5px!important;font-weight:700!important;color:#f8fafc!important;display:block!important;line-height:1.2!important;}"
+    "div[data-testid='stVerticalBlock']:has(> div .cart-exp-fgts-host) [data-testid='stExpander'] details > summary em,"
+    "div[data-testid='stVerticalBlock']:has(> div .cart-exp-lanc-host) [data-testid='stExpander'] details > summary em{"
+    "font-size:13px!important;font-style:normal!important;font-weight:500!important;display:block!important;line-height:1.25!important;}"
+    "div[data-testid='stVerticalBlock']:has(> div .cart-exp-fgts-host) [data-testid='stExpander'] details > summary em{"
+    "color:#94a3b8!important;}"
+    "div[data-testid='stVerticalBlock']:has(> div .cart-exp-lanc-host) [data-testid='stExpander'] details > summary em{"
+    "color:#c4b5fd!important;}"
+    "div[data-testid='stVerticalBlock']:has(> div .cart-exp-fgts-host) [data-testid='stExpander'] details > summary svg,"
+    "div[data-testid='stVerticalBlock']:has(> div .cart-exp-lanc-host) [data-testid='stExpander'] details > summary svg{"
+    "order:3!important;width:36px!important;height:36px!important;min-width:36px!important;"
+    "border-radius:50%!important;padding:7px!important;color:#ffffff!important;"
+    "box-shadow:0 2px 10px rgba(0,0,0,0.45)!important;transition:transform 0.2s ease!important;margin-left:auto!important;}"
+    "div[data-testid='stVerticalBlock']:has(> div .cart-exp-fgts-host) [data-testid='stExpander'] details > summary svg{"
+    "background:#0d1e3d!important;border:1px solid rgba(59,130,246,0.4)!important;}"
+    "div[data-testid='stVerticalBlock']:has(> div .cart-exp-lanc-host) [data-testid='stExpander'] details > summary svg{"
+    "background:#1e1136!important;border:1px solid rgba(168,85,247,0.4)!important;}"
+    "div[data-testid='stHorizontalBlock']:has(.cart-act-btns-host){gap:14px!important;}"
     "div[data-testid='stHorizontalBlock']:has(.cart-act-btns-host) [data-testid='stColumn']:nth-child(1) button{"
-    "background:linear-gradient(180deg, rgba(18,34,68,0.72) 0%, rgba(11,18,34,0.96) 100%)!important;"
-    "border:1px solid rgba(59,130,246,0.68)!important;border-radius:10px!important;"
-    "min-height:44px!important;font-weight:600!important;color:#f8fafc!important;"
-    "box-shadow:0 2px 12px rgba(37,99,235,0.16)!important;transition:all 0.15s ease!important;}"
+    "background:linear-gradient(90deg, #0284c7 0%, #1d4ed8 100%)!important;"
+    "border:1.5px solid #38bdf8!important;border-radius:14px!important;"
+    "min-height:52px!important;font-size:16px!important;font-weight:700!important;color:#ffffff!important;"
+    "box-shadow:0 0 20px rgba(14,165,233,0.55)!important;transition:all 0.15s ease!important;}"
     "div[data-testid='stHorizontalBlock']:has(.cart-act-btns-host) [data-testid='stColumn']:nth-child(1) button:hover{"
-    "border-color:#60a5fa!important;background:linear-gradient(180deg, rgba(30,58,138,0.68) 0%, rgba(15,28,58,0.98) 100%)!important;"
-    "box-shadow:0 0 14px rgba(59,130,246,0.28)!important;}"
+    "filter:brightness(1.1)!important;box-shadow:0 0 24px rgba(14,165,233,0.75)!important;}"
     "div[data-testid='stHorizontalBlock']:has(.cart-act-btns-host) [data-testid='stColumn']:nth-child(2) button{"
-    "background:linear-gradient(90deg, #ef4444 0%, #e11d48 100%)!important;"
-    "border:1px solid rgba(248,113,113,0.72)!important;border-radius:10px!important;"
-    "min-height:44px!important;font-weight:700!important;color:#ffffff!important;"
-    "box-shadow:0 3px 14px rgba(225,29,72,0.28)!important;transition:all 0.15s ease!important;}"
+    "background:linear-gradient(90deg, #e11d48 0%, #f43f5e 100%)!important;"
+    "border:1.5px solid #fb7185!important;border-radius:14px!important;"
+    "min-height:52px!important;font-size:16px!important;font-weight:700!important;color:#ffffff!important;"
+    "box-shadow:0 0 20px rgba(244,63,94,0.5)!important;transition:all 0.15s ease!important;}"
     "div[data-testid='stHorizontalBlock']:has(.cart-act-btns-host) [data-testid='stColumn']:nth-child(2) button:hover{"
-    "filter:brightness(1.08)!important;box-shadow:0 4px 18px rgba(225,29,72,0.42)!important;}"
+    "filter:brightness(1.1)!important;box-shadow:0 0 24px rgba(244,63,94,0.7)!important;}"
     "</style>"
 )
 
@@ -10588,20 +10627,25 @@ def html_cabecalho_carteira(email: str) -> str:
     em_esc = html.escape(str(email or ""))
     return (
         "<span class='cart-top-bar-host' style='display:none;'></span>"
-        "<div style='display:flex;align-items:center;gap:12px;min-width:0;flex-wrap:wrap;'>"
-        "<div style='width:34px;height:34px;border-radius:9px;background:linear-gradient(135deg,#2563eb,#1d4ed8);"
-        "box-shadow:0 2px 10px rgba(37,99,235,0.38);display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;'>"
-        "<svg width='18' height='18' viewBox='0 0 24 24' fill='none' stroke='#ffffff' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'>"
-        "<rect x='2' y='7' width='20' height='14' rx='2'/><path d='M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2'/></svg>"
+        "<div style='display:flex;align-items:center;gap:14px;min-width:0;flex-wrap:wrap;'>"
+        "<div style='width:46px;height:46px;border-radius:13px;background:linear-gradient(135deg,#0284c7,#2563eb);"
+        "box-shadow:0 0 18px rgba(14,165,233,0.7), inset 0 0 10px rgba(255,255,255,0.25);border:1px solid rgba(56,189,248,0.6);"
+        "display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;'>"
+        "<svg width='26' height='26' viewBox='0 0 24 24' fill='none' stroke='#ffffff' stroke-width='2.3' stroke-linecap='round' stroke-linejoin='round'>"
+        "<rect x='2.5' y='5' width='19' height='14' rx='3.5'/>"
+        "<line x1='2.5' y1='10.5' x2='21.5' y2='10.5'/>"
+        "<rect x='13.5' y='13.5' width='4.5' height='2.5' rx='1' fill='#ffffff'/>"
+        "</svg>"
         "</div>"
-        "<span style='font-size:18px;font-weight:800;color:#f8fafc;white-space:nowrap;'>Minha Carteira</span>"
-        "<span style='width:1px;height:20px;background:rgba(148,163,184,0.28);flex-shrink:0;'></span>"
-        "<div style='display:flex;align-items:center;gap:8px;min-width:0;'>"
-        "<svg width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='#cbd5e1' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' style='flex-shrink:0;'>"
+        "<span style='width:1px;height:26px;background:rgba(255,255,255,0.18);flex-shrink:0;'></span>"
+        "<span style='font-size:20px;font-weight:800;color:#ffffff;white-space:nowrap;letter-spacing:-0.2px;'>Minha Carteira</span>"
+        "<span style='width:1px;height:26px;background:rgba(255,255,255,0.18);flex-shrink:0;'></span>"
+        "<div style='display:flex;align-items:center;gap:9px;min-width:0;'>"
+        "<svg width='18' height='18' viewBox='0 0 24 24' fill='none' stroke='#e2e8f0' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' style='flex-shrink:0;'>"
         "<rect x='2' y='4' width='20' height='16' rx='2'/><path d='m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7'/></svg>"
-        f"<span style='font-size:14px;font-weight:600;color:#60a5fa;text-decoration:underline;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' title='{em_esc}'>{em_esc}</span>"
-        "<span style='width:18px;height:18px;border-radius:50%;background:#16a34a;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;'>"
-        "<svg width='11' height='11' viewBox='0 0 24 24' fill='none' stroke='#ffffff' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'><path d='M20 6 9 17l-5-5'/></svg>"
+        f"<span style='font-size:15px;font-weight:600;color:#38bdf8;text-decoration:underline;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' title='{em_esc}'>{em_esc}</span>"
+        "<span style='width:20px;height:20px;border-radius:50%;background:#16a34a;box-shadow:0 0 8px rgba(34,197,94,0.6);display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;'>"
+        "<svg width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='#ffffff' stroke-width='3.2' stroke-linecap='round' stroke-linejoin='round'><path d='M20 6 9 17l-5-5'/></svg>"
         "</span>"
         "</div>"
         "</div>"
@@ -16443,33 +16487,29 @@ with tab3:
         descontar_ir_cart = bool(st.session_state["cart_modo_ir_flag"])
         st.markdown(CSS_TOPO_CARTEIRA, unsafe_allow_html=True)
 
-        c_cart_hdr, c_cart_b1, c_cart_b2 = st.columns([2.2, 1.0, 1.0], gap="small", vertical_alignment="center")
+        c_cart_hdr, c_cart_b1, c_cart_b2 = st.columns([2.3, 1.0, 1.0], gap="small", vertical_alignment="center")
         with c_cart_hdr:
             st.markdown(html_cabecalho_carteira(usuario_atual), unsafe_allow_html=True)
         with c_cart_b1:
-            if st.button("🧾 Líquido (c/ IR descontado)", key="cart_btn_ir_liq", type="primary" if descontar_ir_cart else "secondary", use_container_width=True):
+            if st.button("🗄️ Líquido (c/ IR descontado)", key="cart_btn_ir_liq", type="primary" if descontar_ir_cart else "secondary", use_container_width=True):
                 if not descontar_ir_cart:
                     st.session_state["cart_modo_ir_flag"] = True
                     st.rerun()
         with c_cart_b2:
-            if st.button("💰 Bruto (s/ desconto de IR)", key="cart_btn_ir_bruto", type="primary" if not descontar_ir_cart else "secondary", use_container_width=True):
+            if st.button("🔒 Bruto (s/ desconto de IR)", key="cart_btn_ir_bruto", type="primary" if not descontar_ir_cart else "secondary", use_container_width=True):
                 if descontar_ir_cart:
                     st.session_state["cart_modo_ir_flag"] = False
                     st.rerun()
 
-        # Card colapsável para FGTS e Fatura do Cartão de Crédito
+        # Cards colapsáveis lado a lado: FGTS & Cartão de Crédito + Lançamentos
         val_fgts_atual = float(st.session_state.get("cart_valor_fgts", 0.0) or 0.0)
         val_cartao_atual = float(st.session_state.get("cart_valor_cartao", 0.0) or 0.0)
-        pills_fgts_cc = []
-        if val_fgts_atual > 0:
-            pills_fgts_cc.append(f"<span style='color:#34d399;font-weight:700;'>+ FGTS R$ {fmt_num(val_fgts_atual)}</span>")
-        if val_cartao_atual > 0:
-            pills_fgts_cc.append(f"<span style='color:#f87171;font-weight:700;'>- Cartão R$ {fmt_num(val_cartao_atual)}</span>")
-        resumo_fgts_cc = f" · ({' · '.join(pills_fgts_cc)})" if pills_fgts_cc else ""
+        n_lancs_atual = len(st.session_state.get("lancamentos", []))
 
-        with st.container():
-            st.markdown("<span class='cart-lanc-exp-host' style='display:none;'></span>", unsafe_allow_html=True)
-            with st.expander(f"🏦 FGTS & 💳 Cartão de Crédito (Ajuste de Patrimônio){resumo_fgts_cc}", expanded=False):
+        c_mid_fgts, c_mid_lanc = st.columns(2, gap="medium")
+        with c_mid_fgts:
+            st.markdown("<span class='cart-exp-fgts-host' style='display:none;'></span>", unsafe_allow_html=True)
+            with st.expander("**FGTS & Cartão de Crédito**  \n*(Ajuste de Patrimônio)*", expanded=False):
                 st.caption(
                     "O valor de **FGTS** é somado ao seu Patrimônio Total (ativo garantidor). "
                     "O valor de **Cartão de Crédito** (fatura em aberto/fechada) é subtraído do Patrimônio Total como passivo de curto prazo."
@@ -16522,10 +16562,9 @@ with tab3:
                     salvar_dados_usuario_nuvem()
                     st.rerun()
 
-        c_l1 = st.container()
-        with c_l1:
-            st.markdown("<span class='cart-lanc-exp-host' style='display:none;'></span>", unsafe_allow_html=True)
-            with st.expander(f"🧾 Lançamentos ({len(st.session_state['lancamentos'])}), Importar B3 (.xlsx) & Backup CSV", expanded=False):
+        with c_mid_lanc:
+            st.markdown("<span class='cart-exp-lanc-host' style='display:none;'></span>", unsafe_allow_html=True)
+            with st.expander(f"**Lançamentos**  \n*({n_lancs_atual}), Importar B3 (xlsx) & Backup CSV*", expanded=False):
                 if st.session_state["lancamentos"]:
                     df_l = pd.DataFrame(st.session_state["lancamentos"])
                     st.dataframe(df_l, use_container_width=True)
@@ -16610,7 +16649,7 @@ with tab3:
                     for av_m in fb_imp[1]:
                         st.info(av_m)
 
-        c_btn_sync, c_btn_top = st.columns([1.0, 1.0], gap="small", vertical_alignment="center")
+        c_btn_sync, c_btn_top = st.columns(2, gap="medium")
         with c_btn_sync:
             st.markdown("<span class='cart-act-btns-host' style='display:none;'></span>", unsafe_allow_html=True)
             if st.button("🔄 Sincronizar (Open Finance)", use_container_width=True, key="btn_sync_top", help="Sincronizar investimentos via Open Finance (Pluggy / Nubank, PicPay, Banco BV...)"):

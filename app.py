@@ -10237,6 +10237,30 @@ def consolidar_carteira_por_ativo(lancamentos: list[dict]) -> dict[str, dict]:
     return {t: v for t, v in posicoes.items() if v["qtd"] > 0}
 
 
+TAXA_B3_COMPRA = 0.0003238  # taxas da B3 sobre compras de ações, calibrada pelos valores da corretora
+
+
+def somar_taxa_b3_no_investido(posicoes: dict, lancamentos: list[dict]) -> dict:
+    """Soma as taxas da B3 ao valor investido das ações. Quantidade e preço médio não mudam.
+    A taxa é calculada por ativo e dia de compra, arredondada para cima no centavo."""
+    compras: dict[tuple, float] = {}
+    for l in lancamentos:
+        if l.get("tipo", "C") == "C":
+            chave = (l["ticker"], str(l.get("data"))[:10])
+            compras[chave] = compras.get(chave, 0.0) + float(l["qtd"]) * float(l["preco"])
+    novas = {}
+    for t, p in posicoes.items():
+        if str(p.get("tipo_ativo") or "Ações") != "Ações" or t.endswith("-BRL"):
+            novas[t] = p
+            continue
+        valores = [v for (tk, _), v in compras.items() if tk == t]
+        total = sum(valores)
+        taxa = sum(math.ceil(v * TAXA_B3_COMPRA * 100 - 1e-7) / 100 for v in valores)
+        fator = 1 + taxa / total if total > 0 else 1.0  # após venda, mantém a taxa proporcional ao que restou
+        novas[t] = {**p, "custo": p["custo"] * fator}
+    return novas
+
+
 def _calc_ir_cripto_gcap(ganho: float) -> float:
     """Alíquotas progressivas de GCAP sobre ganho líquido em criptoativos."""
     if ganho <= 0.0:
@@ -17626,6 +17650,7 @@ with tab3:
 
         posicoes_rv = {t: p for t, p in posicoes_carteira.items() if not _eh_renda_fixa(p.get("tipo_ativo", ""))}
         lotes_rf_ativos = consolidar_lotes_rf(st.session_state["lancamentos"])
+        posicoes_rv = somar_taxa_b3_no_investido(posicoes_rv, st.session_state["lancamentos"])
         if not posicoes_rv and not lotes_rf_ativos:
             st.info(
                 "Sua carteira ainda está vazia. Clique em **➕ Adicionar Lançamento** ou abra "

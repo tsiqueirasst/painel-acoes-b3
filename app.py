@@ -4455,6 +4455,29 @@ def buscar_cotacao_fx_painel(codigo: str) -> dict | None:
     return out
 
 
+@st.cache_data(ttl=300, show_spinner=False, max_entries=4)
+def buscar_cotacoes_fx_lote(codigos: tuple) -> dict:
+    """Cotações MOEDA/BRL e variação do dia de várias moedas de uma vez (AwesomeAPI; Yahoo Finance como reserva)."""
+    out: dict = {c: None for c in codigos}
+    try:
+        pares = ",".join(f"{c}-BRL" for c in codigos)
+        with requests.get(f"https://economia.awesomeapi.com.br/json/last/{pares}", headers=HEADERS, timeout=8) as resp:
+            if resp.status_code == 200:
+                js = resp.json()
+                for c in codigos:
+                    d = js.get(f"{c}BRL") if isinstance(js, dict) else None
+                    if isinstance(d, dict):
+                        v = float(d.get("bid") or 0.0)
+                        if v > 0:
+                            out[c] = {"valor": v, "var_pct": float(d.get("pctChange") or 0.0)}
+    except Exception:
+        pass
+    for c in codigos:
+        if out[c] is None:
+            out[c] = buscar_cotacao_fx_painel(c)
+    return out
+
+
 def calcular_ipca_acum_12m(serie_ipca: pd.Series | None) -> tuple[float | None, str]:
     """(IPCA acumulado nos últimos 12 meses em %, 'mmm/aaaa' do último mês divulgado)."""
     if serie_ipca is None or serie_ipca.empty:
@@ -11274,6 +11297,72 @@ def partes_faixa_macro_carteira(
     }
 
 
+def html_faixa_macro_iframe(macro: dict, g: dict | None, modo_liquido: bool, fx_todas: dict) -> str:
+    """4 cards (Inflação, Selic/CDI, Moeda, Ganho aproximado) na mesma grade/CSS dos cards do topo, com seletores."""
+    ptd = partes_faixa_macro_carteira({**macro, "fx_sel": fx_todas.get("USD")}, g, modo_liquido, "Selic", "USD", "Diário")
+    dados: dict = {"inf": ptd["inf"], "foot": ptd["foot"], "tx": {}, "fx": {}, "gn": {}}
+    for t in ("Selic", "CDI"):
+        p = partes_faixa_macro_carteira(macro, g, modo_liquido, t, "USD", "Diário")
+        dados["tx"][t] = {"cab": p["tx_cab"], "corpo": p["tx_corpo"]}
+    for c in _MOEDAS_PAINEL:
+        p = partes_faixa_macro_carteira({**macro, "fx_sel": fx_todas.get(c)}, g, modo_liquido, "Selic", c, "Diário")
+        dados["fx"][c] = {"cab": p["fx_cab"], "corpo": p["fx_corpo"]}
+    for gp in ("Diário", "Mensal", "Anual"):
+        p = partes_faixa_macro_carteira(macro, g, modo_liquido, "Selic", "USD", gp)
+        dados["gn"][gp] = {"cab": p["gn_cab"], "corpo": p["gn_corpo"]}
+    cartoes = [
+        {"id": "inf", "key": None, "opts": None},
+        {"id": "tx", "key": "taxa", "opts": [[k, k] for k in ("Selic", "CDI")]},
+        {"id": "fx", "key": "moeda", "opts": [[c, f"{c} · {v[0]}"] for c, v in _MOEDAS_PAINEL.items()]},
+        {"id": "gn", "key": "ganho", "opts": [[k, k] for k in ("Diário", "Mensal", "Anual")]},
+    ]
+    js_dados = json.dumps({"D": dados, "C": cartoes}, ensure_ascii=False).replace("</", "<\\/")
+    css_extra = (
+        "<style>"
+        "html,body{margin:0;padding:0;background:transparent;color:#e8e8e8;font-size:14px;}"
+        "#wrap{padding:2px 0 4px;}"
+        ".pc-card{min-height:150px;}"
+        ".pc-cell{position:static;}"
+        ".pc-cell .pc-top{padding-right:22px;margin-bottom:8px;}"
+        ".pc-cell .pc-info{top:8px;right:10px;}"
+        ".pc-mbody{padding-left:33px;}"
+        ".pc-sel{display:block;box-sizing:border-box;width:calc(100% - 33px);margin:0 0 9px 33px;padding:5px 8px;"
+        "background:#2a2b2e;color:#e8e8e8;border:1px solid #5c574b;border-radius:6px;font:inherit;font-size:12.5px;cursor:pointer;}"
+        ".pc-sel:hover{border-color:#8b8576;}"
+        ".pc-sel option{background:#2a2b2e;color:#e8e8e8;}"
+        ".pc-macro-foot{margin:8px 0 0;padding:0 4px;border:0;}"
+        "</style>"
+    )
+    js = (
+        "<script>"
+        "const P=" + js_dados + ";const D=P.D,C=P.C;"
+        "try{document.body.style.fontFamily=getComputedStyle(window.parent.document.body).fontFamily;}catch(e){}"
+        "const cards=document.getElementById('cards');"
+        "function fit(){try{const h=document.getElementById('wrap').offsetHeight+6;"
+        "window.frameElement.style.height=h+'px';window.frameElement.height=h;}catch(e){}}"
+        "C.forEach(function(c){"
+        " const el=document.createElement('div');el.className='pc-card';cards.appendChild(el);"
+        " if(!c.key){el.innerHTML=D[c.id];return;}"
+        " const cab=document.createElement('div'),sel=document.createElement('select'),corpo=document.createElement('div');"
+        " sel.className='pc-sel';"
+        " c.opts.forEach(function(o){const op=document.createElement('option');op.value=o[0];op.textContent=o[1];sel.appendChild(op);});"
+        " let cur=c.opts[0][0];"
+        " try{const s=localStorage.getItem('pcm_'+c.key);if(s&&c.opts.some(function(o){return o[0]===s;}))cur=s;}catch(e){}"
+        " function draw(){sel.value=cur;cab.innerHTML=D[c.id][cur].cab;corpo.innerHTML=D[c.id][cur].corpo;fit();}"
+        " sel.addEventListener('change',function(){cur=sel.value;try{localStorage.setItem('pcm_'+c.key,cur);}catch(e){}draw();});"
+        " el.appendChild(cab);el.appendChild(sel);el.appendChild(corpo);draw();});"
+        "document.getElementById('foot').innerHTML=D.foot||'';"
+        "fit();window.addEventListener('resize',fit);"
+        "if(window.ResizeObserver){new ResizeObserver(fit).observe(document.getElementById('wrap'));}"
+        "</script>"
+    )
+    return (
+        "<!doctype html><html><head><meta charset='utf-8'>"
+        + CSS_PAINEL_CARTEIRA + CSS_FAIXA_MACRO + css_extra +
+        "</head><body><div id='wrap'><div class='pc-cards' id='cards'></div><div id='foot'></div></div>" + js + "</body></html>"
+    )
+
+
 def _escala_eixo(v_min: float, v_max: float) -> tuple[float, float, float]:
     topo = max(v_max, 0.0) * 1.1 or 100.0
     base = min(v_min, 0.0)
@@ -17995,53 +18084,19 @@ with tab3:
                     _ganho_pn = calcular_ganho_aproximado_carteira(
                         itens_tabela_rf, itens_tabela_cart, _cdi_aa_pn, _ipca12_pn, _fator_liq_prov_pn,
                     )
-                _opc_taxa = ["Selic", "CDI"]
-                _sel_taxa = st.session_state.get("cart_macro_taxa", "Selic")
-                _sel_taxa = _sel_taxa if _sel_taxa in _opc_taxa else "Selic"
-                _sel_moeda = st.session_state.get("cart_macro_moeda", "USD")
-                _sel_moeda = _sel_moeda if _sel_moeda in _MOEDAS_PAINEL else "USD"
-                _opc_ganho = ["Diário", "Mensal", "Anual"]
-                _sel_ganho = st.session_state.get("cart_macro_ganho", "Diário")
-                _sel_ganho = _sel_ganho if _sel_ganho in _opc_ganho else "Diário"
-                _pt = partes_faixa_macro_carteira(
-                    {
-                        "ipca12": _ipca12_pn, "ipca_ref": _ipca_ref_pn,
-                        "selic_meta": _sel_pn.get("meta"), "selic_efetiva": _sel_pn.get("efetiva"),
-                        "cdi_aa": _cdi_aa_pn,
-                        "cdi_diario": (float(_serie_cdi_pn.iloc[-1]) if (_serie_cdi_pn is not None and not _serie_cdi_pn.empty) else None),
-                        "fx_sel": buscar_cotacao_fx_painel(_sel_moeda),
-                    },
-                    _ganho_pn, descontar_ir_cart, _sel_taxa, _sel_moeda, _sel_ganho,
+                _fx_todas = buscar_cotacoes_fx_lote(tuple(_MOEDAS_PAINEL.keys()))
+                components.html(
+                    html_faixa_macro_iframe(
+                        {
+                            "ipca12": _ipca12_pn, "ipca_ref": _ipca_ref_pn,
+                            "selic_meta": _sel_pn.get("meta"), "selic_efetiva": _sel_pn.get("efetiva"),
+                            "cdi_aa": _cdi_aa_pn,
+                            "cdi_diario": (float(_serie_cdi_pn.iloc[-1]) if (_serie_cdi_pn is not None and not _serie_cdi_pn.empty) else None),
+                        },
+                        _ganho_pn, descontar_ir_cart, _fx_todas,
+                    ),
+                    height=330,
                 )
-                st.markdown(CSS_FAIXA_MACRO, unsafe_allow_html=True)
-                _m1, _m2, _m3, _m4 = st.columns(4, gap="small")
-                with _m1:
-                    with st.container(border=True):
-                        st.markdown("<span class='pc-m4-host'></span>", unsafe_allow_html=True)
-                        st.markdown(_pt["inf"], unsafe_allow_html=True)
-                with _m2:
-                    with st.container(border=True):
-                        st.markdown("<span class='pc-m4-host'></span>", unsafe_allow_html=True)
-                        st.markdown(_pt["tx_cab"], unsafe_allow_html=True)
-                        st.selectbox("Taxa:", _opc_taxa, key="cart_macro_taxa", label_visibility="collapsed")
-                        st.markdown(_pt["tx_corpo"], unsafe_allow_html=True)
-                with _m3:
-                    with st.container(border=True):
-                        st.markdown("<span class='pc-m4-host'></span>", unsafe_allow_html=True)
-                        st.markdown(_pt["fx_cab"], unsafe_allow_html=True)
-                        st.selectbox(
-                            "Moeda:", list(_MOEDAS_PAINEL.keys()), key="cart_macro_moeda", label_visibility="collapsed",
-                            format_func=lambda c: f"{c} · {_MOEDAS_PAINEL[c][0]}",
-                        )
-                        st.markdown(_pt["fx_corpo"], unsafe_allow_html=True)
-                with _m4:
-                    with st.container(border=True):
-                        st.markdown("<span class='pc-m4-host'></span>", unsafe_allow_html=True)
-                        st.markdown(_pt["gn_cab"], unsafe_allow_html=True)
-                        st.selectbox("Período do ganho:", _opc_ganho, key="cart_macro_ganho", label_visibility="collapsed")
-                        st.markdown(_pt["gn_corpo"], unsafe_allow_html=True)
-                if _pt["foot"]:
-                    st.markdown(_pt["foot"], unsafe_allow_html=True)
             except Exception as _exc_macro:
                 st.caption(f"⚠️ Não foi possível montar a faixa de indicadores/ganho aproximado agora: {_exc_macro}")
 

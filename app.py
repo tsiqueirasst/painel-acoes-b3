@@ -4978,6 +4978,8 @@ def _importar_arquivo_carteira(raw_bytes: bytes, nome_arquivo: str, set_acoes_b3
         )
     if cnt_rf > 0:
         avisos.append(f"🏦 {cnt_rf} título(s) de Renda Fixa (CDB/LCI/LCA/Tesouro) importados.")
+    for item_imp in importados:
+        item_imp["origem"] = "excel"
     return importados, avisos
 
 def _mesclar_lancamentos(atuais: list[dict], novos: list[dict]) -> tuple[list[dict], int, int]:
@@ -10563,10 +10565,12 @@ CSS_TOPO_CARTEIRA = (
     "div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host) > [data-testid='stColumn']:nth-child(1){"
     "flex:1 1 auto!important;min-width:0!important;width:auto!important;}"
     "div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host) > [data-testid='stColumn']:nth-child(2),"
-    "div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host) > [data-testid='stColumn']:nth-child(3){"
+    "div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host) > [data-testid='stColumn']:nth-child(3),"
+    "div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host) > [data-testid='stColumn']:nth-child(4){"
     "flex:0 0 auto!important;width:auto!important;min-width:max-content!important;}"
     "div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host) > [data-testid='stColumn']:nth-child(2) button,"
-    "div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host) > [data-testid='stColumn']:nth-child(3) button{"
+    "div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host) > [data-testid='stColumn']:nth-child(3) button,"
+    "div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host) > [data-testid='stColumn']:nth-child(4) button{"
     "border-radius:12px!important;min-height:42px!important;font-size:13px!important;font-weight:600!important;"
     "padding:6px 16px!important;white-space:nowrap!important;transition:all 0.15s ease!important;}"
     "div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host) > [data-testid='stColumn'] button[kind='secondary'],"
@@ -11544,6 +11548,55 @@ def modal_alterar_banco_rf(lanc_idx: int):
             nova_lista = list(st.session_state["lancamentos"])
             nova_lista[lanc_idx] = {**nova_lista[lanc_idx], "instituicao": novo_banco}
             st.session_state["lancamentos"] = nova_lista
+            salvar_dados_usuario_nuvem()
+            st.rerun()
+
+
+def _eh_lancamento_excel(lanc: dict) -> bool:
+    if str(lanc.get("origem") or "").lower() == "excel":
+        return True
+    if _eh_renda_fixa(lanc.get("tipo_ativo", "")) and float(lanc.get("valor_atual_ref") or 0.0) > 0.0:
+        tk_s = str(lanc.get("ticker") or "").strip().upper()
+        if re.search(r"\b(?:CDB|LCI|LCA|RDB|CRI|CRA|DEB|LC)[A-Z0-9]{5,}$", tk_s):
+            return True
+    return False
+
+
+@st.dialog("⚠️ Limpar Todos os Lançamentos")
+def modal_confirmar_limpar_tudo():
+    n_tot = len(st.session_state.get("lancamentos", []))
+    st.markdown(f"Deseja realmente apagar **todos os {n_tot} lançamento(s)** da sua carteira?")
+    st.warning("Esta ação removerá todos os lançamentos (Ações, FIIs, Renda Fixa, Cripto e proventos do Open Finance) e não pode ser desfeita.")
+    c_c1, c_c2 = st.columns(2)
+    with c_c1:
+        if st.button("Cancelar", use_container_width=True, key="btn_limp_tudo_cancel"):
+            st.rerun()
+    with c_c2:
+        if st.button("🗑️ Sim, apagar tudo", type="primary", use_container_width=True, key="btn_limp_tudo_confirm"):
+            st.session_state["lancamentos"] = []
+            st.session_state["proventos_open_finance"] = []
+            salvar_dados_usuario_nuvem()
+            st.rerun()
+
+
+@st.dialog("🗑️ Excluir Lançamentos do Excel")
+def modal_confirmar_excluir_excel():
+    lancs = st.session_state.get("lancamentos", [])
+    n_excel = sum(1 for l in lancs if _eh_lancamento_excel(l))
+    if n_excel == 0:
+        st.info("Nenhum lançamento capturado pelo Excel foi encontrado na sua carteira.")
+        if st.button("Fechar", use_container_width=True, key="btn_del_excel_close"):
+            st.rerun()
+        return
+    st.markdown(f"Deseja realmente excluir os **{n_excel} lançamento(s)** capturados pelo Excel (.xlsx)?")
+    st.caption("Seus outros lançamentos (adicionados manualmente, via CSV ou Open Finance) serão preservados.")
+    c_e1, c_e2 = st.columns(2)
+    with c_e1:
+        if st.button("Cancelar", use_container_width=True, key="btn_del_excel_cancel"):
+            st.rerun()
+    with c_e2:
+        if st.button(f"🗑️ Sim, excluir {n_excel} do Excel", type="primary", use_container_width=True, key="btn_del_excel_confirm"):
+            st.session_state["lancamentos"] = [l for l in lancs if not _eh_lancamento_excel(l)]
             salvar_dados_usuario_nuvem()
             st.rerun()
 
@@ -16516,9 +16569,12 @@ with tab3:
         descontar_ir_cart = bool(st.session_state["cart_modo_ir_flag"])
         st.markdown(CSS_TOPO_CARTEIRA, unsafe_allow_html=True)
 
-        c_cart_hdr, c_cart_b1, c_cart_b2 = st.columns([2.3, 1.0, 1.0], gap="small", vertical_alignment="center")
+        c_cart_hdr, c_cart_limp, c_cart_b1, c_cart_b2 = st.columns([1.9, 0.8, 1.05, 1.05], gap="small", vertical_alignment="center")
         with c_cart_hdr:
             st.markdown(html_cabecalho_carteira(usuario_atual), unsafe_allow_html=True)
+        with c_cart_limp:
+            if st.button("🧹 Limpar Tudo", key="cart_btn_limpar_tudo_top", type="secondary", use_container_width=True, disabled=not bool(st.session_state.get("lancamentos"))):
+                modal_confirmar_limpar_tudo()
         with c_cart_b1:
             if st.button("💧 Líquido (c/ IR descontado)", key="cart_btn_ir_liq", type="primary" if descontar_ir_cart else "secondary", use_container_width=True):
                 if not descontar_ir_cart:
@@ -16614,11 +16670,10 @@ with tab3:
                             salvar_dados_usuario_nuvem()
                             st.rerun()
                     with c_limp:
-                        if st.button("🧹 Limpar Tudo"):
-                            st.session_state["lancamentos"] = []
-                            st.session_state["proventos_open_finance"] = []
-                            salvar_dados_usuario_nuvem()
-                            st.rerun()
+                        qtd_excel_lancs = sum(1 for x in st.session_state["lancamentos"] if _eh_lancamento_excel(x))
+                        lbl_del_excel = f"🗑️ Excluir do Excel ({qtd_excel_lancs})" if qtd_excel_lancs else "🗑️ Excluir do Excel"
+                        if st.button(lbl_del_excel, key="cart_btn_del_excel", disabled=qtd_excel_lancs == 0, use_container_width=True, help="Excluir todos os lançamentos capturados por arquivos Excel (.xlsx/.xls)"):
+                            modal_confirmar_excluir_excel()
                     with c_dl:
                         st.download_button(
                             "📥 Baixar CSV",

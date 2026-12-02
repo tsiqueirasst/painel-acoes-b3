@@ -18764,6 +18764,10 @@ with tab3:
                     "background:rgba(9,15,28,0.88)!important;border:1px solid rgba(59,130,246,0.34)!important;border-radius:9px!important;color:#f8fafc!important;}"
                     "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) [data-baseweb='tag']{"
                     "background:rgba(37,99,235,0.28)!important;border:1px solid rgba(96,165,250,0.55)!important;color:#f8fafc!important;border-radius:7px!important;}"
+                    "div[data-testid='stElementContainer']:has(input[aria-label='ap_manual_paste_bridge_input']),"
+                    "div.element-container:has(input[aria-label='ap_manual_paste_bridge_input']){"
+                    "position:fixed!important;left:-9999px!important;top:0!important;width:1px!important;height:1px!important;"
+                    "opacity:0!important;pointer-events:none!important;overflow:hidden!important;margin:0!important;padding:0!important;}"
                     "</style>",
                     unsafe_allow_html=True,
                 )
@@ -18825,6 +18829,7 @@ with tab3:
                     tks_disp_ap = sorted(set(mapa_todos.keys()) | set(mapa_itens_cart_ac.keys()))
                     opcoes_ap_manual = []
                     mapa_lbl_ap_manual = {}
+                    mapa_tk_para_lbl_ap = {}
                     for tk_m in tks_disp_ap:
                         nm_m = (
                             (dados_yf.get(tk_m) or {}).get("nome")
@@ -18836,6 +18841,70 @@ with tab3:
                         lbl_m = f"{tk_m} — {nm_m}" if (nm_m and nm_m != tk_m) else tk_m
                         opcoes_ap_manual.append(lbl_m)
                         mapa_lbl_ap_manual[lbl_m] = tk_m
+                        mapa_tk_para_lbl_ap[tk_m] = lbl_m
+
+                    def _ao_colar_ap_manual(mapa_tk_lbl: dict[str, str]):
+                        raw_ap = st.session_state.get("ap_manual_paste_bridge", "").strip()
+                        st.session_state["ap_manual_paste_bridge"] = ""
+                        if not raw_ap:
+                            return
+                        texto_siglas = raw_ap.rsplit("|", 1)[0] if "|" in raw_ap else raw_ap
+                        texto_up = re.sub(r"\.SA\b", "", texto_siglas.upper())
+                        set_validos = set(mapa_tk_lbl.keys())
+                        encontrados: list[str] = []
+                        ignorados: list[str] = []
+                        vistos_m: set[str] = set()
+                        for raw_tok in re.split(r"[\s,;|\t\r\n/\\\-]+", texto_up):
+                            tok = re.sub(r"^[^A-Z0-9]+|[^A-Z0-9]+$", "", raw_tok.strip())
+                            if not tok:
+                                continue
+                            if tok in set_validos:
+                                if tok not in vistos_m:
+                                    vistos_m.add(tok)
+                                    encontrados.append(tok)
+                                continue
+                            if tok.endswith("F") and len(tok) >= 6 and tok[:-1] in set_validos:
+                                tk_base = tok[:-1]
+                                if tk_base not in vistos_m:
+                                    vistos_m.add(tk_base)
+                                    encontrados.append(tk_base)
+                                continue
+                            sub_tks = re.findall(r"[A-Z]{4}\d{1,2}", tok)
+                            if sub_tks:
+                                for sub_t in sub_tks:
+                                    if sub_t in set_validos:
+                                        if sub_t not in vistos_m:
+                                            vistos_m.add(sub_t)
+                                            encontrados.append(sub_t)
+                                    elif sub_t not in vistos_m:
+                                        vistos_m.add(sub_t)
+                                        ignorados.append(sub_t)
+                            elif tok not in vistos_m:
+                                vistos_m.add(tok)
+                                ignorados.append(tok)
+                        if not encontrados:
+                            st.session_state["_ap_manual_paste_msg"] = (
+                                "warning",
+                                "Nenhuma sigla válida da B3 encontrada no texto colado.",
+                            )
+                            return
+                        lbls_novos = [mapa_tk_lbl[tk] for tk in encontrados if tk in mapa_tk_lbl]
+                        atuais_lbls = list(st.session_state.get("cart_aporte_manual_ativos", []))
+                        st.session_state["cart_aporte_manual_ativos"] = list(dict.fromkeys(atuais_lbls + lbls_novos))
+                        aviso_ig = f" | Não encontradas: {', '.join(ignorados)}" if ignorados else ""
+                        st.session_state["_ap_manual_paste_msg"] = (
+                            "success",
+                            f"{len(encontrados)} ação(ões) adicionada(s): {', '.join(encontrados)}{aviso_ig}",
+                        )
+
+                    st.text_input(
+                        "ap_manual_paste_bridge_input",
+                        key="ap_manual_paste_bridge",
+                        label_visibility="collapsed",
+                        on_change=_ao_colar_ap_manual,
+                        args=(mapa_tk_para_lbl_ap,),
+                    )
+
                     if "cart_aporte_manual_ativos" in st.session_state:
                         set_opc_m = set(opcoes_ap_manual)
                         st.session_state["cart_aporte_manual_ativos"] = [
@@ -18843,21 +18912,101 @@ with tab3:
                         ]
                     with st.container(border=True):
                         st.markdown(
-                            "<span class='ap-ctrl-card' style='display:none;'></span>"
-                            "<div style='display:flex;align-items:center;gap:8px;margin-bottom:2px;'>"
+                            "<span class='ap-ctrl-card ap-manual-ms-host' style='display:none;'></span>"
+                            "<div style='display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:2px;'>"
+                            "<div style='display:flex;align-items:center;gap:8px;'>"
                             "<span style='font-size:15px;'>🎯</span>"
-                            "<span style='font-size:13.5px;font-weight:600;color:#f1f5f9;'>Selecione as ações em que deseja investir (o assistente decidirá a % ideal de cada uma conforme as análises):</span>"
+                            "<span style='font-size:13.5px;font-weight:600;color:#f1f5f9;'>Selecione ou cole as ações em que deseja investir (o assistente decidirá a % ideal de cada uma conforme as análises):</span>"
+                            "</div>"
                             "</div>",
                             unsafe_allow_html=True,
                         )
                         sel_manual_lbls = st.multiselect(
                             "Selecione as ações em que deseja investir:",
                             options=opcoes_ap_manual,
-                            placeholder="Digite código ou nome (ex: PETR4, CMIG4, ISAE4, BBAS3, WEGE3)...",
+                            placeholder="Digite código/nome ou cole várias siglas de uma vez (com espaço, vírgula, linha ou até todas juntas)...",
                             key="cart_aporte_manual_ativos",
                             label_visibility="collapsed",
                         )
                         tks_manual_ap = [mapa_lbl_ap_manual[l] for l in sel_manual_lbls if l in mapa_lbl_ap_manual]
+                        msg_ap_paste = st.session_state.pop("_ap_manual_paste_msg", None)
+                        if msg_ap_paste:
+                            tp_apm, txt_apm = msg_ap_paste
+                            if tp_apm == "success":
+                                st.success(txt_apm)
+                            else:
+                                st.warning(txt_apm)
+                        c_apm_tip, c_apm_clr = st.columns([3.5, 0.9], vertical_alignment="center")
+                        with c_apm_tip:
+                            st.caption("💡 Você pode colar várias siglas direto na caixa acima — separadas por espaço, vírgula, `;`, quebra de linha ou até coladas sem espaço (ex: `BBAS3TAEE11PETR4`).")
+                        with c_apm_clr:
+                            if tks_manual_ap and st.button("🧹 Limpar lista", key="btn_limpar_ap_manual", use_container_width=True):
+                                st.session_state["cart_aporte_manual_ativos"] = []
+                                st.rerun()
+
+                    _usa_st_html_apm = hasattr(st, "html") and "unsafe_allow_javascript" in inspect.signature(st.html).parameters
+                    _js_ap_manual_paste = """
+                    <script>
+                    (function() {
+                        const pWin = __USE_PARENT__ ? window.parent : window;
+                        const pDoc = pWin.document;
+                        if (pWin.__apManualPasteHandlerAttached) return;
+                        pWin.__apManualPasteHandlerAttached = true;
+
+                        pDoc.addEventListener("paste", function(e) {
+                            const ms = e.target && e.target.closest ? e.target.closest('div[data-testid="stMultiSelect"]') : null;
+                            if (!ms) return;
+                            const wrap = ms.closest('[data-testid="stVerticalBlockBorderWrapper"]');
+                            const ehManualAp = !!(wrap && wrap.querySelector('.ap-manual-ms-host'));
+                            if (!ehManualAp) {
+                                const lbl = ms.querySelector('[data-testid="stWidgetLabel"], label');
+                                const lblTxt = lbl ? (lbl.innerText || lbl.textContent || "") : "";
+                                const inpMs = ms.querySelector('input');
+                                const ariaMs = inpMs ? (inpMs.getAttribute("aria-label") || "") : "";
+                                if (lblTxt.indexOf("Selecione as ações em que deseja investir") === -1 && ariaMs.indexOf("Selecione as ações em que deseja investir") === -1) return;
+                            }
+
+                            const cd = e.clipboardData || pWin.clipboardData;
+                            const pasted = cd ? (cd.getData("text") || "") : "";
+                            if (!pasted) return;
+
+                            const upperClean = pasted.toUpperCase().replace(/\\.SA\\b/g, "");
+                            const tokens = upperClean.split(/[\\s,;|\\t\\r\\n/\\\\\\-]+/).filter(Boolean);
+                            const tickerMatches = upperClean.match(/[A-Z]{4}\\d{1,2}/g) || [];
+                            const multiOuSep = tokens.length >= 2 || tickerMatches.length >= 2 || (tokens.length === 1 && /[,;\\r\\n\\-]|\\.SA\\b/i.test(pasted)) || (tickerMatches.length === 1 && upperClean.trim().length > 6);
+                            if (!multiOuSep) return;
+
+                            e.preventDefault();
+                            e.stopPropagation();
+                            if (typeof e.stopImmediatePropagation === "function") e.stopImmediatePropagation();
+
+                            if (e.target && e.target.blur) {
+                                try { e.target.blur(); } catch (err) {}
+                            }
+
+                            const inp = pDoc.querySelector('input[aria-label="ap_manual_paste_bridge_input"]');
+                            if (!inp) return;
+                            const payload = pasted.replace(/[\\r\\n\\t]+/g, " ").trim() + "|" + Date.now();
+                            const setter = Object.getOwnPropertyDescriptor(pWin.HTMLInputElement.prototype, "value").set;
+                            try { inp.focus({ preventScroll: true }); } catch (err) {}
+                            setter.call(inp, payload);
+                            inp.dispatchEvent(new Event("input", { bubbles: true }));
+                            inp.dispatchEvent(new Event("change", { bubbles: true }));
+                            setTimeout(function() {
+                                const evInit = { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true };
+                                inp.dispatchEvent(new KeyboardEvent("keydown", evInit));
+                                inp.dispatchEvent(new KeyboardEvent("keypress", evInit));
+                                inp.dispatchEvent(new KeyboardEvent("keyup", evInit));
+                                inp.dispatchEvent(new FocusEvent("blur", { bubbles: true }));
+                            }, 50);
+                        }, true);
+                    })();
+                    </script>
+                    """.replace("__USE_PARENT__", "false" if _usa_st_html_apm else "true")
+                    if _usa_st_html_apm:
+                        st.html(_js_ap_manual_paste, unsafe_allow_javascript=True)
+                    else:
+                        components.html(_js_ap_manual_paste, height=0)
 
                 chave_sc_ap = {
                     "🏆 Geral (Melhor Compra Equilibrada)": "score_geral",
@@ -18875,7 +19024,7 @@ with tab3:
                             tm for tm in tks_manual_ap
                             if not (mapa_setores_ativos.get(tm) or mapa_fin_seg.get(tm) or mapa_setores_full.get(tm))
                         ]
-                        if 0 < len(falt_set_m) <= 25:
+                        if 0 < len(falt_set_m) <= 45:
                             def _fetch_set_ap_m(tk_sm: str):
                                 det_sm = buscar_detalhes_fundamentus(tk_sm)
                                 return tk_sm, " ".join((det_sm.get("Setor") or "").split())

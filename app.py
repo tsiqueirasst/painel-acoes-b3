@@ -736,6 +736,8 @@ def carregar_dados_usuario_nuvem(email: str):
         st.session_state["ms_favs"] = favs
         st.session_state["lancamentos"] = lancs
         st.session_state["proventos_open_finance"] = provs_of if isinstance(provs_of, list) else []
+        st.session_state["cart_valor_fgts"] = float(u.get("valor_fgts", 0.0) or 0.0)
+        st.session_state["cart_valor_cartao"] = float(u.get("valor_cartao", 0.0) or 0.0)
         st.session_state["nuvem_carregada_para"] = email.lower()
     except Exception:
         st.warning("Não foi possível carregar dados da nuvem. Confira seu GITHUB_TOKEN e GIST_ID nos Secrets.")
@@ -751,6 +753,8 @@ def salvar_dados_usuario_nuvem():
         u["favoritos"] = st.session_state.get("favoritos", [])
         u["lancamentos"] = st.session_state.get("lancamentos", [])
         u["proventos_open_finance"] = st.session_state.get("proventos_open_finance", [])
+        u["valor_fgts"] = float(st.session_state.get("cart_valor_fgts", 0.0) or 0.0)
+        u["valor_cartao"] = float(st.session_state.get("cart_valor_cartao", 0.0) or 0.0)
         db["usuarios"][em] = u
         salvar_db_gist(db, filename)
     except Exception:
@@ -11898,6 +11902,31 @@ def _pluggy_listar_investimentos(
     return todos, erros
 
 
+def _pluggy_buscar_faturas_cartao(api_key: str, item_ids: list[str]) -> tuple[float, list[str]]:
+    """Consulta contas de cartão de crédito e faturas ativas via Pluggy Open Finance."""
+    headers = {"X-API-KEY": api_key}
+    total_faturas = 0.0
+    detalhes: list[str] = []
+    for it_id in item_ids:
+        it_low = str(it_id or "").strip().lower()
+        if not it_low:
+            continue
+        try:
+            url_acc = f"https://api.pluggy.ai/accounts?itemId={it_low}&type=CREDIT"
+            r_acc = requests.get(url_acc, headers=headers, timeout=12)
+            if r_acc.status_code != 200:
+                continue
+            for acc in (r_acc.json().get("results") or []):
+                nm_c = str(acc.get("name") or acc.get("marketingName") or "Cartão de Crédito")
+                b_val = float(_parse_num_import(acc.get("balance")) or 0.0)
+                if b_val > 0.0:
+                    total_faturas += b_val
+                    detalhes.append(f"{nm_c}: R$ {fmt_num(b_val)}")
+        except Exception:
+            continue
+    return total_faturas, detalhes
+
+
 def _converter_investimentos_pluggy(investimentos: list[dict], set_acoes: set[str]) -> tuple[list[dict], list[dict]]:
     hoje_iso = datetime.now(BRT).strftime("%Y-%m-%d")
     convertidos: list[dict] = []
@@ -12605,6 +12634,10 @@ if "rankear_tickers" not in st.session_state:
     st.session_state["rankear_tickers"] = set()
 if "rankear_sem_news_tickers" not in st.session_state:
     st.session_state["rankear_sem_news_tickers"] = set()
+if "cart_valor_fgts" not in st.session_state:
+    st.session_state["cart_valor_fgts"] = 0.0
+if "cart_valor_cartao" not in st.session_state:
+    st.session_state["cart_valor_cartao"] = 0.0
 
 try:
     if getattr(st.user, "is_logged_in", False) and getattr(st.user, "email", None):
@@ -16424,6 +16457,71 @@ with tab3:
                     st.session_state["cart_modo_ir_flag"] = False
                     st.rerun()
 
+        # Card colapsável para FGTS e Fatura do Cartão de Crédito
+        val_fgts_atual = float(st.session_state.get("cart_valor_fgts", 0.0) or 0.0)
+        val_cartao_atual = float(st.session_state.get("cart_valor_cartao", 0.0) or 0.0)
+        pills_fgts_cc = []
+        if val_fgts_atual > 0:
+            pills_fgts_cc.append(f"<span style='color:#34d399;font-weight:700;'>+ FGTS R$ {fmt_num(val_fgts_atual)}</span>")
+        if val_cartao_atual > 0:
+            pills_fgts_cc.append(f"<span style='color:#f87171;font-weight:700;'>- Cartão R$ {fmt_num(val_cartao_atual)}</span>")
+        resumo_fgts_cc = f" · ({' · '.join(pills_fgts_cc)})" if pills_fgts_cc else ""
+
+        with st.container():
+            st.markdown("<span class='cart-lanc-exp-host' style='display:none;'></span>", unsafe_allow_html=True)
+            with st.expander(f"🏦 FGTS & 💳 Cartão de Crédito (Ajuste de Patrimônio){resumo_fgts_cc}", expanded=False):
+                st.caption(
+                    "O valor de **FGTS** é somado ao seu Patrimônio Total (ativo garantidor). "
+                    "O valor de **Cartão de Crédito** (fatura em aberto/fechada) é subtraído do Patrimônio Total como passivo de curto prazo."
+                )
+                c_fgts_inp, c_cc_inp, c_of_auto = st.columns([1.1, 1.1, 1.2], gap="medium", vertical_alignment="bottom")
+                with c_fgts_inp:
+                    novo_fgts = st.number_input(
+                        "🏦 Saldo do FGTS (R$):",
+                        min_value=0.0,
+                        value=val_fgts_atual,
+                        step=500.0,
+                        format="%.2f",
+                        key="input_fgts_manual",
+                        help="Saldo das contas ativas/inativas do FGTS (consulte no app FGTS da Caixa).",
+                    )
+                with c_cc_inp:
+                    novo_cc = st.number_input(
+                        "💳 Fatura do Cartão de Crédito (R$):",
+                        min_value=0.0,
+                        value=val_cartao_atual,
+                        step=100.0,
+                        format="%.2f",
+                        key="input_cc_manual",
+                        help="Total das faturas de cartão de crédito em aberto/a pagar (subtrai do patrimônio).",
+                    )
+                with c_of_auto:
+                    if st.button("⚡ Puxar Cartão via Open Finance", use_container_width=True, key="btn_puxar_cc_of"):
+                        cid_c, csec_c = _obter_credenciais_pluggy()
+                        i_ids_c = _obter_item_ids_pluggy()
+                        if not cid_c or not csec_c or not i_ids_c:
+                            st.warning("Conecte suas contas via Open Finance abaixo primeiro para puxar a fatura automaticamente.")
+                        else:
+                            with st.spinner("Buscando faturas de cartão de crédito no Open Finance..."):
+                                ak_c, _ = _pluggy_autenticar(cid_c, csec_c)
+                                if ak_c:
+                                    tot_cc_of, det_cc_of = _pluggy_buscar_faturas_cartao(ak_c, i_ids_c)
+                                    if tot_cc_of > 0:
+                                        st.session_state["cart_valor_cartao"] = tot_cc_of
+                                        salvar_dados_usuario_nuvem()
+                                        st.success(f"Faturas encontradas: R$ {fmt_num(tot_cc_of)} ({', '.join(det_cc_of)})")
+                                        st.rerun()
+                                    else:
+                                        st.info("Nenhuma fatura de cartão em aberto retornada pelos bancos conectados.")
+                                else:
+                                    st.error("Erro ao autenticar no Open Finance.")
+
+                if novo_fgts != val_fgts_atual or novo_cc != val_cartao_atual:
+                    st.session_state["cart_valor_fgts"] = float(novo_fgts)
+                    st.session_state["cart_valor_cartao"] = float(novo_cc)
+                    salvar_dados_usuario_nuvem()
+                    st.rerun()
+
         c_l1 = st.container()
         with c_l1:
             st.markdown("<span class='cart-lanc-exp-host' style='display:none;'></span>", unsafe_allow_html=True)
@@ -16717,14 +16815,21 @@ with tab3:
             divs_total_recebidos = sum(v for evs in proventos_por_ativo.values() for _, v in evs)
             divs_12m_recebidos = sum(v for evs in proventos_por_ativo.values() for d, v in evs if d > inicio_12m_dt)
 
+            val_fgts_cfg = float(st.session_state.get("cart_valor_fgts", 0.0) or 0.0)
+            val_cartao_cfg = float(st.session_state.get("cart_valor_cartao", 0.0) or 0.0)
+
             total_investido = total_investido_rv + total_investido_rf
-            total_atual = total_atual_rv + total_liquido_rf
+            total_atual = max(0.0, total_atual_rv + total_liquido_rf + val_fgts_cfg - val_cartao_cfg)
             ganho_cap_rv = total_atual_rv - total_investido_rv
             ganho_liq_rf = total_liquido_rf - total_investido_rf
             ganho_cap_tot = total_atual - total_investido
             lucro_total = ganho_cap_tot + divs_total_recebidos
             var_cart_pct = ((total_atual / total_investido) - 1) * 100 if total_investido > 0 else 0.0
             rent_total_pct = ((lucro_total / total_investido) * 100) if total_investido > 0 else 0.0
+
+            if val_fgts_cfg > 0:
+                valor_por_setor["FGTS"] = valor_por_setor.get("FGTS", 0.0) + val_fgts_cfg
+                valor_por_ativo_pizza["FGTS"] = valor_por_ativo_pizza.get("FGTS", 0.0) + val_fgts_cfg
 
             lanc_all_rf = [l for l in st.session_state["lancamentos"] if _eh_renda_fixa(l.get("tipo_ativo", ""))]
             precos_atuais = {r["ticker"]: r["cotacao"] for r in itens_tabela_cart}
@@ -16776,8 +16881,15 @@ with tab3:
             base_12m = (1.0 + rent_desde_inicio / 100.0) / (1.0 + rent_12m / 100.0) if rent_12m > -100 else 1.0
             spark_12m = [((1.0 + v / 100.0) / base_12m - 1.0) * 100.0 for v in ult_12m]
 
+            extra_pat_dica = []
+            if val_fgts_cfg > 0:
+                extra_pat_dica.append(f"+FGTS: R$ {fmt_num(val_fgts_cfg)}")
+            if val_cartao_cfg > 0:
+                extra_pat_dica.append(f"-Cartão de Crédito: R$ {fmt_num(val_cartao_cfg)}")
+            sufixo_extra_dica = f" ({' · '.join(extra_pat_dica)})" if extra_pat_dica else ""
+
             if descontar_ir_cart:
-                dica_pat = "Valor líquido estimado da carteira (já descontando impostos devidos) e variação sobre o valor investido."
+                dica_pat = f"Valor líquido estimado da carteira (já descontando impostos devidos){sufixo_extra_dica} e variação sobre o valor investido."
                 if total_imposto_rv > 0.0:
                     dica_pat += f" IR estimado em Renda Variável: R$ {fmt_num(total_imposto_rv)}."
                 if lotes_rf_ativos:
@@ -16793,7 +16905,7 @@ with tab3:
                         "que pode incluir valores ainda não pagos."
                     )
             else:
-                dica_pat = "Valor bruto da carteira (sem desconto de impostos) e variação sobre o valor investido."
+                dica_pat = f"Valor bruto da carteira (sem desconto de impostos){sufixo_extra_dica} e variação sobre o valor investido."
                 if lotes_rf_ativos:
                     dica_pat += f" Renda Fixa bruta: R$ {fmt_num(total_liquido_rf)} (rendimento bruto {_brl_sinal(ganho_liq_rf)})."
                 dica_prov = "Dividendos e JCP (valores brutos, sem desconto de IRRF sobre JCP) pagos até hoje, conforme a data de pagamento do Fundamentus."

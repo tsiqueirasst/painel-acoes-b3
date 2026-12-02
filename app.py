@@ -4387,6 +4387,73 @@ def buscar_historico_ipca_bcb() -> pd.Series:
     _CACHE_SELIC.set(cache_k, serie_ipca)
     return serie_ipca
 
+_MESES_ABREV_PT = ("jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez")
+
+
+@st.cache_data(ttl=900, show_spinner=False, max_entries=4)
+def buscar_selic_meta_efetiva_bcb() -> dict:
+    """Selic Meta (Copom, SGS 432) e Selic Efetiva/Over (SGS 1178), ambas em % a.a., via API SGS do Banco Central."""
+    out: dict = {"meta": None, "efetiva": None}
+    for chave, cod in (("meta", 432), ("efetiva", 1178)):
+        try:
+            url = f"https://api.bcb.gov.br/dados/serie/bcdata.sgs.{cod}/dados/ultimos/1?formato=json"
+            with requests.get(url, headers=HEADERS, timeout=8) as resp:
+                if resp.status_code == 200:
+                    arr = resp.json()
+                    if isinstance(arr, list) and arr:
+                        v = float(arr[-1]["valor"])
+                        if v > 0:
+                            out[chave] = v
+        except Exception:
+            continue
+    return out
+
+
+@st.cache_data(ttl=300, show_spinner=False, max_entries=4)
+def buscar_cotacoes_fx_painel() -> dict:
+    """Dólar (USD/BRL) e Yuan (CNY/BRL) com variação do dia (%). Yahoo Finance; AwesomeAPI como reserva."""
+    out: dict = {"USD": None, "CNY": None}
+    for chave, tk in (("USD", "USDBRL=X"), ("CNY", "CNYBRL=X")):
+        try:
+            h = yf.Ticker(tk).history(period="10d", interval="1d")
+            if h is not None and not h.empty:
+                s = h["Close"].dropna()
+                if len(s) >= 1:
+                    valor = float(s.iloc[-1])
+                    var = ((valor / float(s.iloc[-2])) - 1.0) * 100.0 if len(s) >= 2 and float(s.iloc[-2]) > 0 else None
+                    if valor > 0:
+                        out[chave] = {"valor": valor, "var_pct": var}
+        except Exception:
+            pass
+    if out["USD"] is None or out["CNY"] is None:
+        try:
+            with requests.get(
+                "https://economia.awesomeapi.com.br/json/last/USD-BRL,CNY-BRL", headers=HEADERS, timeout=8
+            ) as resp:
+                if resp.status_code == 200:
+                    js = resp.json()
+                    for chave, k_js in (("USD", "USDBRL"), ("CNY", "CNYBRL")):
+                        if out[chave] is None and isinstance(js.get(k_js), dict):
+                            v = float(js[k_js].get("bid") or 0.0)
+                            if v > 0:
+                                out[chave] = {"valor": v, "var_pct": float(js[k_js].get("pctChange") or 0.0)}
+        except Exception:
+            pass
+    return out
+
+
+def calcular_ipca_acum_12m(serie_ipca: pd.Series | None) -> tuple[float | None, str]:
+    """(IPCA acumulado nos últimos 12 meses em %, 'mmm/aaaa' do último mês divulgado)."""
+    if serie_ipca is None or serie_ipca.empty:
+        return None, ""
+    ult = serie_ipca.dropna().sort_index().iloc[-12:]
+    if len(ult) < 12:
+        return None, ""
+    acum = (float((1.0 + ult / 100.0).prod()) - 1.0) * 100.0
+    dt_ref = ult.index[-1]
+    return acum, f"{_MESES_ABREV_PT[dt_ref.month - 1]}/{dt_ref.year}"
+
+
 _RF_TIPOS_RE = re.compile(r"\b(?:renda fixa|cdb|lci|lca|tesouro|rdb|cri|cra|debent\w*)\b")
 
 def _eh_renda_fixa(tipo_ativo: str) -> bool:
@@ -10927,6 +10994,247 @@ def html_cards_carteira_bl(
     )
 
 
+def calcular_ganho_aproximado_carteira(
+    itens_rf: list[dict], itens_rv: list[dict], cdi_aa: float | None, ipca12_pct: float | None, fator_liq_prov: float,
+) -> dict:
+    """Ganho aproximado (dias corridos: mensal = anual ÷ 12 composto; diário = mensal ÷ 30).
+    Renda Fixa: taxa a.a. do título (CDI, CDI+, Prefixado, IPCA+). Renda Variável: Opção A (Saldo × DY 12m ÷ 12)."""
+    cdi = max(0.0, float(cdi_aa or 0.0)) / 100.0
+    ipca = float(ipca12_pct or 0.0) / 100.0
+    res = {
+        "rf_m_bru": 0.0, "rf_m_liq": 0.0, "rv_m_bru": 0.0, "rv_m_liq": 0.0,
+        "base_bru": 0.0, "base_liq": 0.0, "det_rf": [], "det_rv": [], "classes_rv": set(),
+    }
+    for it in itens_rf:
+        idx = str(it.get("indexador") or "CDI").strip()
+        taxa = float(it.get("taxa") if it.get("taxa") is not None else 100.0)
+        tx = max(0.0, taxa) / 100.0
+        if idx == "CDI":
+            cdi_d = (1.0 + cdi) ** (1.0 / 252.0) - 1.0
+            ra = (1.0 + cdi_d * tx) ** 252.0 - 1.0
+            desc = f"{taxa:g}% do CDI"
+        elif idx == "CDI+":
+            ra = (1.0 + cdi) * (1.0 + tx) - 1.0
+            desc = f"CDI + {taxa:g}% a.a."
+        elif idx == "Prefixado":
+            ra = tx
+            desc = f"{taxa:g}% a.a."
+        elif idx == "IPCA+":
+            ra = (1.0 + ipca) * (1.0 + tx) - 1.0
+            desc = f"IPCA + {taxa:g}% a.a."
+        else:
+            ra, desc = 0.0, idx
+        vb = float(it.get("valor_bruto") or 0.0)
+        vl = float(it.get("valor_liquido") or 0.0)
+        gm_b = vb * ((1.0 + ra) ** (1.0 / 12.0) - 1.0)
+        aliq_ir = 0.0 if it.get("isento_ir") else float(it.get("aliq_ir") or 0.0) / 100.0
+        gm_l = gm_b * (1.0 - aliq_ir)
+        res["rf_m_bru"] += gm_b
+        res["rf_m_liq"] += gm_l
+        res["base_bru"] += vb
+        res["base_liq"] += vl
+        res["det_rf"].append((str(it.get("ticker") or "RF"), desc, ra * 100.0, gm_b, gm_l))
+    for it in itens_rv:
+        classe = str(it.get("classe") or "Ações")
+        if classe == "Criptomoedas":
+            continue
+        sb = float(it.get("saldo_bruto") or 0.0)
+        sl = float(it.get("saldo_liq") or sb)
+        dy = float(it.get("dy_12m") or 0.0)
+        gm_b = sb * (dy / 100.0) / 12.0
+        gm_l = gm_b * fator_liq_prov
+        res["rv_m_bru"] += gm_b
+        res["rv_m_liq"] += gm_l
+        res["base_bru"] += sb
+        res["base_liq"] += sl
+        res["classes_rv"].add(classe)
+        res["det_rv"].append((str(it.get("ticker") or ""), dy, gm_b, gm_l))
+    res["m_bru"] = res["rf_m_bru"] + res["rv_m_bru"]
+    res["m_liq"] = res["rf_m_liq"] + res["rv_m_liq"]
+    for k in ("rf_m_bru", "rf_m_liq", "rv_m_bru", "rv_m_liq", "m_bru", "m_liq"):
+        res[k.replace("_m_", "_d_") if k.startswith(("rf", "rv")) else k.replace("m_", "d_")] = res[k] / 30.0
+    # taxa anual equivalente da carteira e ganho real sobre o IPCA 12m
+    for suf in ("bru", "liq"):
+        base = res[f"base_{suf}"]
+        taxa_aa = ((1.0 + res[f"m_{suf}"] / base) ** 12.0 - 1.0) if base > 0 else 0.0
+        res[f"taxa_aa_{suf}"] = taxa_aa * 100.0
+        res[f"pct_cdi_{suf}"] = (taxa_aa / cdi * 100.0) if cdi > 0 else None
+        res[f"real_{suf}"] = (((1.0 + taxa_aa) / (1.0 + ipca) - 1.0) * 100.0) if ipca_ok(ipca12_pct) else None
+    return res
+
+
+def ipca_ok(v) -> bool:
+    return v is not None and math.isfinite(float(v))
+
+
+_SVG_MACRO = {
+    "inflacao": "<path d='M3 17l6-6 4 4 8-8M15 7h6v6'/>",
+    "selic": "<path d='M3 21h18M5 21V10M10 21V10M14 21V10M19 21V10M2 10l10-6 10 6'/>",
+    "cdi": "<path d='M19 5L5 19'/><circle cx='7.5' cy='7.5' r='2'/><circle cx='16.5' cy='16.5' r='2'/>",
+    "dolar": "<text x='12' y='17' text-anchor='middle' font-size='15' font-weight='700' fill='#d4d4d4' stroke='none'>$</text>",
+    "yuan": "<text x='12' y='17' text-anchor='middle' font-size='15' font-weight='700' fill='#d4d4d4' stroke='none'>¥</text>",
+}
+
+
+def html_faixa_macro_carteira(
+    macro: dict, g: dict | None, modo_liquido: bool,
+) -> str:
+    """Faixa horizontal com Inflação 12m, Selic, CDI, Dólar, Yuan e Ganho Aproximado Diário/Mensal (Bruto | Líquido)."""
+    verde, vermelho = "#2fe6b5", "#ff6b6b"
+    cor = lambda v: verde if v >= 0 else vermelho
+    esc = lambda s: html.escape(str(s), quote=True)
+
+    def _mini(icone: str, titulo: str, dica: str, corpo: str, extra_cls: str = "") -> str:
+        ico = _SVG_MACRO.get(icone) or _ICONES_CARD.get(icone, "")
+        return (
+            f"<div class='pc-card pc-mini {extra_cls}'><div class='pc-top'><span class='pc-ico'>"
+            "<svg width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='#d4d4d4' stroke-width='1.6' "
+            f"stroke-linecap='round' stroke-linejoin='round'>{ico}</svg></span>{titulo}</div>"
+            f"<span class='pc-info' title='{esc(dica)}'>ⓘ</span><div class='pc-mbody'>{corpo}</div></div>"
+        )
+
+    def _pct_aa(v: float | None, casas: int = 2) -> str:
+        return "—" if v is None else f"{fmt_num(v, casas)}%"
+
+    # --- Inflação 12m
+    ipca12, ipca_ref = macro.get("ipca12"), macro.get("ipca_ref") or ""
+    c_inf = _mini(
+        "inflacao", "Inflação 12 meses",
+        "IPCA acumulado dos últimos 12 meses (IBGE via Banco Central, SGS 433): produto de (1 + IPCA mensal) − 1.",
+        f"<div class='pc-mbig'>{_pct_aa(ipca12)}</div>"
+        f"<div class='pc-msub'>IPCA · acum. 12m até {ipca_ref or '—'}</div>",
+    )
+
+    # --- Selic
+    sel_meta, sel_ef = macro.get("selic_meta"), macro.get("selic_efetiva")
+    sel_main = sel_meta if sel_meta is not None else sel_ef
+    sub_sel = ""
+    if sel_meta is not None:
+        sub_sel += "<div class='pc-msub'>Meta Copom (principal)</div>"
+    if sel_ef is not None:
+        sub_sel += f"<div class='pc-msub'>Efetiva (Over): <b>{_pct_aa(sel_ef)}</b> a.a.</div>"
+    c_sel = _mini(
+        "selic", "Selic hoje",
+        "Selic Meta definida pelo Copom (BCB SGS 432) é o número principal. A Selic Efetiva/Over (SGS 1178) é a taxa média "
+        "realmente praticada no overnight e fica logo abaixo da meta.",
+        f"<div class='pc-mbig'>{_pct_aa(sel_main)} <span style='font-size:12px;font-weight:600;color:#a9a9a9;'>a.a.</span></div>{sub_sel}",
+    )
+
+    # --- CDI
+    cdi_aa, cdi_d = macro.get("cdi_aa"), macro.get("cdi_diario")
+    sub_cdi = f"<div class='pc-msub'>Diário: <b>{fmt_num(cdi_d, 4)}%</b> a.d.u.</div>" if cdi_d is not None else ""
+    c_cdi = _mini(
+        "cdi", "CDI hoje",
+        "Taxa DI anualizada (base 252 dias úteis), BCB SGS 4389. Ao lado, o CDI do último dia útil (SGS 12).",
+        f"<div class='pc-mbig'>{_pct_aa(cdi_aa)} <span style='font-size:12px;font-weight:600;color:#a9a9a9;'>a.a.</span></div>{sub_cdi}",
+    )
+
+    # --- Dólar / Yuan
+    def _fx(chave: str, icone: str, titulo: str, casas: int, dica: str) -> str:
+        d = (macro.get("fx") or {}).get(chave)
+        if not d:
+            return _mini(icone, titulo, dica, "<div class='pc-mbig'>—</div><div class='pc-msub'>Cotação indisponível</div>")
+        v = d.get("var_pct")
+        var_html = (
+            f"<div class='pc-mvar' style='color:{cor(v)};'>{'▲' if v >= 0 else '▼'} {'+' if v >= 0 else '−'}{fmt_num(abs(v))}% no dia</div>"
+            if v is not None else "<div class='pc-msub'>Variação indisponível</div>"
+        )
+        return _mini(icone, titulo, dica, f"<div class='pc-mbig'>R$ {fmt_num(d['valor'], casas)}</div>{var_html}")
+
+    c_usd = _fx("USD", "dolar", "Dólar hoje", 2, "Cotação USD/BRL (Yahoo Finance) e variação frente ao fechamento anterior.")
+    c_cny = _fx("CNY", "yuan", "Yuan hoje", 4, "Cotação CNY/BRL (Yahoo Finance) e variação frente ao fechamento anterior.")
+
+    # --- Ganhos
+    if g is None:
+        vazio = "<div class='pc-mbig'>—</div><div class='pc-msub'>Sem Renda Fixa ou Ações na carteira</div>"
+        c_gd = _mini("lucro", "Ganho aproximado diário", "Sem dados.", vazio)
+        c_gm = _mini("rentab", "Ganho aproximado mensal", "Sem dados.", vazio, "pc-span2")
+        foot = ""
+    else:
+        classes_rv = g.get("classes_rv") or set()
+        rot_rv = "Ações" if classes_rv <= {"Ações"} else "Ações/FIIs/ETFs"
+
+        def _tag(txt: str, sel: bool) -> str:
+            return f"<div class='pc-tag{' sel' if sel else ''}'>{txt}</div>"
+
+        def _col(periodo: str, suf: str) -> str:
+            tot, rf, rv = g[f"{periodo}_{suf}"], g[f"rf_{periodo}_{suf}"], g[f"rv_{periodo}_{suf}"]
+            return (
+                f"<div class='pc-val2' style='color:{cor(tot)};'>R$ {fmt_num(tot)}</div>"
+                f"<div class='pc-lbl'>Renda Fixa</div><div class='pc-sub2'>R$ {fmt_num(rf)}</div>"
+                f"<div class='pc-lbl'>{rot_rv}</div><div class='pc-sub2'>R$ {fmt_num(rv)}</div>"
+            )
+
+        def _duo(periodo: str) -> str:
+            return (
+                "<div class='pc-duo'>"
+                f"<div class='pc-bru'>{_tag('Bruto', not modo_liquido)}{_col(periodo, 'bru')}</div>"
+                f"<div class='pc-liq'>{_tag('Líquido', modo_liquido)}{_col(periodo, 'liq')}</div>"
+                "</div>"
+            )
+
+        # tooltip de composição (fórmula + parcela de cada ativo)
+        linhas = [
+            "Ganho Aproximado = Renda Fixa + Ações (estimativa, não é garantia de rendimento).",
+            "• Renda Fixa: saldo × ((1 + taxa a.a. do título)^(1/12) − 1). Taxa conforme o indexador: "
+            "CDI = % do CDI atual; CDI+ = (1+CDI)×(1+spread)−1; Prefixado = taxa contratada; IPCA+ = (1+IPCA 12m)×(1+taxa)−1.",
+            "  Líquido: desconta o IR regressivo atual de cada título (LCI/LCA isentos).",
+            f"• {rot_rv} (Opção A – Dividend Yield): saldo × DY 12m ÷ 12. Líquido: aplica a proporção líquido/bruto "
+            f"dos proventos já recebidos (IRRF s/ JCP).",
+            "• Dias corridos: Mensal = valor acima; Diário = Mensal ÷ 30.",
+            "",
+            "Composição mensal (Bruto / Líquido):",
+        ]
+        for tk, desc, ra, gb, gl in g["det_rf"][:20]:
+            linhas.append(f"  RF {tk} ({desc} ≈ {fmt_num(ra)}% a.a.): R$ {fmt_num(gb)} / R$ {fmt_num(gl)}")
+        if len(g["det_rf"]) > 20:
+            linhas.append(f"  … +{len(g['det_rf']) - 20} título(s) de Renda Fixa")
+        for tk, dy, gb, gl in sorted(g["det_rv"], key=lambda x: -x[2])[:25]:
+            linhas.append(f"  {tk} (DY {fmt_num(dy)}%): R$ {fmt_num(gb)} / R$ {fmt_num(gl)}")
+        if len(g["det_rv"]) > 25:
+            linhas.append(f"  … +{len(g['det_rv']) - 25} ativo(s) de renda variável")
+        dica_g = "\n".join(linhas)
+
+        c_gd = _mini("lucro", "Ganho aproximado diário", dica_g, _duo("d"))
+        c_gm = _mini("rentab", "Ganho aproximado mensal", dica_g, _duo("m"), "pc-span2")
+
+        def _linha_taxa(nome: str, cls: str, suf: str) -> str:
+            partes = [f"<b>≈ {fmt_num(g[f'taxa_aa_{suf}'])}% a.a.</b>"]
+            if g.get(f"pct_cdi_{suf}") is not None:
+                partes.append(f"{fmt_num(g[f'pct_cdi_{suf}'], 0)}% do CDI")
+            r = g.get(f"real_{suf}")
+            if r is not None:
+                partes.append(
+                    f"ganho real <b style='color:{cor(r)};'>{'+' if r >= 0 else '−'}{fmt_num(abs(r))}%</b> acima do IPCA 12m"
+                )
+            return f"<span class='{cls}'><b>{nome}:</b></span> " + " · ".join(partes)
+
+        foot = (
+            "<div class='pc-macro-foot'>Rendimento anual estimado da carteira — "
+            + _linha_taxa("Bruto", "pc-bru-t", "bru") + " &nbsp;|&nbsp; " + _linha_taxa("Líquido", "pc-liq-t", "liq")
+            + "</div>"
+        )
+
+    css = (
+        "<style>"
+        ".pc-macro{display:grid;grid-template-columns:repeat(5,minmax(0,1fr)) repeat(2,minmax(0,1.65fr));gap:13px;margin:13px 0 4px;}"
+        ".pc-mini{min-height:100px;padding-right:12px;}"
+        ".pc-mbody{padding-left:0;}"
+        ".pc-mbig{font-size:19px;font-weight:700;white-space:nowrap;color:#f1f1f1;}"
+        ".pc-msub{font-size:11.5px;color:#a9a9a9;margin-top:3px;}"
+        ".pc-msub b{color:#d9d9d9;}"
+        ".pc-mvar{font-size:12.5px;font-weight:700;margin-top:3px;white-space:nowrap;}"
+        ".pc-macro-foot{margin:2px 0 6px;padding:0 4px;font-size:12px;color:#a9a9a9;line-height:1.5;}"
+        ".pc-macro-foot b{color:#d9d9d9;}"
+        ".pc-macro-foot .pc-bru-t b{color:#ff6b6b;}"
+        ".pc-macro-foot .pc-liq-t b{color:#60a5fa;}"
+        "@media(max-width:1250px){.pc-macro{grid-template-columns:repeat(2,minmax(0,1fr));}.pc-macro .pc-span2{grid-column:span 2;}}"
+        "@media(max-width:560px){.pc-macro{grid-template-columns:1fr;}.pc-macro .pc-span2{grid-column:auto;}}"
+        "</style>"
+    )
+    return css + "<div class='pc-macro'>" + c_inf + c_sel + c_cdi + c_usd + c_cny + c_gd + c_gm + "</div>" + foot
+
+
 def _escala_eixo(v_min: float, v_max: float) -> tuple[float, float, float]:
     topo = max(v_max, 0.0) * 1.1 or 100.0
     base = min(v_min, 0.0)
@@ -15454,6 +15762,11 @@ def gerar_relatorio_auditoria_carteira(ctx: dict | None = None) -> str:
         "   - A cada marco: `cota_t = cota_{t-1} * (1 + (V_t + Div_t - V_{t-1} - Fluxo_t) / (V_{t-1} + max(Fluxo_t, 0)))`.",
         "   - `Fluxo_t` isola novos aportes e resgates para que não contem como lucro ou prejuízo.",
         "   - `Rentabilidade Total = (cota_hoje - 1) * 100`; `Rentabilidade 12M = ((1 + Rent_Total/100) / (1 + Rent_há_12m/100) - 1) * 100`.",
+        "6.1) Faixa de indicadores e Ganho Aproximado (Diário/Mensal):",
+        "   - `Inflação 12m = (Produto(1 + IPCA_mensal_i/100) - 1) * 100` nos últimos 12 meses (SGS 433). `Selic Meta` = SGS 432 (principal); `Selic Efetiva` = SGS 1178; `CDI` = SGS 4389. Dólar/Yuan = USD/BRL e CNY/BRL (Yahoo Finance) com variação sobre o fechamento anterior.",
+        "   - `Renda Fixa (mensal) = Valor * ((1 + taxa_aa)^(1/12) - 1)`, com `taxa_aa` = CDI: (1 + CDI_du * %CDI)^252 - 1; CDI+: (1+CDI)*(1+spread) - 1; Prefixado: taxa; IPCA+: (1+IPCA12m)*(1+taxa) - 1. Líquido desconta o IR regressivo atual do título (LCI/LCA isentos).",
+        "   - `Ações (mensal, Opção A) = Saldo * DY_12m / 12`. Líquido aplica a razão (proventos líquidos / proventos brutos) já recebidos. Criptomoedas não entram.",
+        "   - Dias corridos: `Ganho Diário = Ganho Mensal / 30`. `Taxa a.a. estimada = (1 + Ganho Mensal / Base)^12 - 1`; `% do CDI = Taxa / CDI`; `Ganho real = (1 + Taxa) / (1 + IPCA12m) - 1`.",
         "7) Gráficos:",
         "   - `Evolução do Patrimônio`: para cada mês `M`, calcula `Valor Aplicado` e `Saldo` na data de fechamento do mês; `Ganho de Capital = Saldo - Valor Aplicado`.",
         "   - `Ativos na Carteira (Rosca)`: distribuição percentual por classe (`Renda Fixa`, `Ações`, `FIIs`, `ETFs`, `BDRs`, `Criptomoedas`, `FGTS`) sobre a soma desses ativos.",
@@ -17628,6 +17941,37 @@ with tab3:
                     f"(compra mais antiga registrada em Renda Variável: **{dt_min_rv_s}**). Se importou via *Extrato de Posição*, "
                     f"as datas ficam como o dia da importação — importe o *Extrato de Negociação* ou edite as datas em **🧾 Lançamentos**."
                 )
+
+            # ---- Faixa macro + Ganho Aproximado (Diário/Mensal) — logo abaixo dos 4 cards do topo ----
+            try:
+                _serie_ipca_pn = serie_ipca if (serie_ipca is not None and not serie_ipca.empty) else buscar_historico_ipca_bcb()
+                _ipca12_pn, _ipca_ref_pn = calcular_ipca_acum_12m(_serie_ipca_pn)
+                _serie_cdi_pn, _cdi_aa_pn = (serie_cdi, cdi_aa) if (cdi_aa and not serie_cdi.empty) else buscar_historico_cdi_bcb()
+                _sel_pn = buscar_selic_meta_efetiva_bcb()
+                _fator_liq_prov_pn = (
+                    min(1.0, max(0.0, divs_total_liq / divs_total_bru)) if divs_total_bru > 0.0 else 1.0
+                )
+                _ganho_pn = None
+                if itens_tabela_rf or itens_tabela_cart:
+                    _ganho_pn = calcular_ganho_aproximado_carteira(
+                        itens_tabela_rf, itens_tabela_cart, _cdi_aa_pn, _ipca12_pn, _fator_liq_prov_pn,
+                    )
+                st.markdown(
+                    html_faixa_macro_carteira(
+                        {
+                            "ipca12": _ipca12_pn, "ipca_ref": _ipca_ref_pn,
+                            "selic_meta": _sel_pn.get("meta"), "selic_efetiva": _sel_pn.get("efetiva"),
+                            "cdi_aa": _cdi_aa_pn,
+                            "cdi_diario": (float(_serie_cdi_pn.iloc[-1]) if (_serie_cdi_pn is not None and not _serie_cdi_pn.empty) else None),
+                            "fx": buscar_cotacoes_fx_painel(),
+                        },
+                        _ganho_pn,
+                        descontar_ir_cart,
+                    ),
+                    unsafe_allow_html=True,
+                )
+            except Exception as _exc_macro:
+                st.caption(f"⚠️ Não foi possível montar a faixa de indicadores/ganho aproximado agora: {_exc_macro}")
 
             def _classe_ativo(l: dict) -> str:
                 tipo = l.get("tipo_ativo", "Ações")

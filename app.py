@@ -10610,7 +10610,7 @@ CSS_TOPO_CARTEIRA = (
     "box-shadow:0 0 18px rgba(37,99,235,0.32)!important;}"
     "div[data-testid='stVerticalBlock']:has(> div .cart-exp-fgts-host) [data-testid='stExpander'] details > summary,"
     "div[data-testid='stVerticalBlock']:has(> div .cart-exp-lanc-host) [data-testid='stExpander'] details > summary{"
-    "min-height:86px!important;padding:14px 44px!important;display:flex!important;flex-direction:row!important;"
+    "min-height:51px!important;padding:4px 44px!important;display:flex!important;flex-direction:row!important;"
     "align-items:center!important;justify-content:center!important;background:transparent!important;cursor:pointer!important;"
     "position:relative!important;list-style:none!important;}"
     "div[data-testid='stVerticalBlock']:has(> div .cart-exp-fgts-host) [data-testid='stExpander'] details > summary:hover,"
@@ -10621,10 +10621,10 @@ CSS_TOPO_CARTEIRA = (
     "div[data-testid='stVerticalBlock']:has(> div .cart-exp-fgts-host) [data-testid='stExpander'] details > summary p,"
     "div[data-testid='stVerticalBlock']:has(> div .cart-exp-lanc-host) [data-testid='stExpander'] details > summary p{"
     "margin:0!important;padding:0!important;text-align:center!important;width:100%!important;"
-    "display:flex!important;flex-direction:column!important;align-items:center!important;justify-content:center!important;gap:3px!important;}"
+    "display:flex!important;flex-direction:row!important;flex-wrap:wrap!important;align-items:center!important;justify-content:center!important;column-gap:8px!important;}"
     "div[data-testid='stVerticalBlock']:has(> div .cart-exp-fgts-host) [data-testid='stExpander'] details > summary strong,"
     "div[data-testid='stVerticalBlock']:has(> div .cart-exp-lanc-host) [data-testid='stExpander'] details > summary strong{"
-    "font-size:17px!important;font-weight:700!important;color:#f8fafc!important;display:block!important;line-height:1.25!important;}"
+    "font-size:15.5px!important;font-weight:700!important;color:#f8fafc!important;display:block!important;line-height:1.25!important;}"
     "div[data-testid='stVerticalBlock']:has(> div .cart-exp-fgts-host) [data-testid='stExpander'] details > summary em,"
     "div[data-testid='stVerticalBlock']:has(> div .cart-exp-lanc-host) [data-testid='stExpander'] details > summary em{"
     "font-size:13px!important;font-style:normal!important;font-weight:500!important;display:block!important;line-height:1.25!important;"
@@ -10834,7 +10834,7 @@ def html_cards_carteira_bl(
     def _pat(d: dict) -> str:
         v = float(d["var_pct"])
         return (
-            f"<div class='pc-val2'>R$ {fmt_num(d['patrimonio'])}</div>"
+            f"<div class='pc-val2' style='color:#2fe6b5;'>R$ {fmt_num(d['patrimonio'])}</div>"
             f"<span class='pc-pct' style='margin-left:0;color:{cor(v)};'>{_pct_br(v)} {'▲' if v >= 0 else '▼'}</span>"
         )
 
@@ -11006,12 +11006,12 @@ def html_grafico_evolucao(
         )
         for j, (nome, cor_q, vb, vl) in enumerate(linhas):
             ly = MT + 58 + j * 31
-            tip.append(
-                f"<rect x='{c1:.1f}' y='{ly - 8}' width='9' height='9' rx='1.5' fill='{cor_q}'/>"
-                f"<text x='{c1 + 15:.1f}' y='{ly}' font-size='10' fill='#c4c6ce'>{nome}</text>"
-                f"<text x='{c1:.1f}' y='{ly + 15}' font-size='11.5' font-weight='700' fill='#fff'>{_brl_sinal(vb)}</text>"
-                f"<text x='{c2:.1f}' y='{ly + 15}' font-size='11.5' font-weight='700' fill='#fff'>{_brl_sinal(vl)}</text>"
-            )
+            for cx_col, valor in ((c1, vb), (c2, vl)):
+                tip.append(
+                    f"<rect x='{cx_col:.1f}' y='{ly - 8}' width='9' height='9' rx='1.5' fill='{cor_q}'/>"
+                    f"<text x='{cx_col + 15:.1f}' y='{ly}' font-size='10' fill='#c4c6ce'>{nome}</text>"
+                    f"<text x='{cx_col:.1f}' y='{ly + 15}' font-size='11.5' font-weight='700' fill='#fff'>{_brl_sinal(valor)}</text>"
+                )
         tooltips.append(
             f"<g class='pc-col'><rect x='{cx - slot / 2:.1f}' y='{MT}' width='{slot:.1f}' height='{H - MT - MB}' fill='transparent'/>"
             f"<g class='pc-tip'><line x1='{cx:.1f}' x2='{cx:.1f}' y1='{MT}' y2='{H - MB}' stroke='#8b8d96' stroke-dasharray='4 3'/>"
@@ -17009,7 +17009,7 @@ with tab3:
         c_mid_fgts, c_mid_lanc = st.columns(2, gap="medium")
         with c_mid_fgts:
             st.markdown("<span class='cart-exp-fgts-host' style='display:none;'></span>", unsafe_allow_html=True)
-            with st.expander("**FGTS & Cartão de Crédito**  \n*(Ajuste de Patrimônio)*", expanded=False):
+            with st.expander("**FGTS & Cartão de Crédito** *(Ajuste de Patrimônio)*", expanded=False):
                 st.caption(
                     "O valor de **FGTS** é somado ao seu Patrimônio Total (ativo garantidor). "
                     "O valor de **Cartão de Crédito** (fatura em aberto/fechada) é subtraído do Patrimônio Total como passivo de curto prazo."
@@ -17075,7 +17075,7 @@ with tab3:
 
         with c_mid_lanc:
             st.markdown("<span class='cart-exp-lanc-host' style='display:none;'></span>", unsafe_allow_html=True)
-            with st.expander(f"**Lançamentos**  \n*({n_lancs_atual}), Importar B3 (xlsx) & Backup CSV*", expanded=False):
+            with st.expander(f"**Lançamentos** *({n_lancs_atual}), Importar B3 (xlsx) & Backup CSV*", expanded=False):
                 if st.session_state["lancamentos"]:
                     df_l = pd.DataFrame(st.session_state["lancamentos"])
                     st.dataframe(df_l, use_container_width=True)

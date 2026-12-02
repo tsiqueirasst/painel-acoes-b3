@@ -4717,16 +4717,21 @@ def _importar_arquivo_carteira(raw_bytes: bytes, nome_arquivo: str, set_acoes_b3
         df_sh = df_raw.iloc[hdr_idx + 1 :].copy()
         df_sh.columns = cols_norm
 
+        def _cols(*opcoes: str) -> list[str]:
+            achadas: list[str] = []
+            for op in opcoes:
+                for c in cols_norm:
+                    if c == op and c not in achadas:
+                        achadas.append(c)
+            for op in opcoes:
+                for c in cols_norm:
+                    if op in c and c not in achadas:
+                        achadas.append(c)
+            return achadas
+
         def _col(*opcoes: str) -> str | None:
-            for op in opcoes:
-                for c in cols_norm:
-                    if c == op:
-                        return c
-            for op in opcoes:
-                for c in cols_norm:
-                    if op in c:
-                        return c
-            return None
+            lst = _cols(*opcoes)
+            return lst[0] if lst else None
 
         c_dt_neg = _col("data do negocio")
         c_tp_mov = _col("tipo de movimentacao")
@@ -4736,9 +4741,10 @@ def _importar_arquivo_carteira(raw_bytes: bytes, nome_arquivo: str, set_acoes_b3
         c_emissor = _col("emissor")
         c_qtd = _col("quantidade", "quantidade total", "quantidade disponivel")
         c_px = _col("preco unitario", "preco de fechamento", "preco")
-        c_val = _col("valor da operacao", "valor liquido", "valor atualizado", "valor bruto", "valor")
+        c_val = _col("valor da operacao", "valor liquido", "valor atualizado curva", "valor atualizado fechamento", "valor atualizado mtm", "valor atualizado", "valor bruto", "valor")
         c_val_ap = _col("valor aplicado")
-        c_val_at = _col("valor atualizado", "valor bruto")
+        cols_val_at = _cols("valor atualizado curva", "valor atualizado fechamento", "valor atualizado mtm", "valor atualizado", "valor bruto", "valor liquido", "valor")
+        cols_pu_at = _cols("preco atualizado curva", "preco atualizado fechamento", "preco atualizado mtm", "preco unitario", "preco de fechamento", "preco")
         c_idx = _col("indexador")
         c_taxa = _col("taxa", "remuneracao")
         c_dt_em = _col("data de emissao", "data da aplicacao", "data de compra", "data compra")
@@ -4823,6 +4829,11 @@ def _importar_arquivo_carteira(raw_bytes: bytes, nome_arquivo: str, set_acoes_b3
         eh_aba_rf = any(k in sh_norm for k in ("renda fixa", "tesouro")) or (c_emissor is not None) or (c_idx is not None)
         if eh_aba_rf and c_prod:
             eh_tesouro = "tesouro" in sh_norm
+            try:
+                serie_cdi_imp, _ = buscar_historico_cdi_bcb()
+            except Exception:
+                serie_cdi_imp = pd.Series(dtype=float)
+
             for _, row in df_sh.iterrows():
                 prod_raw = " ".join(str(row.get(c_prod) or "").split())
                 prod_n = _norm_txt(prod_raw)
@@ -4833,8 +4844,22 @@ def _importar_arquivo_carteira(raw_bytes: bytes, nome_arquivo: str, set_acoes_b3
                 inst_raw = " ".join(str(row.get(c_inst) or "").split()) if c_inst else ""
                 emiss_raw = " ".join(str(row.get(c_emissor) or "").split()) if c_emissor else ""
                 inst_clean = inst_raw if inst_raw and inst_raw.lower() != "nan" else (emiss_raw if emiss_raw.lower() != "nan" else "")
+
                 val_ap = _parse_num_import(row.get(c_val_ap)) if c_val_ap else None
-                val_at = _parse_num_import(row.get(c_val_at)) if c_val_at else None
+                val_at = next((v for col_v in cols_val_at if (v := _parse_num_import(row.get(col_v))) is not None and v > 0), None)
+                pu_at = next((v for col_p in cols_pu_at if (v := _parse_num_import(row.get(col_p))) is not None and v > 0), None)
+                qtd_rf = _parse_num_import(row.get(c_qtd)) if c_qtd else None
+
+                if (val_ap is None or val_ap <= 0) and not eh_tesouro and qtd_rf and qtd_rf > 0 and pu_at and pu_at > 0:
+                    pu_coerente = (not val_at) or (0.80 <= (qtd_rf * pu_at) / val_at <= 1.20)
+                    if pu_coerente:
+                        if 0.005 <= pu_at <= 0.05:
+                            val_ap = round(qtd_rf * 0.01, 2)
+                        elif 0.5 <= pu_at <= 5.0:
+                            val_ap = round(qtd_rf * 1.0, 2)
+                        elif 500.0 <= pu_at <= 5000.0:
+                            val_ap = round(qtd_rf * 1000.0, 2)
+
                 if (val_ap is None or val_ap <= 0) and c_val:
                     val_ap = _parse_num_import(row.get(c_val))
                 if (val_ap is None or val_ap <= 0) and val_at and val_at > 0:
@@ -4847,25 +4872,37 @@ def _importar_arquivo_carteira(raw_bytes: bytes, nome_arquivo: str, set_acoes_b3
                 idx_txt = _norm_txt(f"{idx_raw} {taxa_raw or ''} {prod_raw}")
                 if "ipca" in idx_txt:
                     idx_code = "IPCA+"
-                elif "pre" in idx_txt:
+                elif re.search(r"\bpre\b|prefixado|pre-fixado", idx_txt):
                     idx_code = "Prefixado"
                 elif "+" in str(taxa_raw or "") and any(k in idx_txt for k in ("cdi", "di", "selic")):
                     idx_code = "CDI+"
                 else:
                     idx_code = "CDI"
 
+                dt_s = (_parse_data_import(row.get(c_dt_em)) if c_dt_em else None) or hoje_iso
+                venc_s = (_parse_data_import(row.get(c_venc)) if c_venc else None) or ""
+
                 taxa_val = _parse_num_import(taxa_raw)
                 if taxa_val is None:
                     m_tx_p = re.search(r"(\d+(?:[.,]\d+)?)\s*%", str(prod_raw))
-                    taxa_val = _parse_num_import(m_tx_p.group(1)) if m_tx_p else (100.0 if idx_code == "CDI" else 0.0)
+                    if m_tx_p:
+                        taxa_val = _parse_num_import(m_tx_p.group(1))
+                    elif idx_code == "CDI" and val_at and val_at > val_ap and dt_s < hoje_iso and not serie_cdi_imp.empty:
+                        sub_cdi = serie_cdi_imp[(serie_cdi_imp.index >= pd.Timestamp(dt_s)) & (serie_cdi_imp.index < pd.Timestamp(hoje_iso))]
+                        r_cdi_100 = float((1.0 + (sub_cdi / 100.0)).prod()) - 1.0 if not sub_cdi.empty else 0.0
+                        r_real_rf = (val_at / val_ap) - 1.0
+                        if r_cdi_100 > 0.002 and r_real_rf > 0.0:
+                            taxa_val = max(50.0, min(160.0, round((r_real_rf / r_cdi_100) * 100.0, 1)))
+                        else:
+                            taxa_val = 100.0
+                    else:
+                        taxa_val = 100.0 if idx_code == "CDI" else 0.0
                 elif isinstance(taxa_raw, (int, float)):
                     if idx_code == "CDI" and 0.0 < taxa_val <= 3.0:
                         taxa_val *= 100.0
                     elif idx_code in ("Prefixado", "CDI+", "IPCA+") and 0.0 < taxa_val < 0.6:
                         taxa_val *= 100.0
 
-                dt_s = (_parse_data_import(row.get(c_dt_em)) if c_dt_em else None) or hoje_iso
-                venc_s = (_parse_data_import(row.get(c_venc)) if c_venc else None) or ""
                 isento = any(k in prod_n for k in ("lci", "lca", "cri", "cra"))
                 tipo_at = "Renda Fixa (Tesouro)" if eh_tesouro else ("Renda Fixa (LCI/LCA)" if isento else "Renda Fixa (CDB)")
                 cod_rf = " ".join(str(row.get(c_cod) or "").split()) if c_cod else ""
@@ -4876,7 +4913,7 @@ def _importar_arquivo_carteira(raw_bytes: bytes, nome_arquivo: str, set_acoes_b3
                     else (f"CDI+{fmt_num(taxa_val, 1)}%" if idx_code == "CDI+" else (f"IPCA+{fmt_num(taxa_val, 1)}%" if idx_code == "IPCA+" else f"Pre {fmt_num(taxa_val, 1)}%"))
                 )
                 inst_curta = inst_clean.split(" - ")[0][:22] if inst_clean else ""
-                nome_rf = prod_raw if eh_tesouro else " ".join(p for p in (prod_raw.split()[0].upper(), inst_curta, taxa_lbl, cod_rf[:8]) if p)
+                nome_rf = prod_raw if eh_tesouro else " ".join(p for p in (prod_raw.split()[0].upper(), inst_curta, taxa_lbl, cod_rf[:14]) if p)
                 importados.append({
                     "ticker": nome_rf,
                     "tipo_ativo": tipo_at,

@@ -10497,6 +10497,105 @@ CSS_PAINEL_CARTEIRA = (
     "</style>"
 )
 
+
+CSS_TOPO_CARTEIRA = (
+    "<span class='cart-top-css-host' style='display:none;'></span>"
+    "<style>"
+    "div[data-testid='stElementContainer']:has(.cart-top-css-host),"
+    "div.element-container:has(.cart-top-css-host),"
+    "div[data-testid='stElementContainer']:has(.cart-top-bar-host),"
+    "div.element-container:has(.cart-top-bar-host),"
+    "div[data-testid='stElementContainer']:has(.cart-lanc-exp-host),"
+    "div.element-container:has(.cart-lanc-exp-host),"
+    "div[data-testid='stElementContainer']:has(.cart-act-btns-host),"
+    "div.element-container:has(.cart-act-btns-host){"
+    "display:none!important;margin:0!important;padding:0!important;height:0!important;}"
+    "div[data-testid='stVerticalBlockBorderWrapper']:has(.cart-top-bar-host){"
+    "background:linear-gradient(90deg, rgba(14,28,60,0.68) 0%, rgba(10,16,28,0.96) 100%)!important;"
+    "border:1px solid rgba(59,130,246,0.34)!important;border-radius:12px!important;"
+    "padding:10px 14px!important;margin-bottom:-14px!important;box-shadow:0 4px 16px rgba(0,0,0,0.24)!important;}"
+    "div[data-testid='stVerticalBlockBorderWrapper']:has(.cart-top-bar-host) [data-testid='stVerticalBlock']{"
+    "gap:0!important;}"
+    "div[data-testid='stVerticalBlockBorderWrapper']:has(.cart-top-bar-host) [data-testid='stHorizontalBlock']{"
+    "gap:10px!important;align-items:center!important;}"
+    "div[data-testid='stVerticalBlockBorderWrapper']:has(.cart-top-bar-host) [data-testid='stMarkdownContainer']{"
+    "margin-bottom:0!important;}"
+    "div[data-testid='stVerticalBlockBorderWrapper']:has(.cart-top-bar-host) [data-testid='stColumn']:nth-child(2) button{"
+    "border-radius:10px!important;min-height:38px!important;font-size:12.5px!important;font-weight:600!important;"
+    "padding:4px 10px!important;transition:all 0.15s ease!important;}"
+    "div[data-testid='stVerticalBlockBorderWrapper']:has(.cart-top-bar-host) [data-testid='stColumn']:nth-child(2) button[kind='primary']{"
+    "background:linear-gradient(180deg, rgba(37,99,235,0.26) 0%, rgba(14,28,58,0.94) 100%)!important;"
+    "border:1px solid rgba(59,130,246,0.85)!important;color:#f8fafc!important;"
+    "box-shadow:0 0 12px rgba(37,99,235,0.24)!important;}"
+    "div[data-testid='stVerticalBlockBorderWrapper']:has(.cart-top-bar-host) [data-testid='stColumn']:nth-child(2) button[kind='secondary']{"
+    "background:rgba(15,23,42,0.55)!important;border:1px solid rgba(59,130,246,0.34)!important;color:#94a3b8!important;}"
+    "div[data-testid='stVerticalBlockBorderWrapper']:has(.cart-top-bar-host) [data-testid='stColumn']:nth-child(2) button:hover{"
+    "border-color:#60a5fa!important;color:#ffffff!important;}"
+    "div[data-testid='stVerticalBlockBorderWrapper']:has(.cart-top-bar-host) [data-testid='stColumn']:nth-child(3) button{"
+    "border-radius:10px!important;min-height:38px!important;font-size:12.5px!important;font-weight:600!important;"
+    "padding:4px 10px!important;transition:all 0.15s ease!important;}"
+    "div[data-testid='stVerticalBlockBorderWrapper']:has(.cart-top-bar-host) [data-testid='stColumn']:nth-child(3) button[kind='primary']{"
+    "background:linear-gradient(180deg, rgba(220,38,38,0.24) 0%, rgba(36,12,18,0.94) 100%)!important;"
+    "border:1px solid rgba(239,68,68,0.86)!important;color:#fecaca!important;"
+    "box-shadow:0 0 12px rgba(220,38,38,0.24)!important;}"
+    "div[data-testid='stVerticalBlockBorderWrapper']:has(.cart-top-bar-host) [data-testid='stColumn']:nth-child(3) button[kind='secondary']{"
+    "background:rgba(28,12,16,0.52)!important;border:1px solid rgba(239,68,68,0.44)!important;color:#f87171!important;}"
+    "div[data-testid='stVerticalBlockBorderWrapper']:has(.cart-top-bar-host) [data-testid='stColumn']:nth-child(3) button:hover{"
+    "border-color:#f87171!important;color:#ffffff!important;}"
+    "div[data-testid='stVerticalBlock']:has(> div .cart-lanc-exp-host){"
+    "margin-bottom:-14px!important;gap:0!important;}"
+    "div[data-testid='stVerticalBlock']:has(> div .cart-lanc-exp-host) > div[data-testid='stExpander']{"
+    "border:1px solid rgba(59,130,246,0.34)!important;border-left:5px solid #2563eb!important;"
+    "border-radius:11px!important;overflow:hidden!important;margin:0!important;"
+    "background:linear-gradient(90deg, rgba(20,40,80,0.48) 0%, rgba(11,17,30,0.96) 100%)!important;}"
+    "div[data-testid='stVerticalBlock']:has(> div .cart-lanc-exp-host) > div[data-testid='stExpander'] details > summary{"
+    "padding:12px 16px!important;font-weight:600!important;color:#f1f5f9!important;}"
+    "div[data-testid='stVerticalBlock']:has(> div .cart-lanc-exp-host) > div[data-testid='stExpander'] details > summary:hover{"
+    "background:rgba(59,130,246,0.08)!important;}"
+    "div[data-testid='stVerticalBlock']:has(> div .cart-lanc-exp-host) > div[data-testid='stExpander'] details > summary svg{"
+    "color:#60a5fa!important;}"
+    "div[data-testid='stHorizontalBlock']:has(.cart-act-btns-host){gap:12px!important;}"
+    "div[data-testid='stHorizontalBlock']:has(.cart-act-btns-host) [data-testid='stColumn']:nth-child(1) button{"
+    "background:linear-gradient(180deg, rgba(18,34,68,0.72) 0%, rgba(11,18,34,0.96) 100%)!important;"
+    "border:1px solid rgba(59,130,246,0.68)!important;border-radius:10px!important;"
+    "min-height:44px!important;font-weight:600!important;color:#f8fafc!important;"
+    "box-shadow:0 2px 12px rgba(37,99,235,0.16)!important;transition:all 0.15s ease!important;}"
+    "div[data-testid='stHorizontalBlock']:has(.cart-act-btns-host) [data-testid='stColumn']:nth-child(1) button:hover{"
+    "border-color:#60a5fa!important;background:linear-gradient(180deg, rgba(30,58,138,0.68) 0%, rgba(15,28,58,0.98) 100%)!important;"
+    "box-shadow:0 0 14px rgba(59,130,246,0.28)!important;}"
+    "div[data-testid='stHorizontalBlock']:has(.cart-act-btns-host) [data-testid='stColumn']:nth-child(2) button{"
+    "background:linear-gradient(90deg, #ef4444 0%, #e11d48 100%)!important;"
+    "border:1px solid rgba(248,113,113,0.72)!important;border-radius:10px!important;"
+    "min-height:44px!important;font-weight:700!important;color:#ffffff!important;"
+    "box-shadow:0 3px 14px rgba(225,29,72,0.28)!important;transition:all 0.15s ease!important;}"
+    "div[data-testid='stHorizontalBlock']:has(.cart-act-btns-host) [data-testid='stColumn']:nth-child(2) button:hover{"
+    "filter:brightness(1.08)!important;box-shadow:0 4px 18px rgba(225,29,72,0.42)!important;}"
+    "</style>"
+)
+
+
+def html_cabecalho_carteira(email: str) -> str:
+    em_esc = html.escape(str(email or ""))
+    return (
+        "<div style='display:flex;align-items:center;gap:12px;min-width:0;flex-wrap:wrap;'>"
+        "<div style='width:34px;height:34px;border-radius:9px;background:linear-gradient(135deg,#2563eb,#1d4ed8);"
+        "box-shadow:0 2px 10px rgba(37,99,235,0.38);display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;'>"
+        "<svg width='18' height='18' viewBox='0 0 24 24' fill='none' stroke='#ffffff' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'>"
+        "<rect x='2' y='7' width='20' height='14' rx='2'/><path d='M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2'/></svg>"
+        "</div>"
+        "<span style='font-size:18px;font-weight:800;color:#f8fafc;white-space:nowrap;'>Minha Carteira</span>"
+        "<span style='width:1px;height:20px;background:rgba(148,163,184,0.28);flex-shrink:0;'></span>"
+        "<div style='display:flex;align-items:center;gap:8px;min-width:0;'>"
+        "<svg width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='#cbd5e1' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' style='flex-shrink:0;'>"
+        "<rect x='2' y='4' width='20' height='16' rx='2'/><path d='m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7'/></svg>"
+        f"<span style='font-size:14px;font-weight:600;color:#60a5fa;text-decoration:underline;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;' title='{em_esc}'>{em_esc}</span>"
+        "<span style='width:18px;height:18px;border-radius:50%;background:#16a34a;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;'>"
+        "<svg width='11' height='11' viewBox='0 0 24 24' fill='none' stroke='#ffffff' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'><path d='M20 6 9 17l-5-5'/></svg>"
+        "</span>"
+        "</div>"
+        "</div>"
+    )
+
 _ICONES_CARD = {
     "patrimonio": "<path d='M19 11c0-3-3-5-7-5S5 8 5 11c0 2 1 3 2 4v4h3v-2h4v2h3v-4c1-1 2-2 2-4z'/><circle cx='15' cy='11' r='.6'/><path d='M10 3.5a2 2 0 0 0 4 0'/>",
     "lucro": "<circle cx='12' cy='10' r='7'/><path d='M12 6v8M14 8h-3a1 1 0 0 0 0 2h2a1 1 0 0 1 0 2h-3M7 21h10'/>",
@@ -16299,12 +16398,30 @@ with tab3:
     if not usuario_atual:
         render_tela_login(key_prefix="tab_cart")
     else:
-if "cart_modo_ir_flag" not in st.session_state:
-st.session_state["cart_modo_ir_flag"] = True
-descontar_ir_cart = bool(st.session_state["cart_modo_ir_flag"])
+        if "cart_modo_ir_flag" not in st.session_state:
+            st.session_state["cart_modo_ir_flag"] = True
+        descontar_ir_cart = bool(st.session_state["cart_modo_ir_flag"])
+        st.markdown(CSS_TOPO_CARTEIRA, unsafe_allow_html=True)
+
+        with st.container(border=True):
+            st.markdown("<span class='cart-top-bar-host' style='display:none;'></span>", unsafe_allow_html=True)
+            c_cart_hdr, c_cart_b1, c_cart_b2 = st.columns([2.2, 1.05, 1.05], gap="small", vertical_alignment="center")
+            with c_cart_hdr:
+                st.markdown(html_cabecalho_carteira(usuario_atual), unsafe_allow_html=True)
+            with c_cart_b1:
+                if st.button("🧾 Líquido (c/ IR descontado)", key="cart_btn_ir_liq", type="primary" if descontar_ir_cart else "secondary", use_container_width=True):
+                    if not descontar_ir_cart:
+                        st.session_state["cart_modo_ir_flag"] = True
+                        st.rerun()
+            with c_cart_b2:
+                if st.button("💰 Bruto (s/ desconto de IR)", key="cart_btn_ir_bruto", type="primary" if not descontar_ir_cart else "secondary", use_container_width=True):
+                    if descontar_ir_cart:
+                        st.session_state["cart_modo_ir_flag"] = False
+                        st.rerun()
 
         c_l1 = st.container()
         with c_l1:
+            st.markdown("<span class='cart-lanc-exp-host' style='display:none;'></span>", unsafe_allow_html=True)
             with st.expander(f"🧾 Lançamentos ({len(st.session_state['lancamentos'])}), Importar B3 (.xlsx) & Backup CSV", expanded=False):
                 if st.session_state["lancamentos"]:
                     df_l = pd.DataFrame(st.session_state["lancamentos"])
@@ -16390,14 +16507,14 @@ descontar_ir_cart = bool(st.session_state["cart_modo_ir_flag"])
                     for av_m in fb_imp[1]:
                         st.info(av_m)
 
-c_btn_sync, c_btn_top = st.columns([1.0, 1.0], gap="small", vertical_alignment="center")
-with c_btn_sync:
-st.markdown("<span class='cart-act-btns-host' style='display:none;'></span>", unsafe_allow_html=True)
-if st.button("🔄 Sincronizar (Open Finance)", use_container_width=True, key="btn_sync_top", help="Sincronizar investimentos via Open Finance (Pluggy / Nubank, PicPay, Banco BV...)"):
-modal_sincronizar_pluggy(tickers_b3)
-with c_btn_top:
-if st.button("➕ Adicionar Lançamento", type="primary", use_container_width=True, key="btn_add_top"):
-modal_adicionar_lancamento(tickers_b3)
+        c_btn_sync, c_btn_top = st.columns([1.0, 1.0], gap="small", vertical_alignment="center")
+        with c_btn_sync:
+            st.markdown("<span class='cart-act-btns-host' style='display:none;'></span>", unsafe_allow_html=True)
+            if st.button("🔄 Sincronizar (Open Finance)", use_container_width=True, key="btn_sync_top", help="Sincronizar investimentos via Open Finance (Pluggy / Nubank, PicPay, Banco BV...)"):
+                modal_sincronizar_pluggy(tickers_b3)
+        with c_btn_top:
+            if st.button("➕ Adicionar Lançamento", type="primary", use_container_width=True, key="btn_add_top"):
+                modal_adicionar_lancamento(tickers_b3)
 
         posicoes_rv = {t: p for t, p in posicoes_carteira.items() if not _eh_renda_fixa(p.get("tipo_ativo", ""))}
         lotes_rf_ativos = consolidar_lotes_rf(st.session_state["lancamentos"])

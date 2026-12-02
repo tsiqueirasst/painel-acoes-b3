@@ -11612,6 +11612,86 @@ def modal_confirmar_excluir_excel():
 @st.dialog("✏️ Editar lançamento")
 def modal_editar_lancamentos(ticker: str, lanc_idx: int | None = None):
     lancs = st.session_state.get("lancamentos", [])
+    eh_rv_modal = any((str(l.get("ticker")) == ticker and not _eh_renda_fixa(l.get("tipo_ativo", ""))) for l in lancs)
+    if lanc_idx is None and eh_rv_modal:
+        modo_ed_rv = st.radio(
+            "O que deseja fazer?",
+            ["🎯 Ajustar Preço Médio (PM) igual à corretora", "✏️ Editar lançamento individual"],
+            horizontal=True,
+            key=f"edit_modo_rv_{ticker}",
+        )
+        if modo_ed_rv.startswith("🎯"):
+            pos_pm_map = consolidar_carteira_por_ativo(lancs)
+            pos_cur = pos_pm_map.get(ticker)
+            if not pos_cur or pos_cur["qtd"] <= 0:
+                st.info("Posição zerada para este ativo.")
+                return
+            pm_cur = float(pos_cur["pm"])
+            qtd_cur = float(pos_cur["qtd"])
+            custos_tot_tk = sum(
+                float(l.get("custos") or 0.0)
+                for l in lancs
+                if str(l.get("ticker")) == ticker and l.get("tipo", "C") == "C"
+            )
+            st.caption(
+                "Diferenças de centavos no PM costumam vir de taxas/emolumentos da B3, bonificações ou saldo anterior ao Open Finance. "
+                "Informe o PM verdadeiro da sua corretora para alinhar mantendo todas as datas e quantidades intactas."
+            )
+            c_pm1, c_pm2 = st.columns(2)
+            with c_pm1:
+                st.metric("PM atual no painel", f"R$ {fmt_num(pm_cur, 2)}")
+            with c_pm2:
+                st.metric("Quantidade atual", f"{int(qtd_cur) if qtd_cur.is_integer() else qtd_cur}")
+            if custos_tot_tk > 0.005:
+                st.info(f"ℹ️ Este ativo possui **R$ {fmt_num(custos_tot_tk)}** somados em custos/taxas nas compras.")
+
+            pm_alvo = st.number_input(
+                "Preço Médio verdadeiro na corretora (R$):",
+                min_value=0.0001,
+                value=max(0.0001, pm_cur),
+                step=0.01,
+                format="%.4f",
+                key=f"edit_pm_alvo_{ticker}",
+            )
+            b_pm1, b_pm2 = st.columns(2)
+            with b_pm1:
+                if st.button("Cancelar", use_container_width=True, key=f"edit_pm_cancel_{ticker}"):
+                    st.rerun()
+            with b_pm2:
+                if st.button("✅ Aplicar PM Verdadeiro", type="primary", use_container_width=True, key=f"edit_pm_apply_{ticker}"):
+                    nova_lista = [dict(l) for l in lancs]
+                    if pm_cur > 0:
+                        fator_pm = float(pm_alvo) / pm_cur
+                        idxs_c = [i for i, l in enumerate(nova_lista) if str(l.get("ticker")) == ticker and l.get("tipo", "C") == "C"]
+                        for i_c in idxs_c:
+                            nova_lista[i_c]["preco"] = round(float(nova_lista[i_c].get("preco") or 0.0) * fator_pm, 6)
+                            nova_lista[i_c]["custos"] = round(float(nova_lista[i_c].get("custos") or 0.0) * fator_pm, 4)
+                        for _ in range(3):
+                            pos_novo = consolidar_carteira_por_ativo(nova_lista).get(ticker)
+                            if not pos_novo or pos_novo["qtd"] <= 0 or not idxs_c:
+                                break
+                            pm_calc = float(pos_novo["pm"])
+                            if abs(pm_calc - float(pm_alvo)) <= 1e-6:
+                                break
+                            i_ult = idxs_c[-1]
+                            q_ult = float(nova_lista[i_ult].get("qtd") or 0.0)
+                            if q_ult > 0:
+                                diff_custo = (float(pm_alvo) - pm_calc) * float(pos_novo["qtd"])
+                                nova_lista[i_ult]["preco"] = max(0.0001, float(nova_lista[i_ult]["preco"]) + (diff_custo / q_ult))
+                    st.session_state["lancamentos"] = nova_lista
+                    salvar_dados_usuario_nuvem()
+                    st.rerun()
+            if custos_tot_tk > 0.005:
+                if st.button("🧹 Zerar apenas custos/taxas das compras", use_container_width=True, key=f"edit_pm_zero_custos_{ticker}"):
+                    nova_lista = [dict(l) for l in lancs]
+                    for l_z in nova_lista:
+                        if str(l_z.get("ticker")) == ticker and l_z.get("tipo", "C") == "C":
+                            l_z["custos"] = 0.0
+                    st.session_state["lancamentos"] = nova_lista
+                    salvar_dados_usuario_nuvem()
+                    st.rerun()
+            return
+
     if lanc_idx is not None and 0 <= lanc_idx < len(lancs):
         idx_alvo = lanc_idx
     else:
@@ -14999,6 +15079,122 @@ with slot_topo_abas:
         f"🔒 Minha Carteira :red-background[({_lbl_carteira_tab})]",
     ])
 
+
+def gerar_relatorio_auditoria_carteira(ctx: dict | None = None) -> str:
+    agora_s = datetime.now(BRT).strftime("%d/%m/%Y %H:%M:%S BRT")
+    L: list[str] = [
+        "# AUDITORIA MATEMÁTICA COMPLETA — MINHA CARTEIRA (PAINEL VALUATION B3)",
+        f"Gerado em: {agora_s}",
+        "",
+        "## 1. FÓRMULAS EXATAS USADAS NOS CARDS E GRÁFICOS",
+        "1) Preço Médio (PM) e Custo em Renda Variável (`consolidar_carteira_por_ativo`, ordenação cronológica):",
+        "   - Compra: `Qtd += qtd_op`; `Custo += (qtd_op * preco_op) + custos`; `PM = Custo / Qtd`.",
+        "   - Venda: `Qtd -= min(Qtd, qtd_op)`; `Custo = Qtd * PM` (venda reduz o custo proporcionalmente sem alterar o PM).",
+        "2) Imposto de Renda Estimado em Renda Variável (aplicado apenas no modo Líquido; zerado no modo Bruto):",
+        "   - Ações: 15% sobre o ganho líquido da classe SE a soma do saldo bruto das ações > R$ 20.000,00 (isento <= R$ 20 mil).",
+        "   - FIIs: 20% sobre o ganho líquido da classe (sem isenção).",
+        "   - ETFs e BDRs: 15% sobre o ganho líquido do grupo (sem isenção).",
+        "   - Criptomoedas: alíquota progressiva GCAP (15% até 5M, 17,5%..22,5%) SE saldo bruto > R$ 35.000,00.",
+        "   - `Saldo Líquido RV = Saldo Bruto - IR_est`.",
+        "3) Renda Fixa (lotes FIFO em `consolidar_lotes_rf` e `_valorizar_lote_rf`):",
+        "   - `CDI`: `fator = prod(1 + (cdi_diario_BCB / 100) * (taxa / 100))` entre a data da aplicação e hoje.",
+        "   - `CDI+`: `fator = prod((1 + cdi_diario_BCB / 100) * (1 + taxa / 100)^(1/252))`.",
+        "   - `Prefixado`: `fator = (1 + taxa / 100)^(DU / 252)`.",
+        "   - `IPCA+`: `fator_ipca (SGS 433 pro-rata por dias no mês) * (1 + taxa / 100)^(DU / 252)`.",
+        "   - `Valor Bruto = Valor Aplicado * fator`; `Ganho Bruto = max(0, Valor Bruto - Valor Aplicado)`.",
+        "   - Impostos (apenas no modo Líquido e títulos não isentos): `IOF` regressivo (dias 1..29, de 96% a 3%) + `IR` regressivo sobre `(Ganho Bruto - IOF)` (22,5% <=180d, 20% 181-360d, 17,5% 361-720d, 15% >720d). LCI/LCA/CRI/CRA são isentos.",
+        "4) Cards do Topo:",
+        "   - `Valor investido = Soma(Custo RV atual) + Soma(Valor Aplicado RF ativa)`.",
+        "   - `Patrimônio total (Sem FGTS) = Soma(Saldo RV) + Soma(Valor RF)` (líquido ou bruto conforme o modo selecionado).",
+        "   - `Variação (%) = ((Patrimônio Sem FGTS / Valor investido) - 1) * 100`.",
+        "   - `Patrimônio Com FGTS (- Cartão) = max(0, Patrimônio Sem FGTS + FGTS - Fatura Cartão de Crédito)`.",
+        "   - `Ganho de Capital = Patrimônio Sem FGTS - Valor investido` (FGTS e Cartão de Crédito NÃO entram no Lucro Total!).",
+        "   - `Lucro total = Ganho de Capital + Dividendos Recebidos`.",
+        "5) Proventos (Recebidos, 12M e A Receber):",
+        "   - Recebidos: eventos da tabela Fundamentus/Investidor10 com `Data-Com >= compra` (ou posição > 0 na Data-Com) e `Data Pagamento <= hoje` + complementos do Open Finance/Yahoo sem duplicar.",
+        "   - No modo Líquido: desconta IRRF de JCP (15% até 2025; 17,5% desde 2026) e 10% sobre dividendos > R$ 50 mil/mês por ativo desde 2026.",
+        "   - A Receber: eventos com `Data-Com <= hoje` (nos últimos 365d) e `Data Pagamento > hoje` (ou pendente).",
+        "6) Rentabilidade (Ponderada pelo Tempo — Método de Cotas / TWR):",
+        "   - A carteira é avaliada em cada data de movimentação, recebimento de provento, fim de mês e hoje.",
+        "   - A cada marco: `cota_t = cota_{t-1} * (1 + (V_t + Div_t - V_{t-1} - Fluxo_t) / (V_{t-1} + max(Fluxo_t, 0)))`.",
+        "   - `Fluxo_t` isola novos aportes e resgates para que não contem como lucro ou prejuízo.",
+        "   - `Rentabilidade Total = (cota_hoje - 1) * 100`; `Rentabilidade 12M = ((1 + Rent_Total/100) / (1 + Rent_há_12m/100) - 1) * 100`.",
+        "7) Gráficos:",
+        "   - `Evolução do Patrimônio`: para cada mês `M`, calcula `Valor Aplicado` e `Saldo` na data de fechamento do mês; `Ganho de Capital = Saldo - Valor Aplicado`.",
+        "   - `Ativos na Carteira (Rosca)`: distribuição percentual por classe (`Renda Fixa`, `Ações`, `FIIs`, `ETFs`, `BDRs`, `Criptomoedas`, `FGTS`) sobre a soma desses ativos.",
+        "",
+    ]
+    if not ctx:
+        L.append("Observação: Usuário não logado ou carteira vazia no momento (apenas fórmulas listadas acima).")
+        return "\n".join(L)
+
+    modo_s = "LÍQUIDO (c/ IR/IOF estimado descontado)" if ctx.get("modo_liquido") else "BRUTO (s/ desconto de IR/IOF)"
+    L.extend([
+        f"## 2. RESULTADOS EXATOS DA CARTEIRA ATUAL (Modo: {modo_s})",
+        f"- Usuário: {ctx.get('usuario_email', '')}",
+        f"- Valor investido total: R$ {fmt_num(ctx['total_investido'])} (RV: R$ {fmt_num(ctx['total_investido_rv'])} + RF: R$ {fmt_num(ctx['total_investido_rf'])})",
+        f"- Patrimônio investido (Sem FGTS): R$ {fmt_num(ctx['total_atual'])} (RV: R$ {fmt_num(ctx['total_atual_rv'])} + RF: R$ {fmt_num(ctx['total_liquido_rf'])}) | Variação: {ctx['var_cart_pct']:+.2f}%",
+        f"- FGTS informado: R$ {fmt_num(ctx['val_fgts'])} | Fatura Cartão informada: R$ {fmt_num(ctx['val_cartao'])}",
+        f"- Patrimônio ajustado (Com FGTS - Cartão): R$ {fmt_num(ctx['patrimonio_com_fgts'])}",
+        f"- IR/IOF estimado descontado no saldo: RV R$ {fmt_num(ctx['total_imposto_rv'])} | RF R$ {fmt_num(ctx['total_imposto_rf'])}",
+        f"- Ganho de Capital: R$ {fmt_num(ctx['ganho_cap_tot'])} (RV: R$ {fmt_num(ctx['ganho_cap_rv'])} + RF: R$ {fmt_num(ctx['ganho_liq_rf'])})",
+        f"- Dividendos/Proventos Recebidos (Total): R$ {fmt_num(ctx['divs_total_recebidos'])} | Últimos 12M: R$ {fmt_num(ctx['divs_12m_recebidos'])} | A receber: R$ {fmt_num(ctx['proventos_a_receber_tot'])}",
+        f"- Lucro total (Ganho Cap. + Proventos): R$ {fmt_num(ctx['lucro_total'])}",
+        f"- Rentabilidade (Método de Cotas): Últimos 12 meses = {fmt_num(ctx['rent_12m'], 2)}% | Total desde o início = {fmt_num(ctx['rent_desde_inicio'], 2)}%",
+        "",
+        "## 3. RENDA VARIÁVEL (CONTA POR ATIVO)",
+    ])
+    itens_rv = ctx.get("itens_tabela_cart") or []
+    if not itens_rv:
+        L.append("- Nenhum ativo de Renda Variável.")
+    else:
+        for r in sorted(itens_rv, key=lambda x: x.get("saldo", 0.0), reverse=True):
+            L.append(
+                f"- {r['ticker']} ({r.get('classe', 'Ações')}): Qtd={r['qtd']:g} × PM=R$ {fmt_num(r['pm'])} → Investido=R$ {fmt_num(r['inv'])} | "
+                f"Cotação=R$ {fmt_num(r['cotacao'])} → Bruto=R$ {fmt_num(r['saldo_bruto'])} | IR_est=R$ {fmt_num(r.get('ir_est', 0.0))} | "
+                f"Saldo_exibido=R$ {fmt_num(r['saldo'])} | Ganho_Cap=R$ {fmt_num(r['ganho_cap'])} ({r['var_pct']:+.2f}%) | "
+                f"Div_Recebidos=R$ {fmt_num(r['div_tot'])} | Rent={r['rent_pct']:+.2f}%"
+            )
+
+    L.extend(["", "## 4. RENDA FIXA (CONTA POR TÍTULO)"])
+    itens_rf = ctx.get("itens_tabela_rf") or []
+    if not itens_rf:
+        L.append("- Nenhum título de Renda Fixa.")
+    else:
+        if ctx.get("cdi_aa"):
+            L.append(f"- CDI anual atual (BCB): {fmt_num(ctx['cdi_aa'], 2)}% a.a.")
+        for rf in itens_rf:
+            val_ex = rf["valor_liquido"] if ctx.get("modo_liquido") else rf["valor_bruto"]
+            ganho_ex = val_ex - rf["valor_aplicado"]
+            rent_ex = ((val_ex / rf["valor_aplicado"]) - 1.0) * 100.0 if rf["valor_aplicado"] > 0 else 0.0
+            L.append(
+                f"- {rf['ticker']} ({rf.get('tipo_ativo', '')}, {rf.get('instituicao') or '—'}): "
+                f"Aplicado=R$ {fmt_num(rf['valor_aplicado'])} em {rf['data'].strftime('%d/%m/%Y')} ({rf['dias_corridos']}d) | "
+                f"Taxa={rf.get('indexador', 'CDI')} {fmt_num(float(rf.get('taxa') or 0.0), 1)} | "
+                f"Bruto=R$ {fmt_num(rf['valor_bruto'])} (+R$ {fmt_num(rf['ganho_bruto'])}) | "
+                f"IOF=R$ {fmt_num(rf['iof'])} ({fmt_num(rf['aliq_iof'], 0)}%) + IR=R$ {fmt_num(rf['ir'])} ({fmt_num(rf['aliq_ir'], 1)}%) | "
+                f"Exibido=R$ {fmt_num(val_ex)} (Ganho=R$ {fmt_num(ganho_ex)}, {rent_ex:+.2f}%)"
+            )
+
+    L.extend(["", "## 5. EVOLUÇÃO DO PATRIMÔNIO (MÊS A MÊS NO GRÁFICO)"])
+    for lb, ap, gn in zip(ctx.get("labels_mes") or [], ctx.get("vals_aplicado") or [], ctx.get("vals_ganho") or []):
+        L.append(f"- {lb}: Aplicado=R$ {fmt_num(ap)} | Ganho de Capital=R$ {fmt_num(gn)} | Total=R$ {fmt_num(ap + gn)}")
+
+    L.extend(["", "## 6. ATIVOS NA CARTEIRA (GRÁFICO DE ROSCA)"])
+    d_rosca = ctx.get("dados_rosca") or {}
+    tot_rosca = sum(v for v in d_rosca.values() if v > 0)
+    for k_r, v_r in sorted(d_rosca.items(), key=lambda kv: kv[1], reverse=True):
+        if v_r > 0:
+            pct_r = (v_r / tot_rosca * 100.0) if tot_rosca > 0 else 0.0
+            L.append(f"- {k_r}: R$ {fmt_num(v_r)} ({fmt_num(pct_r, 1)}%)")
+
+    return "\n".join(L)
+
+
+_relatorio_ia_ranking_txt = ""
+_qtd_itens_ia_ranking = 0
+_relatorio_carteira_txt = gerar_relatorio_auditoria_carteira(None)
+
 # ==================== ABA 1: TABELA, RAIO-X, RANKING E NOTÍCIAS ====================
 with tab1:
     _yield_hdr = yield_bazin_din
@@ -15311,108 +15507,8 @@ with tab1:
             },
         )
         pass
-        _payload_ia_js = (
-            json.dumps(relatorio_ia_txt, ensure_ascii=False)
-            .replace("</", "<\\/")
-            .replace("\u2028", "\\u2028")
-            .replace("\u2029", "\\u2029")
-        )
-        _html_bolinha_ia = f"""
-        <!DOCTYPE html>
-        <html>
-        <body style="margin:0;padding:0;background:transparent;overflow:hidden;font-family:system-ui,-apple-system,sans-serif;">
-        <div style="display:flex; flex-direction:column; align-items:center; justify-content:center; gap:4px; margin-top:2px;">
-          <button id="btn-copiar-ia-b3" type="button"
-            title="Copiar análise completa dos {len(itens_ia_aud)} ativos (Geral, LP e CP) para auditar em IA"
-            style="width:36px; height:36px; border-radius:50%; border:1.5px solid rgba(255,255,255,0.18);
-                   background:#27272a;
-                   color:#f4f4f5; font-size:16px; cursor:pointer; display:inline-flex;
-                   align-items:center; justify-content:center; box-shadow:0 2px 8px rgba(0,0,0,0.35);
-                   transition:transform 0.12s ease, background 0.15s ease, border-color 0.15s ease;">
-            🤖
-          </button>
-          <span id="lbl-copiar-ia-b3" style="font-size:11px; color:#4ade80; font-weight:600; min-height:14px; text-align:center;"></span>
-        </div>
-        <script>
-        (function() {{
-          const txt = {_payload_ia_js};
-          const btn = document.getElementById("btn-copiar-ia-b3");
-          const lbl = document.getElementById("lbl-copiar-ia-b3");
-          if (!btn) return;
-          btn.addEventListener("click", async function() {{
-            let ok = false;
-            try {{
-              if (navigator && navigator.clipboard && navigator.clipboard.writeText) {{
-                await navigator.clipboard.writeText(txt);
-                ok = true;
-              }}
-            }} catch (e1) {{}}
-            if (!ok) {{
-              try {{
-                const ta = document.createElement("textarea");
-                ta.value = txt;
-                ta.setAttribute("readonly", "");
-                ta.style.position = "fixed";
-                ta.style.left = "-9999px";
-                ta.style.top = "0";
-                document.body.appendChild(ta);
-                ta.focus();
-                ta.select();
-                ta.setSelectionRange(0, txt.length);
-                ok = document.execCommand("copy");
-                document.body.removeChild(ta);
-              }} catch (e2) {{}}
-            }}
-            if (!ok) {{
-              try {{
-                if (window.parent && window.parent.navigator && window.parent.navigator.clipboard && window.parent.navigator.clipboard.writeText) {{
-                  await window.parent.navigator.clipboard.writeText(txt);
-                  ok = true;
-                }}
-              }} catch (e3) {{}}
-            }}
-            if (!ok) {{
-              try {{
-                const pDoc = window.parent && window.parent.document;
-                if (pDoc) {{
-                  const taP = pDoc.createElement("textarea");
-                  taP.value = txt;
-                  taP.style.position = "fixed";
-                  taP.style.left = "-9999px";
-                  pDoc.body.appendChild(taP);
-                  taP.focus();
-                  taP.select();
-                  ok = pDoc.execCommand("copy");
-                  pDoc.body.removeChild(taP);
-                }}
-              }} catch (e4) {{}}
-            }}
-            if (ok) {{
-              btn.textContent = "✓";
-              btn.style.background = "linear-gradient(135deg, #16a34a, #22c55e)";
-              btn.style.borderColor = "#4ade80";
-              if (lbl) {{
-                lbl.style.color = "#4ade80";
-                lbl.textContent = "Copiado ({len(itens_ia_aud)} ativos)!";
-              }}
-              setTimeout(function() {{
-                btn.textContent = "🤖";
-                btn.style.background = "#27272a";
-                btn.style.borderColor = "rgba(255,255,255,0.18)";
-                if (lbl) lbl.textContent = "";
-              }}, 2800);
-            }} else if (lbl) {{
-              lbl.style.color = "#f87171";
-              lbl.textContent = "Erro ao copiar";
-            }}
-          }});
-        }})();
-        </script>
-        </body>
-        </html>
-        """
-        with slot_copiar_ia:
-            components.html(_html_bolinha_ia, height=54)
+        _relatorio_ia_ranking_txt = relatorio_ia_txt
+        _qtd_itens_ia_ranking = len(itens_ia_aud)
 
         def _ao_clicar_comparar_tabela():
             raw_c = st.session_state.get("comp_bridge", "").strip().upper()
@@ -17157,6 +17253,8 @@ with tab3:
                         )
                     classe_por_ticker = {t: _classe_ativo(pos) for t, pos in posicoes_rv.items()}
                     classe_por_ticker.update({lt["ticker"]: "Renda Fixa" for lt in lotes_rf_ativos})
+                    if val_fgts_cfg > 0:
+                        classe_por_ticker["FGTS"] = "FGTS"
                     if modo_pizza == "Por Ativo":
                         dados_rosca = valor_por_ativo_pizza
                     elif modo_pizza == "Por Setor":
@@ -17169,6 +17267,46 @@ with tab3:
                     else:
                         dados_rosca = {t: v for t, v in valor_por_ativo_pizza.items() if classe_por_ticker.get(t) == modo_pizza}
                     st.markdown(html_rosca_carteira(dados_rosca), unsafe_allow_html=True)
+
+            dados_rosca_geral = {}
+            for t_rg, v_rg in valor_por_ativo_pizza.items():
+                cl_rg = classe_por_ticker.get(t_rg, "Outros")
+                dados_rosca_geral[cl_rg] = dados_rosca_geral.get(cl_rg, 0.0) + v_rg
+
+            _relatorio_carteira_txt = gerar_relatorio_auditoria_carteira({
+                "usuario_email": usuario_atual,
+                "modo_liquido": descontar_ir_cart,
+                "total_investido": total_investido,
+                "total_investido_rv": total_investido_rv,
+                "total_investido_rf": total_investido_rf,
+                "total_atual": total_atual,
+                "total_atual_rv": total_atual_rv,
+                "total_liquido_rf": total_liquido_rf,
+                "total_bruto_rf": total_bruto_rf,
+                "val_fgts": val_fgts_cfg,
+                "val_cartao": val_cartao_cfg,
+                "patrimonio_com_fgts": patrimonio_com_fgts,
+                "ganho_cap_tot": ganho_cap_tot,
+                "ganho_cap_rv": ganho_cap_rv,
+                "ganho_liq_rf": ganho_liq_rf,
+                "divs_total_recebidos": divs_total_recebidos,
+                "divs_12m_recebidos": divs_12m_recebidos,
+                "proventos_a_receber_tot": proventos_a_receber_tot,
+                "divs_atuais_rv": divs_atuais_rv,
+                "lucro_total": lucro_total,
+                "var_cart_pct": var_cart_pct,
+                "rent_12m": rent_12m,
+                "rent_desde_inicio": rent_desde_inicio,
+                "total_imposto_rv": total_imposto_rv,
+                "total_imposto_rf": total_imposto_rf,
+                "itens_tabela_cart": itens_tabela_cart,
+                "itens_tabela_rf": itens_tabela_rf,
+                "labels_mes": labels_mes,
+                "vals_aplicado": vals_aplicado,
+                "vals_ganho": vals_ganho,
+                "dados_rosca": dados_rosca_geral,
+                "cdi_aa": cdi_aa,
+            })
 
             css_c = (
                 "<style>"
@@ -18077,6 +18215,140 @@ with tab3:
 
 
             _emitir_js_tabela_raiox()
+
+
+_payload_ia_js = (
+    json.dumps(_relatorio_ia_ranking_txt, ensure_ascii=False)
+    .replace("</", "<\\/")
+    .replace("\u2028", "\\u2028")
+    .replace("\u2029", "\\u2029")
+)
+_payload_cart_js = (
+    json.dumps(_relatorio_carteira_txt, ensure_ascii=False)
+    .replace("</", "<\\/")
+    .replace("\u2028", "\\u2028")
+    .replace("\u2029", "\\u2029")
+)
+_html_bolinhas_ia = f"""
+<!DOCTYPE html>
+<html>
+<body style="margin:0;padding:0;background:transparent;overflow:hidden;font-family:system-ui,-apple-system,sans-serif;">
+<div style="display:flex; flex-direction:column; align-items:center; justify-content:center; gap:4px; margin-top:2px;">
+  <div style="display:flex; align-items:center; justify-content:center; gap:14px;">
+    <button id="btn-copiar-ia-b3" type="button"
+      title="Copiar análise completa dos {_qtd_itens_ia_ranking} ativos (como foi feito o rankeamento das ações)"
+      style="width:36px; height:36px; border-radius:50%; border:1.5px solid rgba(255,255,255,0.18);
+             background:#27272a;
+             color:#f4f4f5; font-size:16px; cursor:pointer; display:inline-flex;
+             align-items:center; justify-content:center; box-shadow:0 2px 8px rgba(0,0,0,0.35);
+             transition:transform 0.12s ease, background 0.15s ease, border-color 0.15s ease;">
+      🤖
+    </button>
+    <button id="btn-copiar-cart-b3" type="button"
+      title="Copiar explicação matemática completa de todas as contas feitas na Minha Carteira (Patrimônio, Lucro, Proventos, Rentabilidade, Evolução e Rosca)"
+      style="width:36px; height:36px; border-radius:50%; border:1.5px solid rgba(59,130,246,0.52);
+             background:#172554;
+             color:#f4f4f5; font-size:16px; cursor:pointer; display:inline-flex;
+             align-items:center; justify-content:center; box-shadow:0 2px 8px rgba(37,99,235,0.35);
+             transition:transform 0.12s ease, background 0.15s ease, border-color 0.15s ease;">
+      🧮
+    </button>
+  </div>
+  <span id="lbl-copiar-ia-b3" style="font-size:11px; color:#4ade80; font-weight:600; min-height:14px; text-align:center;"></span>
+</div>
+<script>
+(function() {{
+  const txtRank = {_payload_ia_js};
+  const txtCart = {_payload_cart_js};
+  const btnRank = document.getElementById("btn-copiar-ia-b3");
+  const btnCart = document.getElementById("btn-copiar-cart-b3");
+  const lbl = document.getElementById("lbl-copiar-ia-b3");
+
+  async function copiarTexto(txt) {{
+    let ok = false;
+    try {{
+      if (navigator && navigator.clipboard && navigator.clipboard.writeText) {{
+        await navigator.clipboard.writeText(txt);
+        ok = true;
+      }}
+    }} catch (e1) {{}}
+    if (!ok) {{
+      try {{
+        const ta = document.createElement("textarea");
+        ta.value = txt;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.left = "-9999px";
+        ta.style.top = "0";
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        ta.setSelectionRange(0, txt.length);
+        ok = document.execCommand("copy");
+        document.body.removeChild(ta);
+      }} catch (e2) {{}}
+    }}
+    if (!ok) {{
+      try {{
+        if (window.parent && window.parent.navigator && window.parent.navigator.clipboard && window.parent.navigator.clipboard.writeText) {{
+          await window.parent.navigator.clipboard.writeText(txt);
+          ok = true;
+        }}
+      }} catch (e3) {{}}
+    }}
+    if (!ok) {{
+      try {{
+        const pDoc = window.parent && window.parent.document;
+        if (pDoc) {{
+          const taP = pDoc.createElement("textarea");
+          taP.value = txt;
+          taP.style.position = "fixed";
+          taP.style.left = "-9999px";
+          pDoc.body.appendChild(taP);
+          taP.focus();
+          taP.select();
+          ok = pDoc.execCommand("copy");
+          pDoc.body.removeChild(taP);
+        }}
+      }} catch (e4) {{}}
+    }}
+    return ok;
+  }}
+
+  function bindBtn(btn, txt, origIcon, origBg, origBd, okMsg) {{
+    if (!btn) return;
+    btn.addEventListener("click", async function() {{
+      const ok = await copiarTexto(txt);
+      if (ok) {{
+        btn.textContent = "✓";
+        btn.style.background = "linear-gradient(135deg, #16a34a, #22c55e)";
+        btn.style.borderColor = "#4ade80";
+        if (lbl) {{
+          lbl.style.color = "#4ade80";
+          lbl.textContent = okMsg;
+        }}
+        setTimeout(function() {{
+          btn.textContent = origIcon;
+          btn.style.background = origBg;
+          btn.style.borderColor = origBd;
+          if (lbl) lbl.textContent = "";
+        }}, 2800);
+      }} else if (lbl) {{
+        lbl.style.color = "#f87171";
+        lbl.textContent = "Erro ao copiar";
+      }}
+    }});
+  }}
+
+  bindBtn(btnRank, txtRank, "🤖", "#27272a", "rgba(255,255,255,0.18)", "Ranking copiado ({_qtd_itens_ia_ranking} ativos)!");
+  bindBtn(btnCart, txtCart, "🧮", "#172554", "rgba(59,130,246,0.52)", "Contas da Carteira copiadas!");
+}})();
+</script>
+</body>
+</html>
+"""
+with slot_copiar_ia:
+    components.html(_html_bolinhas_ia, height=58)
 
 
 st.markdown(

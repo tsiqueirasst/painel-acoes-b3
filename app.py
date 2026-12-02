@@ -18758,6 +18758,12 @@ with tab3:
                     "border-color:#3b82f6!important;background:rgba(37,99,235,0.25)!important;box-shadow:0 0 10px rgba(59,130,246,0.65)!important;}"
                     "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) div[role='radiogroup'] label:has(input:checked) > div:first-child > div{"
                     "background-color:#60a5fa!important;}"
+                    "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) [data-testid='stMultiSelect'] label p{"
+                    "color:#f1f5f9!important;font-size:13.5px!important;font-weight:600!important;}"
+                    "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) [data-testid='stMultiSelect'] div[data-baseweb='select']>div{"
+                    "background:rgba(9,15,28,0.88)!important;border:1px solid rgba(59,130,246,0.34)!important;border-radius:9px!important;color:#f8fafc!important;}"
+                    "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) [data-baseweb='tag']{"
+                    "background:rgba(37,99,235,0.28)!important;border:1px solid rgba(96,165,250,0.55)!important;color:#f8fafc!important;border-radius:7px!important;}"
                     "</style>",
                     unsafe_allow_html=True,
                 )
@@ -18801,6 +18807,7 @@ with tab3:
                             "Aportar apenas em ativos já presentes na carteira",
                             "Permitir sugestões incluindo minhas Ações Favoritas",
                             "Permitir sugestões incluindo Setor BESST",
+                            "Selecionar manualmente quais ativos investir",
                         ]
                         origem_ap = st.radio(
                             "Universo de sugestões:",
@@ -18811,6 +18818,47 @@ with tab3:
                             label_visibility="collapsed",
                         )
 
+                modo_manual_ap = (origem_ap == op_origem_ap[3])
+                tks_manual_ap: list[str] = []
+                if modo_manual_ap:
+                    mapa_itens_cart_ac = {x["ticker"]: x for x in itens_acoes}
+                    tks_disp_ap = sorted(set(mapa_todos.keys()) | set(mapa_itens_cart_ac.keys()))
+                    opcoes_ap_manual = []
+                    mapa_lbl_ap_manual = {}
+                    for tk_m in tks_disp_ap:
+                        nm_m = (
+                            (dados_yf.get(tk_m) or {}).get("nome")
+                            or nomes_cvm_mapa.get(tk_m)
+                            or mapa_nomes_fund_extra.get(tk_m)
+                            or (mapa_itens_cart_ac.get(tk_m) or {}).get("nome")
+                            or ""
+                        )
+                        lbl_m = f"{tk_m} — {nm_m}" if (nm_m and nm_m != tk_m) else tk_m
+                        opcoes_ap_manual.append(lbl_m)
+                        mapa_lbl_ap_manual[lbl_m] = tk_m
+                    if "cart_aporte_manual_ativos" in st.session_state:
+                        set_opc_m = set(opcoes_ap_manual)
+                        st.session_state["cart_aporte_manual_ativos"] = [
+                            x for x in st.session_state["cart_aporte_manual_ativos"] if x in set_opc_m
+                        ]
+                    with st.container(border=True):
+                        st.markdown(
+                            "<span class='ap-ctrl-card' style='display:none;'></span>"
+                            "<div style='display:flex;align-items:center;gap:8px;margin-bottom:2px;'>"
+                            "<span style='font-size:15px;'>🎯</span>"
+                            "<span style='font-size:13.5px;font-weight:600;color:#f1f5f9;'>Selecione as ações em que deseja investir (o assistente decidirá a % ideal de cada uma conforme as análises):</span>"
+                            "</div>",
+                            unsafe_allow_html=True,
+                        )
+                        sel_manual_lbls = st.multiselect(
+                            "Selecione as ações em que deseja investir:",
+                            options=opcoes_ap_manual,
+                            placeholder="Digite código ou nome (ex: PETR4, CMIG4, ISAE4, BBAS3, WEGE3)...",
+                            key="cart_aporte_manual_ativos",
+                            label_visibility="collapsed",
+                        )
+                        tks_manual_ap = [mapa_lbl_ap_manual[l] for l in sel_manual_lbls if l in mapa_lbl_ap_manual]
+
                 chave_sc_ap = {
                     "🏆 Geral (Melhor Compra Equilibrada)": "score_geral",
                     "🏛️ Longo Prazo (Fundamentos & Dividendos)": "score_lp",
@@ -18819,7 +18867,51 @@ with tab3:
 
                 incluir_favs_ap = (origem_ap == op_origem_ap[1])
                 incluir_besst_ap = (origem_ap == op_origem_ap[2])
-                pool_bruto = [dict(x) for x in itens_acoes]
+                if modo_manual_ap:
+                    pool_bruto = []
+                    if tks_manual_ap:
+                        mapa_itens_cart_ac = {x["ticker"]: x for x in itens_acoes}
+                        falt_set_m = [
+                            tm for tm in tks_manual_ap
+                            if not (mapa_setores_ativos.get(tm) or mapa_fin_seg.get(tm) or mapa_setores_full.get(tm))
+                        ]
+                        if 0 < len(falt_set_m) <= 25:
+                            def _fetch_set_ap_m(tk_sm: str):
+                                det_sm = buscar_detalhes_fundamentus(tk_sm)
+                                return tk_sm, " ".join((det_sm.get("Setor") or "").split())
+
+                            with ThreadPoolExecutor(max_workers=4) as ex_sm:
+                                for tk_sm, st_sm in ex_sm.map(_fetch_set_ap_m, falt_set_m):
+                                    if st_sm:
+                                        mapa_setores_ativos[tk_sm] = st_sm
+
+                        tks_b3_m = [tm for tm in tks_manual_ap if tm in mapa_todos]
+                        falt_my = tuple(t for t in tks_b3_m if t not in dados_yf)
+                        falt_mi = tuple(t for t in tks_b3_m if t not in dados_i10)
+                        falt_mn = tuple(t for t in tks_b3_m if _CACHE_NEWS.get(t) is _CACHE_MISS)
+                        if falt_my or falt_mi or falt_mn:
+                            with st.spinner("Analisando fundamentos, indicadores técnicos e notícias das ações selecionadas..."):
+                                if ibov_ret_30d_global is None:
+                                    ibov_ret_30d_global = buscar_ret_ibov_30d()
+                                if falt_my:
+                                    dados_yf.update(buscar_yahoo_lote(falt_my))
+                                if falt_mi:
+                                    dados_i10.update(buscar_investidor10_lote(falt_mi))
+                                if falt_mn:
+                                    dados_news.update(buscar_sentimento_noticias_lote(falt_mn))
+                        for tm in tks_manual_ap:
+                            if tm in mapa_todos:
+                                it_m_ap = montar_item_completo(mapa_todos[tm])
+                                if tm in mapa_itens_cart_ac:
+                                    it_m_ap["saldo"] = float(mapa_itens_cart_ac[tm].get("saldo") or 0.0)
+                                else:
+                                    it_m_ap["saldo"] = 0.0
+                                    it_m_ap["_origem_extra"] = "Seleção Manual"
+                                pool_bruto.append(it_m_ap)
+                            elif tm in mapa_itens_cart_ac:
+                                pool_bruto.append(dict(mapa_itens_cart_ac[tm]))
+                else:
+                    pool_bruto = [dict(x) for x in itens_acoes]
                 tks_no_pool = {x["ticker"] for x in pool_bruto}
 
                 if incluir_favs_ap:
@@ -18910,15 +19002,20 @@ with tab3:
                                 it_b_ap["_origem_extra"] = "Setor BESST"
                                 pool_bruto.append(it_b_ap)
 
-                elegiveis_ap = [
-                    x for x in pool_bruto
-                    if float(x.get("cotacao") or 0.0) > 0.0
-                    and not x.get("eh_value_trap")
-                    and not str(x.get("veredito", "")).startswith(("🔴 Crítico", "🟣 Esticado", "🟡 Regular (Acima"))
-                ]
+                if modo_manual_ap:
+                    elegiveis_ap = [x for x in pool_bruto if float(x.get("cotacao") or 0.0) > 0.0]
+                else:
+                    elegiveis_ap = [
+                        x for x in pool_bruto
+                        if float(x.get("cotacao") or 0.0) > 0.0
+                        and not x.get("eh_value_trap")
+                        and not str(x.get("veredito", "")).startswith(("🔴 Crítico", "🟣 Esticado", "🟡 Regular (Acima"))
+                    ]
 
-                if not pool_bruto:
-                    st.info("Adicione ações/FIIs à sua carteira ou marque **Permitir sugestões incluindo minhas Ações Favoritas** ou **Permitir sugestões incluindo Setor BESST** para receber sugestões de aporte em Renda Variável.")
+                if modo_manual_ap and not tks_manual_ap:
+                    st.info("Selecione acima **1 ou mais ações** em que deseja investir. O assistente analisará cada ativo e decidirá automaticamente quantos porcento do valor alocar em cada um.")
+                elif not pool_bruto:
+                    st.info("Adicione ações/FIIs à sua carteira ou escolha outra opção de universo acima para receber sugestões de aporte em Renda Variável.")
                 elif not elegiveis_ap:
                     st.warning(
                         "⚠️ Nenhum ativo elegível para aporte seguro no momento: os ativos avaliados estão "
@@ -18945,18 +19042,52 @@ with tab3:
                         gap_peso = max(0.0, peso_alvo_eq - peso_atual_ap)
                         pts_rebal = min(100.0, (gap_peso / max(5.0, peso_alvo_eq)) * 100.0)
 
-                        prioridade = (0.50 * sc_ap) + (0.30 * pts_desc) + (0.20 * pts_rebal)
+                        if modo_manual_ap:
+                            prioridade = (0.58 * sc_ap) + (0.32 * pts_desc) + (0.10 * pts_rebal)
+                        else:
+                            prioridade = (0.50 * sc_ap) + (0.30 * pts_desc) + (0.20 * pts_rebal)
+
+                        ver_ap = str(c_ap.get("veredito") or "")
+                        if c_ap.get("eh_value_trap") or ver_ap.startswith("🔴 Crítico"):
+                            fator_risco_ap = 0.35
+                        elif ver_ap.startswith("🟣 Esticado"):
+                            fator_risco_ap = 0.55
+                        elif ver_ap.startswith("🟡 Regular (Acima"):
+                            fator_risco_ap = 0.68
+                        elif ver_ap.startswith("🟠 Indeciso"):
+                            fator_risco_ap = 0.78
+                        elif ver_ap.startswith("🟡 Regular"):
+                            fator_risco_ap = 0.90
+                        elif ver_ap.startswith("🔵 Bom"):
+                            fator_risco_ap = 1.05
+                        elif ver_ap.startswith("🟢 Excelente"):
+                            fator_risco_ap = 1.15
+                        else:
+                            fator_risco_ap = 1.00
+
+                        ifr_ap = c_ap.get("ifr_14")
+                        trava_ifr_ap = bool((c_ap.get("detalhes_score") or {}).get("trava_ifr_mm200"))
+                        if ifr_ap is not None and 30.0 <= float(ifr_ap) <= 48.0 and not trava_ifr_ap:
+                            fator_ifr_ap = 1.06
+                        elif ifr_ap is not None and float(ifr_ap) >= 70.0:
+                            fator_ifr_ap = 0.85
+                        else:
+                            fator_ifr_ap = 1.00
+
+                        forca_analise = max(8.0, prioridade * fator_risco_ap * fator_ifr_ap)
                         cands_ranqueados.append({
                             **c_ap,
                             "_prioridade": prioridade,
+                            "_forca_analise": forca_analise,
                             "_sc_ativo": sc_ap,
                             "_desc_teto_pct": desc_teto_pct,
                             "_peso_atual": peso_atual_ap,
                             "_eh_novo_fav": (saldo_ap == 0.0),
                         })
 
-                    cands_ranqueados.sort(key=lambda x: x["_prioridade"], reverse=True)
+                    cands_ranqueados.sort(key=lambda x: x["_forca_analise"], reverse=True)
                     compraveis = [c for c in cands_ranqueados if float(c["cotacao"]) <= valor_aporte]
+                    nao_compraveis_m = [c["ticker"] for c in cands_ranqueados if float(c["cotacao"]) > valor_aporte] if modo_manual_ap else []
 
                     if not compraveis:
                         menor_px = min(float(c["cotacao"]) for c in cands_ranqueados)
@@ -18965,13 +19096,19 @@ with tab3:
                             f"mais acessível (R$ {fmt_num(menor_px)})."
                         )
                     else:
-                        top_ap = compraveis[:3]
-                        pesos_dist = {1: [1.0], 2: [0.60, 0.40], 3: [0.45, 0.35, 0.20]}[len(top_ap)]
+                        top_ap = compraveis if modo_manual_ap else compraveis[:3]
+                        poderes_ap = [((float(c["_forca_analise"]) / 50.0) ** 2.0) for c in top_ap]
+                        soma_poderes_ap = sum(poderes_ap)
+                        pesos_dist = (
+                            [p / soma_poderes_ap for p in poderes_ap]
+                            if soma_poderes_ap > 0.0
+                            else [1.0 / len(top_ap)] * len(top_ap)
+                        )
 
                         qtds_ap = [0] * len(top_ap)
                         saldo_restante = float(valor_aporte)
 
-                        # Pass 1: distribuição proporcional inicial
+                        # Pass 1: distribuição proporcional inicial baseada nas porcentagens da análise
                         for idx_a, (cand_a, w_a) in enumerate(zip(top_ap, pesos_dist)):
                             fatia = valor_aporte * w_a
                             px_a = float(cand_a["cotacao"])
@@ -18980,42 +19117,65 @@ with tab3:
                                 qtds_ap[idx_a] += q_a
                                 saldo_restante -= q_a * px_a
 
-                        # Pass 2: aproveitamento do troco priorizando os melhores ranqueados
-                        comprou_extra = True
-                        while comprou_extra:
-                            comprou_extra = False
-                            for idx_a, cand_a in enumerate(top_ap):
-                                px_a = float(cand_a["cotacao"])
-                                if saldo_restante >= px_a:
-                                    qtds_ap[idx_a] += 1
-                                    saldo_restante -= px_a
-                                    comprou_extra = True
+                        # Pass 2: aproveitamento do troco priorizando quem ficou mais abaixo da % alvo definida pela análise
+                        while True:
+                            cands_troco = [
+                                (
+                                    idx_a,
+                                    ((valor_aporte * pesos_dist[idx_a]) - (qtds_ap[idx_a] * float(cand_a["cotacao"]))) / max(1.0, valor_aporte * pesos_dist[idx_a]),
+                                    float(cand_a["_forca_analise"]),
+                                )
+                                for idx_a, cand_a in enumerate(top_ap)
+                                if float(cand_a["cotacao"]) <= saldo_restante + 1e-9
+                            ]
+                            if not cands_troco:
+                                break
+                            best_idx_t = max(cands_troco, key=lambda x: (x[1], x[2]))[0]
+                            px_b = float(top_ap[best_idx_t]["cotacao"])
+                            qtds_ap[best_idx_t] += 1
+                            saldo_restante -= px_b
 
                         sugestoes_finais = []
                         total_alocado = 0.0
+                        sem_lote_m = []
+                        for idx_a, cand_a in enumerate(top_ap):
+                            q_f = qtds_ap[idx_a]
+                            if q_f <= 0:
+                                if modo_manual_ap:
+                                    sem_lote_m.append(f"{cand_a['ticker']} ({fmt_num(pesos_dist[idx_a] * 100.0, 1)}%)")
+                                continue
+                            px_a = float(cand_a["cotacao"])
+                            custo_lote = q_f * px_a
+                            total_alocado += custo_lote
+
                         for idx_a, cand_a in enumerate(top_ap):
                             q_f = qtds_ap[idx_a]
                             if q_f <= 0:
                                 continue
                             px_a = float(cand_a["cotacao"])
                             custo_lote = q_f * px_a
-                            total_alocado += custo_lote
+                            pct_alvo_a = pesos_dist[idx_a] * 100.0
+                            pct_real_a = (custo_lote / total_alocado * 100.0) if total_alocado > 0.0 else pct_alvo_a
 
-                            motivos_ap = []
+                            motivos_ap = [f"peso sugerido pela análise: {fmt_num(pct_alvo_a, 1)}%"]
                             dt_pct = cand_a["_desc_teto_pct"]
                             if dt_pct is not None:
                                 if dt_pct >= 0:
                                     motivos_ap.append(f"desconto de {fmt_num(dt_pct, 1)}% frente ao teto")
                                 else:
                                     motivos_ap.append(f"{fmt_num(abs(dt_pct), 1)}% acima do teto conservador")
-                            if cand_a["_eh_novo_fav"]:
+                            if cand_a["_eh_novo_fav"] and not modo_manual_ap:
                                 origem_extra_lbl = cand_a.get("_origem_extra") or "Favoritas"
                                 motivos_ap.append(f"nova entrada via {origem_extra_lbl}")
-                            elif cand_a["_peso_atual"] < peso_alvo_eq:
+                            elif (not cand_a["_eh_novo_fav"]) and cand_a["_peso_atual"] < peso_alvo_eq:
                                 motivos_ap.append(f"rebalanceamento (peso atual {fmt_num(cand_a['_peso_atual'], 1)}%)")
                             ifr_a = cand_a.get("ifr_14")
                             if ifr_a is not None and 30.0 <= float(ifr_a) <= 48.0:
                                 motivos_ap.append(f"IFR favorável ({fmt_num(ifr_a, 1)})")
+                            elif ifr_a is not None and float(ifr_a) >= 70.0:
+                                motivos_ap.append(f"IFR esticado ({fmt_num(ifr_a, 1)}) reduziu peso")
+                            if cand_a.get("eh_value_trap") or str(cand_a.get("veredito", "")).startswith(("🔴 Crítico", "🟣 Esticado", "🟡 Regular (Acima")):
+                                motivos_ap.append("fração reduzida pelo alerta do veredito")
                             motivos_ap.append(f"Score {fmt_num(cand_a['_sc_ativo'], 1)}/100")
 
                             teto_a = cand_a.get("preco_teto_modelo")
@@ -19024,9 +19184,28 @@ with tab3:
                                 "cand": cand_a,
                                 "qtd": q_f,
                                 "custo": custo_lote,
+                                "pct_alvo": pct_alvo_a,
+                                "pct_real": pct_real_a,
                                 "teto_txt": teto_a_txt,
                                 "motivo": "; ".join(motivos_ap).capitalize() + ".",
                             })
+
+                        if modo_manual_ap:
+                            alertas_man_ap = [
+                                f"{s['cand']['ticker']} ({s['cand'].get('veredito', '')})"
+                                for s in sugestoes_finais
+                                if s["cand"].get("eh_value_trap")
+                                or str(s["cand"].get("veredito", "")).startswith(("🔴 Crítico", "🟣 Esticado", "🟡 Regular (Acima"))
+                            ]
+                            if alertas_man_ap:
+                                st.warning(
+                                    f"⚠️ Atenção pela análise em {', '.join(alertas_man_ap)}: "
+                                    "o assistente reduziu automaticamente a porcentagem alocada nesses ativos para proteger sua carteira."
+                                )
+                            if nao_compraveis_m:
+                                st.caption(f"ℹ️ Fora da divisão por terem cotação unitária acima do aporte disponível: {', '.join(nao_compraveis_m)}.")
+                            if sem_lote_m:
+                                st.caption(f"ℹ️ Sem lote inteiro possível após arredondamento (valor do aporte pequeno para fracionar todos): {', '.join(sem_lote_m)}.")
 
                         pct_alocado = (total_alocado / valor_aporte * 100.0) if valor_aporte > 0 else 0.0
                         kpis_ap_html = (
@@ -19122,16 +19301,19 @@ with tab3:
                                 f"{_pill_veredito_ap(ca.get('veredito', ''))}"
                                 "</div>"
                                 "<div style='display:flex;flex-direction:column;gap:8px;'>"
+                                "<div style='display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;'>"
                                 "<div style='display:flex;align-items:center;gap:9px;'>"
                                 "<svg width='17' height='17' viewBox='0 0 24 24' fill='none' stroke='#4ade80' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round' style='flex-shrink:0;'>"
                                 "<circle cx='8' cy='21' r='1'/><circle cx='19' cy='21' r='1'/><path d='M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12'/></svg>"
                                 f"<span style='font-size:15.5px;font-weight:700;color:#4ade80;'>Comprar: {sug['qtd']} {acao_lbl_q}</span>"
                                 "</div>"
+                                f"<span title='Porcentagem real do aporte alocada neste ativo (alvo sugerido pela análise: {fmt_num(sug['pct_alvo'], 1)}%)' style='padding:3px 10px;border-radius:999px;font-size:12px;font-weight:700;background:rgba(59,130,246,0.18);color:#93c5fd;border:1px solid rgba(59,130,246,0.45);white-space:nowrap;'>📊 {fmt_num(sug['pct_real'], 1)}% do aporte</span>"
+                                "</div>"
                                 "<div style='display:flex;align-items:center;gap:9px;'>"
                                 "<svg width='17' height='17' viewBox='0 0 24 24' fill='none' stroke='#fbbf24' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' style='flex-shrink:0;'>"
                                 "<ellipse cx='12' cy='6' rx='7' ry='2.5'/><path d='M5 6v6c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5V6'/>"
                                 "<path d='M5 12v6c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5v-6'/></svg>"
-                                f"<span style='font-size:14px;color:#cbd5e1;'>Custo do lote: <strong style='color:#f8fafc;'>R$ {fmt_num(sug['custo'])}</strong></span>"
+                                f"<span style='font-size:14px;color:#cbd5e1;'>Custo do lote: <strong style='color:#f8fafc;'>R$ {fmt_num(sug['custo'])}</strong> <small style='color:#94a3b8;'>(alvo análise: {fmt_num(sug['pct_alvo'], 1)}%)</small></span>"
                                 "</div>"
                                 "<div style='display:flex;align-items:center;gap:9px;'>"
                                 "<svg width='17' height='17' viewBox='0 0 24 24' fill='none' stroke='#60a5fa' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round' style='flex-shrink:0;'>"

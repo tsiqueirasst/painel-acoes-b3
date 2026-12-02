@@ -11321,7 +11321,7 @@ def html_faixa_macro_iframe(macro: dict, g: dict | None, modo_liquido: bool, fx_
         "<style>"
         "html,body{margin:0;padding:0;background:transparent;color:#e8e8e8;font-size:14px;}"
         "#wrap{padding:2px 0 4px;}"
-        ".pc-card{min-height:150px;}"
+        ".pc-card{min-height:0;}"
         ".pc-cell{position:static;}"
         ".pc-cell .pc-top{padding-right:22px;margin-bottom:8px;}"
         ".pc-cell .pc-info{top:8px;right:10px;}"
@@ -11610,12 +11610,13 @@ def html_card_secao_carteira(
         bloco_valor_dif = (
             "<div class='cart-sec-stat-l'><span class='cart-sec-stat-lbl'>Valor bruto</span>"
             f"<span class='cart-sec-stat-val'>R$ {fmt_num(bl['valor_bruto'])}</span></div>"
-            "<div class='cart-sec-stat-l'><span class='cart-sec-stat-lbl'>Valor líquido</span>"
-            f"<span class='cart-sec-stat-val'>R$ {fmt_num(bl['valor_liq'])}</span></div>"
-            "<div class='cart-sec-stat-l' title='Diferença entre o valor atual e o valor investido (bruta / líquida de IR estimado)'>"
+            "<div class='cart-sec-stat-l' title='Diferença bruta entre o valor atual (sem desconto de IR/IOF) e o valor investido (em R$ e %)'>"
             "<span class='cart-sec-stat-lbl'>Diferença bruta ⓘ</span>"
             f"<span class='cart-sec-stat-val' style='color:{cd_b};'>{dt_b}</span></div>"
-            "<div class='cart-sec-stat-l'><span class='cart-sec-stat-lbl'>Diferença líquida</span>"
+            "<div class='cart-sec-stat-l'><span class='cart-sec-stat-lbl'>Valor líquido</span>"
+            f"<span class='cart-sec-stat-val'>R$ {fmt_num(bl['valor_liq'])}</span></div>"
+            "<div class='cart-sec-stat-l' title='Diferença líquida entre o valor atual (já descontando IR/IOF estimado) e o valor investido (em R$ e %)'>"
+            "<span class='cart-sec-stat-lbl'>Diferença líquida ⓘ</span>"
             f"<span class='cart-sec-stat-val' style='color:{cd_l};'>{dt_l}</span></div>"
         )
         bloco_rent = (
@@ -18095,7 +18096,7 @@ with tab3:
                         },
                         _ganho_pn, descontar_ir_cart, _fx_todas,
                     ),
-                    height=330,
+                    height=232,
                 )
             except Exception as _exc_macro:
                 st.caption(f"⚠️ Não foi possível montar a faixa de indicadores/ganho aproximado agora: {_exc_macro}")

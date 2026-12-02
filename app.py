@@ -10102,17 +10102,20 @@ def sort_resultados(lista: list[dict], chave: str, reverso: bool) -> list[dict]:
 
 
 def consolidar_carteira_por_ativo(lancamentos: list[dict]) -> dict[str, dict]:
+    """Posição por ativo. O PM segue o critério do Investidor 10: média ponderada de qtd × preço,
+    SEM somar corretagem/emolumentos/taxas (essas ficam só em `taxas`, informativo)."""
     ordenados = sorted(lancamentos, key=lambda x: x["data"])
     posicoes: dict[str, dict] = {}
     for l in ordenados:
         t = l["ticker"]
         if t not in posicoes:
-            posicoes[t] = {"qtd": 0.0, "custo": 0.0, "pm": 0.0, "primeira_data": l["data"], "tipo_ativo": l.get("tipo_ativo", "Ações")}
+            posicoes[t] = {"qtd": 0.0, "custo": 0.0, "pm": 0.0, "taxas": 0.0, "primeira_data": l["data"], "tipo_ativo": l.get("tipo_ativo", "Ações")}
         p = posicoes[t]
         custos = float(l.get("custos", 0.0) or 0.0)
         if l.get("tipo", "C") == "C":
             p["qtd"] += l["qtd"]
-            p["custo"] += (l["qtd"] * l["preco"]) + custos
+            p["custo"] += (l["qtd"] * l["preco"])
+            p["taxas"] += custos
             p["pm"] = (p["custo"] / p["qtd"]) if p["qtd"] > 0 else 0.0
         else:
             qtd_v = min(p["qtd"], l["qtd"])
@@ -10467,15 +10470,14 @@ def calcular_serie_rentabilidade(
                     tem_resgate_rf = True
                 continue
             t = l["ticker"]
-            custos = float(l.get("custos", 0.0) or 0.0)
             if compra:
                 qtd_disp[t] = qtd_disp.get(t, 0.0) + l["qtd"]
-                fluxo += l["qtd"] * l["preco"] + custos
+                fluxo += l["qtd"] * l["preco"]
             else:
                 qtd_v = min(qtd_disp.get(t, 0.0), l["qtd"])
                 qtd_disp[t] = qtd_disp.get(t, 0.0) - qtd_v
                 if qtd_v > 0:
-                    fluxo -= qtd_v * l["preco"] - custos
+                    fluxo -= qtd_v * l["preco"]
         if tem_resgate_rf:
             sem_resgate = [
                 l for l in ate
@@ -10520,6 +10522,11 @@ CSS_PAINEL_CARTEIRA = (
     ".pc-sub{font-size:13px;font-weight:600;white-space:nowrap;}"
     ".pc-duo{display:grid;grid-template-columns:1fr 1fr;gap:8px;}"
     ".pc-pill{display:inline-block;margin-top:3px;padding:1px 9px;border-radius:10px;font-size:12.5px;font-weight:700;white-space:nowrap;}"
+    ".pc-val2{font-size:15px;font-weight:700;white-space:nowrap;}"
+    ".pc-sub2{font-size:12.5px;font-weight:600;white-space:nowrap;}"
+    ".pc-pill2{display:block;width:fit-content;margin-top:3px;padding:1px 8px;border-radius:10px;font-size:11.5px;font-weight:700;white-space:nowrap;}"
+    ".pc-tag{font-size:10.5px;letter-spacing:.3px;text-transform:uppercase;color:#a9a9a9;margin-bottom:2px;}"
+    ".pc-tag.sel{color:#60a5fa;}"
     ".pc-titulo{font-size:16px;font-weight:700;padding-top:6px;}"
     ".pc-chart{width:100%;height:auto;display:block;font-family:inherit;}"
     ".pc-chart .pc-tip{opacity:0;pointer-events:none;transition:opacity .1s;}"
@@ -10803,6 +10810,112 @@ def html_cards_carteira(
     )
 
 
+def html_cards_carteira_bl(
+    bru: dict, liq: dict, investido: float, modo_liquido: bool,
+    tem_fgts: bool = False, tem_cartao: bool = False,
+    dica_patrimonio: str = "", dica_proventos: str = "",
+) -> str:
+    """Cards do topo da carteira mostrando SEMPRE os valores Bruto (igual ao Investidor 10) e Líquido (após IR/IRRF)."""
+    verde, vermelho = "#2fe6b5", "#ff6b6b"
+    cor = lambda v: verde if v >= 0 else vermelho
+
+    def _tag(txt: str, selecionado: bool) -> str:
+        return f"<div class='pc-tag{' sel' if selecionado else ''}'>{'● ' if selecionado else ''}{txt}</div>"
+
+    def _duo(corpo_b: str, corpo_l: str) -> str:
+        return (
+            "<div class='pc-duo'>"
+            f"<div>{_tag('Bruto', not modo_liquido)}{corpo_b}</div>"
+            f"<div>{_tag('Líquido', modo_liquido)}{corpo_l}</div>"
+            "</div>"
+        )
+
+    def _pat(d: dict) -> str:
+        v = float(d["var_pct"])
+        return (
+            f"<div class='pc-val2'>R$ {fmt_num(d['patrimonio'])}</div>"
+            f"<span class='pc-pct' style='margin-left:0;color:{cor(v)};'>{_pct_br(v)} {'▲' if v >= 0 else '▼'}</span>"
+        )
+
+    corpo_pat = _duo(_pat(bru), _pat(liq))
+    corpo_pat += f"<div class='pc-lbl'>Valor investido</div><div class='pc-sub'>R$ {fmt_num(investido)}</div>"
+    if tem_fgts or tem_cartao:
+        if tem_fgts and tem_cartao:
+            lbl_aj = "Com FGTS (- Cartão)"
+        elif tem_fgts:
+            lbl_aj = "Com FGTS"
+        else:
+            lbl_aj = "Líquido (- Cartão)"
+        corpo_pat += (
+            f"<div class='pc-lbl'>{lbl_aj}</div>"
+            "<div class='pc-duo'>"
+            f"<div class='pc-sub2' style='color:#60a5fa;'>R$ {fmt_num(bru['pat_aj'])}</div>"
+            f"<div class='pc-sub2' style='color:#60a5fa;'>R$ {fmt_num(liq['pat_aj'])}</div>"
+            "</div>"
+        )
+
+    def _luc(d: dict) -> str:
+        return (
+            f"<div class='pc-val2' style='color:{cor(d['lucro'])};'>{_brl_sinal(d['lucro'])}</div>"
+            f"<div class='pc-lbl'>Ganho de Capital</div><div class='pc-sub2'>{_brl_sinal(d['ganho_cap'])}</div>"
+            f"<div class='pc-lbl'>Dividendos Recebidos</div><div class='pc-sub2'>R$ {fmt_num(d['divs_total'])}</div>"
+        )
+
+    def _prov(d: dict) -> str:
+        txt = (
+            f"<div class='pc-val2'>R$ {fmt_num(d['divs_12m'])}</div>"
+            f"<div class='pc-lbl'>Total</div><div class='pc-sub2'>R$ {fmt_num(d['divs_total'])}</div>"
+        )
+        if float(d.get("a_receber") or 0.0) > 0.0:
+            txt += f"<div class='pc-lbl'>A receber</div><div class='pc-sub2' style='color:#fbbf24;'>R$ {fmt_num(d['a_receber'])}</div>"
+        return txt
+
+    def _col_rent(rotulo: str, chave: str, chave_spark: str) -> str:
+        sel = liq if modo_liquido else bru
+        c = cor(float(sel[chave]))
+        pills = ""
+        for nome, d in (("Bruta", bru), ("Líq.", liq)):
+            v = float(d[chave])
+            cc = cor(v)
+            fundo = "rgba(47,230,181,.14)" if v >= 0 else "rgba(255,107,107,.14)"
+            pills += f"<span class='pc-pill2' style='color:{cc};background:{fundo};'>{nome} {_pct_br(v)} {'↗' if v >= 0 else '↘'}</span>"
+        return (
+            f"<div><div class='pc-lbl' style='margin-top:0;'>{rotulo}</div>"
+            f"{_sparkline_html(sel[chave_spark], c)}{pills}</div>"
+        )
+
+    dica_lucro = (
+        "Lucro = Ganho de capital (valor atual − valor investido) + proventos recebidos. "
+        "Bruto: sem impostos (critério do Investidor 10). Líquido: descontando IR/IOF estimados e IRRF sobre JCP."
+    )
+    dica_rent = (
+        "Rentabilidade ponderada pelo tempo (cotas), com proventos. Aportes e resgates não contam como ganho. "
+        "Bruta: sem impostos. Líq.: com impostos devidos estimados descontados."
+    )
+    return (
+        "<div class='pc-cards'>"
+        + _card_html(
+            "patrimonio", "Patrimônio total",
+            dica_patrimonio or "Bruto = qtd × cotação atual. Líquido = bruto menos IR/IOF estimados se vendesse hoje. Percentual sobre o valor investido.",
+            corpo_pat,
+        )
+        + _card_html("lucro", "Lucro total", dica_lucro, _duo(_luc(bru), _luc(liq)))
+        + _card_html(
+            "proventos", "Proventos Recebidos (12M)",
+            dica_proventos or "Dividendos e JCP pagos. Bruto: valor declarado. Líquido: após IRRF de 15% sobre JCP.",
+            _duo(_prov(bru), _prov(liq)),
+        )
+        + _card_html(
+            "rentab", "Rentabilidade", dica_rent,
+            "<div class='pc-duo'>"
+            + _col_rent("Últimos 12 meses", "rent_12m", "spark_12m")
+            + _col_rent("Total", "rent_total", "spark_total")
+            + "</div>",
+        )
+        + "</div>"
+    )
+
+
 def _escala_eixo(v_min: float, v_max: float) -> tuple[float, float, float]:
     topo = max(v_max, 0.0) * 1.1 or 100.0
     base = min(v_min, 0.0)
@@ -10935,8 +11048,11 @@ def html_card_secao_carteira(
     corpo_html: str,
     investido: float = 0.0,
     modo_liquido: bool = True,
+    bl: dict | None = None,
 ) -> str:
-    """Card recolhível de uma classe de ativo na carteira. Todas as seções usam este mesmo markup."""
+    """Card recolhível de uma classe de ativo na carteira. Todas as seções usam este mesmo markup.
+
+    `bl` (opcional) = {"valor_bruto","valor_liq","rent_bruto","rent_liq"}: mostra Bruto e Líquido juntos."""
     if round(rent_pct, 2) > 0:
         bg, fg, bd, seta = "rgba(16,185,129,0.18)", "#34d399", "rgba(16,185,129,0.42)", "↗"
     elif round(rent_pct, 2) < 0:
@@ -10977,6 +11093,65 @@ def html_card_secao_carteira(
     sinal_d = "+" if d_rnd > 0 else ("-" if d_rnd < 0 else "")
     sinal_dp = "+" if round(diff_pct, 2) > 0 else ""
     diff_txt = f"{sinal_d}R$ {fmt_num(abs(diff_val))} ({sinal_dp}{fmt_num(diff_pct, 2)}%)"
+
+    def _dif_txt_bl(v_atual: float) -> tuple[str, str]:
+        dv = float(v_atual) - float(investido)
+        dp = ((float(v_atual) / float(investido)) - 1.0) * 100.0 if investido > 0 else 0.0
+        c = "#22c55e" if round(dv, 2) > 0 else ("#ef4444" if round(dv, 2) < 0 else "#cbd5e1")
+        sg = "+" if round(dv, 2) > 0 else ("-" if round(dv, 2) < 0 else "")
+        sgp = "+" if round(dp, 2) > 0 else ""
+        return f"{sg}R$ {fmt_num(abs(dv))} ({sgp}{fmt_num(dp, 2)}%)", c
+
+    if bl is None:
+        bloco_valor_dif = (
+            "<div class='cart-sec-stat-l'>"
+            f"<span class='cart-sec-stat-lbl'>{lbl_val_esq}</span>"
+            f"<span class='cart-sec-stat-val'>R$ {fmt_num(valor)}</span>"
+            "</div>"
+            f"<div class='cart-sec-stat-l' title='{dica_dif}'>"
+            "<span class='cart-sec-stat-lbl'>Diferença ⓘ</span>"
+            f"<span class='cart-sec-stat-val' style='color:{cor_d};'>{diff_txt}</span>"
+            "</div>"
+        )
+        bloco_rent = (
+            f"<div class='cart-sec-stat' title='{dica_rent_sec}'>"
+            "<span class='cart-sec-stat-lbl'>Rentabilidade ⓘ</span>"
+            f"<span class='cart-sec-pill' style='background:{bg}; color:{fg}; border:1px solid {bd};'>{fmt_num(rent_pct, 2)}% {seta}</span>"
+            "</div>"
+        )
+    else:
+        dt_b, cd_b = _dif_txt_bl(bl["valor_bruto"])
+        dt_l, cd_l = _dif_txt_bl(bl["valor_liq"])
+
+        def _pill_rent(rv: float, rotulo: str) -> str:
+            if round(rv, 2) > 0:
+                bg_, fg_, bd_, st_ = "rgba(16,185,129,0.18)", "#34d399", "rgba(16,185,129,0.42)", "↗"
+            elif round(rv, 2) < 0:
+                bg_, fg_, bd_, st_ = "rgba(239,68,68,0.18)", "#f87171", "rgba(239,68,68,0.42)", "↘"
+            else:
+                bg_, fg_, bd_, st_ = "rgba(148,163,184,0.14)", "#cbd5e1", "rgba(148,163,184,0.34)", "—"
+            return (
+                f"<span class='cart-sec-pill' style='background:{bg_}; color:{fg_}; border:1px solid {bd_}; margin-right:4px;'>"
+                f"{rotulo} {fmt_num(rv, 2)}% {st_}</span>"
+            )
+
+        bloco_valor_dif = (
+            "<div class='cart-sec-stat-l'><span class='cart-sec-stat-lbl'>Valor bruto</span>"
+            f"<span class='cart-sec-stat-val'>R$ {fmt_num(bl['valor_bruto'])}</span></div>"
+            "<div class='cart-sec-stat-l'><span class='cart-sec-stat-lbl'>Valor líquido</span>"
+            f"<span class='cart-sec-stat-val'>R$ {fmt_num(bl['valor_liq'])}</span></div>"
+            "<div class='cart-sec-stat-l' title='Diferença entre o valor atual e o valor investido (bruta / líquida de IR estimado)'>"
+            "<span class='cart-sec-stat-lbl'>Diferença bruta ⓘ</span>"
+            f"<span class='cart-sec-stat-val' style='color:{cd_b};'>{dt_b}</span></div>"
+            "<div class='cart-sec-stat-l'><span class='cart-sec-stat-lbl'>Diferença líquida</span>"
+            f"<span class='cart-sec-stat-val' style='color:{cd_l};'>{dt_l}</span></div>"
+        )
+        bloco_rent = (
+            "<div class='cart-sec-stat' title='Rentabilidade ponderada pelo tempo, incluindo proventos (bruta / líquida de impostos estimados)'>"
+            "<span class='cart-sec-stat-lbl'>Rentabilidade ⓘ</span>"
+            f"<span>{_pill_rent(bl['rent_bruto'], 'Bruta')}{_pill_rent(bl['rent_liq'], 'Líq.')}</span>"
+            "</div>"
+        )
     return (
         "<details class='cart-sec-card' open>"
         "<summary class='cart-sec-summary' title='Clique para minimizar ou maximizar'>"
@@ -10989,14 +11164,7 @@ def html_card_secao_carteira(
         "<span class='cart-sec-stat-lbl'>Investido</span>"
         f"<span class='cart-sec-stat-val'>R$ {fmt_num(investido)}</span>"
         "</div>"
-        "<div class='cart-sec-stat-l'>"
-        f"<span class='cart-sec-stat-lbl'>{lbl_val_esq}</span>"
-        f"<span class='cart-sec-stat-val'>R$ {fmt_num(valor)}</span>"
-        "</div>"
-        f"<div class='cart-sec-stat-l' title='{dica_dif}'>"
-        "<span class='cart-sec-stat-lbl'>Diferença ⓘ</span>"
-        f"<span class='cart-sec-stat-val' style='color:{cor_d};'>{diff_txt}</span>"
-        "</div>"
+        f"{bloco_valor_dif}"
         "</div>"
         "</div>"
         "<div class='cart-sec-right'>"
@@ -11009,10 +11177,7 @@ def html_card_secao_carteira(
         f"<span class='cart-sec-stat-val'>R$ {fmt_num(valor)}</span>"
         "</div>"
         f"{stat_var}"
-        f"<div class='cart-sec-stat' title='{dica_rent_sec}'>"
-        "<span class='cart-sec-stat-lbl'>Rentabilidade ⓘ</span>"
-        f"<span class='cart-sec-pill' style='background:{bg}; color:{fg}; border:1px solid {bd};'>{fmt_num(rent_pct, 2)}% {seta}</span>"
-        "</div>"
+        f"{bloco_rent}"
         "<div class='cart-sec-stat'>"
         "<span class='cart-sec-stat-lbl'>% na carteira</span>"
         f"<span class='cart-sec-stat-val'>◔ {fmt_num(pct_cart, 1)}%</span>"
@@ -11643,7 +11808,7 @@ def modal_editar_lancamentos(ticker: str, lanc_idx: int | None = None):
             with c_pm2:
                 st.metric("Quantidade atual", f"{int(qtd_cur) if qtd_cur.is_integer() else qtd_cur}")
             if custos_tot_tk > 0.005:
-                st.info(f"ℹ️ Este ativo possui **R$ {fmt_num(custos_tot_tk)}** somados em custos/taxas nas compras.")
+                st.info(f"ℹ️ Este ativo possui **R$ {fmt_num(custos_tot_tk)}** em custos/taxas nas compras. Eles **não entram** no PM (mesmo critério do Investidor 10).")
 
             pm_alvo = st.number_input(
                 "Preço Médio verdadeiro na corretora (R$):",
@@ -15222,7 +15387,8 @@ def gerar_relatorio_auditoria_carteira(ctx: dict | None = None) -> str:
         "",
         "## 1. FÓRMULAS EXATAS USADAS NOS CARDS E GRÁFICOS",
         "1) Preço Médio (PM) e Custo em Renda Variável (`consolidar_carteira_por_ativo`, ordenação cronológica):",
-        "   - Compra: `Qtd += qtd_op`; `Custo += (qtd_op * preco_op) + custos`; `PM = Custo / Qtd`.",
+        "   - Compra: `Qtd += qtd_op`; `Custo += (qtd_op * preco_op)`; `PM = Custo / Qtd` (corretagem/taxas NÃO entram no PM — critério do Investidor 10).",
+        "   - Rentabilidade por ativo e da carteira: ponderada pelo tempo (cotas) com proventos, calculada em duas versões: Bruta (sem impostos) e Líquida (IR/IOF/IRRF estimados).",
         "   - Venda: `Qtd -= min(Qtd, qtd_op)`; `Custo = Qtd * PM` (venda reduz o custo proporcionalmente sem alterar o PM).",
         "2) Imposto de Renda Estimado em Renda Variável (aplicado apenas no modo Líquido; zerado no modo Bruto):",
         "   - Ações: 15% sobre o ganho líquido da classe SE a soma do saldo bruto das ações > R$ 20.000,00 (isento <= R$ 20 mil).",
@@ -17038,19 +17204,20 @@ with tab3:
             if vendidos:
                 hist_cart = {**hist_cart, **buscar_divs_e_precos_carteira(vendidos)}
             pagamentos_cart = buscar_pagamentos_proventos(tuple(t for t in tickers_hist if "-" not in t))
-            proventos_por_ativo: dict[str, list] = {}
-            proventos_a_receber_tot = 0.0
+            # Proventos calculados nos DOIS modos: bruto (igual Investidor 10) e líquido (IRRF sobre JCP descontado)
+            prov_liq_por_ativo: dict[str, list] = {}
+            prov_bru_por_ativo: dict[str, list] = {}
+            a_receber_liq_tot = 0.0
+            a_receber_bru_tot = 0.0
             sem_data_pagamento = []
             for t in tickers_hist:
                 lancs_t = [l for l in lanc_ord_rv if l["ticker"] == t]
                 divs_yh = hist_cart.get(t, {}).get("divs", pd.Series(dtype=float))
                 pags_t = pagamentos_cart.get(t, [])
-                proventos_por_ativo[t] = calcular_proventos_recebidos(
-                    lancs_t, pags_t, divs_yh, hoje_norm_dt, descontar_ir=descontar_ir_cart
-                )
-                proventos_a_receber_tot += calcular_proventos_a_receber(
-                    lancs_t, pags_t, hoje_norm_dt, descontar_ir=descontar_ir_cart
-                )
+                prov_liq_por_ativo[t] = calcular_proventos_recebidos(lancs_t, pags_t, divs_yh, hoje_norm_dt, descontar_ir=True)
+                prov_bru_por_ativo[t] = calcular_proventos_recebidos(lancs_t, pags_t, divs_yh, hoje_norm_dt, descontar_ir=False)
+                a_receber_liq_tot += calcular_proventos_a_receber(lancs_t, pags_t, hoje_norm_dt, descontar_ir=True)
+                a_receber_bru_tot += calcular_proventos_a_receber(lancs_t, pags_t, hoje_norm_dt, descontar_ir=False)
                 if not pags_t and "-" not in t:
                     sem_data_pagamento.append(t)
 
@@ -17064,10 +17231,15 @@ with tab3:
                 dt_of_n = dt_of.normalize()
                 if dt_of_n > hoje_norm_dt:
                     continue
-                lista_at = proventos_por_ativo.setdefault(tk_of, [])
-                if not any(abs((dt_ex - dt_of_n).days) <= 5 for dt_ex, _ in lista_at):
-                    lista_at.append((dt_of_n, val_of))
-                    lista_at.sort(key=lambda x: x[0])
+                for _dict_prov in (prov_liq_por_ativo, prov_bru_por_ativo):
+                    lista_at = _dict_prov.setdefault(tk_of, [])
+                    if not any(abs((dt_ex - dt_of_n).days) <= 5 for dt_ex, _ in lista_at):
+                        lista_at.append((dt_of_n, val_of))
+                        lista_at.sort(key=lambda x: x[0])
+
+            # Visão "principal" (a que o botão Líquido/Bruto seleciona) — mantém o restante da tela funcionando
+            proventos_por_ativo = prov_liq_por_ativo if descontar_ir_cart else prov_bru_por_ativo
+            proventos_a_receber_tot = a_receber_liq_tot if descontar_ir_cart else a_receber_bru_tot
 
             serie_cdi, cdi_aa = (buscar_historico_cdi_bcb() if lotes_rf_ativos else (pd.Series(dtype=float), None))
             tem_ipca_rf = any(str(lt.get("indexador") or "") == "IPCA+" for lt in lotes_rf_ativos)
@@ -17151,18 +17323,80 @@ with tab3:
                     "var_pct": var_pct, "rent_pct": rent_pct, "setor_t": setor_t,
                 })
 
-            ir_rv_map = _calcular_ir_rv_posicoes(itens_tabela_cart) if descontar_ir_cart else {}
+            # IR estimado SEMPRE calculado (para exibir líquido e bruto juntos)
+            ir_rv_map = _calcular_ir_rv_posicoes(itens_tabela_cart)
+            total_bruto_rv = 0.0
+            total_liq_rv = 0.0
             for it_rv in itens_tabela_cart:
-                ir_rv = ir_rv_map.get(it_rv["ticker"], 0.0)
-                saldo_liq_rv = max(0.0, it_rv["saldo_bruto"] - ir_rv)
-                ganho_liq_rv = saldo_liq_rv - it_rv["inv"]
-                it_rv["ir_est"] = ir_rv
-                it_rv["saldo"] = saldo_liq_rv
-                it_rv["ganho_cap"] = ganho_liq_rv
-                it_rv["var_pct"] = ((saldo_liq_rv / it_rv["inv"]) - 1) * 100 if it_rv["inv"] > 0 else 0.0
-                it_rv["rent_pct"] = (((saldo_liq_rv + it_rv["div_tot"]) / it_rv["inv"]) - 1) * 100 if it_rv["inv"] > 0 else 0.0
+                t_rv = it_rv["ticker"]
+                inv_rv = float(it_rv["inv"])
+                ir_rv = float(ir_rv_map.get(t_rv, 0.0))
+                saldo_b = float(it_rv["saldo_bruto"])
+                saldo_l = max(0.0, saldo_b - ir_rv)
+                div_b = sum(v for _, v in prov_bru_por_ativo.get(t_rv, []))
+                div_l = sum(v for _, v in prov_liq_por_ativo.get(t_rv, []))
+                it_rv["ir_calc"] = ir_rv
+                it_rv["saldo_liq"] = saldo_l
+                it_rv["div_bruto"] = div_b
+                it_rv["div_liq"] = div_l
+                it_rv["ganho_bruto"] = saldo_b - inv_rv
+                it_rv["ganho_liq"] = saldo_l - inv_rv
+                it_rv["var_bruto_pct"] = ((saldo_b / inv_rv) - 1) * 100 if inv_rv > 0 else 0.0
+                it_rv["var_liq_pct"] = ((saldo_l / inv_rv) - 1) * 100 if inv_rv > 0 else 0.0
+                total_bruto_rv += saldo_b
+                total_liq_rv += saldo_l
+
+            # Rentabilidade por ativo ponderada pelo tempo (cotas), como o Investidor 10:
+            # compras escalonadas não distorcem o resultado e proventos entram no retorno.
+            cot_por_t = {r["ticker"]: float(r.get("cotacao") or 0.0) for r in itens_tabela_cart}
+
+            def _rent_twr_tickers(tks, liquido: bool) -> float:
+                tks_set = set(tks)
+                lancs_g = [l for l in lanc_ord_rv if l["ticker"] in tks_set]
+                if not lancs_g:
+                    return 0.0
+                prov_src = prov_liq_por_ativo if liquido else prov_bru_por_ativo
+                provs_g = sorted(ev for tk_g in tks_set for ev in prov_src.get(tk_g, []))
+                ir_g = sum(float(ir_rv_map.get(tk_g, 0.0)) for tk_g in tks_set) if liquido else 0.0
+
+                def _val_g(lancs_ate, dt_ref):
+                    eh_hoje_g = dt_ref.normalize() >= hoje_norm_dt
+                    tot_g = 0.0
+                    for tk_p, v_p in consolidar_carteira_por_ativo(lancs_ate).items():
+                        if eh_hoje_g and cot_por_t.get(tk_p):
+                            px_g = cot_por_t[tk_p]
+                        else:
+                            ser_g = hist_cart.get(tk_p, {}).get("px", pd.Series(dtype=float))
+                            sub_g = ser_g[ser_g.index.normalize() <= dt_ref.normalize()] if not ser_g.empty else ser_g
+                            px_g = float(sub_g.iloc[-1]) if not sub_g.empty else v_p["pm"]
+                        tot_g += v_p["qtd"] * px_g
+                    return max(0.0, tot_g - ir_g) if eh_hoje_g else tot_g
+
+                serie_g = calcular_serie_rentabilidade(sorted(lancs_g, key=lambda x: x["data"]), provs_g, _val_g, hoje_norm_dt)
+                return float(serie_g.iloc[-1]) if not serie_g.empty else 0.0
+
+            for it_rv in itens_tabela_cart:
+                it_rv["rent_bruto_pct"] = _rent_twr_tickers([it_rv["ticker"]], False)
+                it_rv["rent_liq_pct"] = _rent_twr_tickers([it_rv["ticker"]], True)
+
+                # Campos da visão principal (botão Líquido/Bruto) — compatíveis com o restante da tela
+                if descontar_ir_cart:
+                    it_rv["ir_est"] = it_rv["ir_calc"]
+                    it_rv["saldo"] = it_rv["saldo_liq"]
+                    it_rv["ganho_cap"] = it_rv["ganho_liq"]
+                    it_rv["var_pct"] = it_rv["var_liq_pct"]
+                    it_rv["div_tot"] = it_rv["div_liq"]
+                    it_rv["rent_pct"] = it_rv["rent_liq_pct"]
+                else:
+                    it_rv["ir_est"] = 0.0
+                    it_rv["saldo"] = it_rv["saldo_bruto"]
+                    it_rv["ganho_cap"] = it_rv["ganho_bruto"]
+                    it_rv["var_pct"] = it_rv["var_bruto_pct"]
+                    it_rv["div_tot"] = it_rv["div_bruto"]
+                    it_rv["rent_pct"] = it_rv["rent_bruto_pct"]
+                saldo_liq_rv = it_rv["saldo"]
                 total_atual_rv += saldo_liq_rv
-                total_imposto_rv += ir_rv
+                total_imposto_rv += it_rv["ir_est"]
                 valor_por_setor[it_rv["setor_t"]] = valor_por_setor.get(it_rv["setor_t"], 0.0) + saldo_liq_rv
                 valor_por_ativo_pizza[it_rv["ticker"]] = valor_por_ativo_pizza.get(it_rv["ticker"], 0.0) + saldo_liq_rv
 
@@ -17170,11 +17404,15 @@ with tab3:
             total_bruto_rf = 0.0
             total_liquido_rf = 0.0
             total_imposto_rf = 0.0
+            total_rf_liq_pleno = 0.0
+            total_imposto_rf_calc = 0.0
             itens_tabela_rf = []
             for lt in lotes_rf_ativos:
                 val_r = _valorizar_lote_rf(lt, hoje_norm_dt, serie_cdi, cdi_aa, serie_ipca)
                 val_rf_exib = val_r["valor_liquido"] if descontar_ir_cart else val_r["valor_bruto"]
                 total_investido_rf += val_r["valor_aplicado"]
+                total_rf_liq_pleno += val_r["valor_liquido"]
+                total_imposto_rf_calc += (val_r["iof"] + val_r["ir"])
                 total_bruto_rf += val_r["valor_bruto"]
                 total_liquido_rf += val_rf_exib
                 total_imposto_rf += (val_r["iof"] + val_r["ir"]) if descontar_ir_cart else 0.0
@@ -17186,6 +17424,10 @@ with tab3:
             divs_atuais_rv = sum(r["div_tot"] for r in itens_tabela_cart)
             divs_total_recebidos = sum(v for evs in proventos_por_ativo.values() for _, v in evs)
             divs_12m_recebidos = sum(v for evs in proventos_por_ativo.values() for d, v in evs if d > inicio_12m_dt)
+            divs_total_bru = sum(v for evs in prov_bru_por_ativo.values() for _, v in evs)
+            divs_total_liq = sum(v for evs in prov_liq_por_ativo.values() for _, v in evs)
+            divs_12m_bru = sum(v for evs in prov_bru_por_ativo.values() for d, v in evs if d > inicio_12m_dt)
+            divs_12m_liq = sum(v for evs in prov_liq_por_ativo.values() for d, v in evs if d > inicio_12m_dt)
 
             val_fgts_cfg = float(st.session_state.get("cart_valor_fgts", 0.0) or 0.0)
             val_cartao_cfg = float(st.session_state.get("cart_valor_cartao", 0.0) or 0.0)
@@ -17200,6 +17442,16 @@ with tab3:
             var_cart_pct = ((total_atual / total_investido) - 1) * 100 if total_investido > 0 else 0.0
             rent_total_pct = ((lucro_total / total_investido) * 100) if total_investido > 0 else 0.0
 
+            # Totais da carteira nos DOIS modos (bruto = critério Investidor 10; líquido = após IR/IOF/IRRF estimados)
+            pat_bru_t = total_bruto_rv + total_bruto_rf
+            pat_liq_t = total_liq_rv + total_rf_liq_pleno
+            ganho_bru_t = pat_bru_t - total_investido
+            ganho_liq_t = pat_liq_t - total_investido
+            lucro_bru_t = ganho_bru_t + divs_total_bru
+            lucro_liq_t = ganho_liq_t + divs_total_liq
+            var_bru_pct = ((pat_bru_t / total_investido) - 1) * 100 if total_investido > 0 else 0.0
+            var_liq_pct = ((pat_liq_t / total_investido) - 1) * 100 if total_investido > 0 else 0.0
+
             if val_fgts_cfg > 0:
                 valor_por_setor["FGTS"] = valor_por_setor.get("FGTS", 0.0) + val_fgts_cfg
                 valor_por_ativo_pizza["FGTS"] = valor_por_ativo_pizza.get("FGTS", 0.0) + val_fgts_cfg
@@ -17207,8 +17459,9 @@ with tab3:
             lanc_all_rf = [l for l in st.session_state["lancamentos"] if _eh_renda_fixa(l.get("tipo_ativo", ""))]
             precos_atuais = {r["ticker"]: r["cotacao"] for r in itens_tabela_cart}
 
-            def _valor_carteira_em(lancs: list[dict], dt_ref: pd.Timestamp) -> tuple[float, float]:
-                """(valor aplicado, valor de mercado líquido de impostos estimados) da carteira na data."""
+            def _valor_carteira_em(lancs: list[dict], dt_ref: pd.Timestamp, liquido: bool | None = None) -> tuple[float, float]:
+                """(valor aplicado, valor de mercado) da carteira na data. `liquido=None` segue o botão Líquido/Bruto."""
+                liq_m = descontar_ir_cart if liquido is None else bool(liquido)
                 eh_hoje = dt_ref.normalize() >= hoje_norm_dt
                 aplicado, saldo = 0.0, 0.0
                 posicoes = calcular_posicao_em([l for l in lancs if not _eh_renda_fixa(l.get("tipo_ativo", ""))], dt_ref)
@@ -17231,28 +17484,39 @@ with tab3:
                         "saldo_bruto": v["qtd"] * px,
                     })
                 if itens_rv_dt:
-                    ir_dt_map = _calcular_ir_rv_posicoes(itens_rv_dt) if descontar_ir_cart else {}
+                    ir_dt_map = _calcular_ir_rv_posicoes(itens_rv_dt) if liq_m else {}
                     for it_dt in itens_rv_dt:
                         saldo += max(0.0, it_dt["saldo_bruto"] - ir_dt_map.get(it_dt["ticker"], 0.0))
                 dt_rf = hoje_norm_dt if eh_hoje else dt_ref.normalize()
                 for lt in consolidar_lotes_rf(lancs, dt_limite=dt_rf):
                     aplicado += float(lt["valor"])
                     val_rf_dt = _valorizar_lote_rf(lt, dt_rf, serie_cdi, cdi_aa, serie_ipca)
-                    saldo += val_rf_dt["valor_liquido"] if descontar_ir_cart else val_rf_dt["valor_bruto"]
+                    saldo += val_rf_dt["valor_liquido"] if liq_m else val_rf_dt["valor_bruto"]
                 return aplicado, saldo
 
-            todos_proventos = sorted(ev for evs in proventos_por_ativo.values() for ev in evs)
-            serie_rent = calcular_serie_rentabilidade(
-                sorted(st.session_state["lancamentos"], key=lambda x: x["data"]),
-                todos_proventos,
-                lambda lancs, d: _valor_carteira_em(lancs, d)[1],
-                hoje_norm_dt,
-            )
-            rent_12m = rentabilidade_no_periodo(serie_rent, inicio_12m_dt)
-            rent_desde_inicio = float(serie_rent.iloc[-1]) if not serie_rent.empty else 0.0
-            ult_12m = serie_rent[serie_rent.index > inicio_12m_dt]
-            base_12m = (1.0 + rent_desde_inicio / 100.0) / (1.0 + rent_12m / 100.0) if rent_12m > -100 else 1.0
-            spark_12m = [((1.0 + v / 100.0) / base_12m - 1.0) * 100.0 for v in ult_12m]
+            lancs_ord_serie = sorted(st.session_state["lancamentos"], key=lambda x: x["data"])
+
+            def _bloco_rentabilidade(liquido: bool):
+                prov_src = prov_liq_por_ativo if liquido else prov_bru_por_ativo
+                todos_prov = sorted(ev for evs in prov_src.values() for ev in evs)
+                serie = calcular_serie_rentabilidade(
+                    lancs_ord_serie, todos_prov,
+                    lambda lancs, d: _valor_carteira_em(lancs, d, liquido)[1],
+                    hoje_norm_dt,
+                )
+                r12 = rentabilidade_no_periodo(serie, inicio_12m_dt)
+                r_ini = float(serie.iloc[-1]) if not serie.empty else 0.0
+                ult = serie[serie.index > inicio_12m_dt]
+                b12 = (1.0 + r_ini / 100.0) / (1.0 + r12 / 100.0) if r12 > -100 else 1.0
+                spark = [((1.0 + v / 100.0) / b12 - 1.0) * 100.0 for v in ult]
+                return serie, r12, r_ini, spark
+
+            serie_rent_liq, rent_12m_liq, rent_ini_liq, spark_12m_liq = _bloco_rentabilidade(True)
+            serie_rent_bru, rent_12m_bru, rent_ini_bru, spark_12m_bru = _bloco_rentabilidade(False)
+            if descontar_ir_cart:
+                serie_rent, rent_12m, rent_desde_inicio, spark_12m = serie_rent_liq, rent_12m_liq, rent_ini_liq, spark_12m_liq
+            else:
+                serie_rent, rent_12m, rent_desde_inicio, spark_12m = serie_rent_bru, rent_12m_bru, rent_ini_bru, spark_12m_bru
 
             extra_pat_dica = []
             if val_fgts_cfg > 0:
@@ -17290,15 +17554,29 @@ with tab3:
                     )
 
             st.markdown(CSS_PAINEL_CARTEIRA, unsafe_allow_html=True)
+            _fgts_cartao_aj = lambda pat: max(0.0, pat + val_fgts_cfg - val_cartao_cfg)
             st.markdown(
-                html_cards_carteira(
-                    total_atual, total_investido, var_cart_pct, lucro_total, ganho_cap_tot,
-                    divs_12m_recebidos, divs_total_recebidos, rent_12m, rent_desde_inicio,
-                    spark_12m, serie_rent.tolist(), dica_pat, dica_prov,
-                    divs_a_receber=proventos_a_receber_tot, modo_liquido=descontar_ir_cart,
-                    patrimonio_com_fgts=patrimonio_com_fgts,
+                html_cards_carteira_bl(
+                    {
+                        "patrimonio": pat_bru_t, "pat_aj": _fgts_cartao_aj(pat_bru_t), "var_pct": var_bru_pct,
+                        "lucro": lucro_bru_t, "ganho_cap": ganho_bru_t,
+                        "divs_12m": divs_12m_bru, "divs_total": divs_total_bru, "a_receber": a_receber_bru_tot,
+                        "rent_12m": rent_12m_bru, "rent_total": rent_ini_bru,
+                        "spark_12m": spark_12m_bru, "spark_total": serie_rent_bru.tolist(),
+                    },
+                    {
+                        "patrimonio": pat_liq_t, "pat_aj": _fgts_cartao_aj(pat_liq_t), "var_pct": var_liq_pct,
+                        "lucro": lucro_liq_t, "ganho_cap": ganho_liq_t,
+                        "divs_12m": divs_12m_liq, "divs_total": divs_total_liq, "a_receber": a_receber_liq_tot,
+                        "rent_12m": rent_12m_liq, "rent_total": rent_ini_liq,
+                        "spark_12m": spark_12m_liq, "spark_total": serie_rent_liq.tolist(),
+                    },
+                    investido=total_investido,
+                    modo_liquido=descontar_ir_cart,
                     tem_fgts=val_fgts_cfg > 0.0,
                     tem_cartao=val_cartao_cfg > 0.0,
+                    dica_patrimonio="",
+                    dica_proventos=dica_prov if sem_data_pagamento else "",
                 ),
                 unsafe_allow_html=True,
             )
@@ -17649,14 +17927,19 @@ with tab3:
             def _resumo_secao(itens: list[dict]) -> dict:
                 inv_s = sum(x["inv"] for x in itens)
                 sal_s = sum(x["saldo"] for x in itens)
-                div_s = sum(x["div_tot"] for x in itens)
+                sal_b = sum(x["saldo_bruto"] for x in itens)
+                sal_l = sum(x["saldo_liq"] for x in itens)
+                tks_s = [x["ticker"] for x in itens]
+                rent_b = _rent_twr_tickers(tks_s, False) if itens else 0.0
+                rent_l = _rent_twr_tickers(tks_s, True) if itens else 0.0
                 return {
                     "n": len(itens),
                     "inv": inv_s,
                     "saldo": sal_s,
                     "var": ((sal_s / inv_s) - 1) * 100 if inv_s > 0 else 0.0,
-                    "rent": (((sal_s + div_s - inv_s) / inv_s) * 100) if inv_s > 0 else 0.0,
+                    "rent": rent_l if descontar_ir_cart else rent_b,
                     "pct": (sal_s / total_atual * 100) if total_atual > 0 else 0.0,
+                    "bl": {"valor_bruto": sal_b, "valor_liq": sal_l, "rent_bruto": rent_b, "rent_liq": rent_l},
                 }
 
             def _aviso_vazio(msg_html: str) -> str:
@@ -17701,13 +17984,18 @@ with tab3:
                     estrela_c = " ⭐" if r["ticker"] in fav_set_c else ""
                     logo_c = html_logo_ativo(r["ticker"], r.get("logo_i10", ""), size=36, radius=7)
 
-                    ir_badge_c = f" <small style='opacity:0.74;'>(IR est. -R$ {fmt_num(r['ir_est'])})</small>" if (descontar_ir_cart and float(r.get("ir_est") or 0.0) > 0.005) else ""
+                    ir_badge_c = f" <small style='opacity:0.74;'>(IR est. -R$ {fmt_num(r['ir_calc'])})</small>" if float(r.get("ir_calc") or 0.0) > 0.005 else ""
                     lbl_saldo_c = "Líquido" if descontar_ir_cart else "Atual"
                     rows_c.append(
                         "<tr>"
                         f"<td><div style='display:flex; align-items:center; gap:10px;'>{logo_c}<div style='min-width:0;'><span style='color:#60a5fa; font-weight:700;'>{html.escape(r['ticker'])}</span>{estrela_c}<br><small style='opacity:0.88;'>{nome_esc_c}</small>{setor_badge_c}</div></div></td>"
                         f"<td>Qtd: <strong>{_fmt_qtd_cart(r['qtd'])}</strong><br>PM: {_html_pm(r['pm'], cot)}<br>Atual: <strong>R$ {fmt_num(cot)}</strong></td>"
-                        f"<td>Investido: <strong>R$ {fmt_num(r['inv'])}</strong><br>{lbl_saldo_c}: <strong>R$ {fmt_num(r['saldo'])}</strong>{ir_badge_c}<br>Dif: <span style='color:{_cor_sinal_cart(r['ganho_cap'])}; font-weight:600;'>{_brl_dif_cart(r['ganho_cap'])}</span> ({_fmt_pct_sinal_cart(r['var_pct'], 2)})<br><small>Peso: {fmt_num(pct_cart, 1)}% | Rent: {_fmt_pct_sinal_cart(r['rent_pct'], 2)}</small></td>"
+                        f"<td>Investido: <strong>R$ {fmt_num(r['inv'])}</strong>"
+                        f"<br>Bruto: <strong>R$ {fmt_num(r['saldo_bruto'])}</strong>"
+                        f"<br>Líquido: <strong>R$ {fmt_num(r['saldo_liq'])}</strong>{ir_badge_c}"
+                        f"<br>Dif. bruta: <span style='color:{_cor_sinal_cart(r['ganho_bruto'])}; font-weight:600;'>{_brl_dif_cart(r['ganho_bruto'])}</span> ({_fmt_pct_sinal_cart(r['var_bruto_pct'], 2)})"
+                        f"<br>Dif. líq.: <span style='color:{_cor_sinal_cart(r['ganho_liq'])}; font-weight:600;'>{_brl_dif_cart(r['ganho_liq'])}</span> ({_fmt_pct_sinal_cart(r['var_liq_pct'], 2)})"
+                        f"<br><small>Peso: {fmt_num(pct_cart, 1)}% | Rent. bruta: {_fmt_pct_sinal_cart(r['rent_bruto_pct'], 2)} | Rent. líq.: {_fmt_pct_sinal_cart(r['rent_liq_pct'], 2)}</small></td>"
                         f"<td>P/L: {_cel_num(pl_v, colorir=False)}<br>P/VP: {pvp_html}<br>ROE: {_cel_num(roe_v, 1, sufixo='%', colorir=False)} | DY: {_cel_num(dy_v, 2, sufixo='%', colorir=False)}</td>"
                         f"<td>LPA: {_cel_num(lpa_v, 2, 'R$ ', colorir=False)} | VPA: {_cel_num(vpa_v, 2, 'R$ ', colorir=False)}<br>12m: {_cel_num(dpa12_v, 2, 'R$ ', colorir=False)} | 6a: {_cel_num(r.get('dpa_med_6a'), 2, 'R$ ', colorir=False)}<br>Proj: {_cel_num(r.get('dpa_proj'), 2, 'R$ ', colorir=False)}</td>"
                         f"<td>{html_preco_ms(r['pt_med'], cot, sufixo_6a)}</td>"
@@ -17717,7 +18005,7 @@ with tab3:
                         f"{_td_excluir(r['ticker'])}"
                         "</tr>"
                     )
-                hdr_inv_vs = "Investido vs Líquido" if descontar_ir_cart else "Investido vs Bruto"
+                hdr_inv_vs = "Investido vs Bruto e Líquido"
                 corpo_rv_html = (
                     "<div class='cart-wrap'><table class='cart-table' data-cart-resize-key='painel_b3_cart_rv_col_widths_v2'><thead><tr>"
                     "<th>Ativo / Setor</th><th>Posição<br><small>(Qtd | PM | Atual)</small></th>"
@@ -17737,7 +18025,7 @@ with tab3:
                 html_card_secao_carteira(
                     "S", "background:rgba(245,158,11,0.14); border:1.5px solid rgba(245,158,11,0.55); color:#fbbf24;",
                     "Ações", "Ativos", rs_ac["n"], "Valor total", rs_ac["saldo"], rs_ac["var"], rs_ac["rent"], rs_ac["pct"], corpo_rv_html,
-                    investido=rs_ac["inv"], modo_liquido=descontar_ir_cart,
+                    investido=rs_ac["inv"], modo_liquido=descontar_ir_cart, bl=rs_ac["bl"],
                 ),
                 unsafe_allow_html=True,
             )
@@ -17760,9 +18048,10 @@ with tab3:
                 if com_prov:
                     cel_prov = (
                         f"<td>DY 12m: {_cel_num(r.get('dy_12m'), 2, sufixo='%')}<br>DPA 12m: {_cel_num(r.get('dpa_12m'), 2, 'R$ ')}"
-                        f"<br>Recebido: <strong>R$ {fmt_num(r['div_tot'])}</strong></td>"
+                        f"<br>Recebido bruto: <strong>R$ {fmt_num(r['div_bruto'])}</strong>"
+                        f"<br>Recebido líq.: <strong>R$ {fmt_num(r['div_liq'])}</strong></td>"
                     )
-                ir_badge_l = f" <small style='opacity:0.74;'>(IR est. -R$ {fmt_num(r['ir_est'])})</small>" if (descontar_ir_cart and float(r.get("ir_est") or 0.0) > 0.005) else ""
+                ir_badge_l = f" <small style='opacity:0.74;'>(IR est. -R$ {fmt_num(r['ir_calc'])})</small>" if float(r.get("ir_calc") or 0.0) > 0.005 else ""
                 lbl_saldo_l = "Líquido" if descontar_ir_cart else "Atual"
                 return (
                     "<tr>"
@@ -17770,7 +18059,12 @@ with tab3:
                     f"<span style='color:{cor_c}; font-weight:700;'>{html.escape(t_exib)}</span>{nome_sub}"
                     f"<br><small style='opacity:0.72;'>{emoji_c} {html.escape(r['classe'])}</small></div></div></td>"
                     f"<td>Qtd: <strong>{_fmt_qtd_cart(r['qtd'])}</strong><br>PM: {_html_pm(r['pm'], cot)}<br>Atual: <strong>R$ {fmt_num(cot)}</strong></td>"
-                    f"<td>Investido: <strong>R$ {fmt_num(r['inv'])}</strong><br>{lbl_saldo_l}: <strong>R$ {fmt_num(r['saldo'])}</strong>{ir_badge_l}<br>Dif: <span style='color:{_cor_sinal_cart(r['ganho_cap'])}; font-weight:600;'>{_brl_dif_cart(r['ganho_cap'])}</span> ({_fmt_pct_sinal_cart(r['var_pct'], 2)})<br><small>Peso: {fmt_num(pct_l, 1)}% | Rent: {_fmt_pct_sinal_cart(r['rent_pct'], 2)}</small></td>"
+                    f"<td>Investido: <strong>R$ {fmt_num(r['inv'])}</strong>"
+                    f"<br>Bruto: <strong>R$ {fmt_num(r['saldo_bruto'])}</strong>"
+                    f"<br>Líquido: <strong>R$ {fmt_num(r['saldo_liq'])}</strong>{ir_badge_l}"
+                    f"<br>Dif. bruta: <span style='color:{_cor_sinal_cart(r['ganho_bruto'])}; font-weight:600;'>{_brl_dif_cart(r['ganho_bruto'])}</span> ({_fmt_pct_sinal_cart(r['var_bruto_pct'], 2)})"
+                    f"<br>Dif. líq.: <span style='color:{_cor_sinal_cart(r['ganho_liq'])}; font-weight:600;'>{_brl_dif_cart(r['ganho_liq'])}</span> ({_fmt_pct_sinal_cart(r['var_liq_pct'], 2)})"
+                    f"<br><small>Peso: {fmt_num(pct_l, 1)}% | Rent. bruta: {_fmt_pct_sinal_cart(r['rent_bruto_pct'], 2)} | Rent. líq.: {_fmt_pct_sinal_cart(r['rent_liq_pct'], 2)}</small></td>"
                     f"{cel_prov}"
                     f"{_td_excluir(t)}"
                     "</tr>"
@@ -17778,7 +18072,7 @@ with tab3:
 
             def _tabela_ativos_leve(itens: list[dict], chave_resize: str, com_prov: bool) -> str:
                 cab_prov = "<th>Proventos<br><small>(DY 12m | DPA 12m | Recebido)</small></th>" if com_prov else ""
-                hdr_inv_vs_l = "Investido vs Líquido" if descontar_ir_cart else "Investido vs Bruto"
+                hdr_inv_vs_l = "Investido vs Bruto e Líquido"
                 return (
                     f"<div class='cart-wrap'><table class='cart-table' data-cart-resize-key='{chave_resize}'><thead><tr>"
                     "<th>Ativo / Tipo</th><th>Posição<br><small>(Qtd | PM | Atual)</small></th>"
@@ -17887,7 +18181,7 @@ with tab3:
                 html_card_secao_carteira(
                     "₿", "background:rgba(251,146,60,0.14); border:1.5px solid rgba(251,146,60,0.55); color:#fb923c;",
                     "Criptomoedas", "Ativos", rs_cr["n"], "Valor total", rs_cr["saldo"], rs_cr["var"], rs_cr["rent"], rs_cr["pct"], corpo_cr_html,
-                    investido=rs_cr["inv"], modo_liquido=descontar_ir_cart,
+                    investido=rs_cr["inv"], modo_liquido=descontar_ir_cart, bl=rs_cr["bl"],
                 ),
                 unsafe_allow_html=True,
             )
@@ -17901,7 +18195,7 @@ with tab3:
                 html_card_secao_carteira(
                     "🏢", "background:rgba(56,189,248,0.14); border:1.5px solid rgba(56,189,248,0.55); color:#38bdf8;",
                     "FIIs, ETFs e BDRs", "Ativos", rs_fi["n"], "Valor total", rs_fi["saldo"], rs_fi["var"], rs_fi["rent"], rs_fi["pct"], corpo_fii_html,
-                    investido=rs_fi["inv"], modo_liquido=descontar_ir_cart,
+                    investido=rs_fi["inv"], modo_liquido=descontar_ir_cart, bl=rs_fi["bl"],
                 ),
                 unsafe_allow_html=True,
             )

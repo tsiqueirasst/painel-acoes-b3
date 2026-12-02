@@ -4425,7 +4425,7 @@ def buscar_cotacoes_fx_painel() -> dict:
                         out[chave] = {"valor": valor, "var_pct": var}
         except Exception:
             pass
-    if out["USD"] is None or out["CNY"] is None:
+    if any(out[k] is None or out[k].get("var_pct") is None for k in ("USD", "CNY")):
         try:
             with requests.get(
                 "https://economia.awesomeapi.com.br/json/last/USD-BRL,CNY-BRL", headers=HEADERS, timeout=8
@@ -4433,10 +4433,13 @@ def buscar_cotacoes_fx_painel() -> dict:
                 if resp.status_code == 200:
                     js = resp.json()
                     for chave, k_js in (("USD", "USDBRL"), ("CNY", "CNYBRL")):
-                        if out[chave] is None and isinstance(js.get(k_js), dict):
+                        if isinstance(js.get(k_js), dict):
                             v = float(js[k_js].get("bid") or 0.0)
-                            if v > 0:
-                                out[chave] = {"valor": v, "var_pct": float(js[k_js].get("pctChange") or 0.0)}
+                            pct = float(js[k_js].get("pctChange") or 0.0)
+                            if out[chave] is None and v > 0:
+                                out[chave] = {"valor": v, "var_pct": pct}
+                            elif out[chave] is not None and out[chave].get("var_pct") is None:
+                                out[chave]["var_pct"] = pct
         except Exception:
             pass
     return out
@@ -11086,11 +11089,12 @@ def html_faixa_macro_carteira(
 
     def _mini(icone: str, titulo: str, dica: str, corpo: str, extra_cls: str = "") -> str:
         ico = _SVG_MACRO.get(icone) or _ICONES_CARD.get(icone, "")
+        dica_attr = esc(dica).replace("\n", "&#10;")
         return (
-            f"<div class='pc-card pc-mini {extra_cls}'><div class='pc-top'><span class='pc-ico'>"
+            f"<div class='pc-cell {extra_cls}'><div class='pc-top'><span class='pc-ico'>"
             "<svg width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='#d4d4d4' stroke-width='1.6' "
             f"stroke-linecap='round' stroke-linejoin='round'>{ico}</svg></span>{titulo}</div>"
-            f"<span class='pc-info' title='{esc(dica)}'>ⓘ</span><div class='pc-mbody'>{corpo}</div></div>"
+            f"<span class='pc-info' title='{dica_attr}'>ⓘ</span><div class='pc-mbody'>{corpo}</div></div>"
         )
 
     def _pct_aa(v: float | None, casas: int = 2) -> str:
@@ -11217,22 +11221,33 @@ def html_faixa_macro_carteira(
 
     css = (
         "<style>"
-        ".pc-macro{display:grid;grid-template-columns:repeat(5,minmax(0,1fr)) repeat(2,minmax(0,1.65fr));gap:13px;margin:13px 0 4px;}"
-        ".pc-mini{min-height:100px;padding-right:12px;}"
+        ".pc-macro{display:grid;grid-template-columns:repeat(5,minmax(0,1fr)) repeat(2,minmax(0,1.65fr));"
+        "background:#1e1f21;border:1px solid #5c574b;border-radius:7px;margin:13px 0 8px;color:#e8e8e8;line-height:1.3;}"
+        ".pc-cell{position:relative;padding:10px 14px 12px;border-left:1px solid rgba(92,87,75,.6);min-height:100px;min-width:0;}"
+        ".pc-cell:first-child{border-left:none;}"
         ".pc-mbody{padding-left:0;}"
         ".pc-mbig{font-size:19px;font-weight:700;white-space:nowrap;color:#f1f1f1;}"
         ".pc-msub{font-size:11.5px;color:#a9a9a9;margin-top:3px;}"
         ".pc-msub b{color:#d9d9d9;}"
         ".pc-mvar{font-size:12.5px;font-weight:700;margin-top:3px;white-space:nowrap;}"
-        ".pc-macro-foot{margin:2px 0 6px;padding:0 4px;font-size:12px;color:#a9a9a9;line-height:1.5;}"
+        ".pc-macro-foot{grid-column:1/-1;padding:8px 14px 9px;border-top:1px solid rgba(92,87,75,.6);"
+        "font-size:12px;color:#a9a9a9;line-height:1.5;}"
         ".pc-macro-foot b{color:#d9d9d9;}"
         ".pc-macro-foot .pc-bru-t b{color:#ff6b6b;}"
         ".pc-macro-foot .pc-liq-t b{color:#60a5fa;}"
-        "@media(max-width:1250px){.pc-macro{grid-template-columns:repeat(2,minmax(0,1fr));}.pc-macro .pc-span2{grid-column:span 2;}}"
-        "@media(max-width:560px){.pc-macro{grid-template-columns:1fr;}.pc-macro .pc-span2{grid-column:auto;}}"
+        "@media(max-width:1250px){.pc-macro{grid-template-columns:repeat(2,minmax(0,1fr));}"
+        ".pc-cell,.pc-cell:first-child{border-left:none;border-top:1px solid rgba(92,87,75,.6);}"
+        ".pc-cell:nth-child(-n+2){border-top:none;}"
+        ".pc-macro .pc-span2{grid-column:span 2;}}"
+        "@media(max-width:560px){.pc-macro{grid-template-columns:1fr;}.pc-macro .pc-span2{grid-column:auto;}"
+        ".pc-cell:nth-child(2){border-top:1px solid rgba(92,87,75,.6);}}"
         "</style>"
     )
-    return css + "<div class='pc-macro'>" + c_inf + c_sel + c_cdi + c_usd + c_cny + c_gd + c_gm + "</div>" + foot
+    corpo_final = (
+        "<div class='pc-macro'>" + c_inf + c_sel + c_cdi + c_usd + c_cny + c_gd + c_gm + foot + "</div>"
+    )
+    # uma única linha (sem quebras) e "$" como entidade: evita que o Markdown do Streamlit quebre o HTML ou o trate como LaTeX
+    return (css + corpo_final).replace("\r", "").replace("\n", " ").replace("$", "&#36;")
 
 
 def _escala_eixo(v_min: float, v_max: float) -> tuple[float, float, float]:

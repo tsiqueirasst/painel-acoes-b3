@@ -10526,7 +10526,8 @@ CSS_PAINEL_CARTEIRA = (
     ".pc-sub2{font-size:12.5px;font-weight:600;white-space:nowrap;}"
     ".pc-pill2{display:block;width:fit-content;margin-top:3px;padding:1px 8px;border-radius:10px;font-size:11.5px;font-weight:700;white-space:nowrap;}"
     ".pc-tag{font-size:10.5px;letter-spacing:.3px;text-transform:uppercase;color:#a9a9a9;margin-bottom:2px;}"
-    ".pc-tag.sel{color:#60a5fa;}"
+    ".pc-bru .pc-tag,.pc-bru .pc-lbl{color:#ff6b6b;}"
+    ".pc-liq .pc-tag,.pc-liq .pc-lbl{color:#60a5fa;}"
     ".pc-titulo{font-size:16px;font-weight:700;padding-top:6px;}"
     ".pc-chart{width:100%;height:auto;display:block;font-family:inherit;}"
     ".pc-chart .pc-tip{opacity:0;pointer-events:none;transition:opacity .1s;}"
@@ -10825,8 +10826,8 @@ def html_cards_carteira_bl(
     def _duo(corpo_b: str, corpo_l: str) -> str:
         return (
             "<div class='pc-duo'>"
-            f"<div>{_tag('Bruto', not modo_liquido)}{corpo_b}</div>"
-            f"<div>{_tag('Líquido', modo_liquido)}{corpo_l}</div>"
+            f"<div class='pc-bru'>{_tag('Bruto', not modo_liquido)}{corpo_b}</div>"
+            f"<div class='pc-liq'>{_tag('Líquido', modo_liquido)}{corpo_l}</div>"
             "</div>"
         )
 
@@ -10838,7 +10839,8 @@ def html_cards_carteira_bl(
         )
 
     corpo_pat = _duo(_pat(bru), _pat(liq))
-    corpo_pat += f"<div class='pc-lbl'>Valor investido</div><div class='pc-sub'>R$ {fmt_num(investido)}</div>"
+    inv_html = f"<div class='pc-lbl'>Valor investido</div><div class='pc-sub'>R$ {fmt_num(investido)}</div>"
+    corpo_pat += f"<div class='pc-duo'><div class='pc-bru'>{inv_html}</div><div class='pc-liq'>{inv_html}</div></div>"
     if tem_fgts or tem_cartao:
         if tem_fgts and tem_cartao:
             lbl_aj = "Com FGTS (- Cartão)"
@@ -10848,8 +10850,8 @@ def html_cards_carteira_bl(
             lbl_aj = "Líquido (- Cartão)"
         corpo_pat += (
             "<div class='pc-duo'>"
-            f"<div><div class='pc-lbl'>{lbl_aj}</div><div class='pc-sub2' style='color:#60a5fa;'>R$ {fmt_num(bru['pat_aj'])}</div></div>"
-            f"<div><div class='pc-lbl'>{lbl_aj}</div><div class='pc-sub2' style='color:#60a5fa;'>R$ {fmt_num(liq['pat_aj'])}</div></div>"
+            f"<div class='pc-bru'><div class='pc-lbl'>{lbl_aj}</div><div class='pc-sub2' style='color:#60a5fa;'>R$ {fmt_num(bru['pat_aj'])}</div></div>"
+            f"<div class='pc-liq'><div class='pc-lbl'>{lbl_aj}</div><div class='pc-sub2' style='color:#60a5fa;'>R$ {fmt_num(liq['pat_aj'])}</div></div>"
             "</div>"
         )
 
@@ -10949,9 +10951,14 @@ def _barra_svg(x: float, larg: float, y0: float, y1: float, cor: str, arred_topo
     )
 
 
-def html_grafico_evolucao(labels: list[str], aplicado: list[float], ganho: list[float]) -> str:
-    cor_ap, cor_gn = "#2cb978", "#98e9c1"
-    W, H, ML, MR, MT, MB = 760, 232, 68, 12, 10, 42
+def html_grafico_evolucao(
+    labels: list[str], aplicado: list[float], ganho_bruto: list[float], ganho_liq: list[float],
+    barras_liquido: bool = False,
+) -> str:
+    """Gráfico no estilo do Investidor 10. As barras seguem Bruto ou Líquido; o balão mostra os dois lado a lado."""
+    cor_ap, cor_gn = "#2fc97e", "#98e9c1"
+    ganho = ganho_liq if barras_liquido else ganho_bruto
+    W, H, ML, MR, MT, MB = 760, 270, 68, 12, 10, 42
     # ganho positivo empilha sobre o aplicado; negativo fica abaixo do zero
     topos = [a + max(g, 0.0) for a, g in zip(aplicado, ganho)]
     lo, hi, passo = _escala_eixo(min([min(g, 0.0) for g in ganho] or [0.0]), max(topos or [0.0]))
@@ -10960,14 +10967,16 @@ def html_grafico_evolucao(labels: list[str], aplicado: list[float], ganho: list[
     for i in range(int(round((hi - lo) / passo)) + 1):
         v = lo + i * passo
         partes.append(
-            f"<line x1='{ML}' x2='{W - MR}' y1='{y(v):.1f}' y2='{y(v):.1f}' stroke='{'#8a8a8a' if abs(v) < 1e-6 else '#3d3e41'}' stroke-width='1'/>"
-            f"<text x='{ML - 10}' y='{y(v) + 3.5:.1f}' text-anchor='end' font-size='10.5' fill='#a3a3a3'>{_rotulo_eixo(v)}</text>"
+            f"<line x1='{ML}' x2='{W - MR}' y1='{y(v):.1f}' y2='{y(v):.1f}' stroke='{'#7d7f86' if abs(v) < 1e-6 else '#3a3b40'}' stroke-width='1'/>"
+            f"<text x='{ML - 10}' y='{y(v) + 3.5:.1f}' text-anchor='end' font-size='10.5' fill='#9ea0a8'>{_rotulo_eixo(v)}</text>"
         )
     n = max(1, len(labels))
     slot = (W - ML - MR) / n
-    larg = min(38.0, slot * 0.7)
+    larg = min(40.0, slot * 0.72)
+    passo_lb = max(1, math.ceil(n / 18))
+    tw, th = 238, 148
     tooltips = []
-    for i, (lb, a, g) in enumerate(zip(labels, aplicado, ganho)):
+    for i, (lb, a, g, gb, gl) in enumerate(zip(labels, aplicado, ganho, ganho_bruto, ganho_liq)):
         cx = ML + slot * (i + 0.5)
         x = cx - larg / 2
         barras = _barra_svg(x, larg, y(a), y(0), cor_ap, arred_topo=g <= 0)
@@ -10976,19 +10985,37 @@ def html_grafico_evolucao(labels: list[str], aplicado: list[float], ganho: list[
         elif g < 0:
             barras += _barra_svg(x, larg, y(0), y(g), cor_gn, arred_base=True)
         partes.append(barras)
-        passo_lb = max(1, math.ceil(n / 18))
+        partes.append(f"<line x1='{cx:.1f}' x2='{cx:.1f}' y1='{H - MB}' y2='{H - MB + 4}' stroke='#7d7f86'/>")
         if (n - 1 - i) % passo_lb == 0:
             partes.append(
-                f"<text transform='translate({cx + 4:.1f},{H - MB + 15}) rotate(-40)' text-anchor='end' font-size='10.5' fill='#a3a3a3'>{lb}</text>"
+                f"<text transform='translate({cx + 4:.1f},{H - MB + 16}) rotate(-40)' text-anchor='end' font-size='10.5' fill='#9ea0a8'>{lb}</text>"
             )
-        tx = min(max(cx - 82, ML), W - MR - 164)
+        # balão à esquerda da barra; se não couber, à direita
+        tx = cx - tw - 12 if cx - tw - 12 >= 2 else min(cx + 12, W - tw - 2)
+        c1, c2 = tx + 14, tx + 128
+        tip = [
+            f"<rect x='{tx:.1f}' y='{MT}' width='{tw}' height='{th}' rx='9' fill='#111219' style='filter:drop-shadow(0 5px 10px rgba(0,0,0,.55));'/>",
+            f"<text x='{c1:.1f}' y='{MT + 21}' font-size='13' font-weight='700' fill='#fff'>{lb}</text>",
+            f"<text x='{c1:.1f}' y='{MT + 40}' font-size='10' font-weight='700' fill='#ff6b6b'>BRUTO</text>",
+            f"<text x='{c2:.1f}' y='{MT + 40}' font-size='10' font-weight='700' fill='#60a5fa'>LÍQUIDO</text>",
+        ]
+        linhas = (
+            ("Patrimônio", "#34498f", a + gb, a + gl),
+            ("Valor aplicado", "#22975f", a, a),
+            ("Ganho de Capital", "#17704a", gb, gl),
+        )
+        for j, (nome, cor_q, vb, vl) in enumerate(linhas):
+            ly = MT + 58 + j * 31
+            tip.append(
+                f"<rect x='{c1:.1f}' y='{ly - 8}' width='9' height='9' rx='1.5' fill='{cor_q}'/>"
+                f"<text x='{c1 + 15:.1f}' y='{ly}' font-size='10' fill='#c4c6ce'>{nome}</text>"
+                f"<text x='{c1:.1f}' y='{ly + 15}' font-size='11.5' font-weight='700' fill='#fff'>{_brl_sinal(vb)}</text>"
+                f"<text x='{c2:.1f}' y='{ly + 15}' font-size='11.5' font-weight='700' fill='#fff'>{_brl_sinal(vl)}</text>"
+            )
         tooltips.append(
             f"<g class='pc-col'><rect x='{cx - slot / 2:.1f}' y='{MT}' width='{slot:.1f}' height='{H - MT - MB}' fill='transparent'/>"
-            "<g class='pc-tip'>"
-            f"<rect x='{tx:.1f}' y='{MT}' width='164' height='64' rx='6' fill='#0f1012' stroke='#5c574b'/>"
-            f"<text x='{tx + 10:.1f}' y='{MT + 16}' font-size='11' font-weight='700' fill='#fff'>{lb}</text>"
-            f"<text x='{tx + 10:.1f}' y='{MT + 34}' font-size='11' fill='#d4d4d4'>Aplicado: {_brl_sinal(a)}</text>"
-            f"<text x='{tx + 10:.1f}' y='{MT + 52}' font-size='11' fill='{cor_gn}'>Ganho: {_brl_sinal(g)}</text></g></g>"
+            f"<g class='pc-tip'><line x1='{cx:.1f}' x2='{cx:.1f}' y1='{MT}' y2='{H - MB}' stroke='#8b8d96' stroke-dasharray='4 3'/>"
+            f"{''.join(tip)}</g></g>"
         )
     # áreas de hover por último para o tooltip ficar acima de todas as barras
     partes.extend(tooltips)
@@ -17600,17 +17627,24 @@ with tab3:
             g_esq, g_dir = st.columns([1.5, 1])
             with g_esq:
                 with st.container(border=True):
-                    c_tit, c_per, c_tipo = st.columns([1.7, 1.1, 1.0], vertical_alignment="center")
+                    c_tit, c_per, c_tipo, c_val = st.columns([1.5, 1.2, 1.1, 0.9], vertical_alignment="center")
                     with c_tit:
                         st.markdown("<div class='pc-titulo'>Evolução do Patrimônio</div>", unsafe_allow_html=True)
                     with c_per:
                         periodo_ev = st.selectbox(
                             "Período:", ["Últimos 12 Meses", "Últimos 6 Meses", "Ano Atual", "Desde o Início"],
                             label_visibility="collapsed", key="cart_ev_periodo",
+                            format_func=lambda o: f"📅 {o}",
                         )
                     with c_tipo:
                         tipo_ev = st.selectbox(
                             "Tipo:", ["Todos os tipos"] + tipos_historico, label_visibility="collapsed", key="cart_ev_tipo",
+                            format_func=lambda o: f"💲 {o}",
+                        )
+                    with c_val:
+                        valor_ev = st.selectbox(
+                            "Valores:", ["Bruto", "Líquido"], index=1 if descontar_ir_cart else 0,
+                            label_visibility="collapsed", key=f"cart_ev_valor_{int(bool(descontar_ir_cart))}",
                         )
 
                     lancs_ev = [
@@ -17628,14 +17662,20 @@ with tab3:
                         datas_ev = [pd.to_datetime(l["data"]) for l in lancs_ev]
                         mes_ini = min(min(datas_ev).to_period("M"), mes_atual) if datas_ev else mes_atual
 
-                    labels_mes, vals_aplicado, vals_ganho = [], [], []
+                    labels_mes, vals_aplicado, vals_ganho_bru, vals_ganho_liq = [], [], [], []
                     for mes in pd.period_range(mes_ini, mes_atual, freq="M"):
                         dt_m = hoje_norm_dt if mes == mes_atual else mes.end_time.normalize()
-                        ap_m, sal_m = _valor_carteira_em(lancs_ev, dt_m)
+                        ap_m, sal_bru_m = _valor_carteira_em(lancs_ev, dt_m, False)
+                        _, sal_liq_m = _valor_carteira_em(lancs_ev, dt_m, True)
                         labels_mes.append(mes.strftime("%m/%y"))
                         vals_aplicado.append(ap_m)
-                        vals_ganho.append(sal_m - ap_m)
-                    st.markdown(html_grafico_evolucao(labels_mes, vals_aplicado, vals_ganho), unsafe_allow_html=True)
+                        vals_ganho_bru.append(sal_bru_m - ap_m)
+                        vals_ganho_liq.append(sal_liq_m - ap_m)
+                    vals_ganho = vals_ganho_liq if descontar_ir_cart else vals_ganho_bru
+                    st.markdown(
+                        html_grafico_evolucao(labels_mes, vals_aplicado, vals_ganho_bru, vals_ganho_liq, valor_ev == "Líquido"),
+                        unsafe_allow_html=True,
+                    )
 
             with g_dir:
                 with st.container(border=True):
@@ -17647,6 +17687,7 @@ with tab3:
                             "Ativos na Carteira:", ["Todos os tipos"] + tipos_presentes + ["Por Ativo", "Por Setor"],
                             label_visibility="collapsed", key="cart_rosca_modo",
                         )
+                    ocultar_fgts = val_fgts_cfg > 0 and st.toggle("Tirar FGTS do gráfico", key="cart_rosca_sem_fgts")
                     classe_por_ticker = {t: _classe_ativo(pos) for t, pos in posicoes_rv.items()}
                     classe_por_ticker.update({lt["ticker"]: "Renda Fixa" for lt in lotes_rf_ativos})
                     if val_fgts_cfg > 0:
@@ -17662,6 +17703,8 @@ with tab3:
                             dados_rosca[classe] = dados_rosca.get(classe, 0.0) + v
                     else:
                         dados_rosca = {t: v for t, v in valor_por_ativo_pizza.items() if classe_por_ticker.get(t) == modo_pizza}
+                    if ocultar_fgts:
+                        dados_rosca = {k: v for k, v in dados_rosca.items() if k != "FGTS"}
                     st.markdown(html_rosca_carteira(dados_rosca), unsafe_allow_html=True)
 
             dados_rosca_geral = {}

@@ -17626,6 +17626,12 @@ with tab3:
 
         posicoes_rv = {t: p for t, p in posicoes_carteira.items() if not _eh_renda_fixa(p.get("tipo_ativo", ""))}
         lotes_rf_ativos = consolidar_lotes_rf(st.session_state["lancamentos"])
+        # Investido igual à corretora: quantidade × preço médio arredondado em centavos (cripto mantém o valor exato)
+        for _tk, _p in list(posicoes_rv.items()):
+            if _tk.endswith("-BRL") or "cripto" in str(_p.get("tipo_ativo") or "").lower():
+                continue
+            _pm2 = round(float(_p["pm"]) + 1e-9, 2)
+            posicoes_rv[_tk] = {**_p, "pm": _pm2, "custo": round(float(_p["qtd"]) * _pm2, 2)}
         if not posicoes_rv and not lotes_rf_ativos:
             st.info(
                 "Sua carteira ainda está vazia. Clique em **➕ Adicionar Lançamento** ou abra "

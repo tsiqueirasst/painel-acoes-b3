@@ -10847,10 +10847,9 @@ def html_cards_carteira_bl(
         else:
             lbl_aj = "Líquido (- Cartão)"
         corpo_pat += (
-            f"<div class='pc-lbl'>{lbl_aj}</div>"
             "<div class='pc-duo'>"
-            f"<div class='pc-sub2' style='color:#60a5fa;'>R$ {fmt_num(bru['pat_aj'])}</div>"
-            f"<div class='pc-sub2' style='color:#60a5fa;'>R$ {fmt_num(liq['pat_aj'])}</div>"
+            f"<div><div class='pc-lbl'>{lbl_aj}</div><div class='pc-sub2' style='color:#60a5fa;'>R$ {fmt_num(bru['pat_aj'])}</div></div>"
+            f"<div><div class='pc-lbl'>{lbl_aj}</div><div class='pc-sub2' style='color:#60a5fa;'>R$ {fmt_num(liq['pat_aj'])}</div></div>"
             "</div>"
         )
 
@@ -11172,11 +11171,6 @@ def html_card_secao_carteira(
         f"<span class='cart-sec-stat-lbl'>{html.escape(rotulo_qtd)}</span>"
         f"<span class='cart-sec-stat-val'>{n_itens}</span>"
         "</div>"
-        "<div class='cart-sec-stat'>"
-        f"<span class='cart-sec-stat-lbl'>{html.escape(rotulo_valor)}</span>"
-        f"<span class='cart-sec-stat-val'>R$ {fmt_num(valor)}</span>"
-        "</div>"
-        f"{stat_var}"
         f"{bloco_rent}"
         "<div class='cart-sec-stat'>"
         "<span class='cart-sec-stat-lbl'>% na carteira</span>"

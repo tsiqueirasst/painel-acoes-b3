@@ -10525,7 +10525,7 @@ CSS_PAINEL_CARTEIRA = (
     ".pc-val2{font-size:15px;font-weight:700;white-space:nowrap;}"
     ".pc-sub2{font-size:12.5px;font-weight:600;white-space:nowrap;}"
     ".pc-pill2{display:block;width:fit-content;margin-top:3px;padding:1px 8px;border-radius:10px;font-size:11.5px;font-weight:700;white-space:nowrap;}"
-    ".pc-tag{font-size:10.5px;letter-spacing:.3px;text-transform:uppercase;color:#a9a9a9;margin-bottom:2px;}"
+    ".pc-tag{font-weight:700;font-size:10.5px;letter-spacing:.3px;text-transform:uppercase;color:#a9a9a9;margin-bottom:2px;}"
     ".pc-bru .pc-tag,.pc-bru .pc-lbl{color:#ff6b6b;}"
     ".pc-liq .pc-tag,.pc-liq .pc-lbl{color:#60a5fa;}"
     ".pc-titulo{font-size:16px;font-weight:700;padding-top:6px;}"
@@ -10821,7 +10821,7 @@ def html_cards_carteira_bl(
     cor = lambda v: verde if v >= 0 else vermelho
 
     def _tag(txt: str, selecionado: bool) -> str:
-        return f"<div class='pc-tag{' sel' if selecionado else ''}'>{'● ' if selecionado else ''}{txt}</div>"
+        return f"<div class='pc-tag{' sel' if selecionado else ''}'>{txt}</div>"
 
     def _duo(corpo_b: str, corpo_l: str) -> str:
         return (
@@ -10850,8 +10850,8 @@ def html_cards_carteira_bl(
             lbl_aj = "Líquido (- Cartão)"
         corpo_pat += (
             "<div class='pc-duo'>"
-            f"<div class='pc-bru'><div class='pc-lbl'>{lbl_aj}</div><div class='pc-sub2' style='color:#60a5fa;'>R$ {fmt_num(bru['pat_aj'])}</div></div>"
-            f"<div class='pc-liq'><div class='pc-lbl'>{lbl_aj}</div><div class='pc-sub2' style='color:#60a5fa;'>R$ {fmt_num(liq['pat_aj'])}</div></div>"
+            f"<div class='pc-bru'><div class='pc-lbl'>{lbl_aj}</div><div class='pc-val2' style='color:#2fe6b5;'>R$ {fmt_num(bru['pat_aj'])}</div></div>"
+            f"<div class='pc-liq'><div class='pc-lbl'>{lbl_aj}</div><div class='pc-val2' style='color:#2fe6b5;'>R$ {fmt_num(liq['pat_aj'])}</div></div>"
             "</div>"
         )
 

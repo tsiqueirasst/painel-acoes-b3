@@ -3563,6 +3563,13 @@ def completar_setores_por_empresa(mapa: dict[str, str], tickers: list[str]):
             mapa[tk] = por_raiz[tk[:4]]
 
 
+def _var_i10_valida(v_i10: float | None, v_yf: float | None) -> float | None:
+    """Antes da abertura o Investidor10 zera a variação (0,00%): nesse caso vale a do último pregão (Yahoo)."""
+    if v_i10 is not None and abs(float(v_i10)) <= 0.004 and v_yf is not None and abs(float(v_yf)) > 0.004:
+        return None
+    return v_i10
+
+
 def _fetch_yf(ticker: str) -> tuple[str, dict]:
     try:
         tk = yf.Ticker(f"{ticker}.SA")
@@ -3623,10 +3630,11 @@ def _fetch_yf(ticker: str) -> tuple[str, dict]:
                     c_ult = float(close_s.iloc[-1])
                     c_ant = float(close_s.iloc[-2]) if len(close_s) >= 2 else None
                     prev_ref = None
+                    px_var = px_ref
                     if ult_d_h == hoje_brt_d:
                         prev_ref = c_ant
-                    elif c_ant and abs(px_ref - c_ult) / c_ult <= 0.0005 and (hoje_brt_d.weekday() >= 5 or agora_brt.hour < 10):
-                        prev_ref = c_ant
+                    elif c_ant and (hoje_brt_d.weekday() >= 5 or agora_brt.hour < 10):
+                        px_var, prev_ref = c_ult, c_ant
                     elif fi_pc and float(fi_pc) > 0:
                         fi_pc_f = float(fi_pc)
                         if c_ant and abs(fi_pc_f - c_ant) <= max(0.03, c_ant * 0.005):
@@ -3638,7 +3646,7 @@ def _fetch_yf(ticker: str) -> tuple[str, dict]:
                     else:
                         prev_ref = c_ult
                     if prev_ref and prev_ref > 0:
-                        var_dia_pct = ((px_ref / prev_ref) - 1.0) * 100.0
+                        var_dia_pct = ((px_var / prev_ref) - 1.0) * 100.0
 
                     if len(close_s) >= 6 and float(close_s.iloc[-6]) > 0:
                         ret_5d_pct = ((px_ref / float(close_s.iloc[-6])) - 1.0) * 100.0
@@ -7687,7 +7695,9 @@ def render_grafico_e_tabela_ativo(
                 ) if usou_i10_graf else None
                 var_i10_ref = (base_ativo or {}).get("var_dia_i10")
                 if var_i10_ref is None:
-                    var_i10_ref = dados_i10.get(ticker, {}).get("var_dia_i10")
+                    var_i10_ref = _var_i10_valida(
+                        dados_i10.get(ticker, {}).get("var_dia_i10"), (base_ativo or {}).get("var_dia_pct")
+                    )
                 if var_i10_ref is not None:
                     var_pct_forcado = float(var_i10_ref)
                 cot_i10_ref = (base_ativo or {}).get("cotacao_i10")
@@ -14141,8 +14151,12 @@ def montar_item_completo(a: dict) -> dict:
         "pt_mult_justo": pt_mult_justo,
         "yield_exigido_bazin": yield_bazin_din * 100.0,
         "logo_i10": i10_info.get("logo_i10", ""),
-        "var_dia_pct": i10_info.get("var_dia_i10") if i10_info.get("var_dia_i10") is not None else yf_info.get("var_dia_pct"),
-        "var_dia_i10": i10_info.get("var_dia_i10"),
+        "var_dia_pct": (
+            _var_i10_valida(i10_info.get("var_dia_i10"), yf_info.get("var_dia_pct"))
+            if _var_i10_valida(i10_info.get("var_dia_i10"), yf_info.get("var_dia_pct")) is not None
+            else yf_info.get("var_dia_pct")
+        ),
+        "var_dia_i10": _var_i10_valida(i10_info.get("var_dia_i10"), yf_info.get("var_dia_pct")),
         "cotacao_i10": cot_i10,
         "ret_5d_pct": yf_info.get("ret_5d_pct"),
         "ret_30d_pct": ret_30d_a,

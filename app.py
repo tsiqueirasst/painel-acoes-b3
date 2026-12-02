@@ -12350,11 +12350,63 @@ def modal_sincronizar_pluggy(tickers_acoes: list[str]):
     )
 
     st.markdown(
+        "<span class='pluggy-dlg-host' style='display:none;'></span>"
         "<style>"
+        "div[data-testid='stElementContainer']:has(.pluggy-dlg-host),"
+        "div.element-container:has(.pluggy-dlg-host),"
+        "div[data-testid='stElementContainer']:has(.pluggy-exp-ids-host),"
+        "div.element-container:has(.pluggy-exp-ids-host),"
+        "div[data-testid='stElementContainer']:has(.pluggy-main-btns-host),"
+        "div.element-container:has(.pluggy-main-btns-host),"
+        "div[data-testid='stElementContainer']:has(.pluggy-foot-btns-host),"
+        "div.element-container:has(.pluggy-foot-btns-host){"
+        "display:none!important;margin:0!important;padding:0!important;height:0!important;}"
         "div[data-testid='stElementContainer']:has(input[aria-label='pluggy_item_bridge_input']),"
         "div.element-container:has(input[aria-label='pluggy_item_bridge_input']){"
         "position:fixed!important;left:-9999px!important;top:0!important;width:1px!important;height:1px!important;"
         "opacity:0!important;pointer-events:none!important;overflow:hidden!important;margin:0!important;padding:0!important;}"
+        "div[data-testid='stDialog'] [role='dialog']:has(.pluggy-dlg-host){"
+        "background:linear-gradient(160deg, rgba(10,18,36,0.98) 0%, rgba(8,12,22,0.99) 100%)!important;"
+        "border:1.5px solid rgba(59,130,246,0.42)!important;border-radius:18px!important;"
+        "box-shadow:0 0 32px rgba(37,99,235,0.22)!important;}"
+        "div[data-testid='stVerticalBlock']:has(> div .pluggy-exp-ids-host) [data-testid='stExpander']{"
+        "border:none!important;background:transparent!important;margin:0!important;}"
+        "div[data-testid='stVerticalBlock']:has(> div .pluggy-exp-ids-host) [data-testid='stExpander'] details{"
+        "border:1px solid rgba(59,130,246,0.36)!important;border-radius:12px!important;"
+        "background:rgba(15,23,42,0.68)!important;}"
+        "div[data-testid='stVerticalBlock']:has(> div .pluggy-exp-ids-host) [data-testid='stExpander'] details > summary{"
+        "padding:11px 16px!important;font-weight:600!important;color:#f1f5f9!important;}"
+        "div[data-testid='stHorizontalBlock']:has(.pluggy-main-btns-host){gap:14px!important;}"
+        "div[data-testid='stHorizontalBlock']:has(.pluggy-main-btns-host) [data-testid='stColumn']:nth-child(1) button{"
+        "position:relative!important;background:linear-gradient(90deg, #0284c7 0%, #2563eb 100%)!important;"
+        "border:1.5px solid #38bdf8!important;border-radius:12px!important;min-height:48px!important;"
+        "font-size:15px!important;font-weight:700!important;color:#ffffff!important;"
+        "box-shadow:0 0 18px rgba(14,165,233,0.48)!important;transition:all 0.15s ease!important;}"
+        "div[data-testid='stHorizontalBlock']:has(.pluggy-main-btns-host) [data-testid='stColumn']:nth-child(1) button:hover{"
+        "filter:brightness(1.1)!important;box-shadow:0 0 22px rgba(14,165,233,0.7)!important;}"
+        "div[data-testid='stHorizontalBlock']:has(.pluggy-main-btns-host) [data-testid='stColumn']:nth-child(1) button::after,"
+        "div[data-testid='stHorizontalBlock']:has(.pluggy-main-btns-host) [data-testid='stColumn']:nth-child(2) button::after{"
+        "content:'›';position:absolute;right:16px;font-size:20px;line-height:1;opacity:0.82;}"
+        "div[data-testid='stHorizontalBlock']:has(.pluggy-main-btns-host) [data-testid='stColumn']:nth-child(2) button{"
+        "position:relative!important;background:linear-gradient(135deg, rgba(16,32,64,0.92) 0%, rgba(8,14,28,0.98) 100%)!important;"
+        "border:1.5px solid rgba(59,130,246,0.72)!important;border-radius:12px!important;min-height:48px!important;"
+        "font-size:15px!important;font-weight:700!important;color:#f8fafc!important;"
+        "box-shadow:0 0 14px rgba(37,99,235,0.28)!important;transition:all 0.15s ease!important;}"
+        "div[data-testid='stHorizontalBlock']:has(.pluggy-main-btns-host) [data-testid='stColumn']:nth-child(2) button:hover{"
+        "border-color:#60a5fa!important;box-shadow:0 0 18px rgba(59,130,246,0.5)!important;color:#ffffff!important;}"
+        "div[data-testid='stHorizontalBlock']:has(.pluggy-foot-btns-host){gap:14px!important;}"
+        "div[data-testid='stHorizontalBlock']:has(.pluggy-foot-btns-host) [data-testid='stColumn']:nth-child(1) button{"
+        "background:rgba(15,23,42,0.85)!important;border:1px solid rgba(148,163,184,0.3)!important;"
+        "border-radius:12px!important;min-height:44px!important;font-weight:600!important;color:#e2e8f0!important;}"
+        "div[data-testid='stHorizontalBlock']:has(.pluggy-foot-btns-host) [data-testid='stColumn']:nth-child(1) button:hover{"
+        "border-color:rgba(148,163,184,0.55)!important;background:rgba(30,41,59,0.9)!important;}"
+        "div[data-testid='stHorizontalBlock']:has(.pluggy-foot-btns-host) [data-testid='stColumn']:nth-child(2) button{"
+        "background:linear-gradient(135deg, rgba(36,16,68,0.85) 0%, rgba(16,10,28,0.98) 100%)!important;"
+        "border:1.5px solid rgba(168,85,247,0.72)!important;border-radius:12px!important;"
+        "min-height:44px!important;font-weight:600!important;color:#f3e8ff!important;"
+        "box-shadow:0 0 14px rgba(147,51,234,0.30)!important;transition:all 0.15s ease!important;}"
+        "div[data-testid='stHorizontalBlock']:has(.pluggy-foot-btns-host) [data-testid='stColumn']:nth-child(2) button:hover{"
+        "border-color:#c084fc!important;box-shadow:0 0 18px rgba(168,85,247,0.5)!important;color:#ffffff!important;}"
         "</style>",
         unsafe_allow_html=True,
     )
@@ -12429,7 +12481,6 @@ def modal_sincronizar_pluggy(tickers_acoes: list[str]):
         _salvar_item_ids_pluggy(todos_item_ids)
         item_ids_salvos = todos_item_ids
 
-    st.markdown("##### 🏦 Bancos e Corretoras Conectados")
     if items_pluggy:
         cards_bancos = []
         for it in items_pluggy:
@@ -12439,14 +12490,20 @@ def modal_sincronizar_pluggy(tickers_acoes: list[str]):
             it_id_cur = str(it.get("id") or "")
             status_cor = "#22c55e" if banco_status in ("UPDATED", "COMPLETED") else ("#ef4444" if "ERROR" in banco_status else "#f59e0b")
             cards_bancos.append(
-                f"<span style='display:inline-flex; align-items:center; gap:6px; padding:4px 10px; border-radius:8px; "
-                f"background:rgba(255,255,255,0.04); border:1px solid rgba(255,255,255,0.12); font-size:12.5px;' title='Item ID: {html.escape(it_id_cur)}'>"
-                f"<span style='width:8px; height:8px; border-radius:50%; background:{status_cor};'></span>"
-                f"<strong>{html.escape(banco_nm)}</strong> ({html.escape(banco_status)}) · <code style='font-size:11px;'>{html.escape(it_id_cur[:8])}…</code>"
+                f"<span style='display:inline-flex; align-items:center; gap:8px; padding:6px 14px; border-radius:999px; "
+                f"background:rgba(255,255,255,0.05); border:1px solid rgba(148,163,184,0.22); font-size:12.5px;' title='Item ID: {html.escape(it_id_cur)}'>"
+                f"<span style='width:8px; height:8px; border-radius:50%; background:{status_cor}; box-shadow:0 0 6px {status_cor};'></span>"
+                f"<strong style='color:#f8fafc;'>{html.escape(banco_nm)}</strong> <span style='opacity:0.85;'>({html.escape(banco_status)})</span>"
+                f"<span style='opacity:0.45;'>-</span><code style='font-size:11.5px; background:transparent; padding:0; color:#cbd5e1;'>{html.escape(it_id_cur[:8])}…</code>"
                 f"</span>"
             )
         st.markdown(
-            f"<div style='display:flex; flex-wrap:wrap; gap:8px; margin-bottom:10px;'>{''.join(cards_bancos)}</div>",
+            "<div style='background:rgba(12,20,38,0.78); border:1px solid rgba(59,130,246,0.32); border-radius:14px; padding:13px 16px; margin-bottom:10px;'>"
+            "<div style='font-size:13.5px; font-weight:700; color:#f1f5f9; margin-bottom:10px; display:flex; align-items:center; gap:8px;'>"
+            "<span>🏛️</span><span>Bancos e Corretoras Conectados</span>"
+            "</div>"
+            f"<div style='display:flex; flex-wrap:wrap; gap:10px;'>{''.join(cards_bancos)}</div>"
+            "</div>",
             unsafe_allow_html=True,
         )
     else:
@@ -12458,36 +12515,59 @@ def modal_sincronizar_pluggy(tickers_acoes: list[str]):
     for err_i in errs_items:
         st.warning(err_i)
 
-    with st.expander("🆔 Gerenciar Item IDs manualmente (Meu Pluggy / Dashboard Pluggy)", expanded=not bool(items_pluggy)):
-        st.markdown(
-            "<div style='font-size:12.5px; line-height:1.5; opacity:0.9; margin-bottom:8px;'>"
-            "<strong>Por que isso é necessário no plano gratuito?</strong> A Pluggy bloqueia a listagem automática de conexões (<code>GET /v2/items</code>) "
-            "em contas gratuitas / <em>Meu Pluggy</em>. Para sincronizar:<br>"
-            "1. Conecte seus bancos (Nubank, PicPay, Banco BV, etc.) em <a href='https://meu.pluggy.ai' target='_blank' style='color:#60a5fa;'>meu.pluggy.ai ↗</a>.<br>"
-            "2. Em <a href='https://dashboard.pluggy.ai' target='_blank' style='color:#60a5fa;'>dashboard.pluggy.ai ↗</a> → <strong>Applications</strong> → sua aplicação → <strong>Demo</strong> → <strong>Connect Account</strong> → escolha <strong>MeuPluggy</strong> e faça login.<br>"
-            "3. Em <strong>Connected Items</strong>, copie cada <strong>Item ID</strong> (UUID) e cole abaixo (ou use o botão <em>Conectar Novo Banco / Corretora</em> escolhendo <strong>MeuPluggy</strong>)."
-            "</div>",
-            unsafe_allow_html=True,
-        )
-        c_id_in, c_id_btn = st.columns([3.0, 1.1], vertical_alignment="bottom")
-        with c_id_in:
-            novos_ids_txt = st.text_area(
-                "Item IDs conectados (um por linha ou separados por vírgula):",
-                value="\n".join(item_ids_salvos),
-                height=78,
-                placeholder="Ex: e062ab2b-9006-4c3a-9c56-1234567890ab",
-                key="pluggy_item_ids_input",
+    with st.container():
+        st.markdown("<span class='pluggy-exp-ids-host' style='display:none;'></span>", unsafe_allow_html=True)
+        with st.expander("📄 Gerenciar Item IDs manualmente (Meu Pluggy / Dashboard Pluggy)", expanded=not bool(items_pluggy)):
+            st.markdown(
+                "<div style='font-size:12.5px; line-height:1.5; opacity:0.9; margin-bottom:8px;'>"
+                "<strong>Por que isso é necessário no plano gratuito?</strong> A Pluggy bloqueia a listagem automática de conexões (<code>GET /v2/items</code>) "
+                "em contas gratuitas / <em>Meu Pluggy</em>. Para sincronizar:<br>"
+                "1. Conecte seus bancos (Nubank, PicPay, Banco BV, etc.) em <a href='https://meu.pluggy.ai' target='_blank' style='color:#60a5fa;'>meu.pluggy.ai ↗</a>.<br>"
+                "2. Em <a href='https://dashboard.pluggy.ai' target='_blank' style='color:#60a5fa;'>dashboard.pluggy.ai ↗</a> → <strong>Applications</strong> → sua aplicação → <strong>Demo</strong> → <strong>Connect Account</strong> → escolha <strong>MeuPluggy</strong> e faça login.<br>"
+                "3. Em <strong>Connected Items</strong>, copie cada <strong>Item ID</strong> (UUID) e cole abaixo (ou use o botão <em>Conectar Novo Banco / Corretora</em> escolhendo <strong>MeuPluggy</strong>)."
+                "</div>",
+                unsafe_allow_html=True,
             )
-        with c_id_btn:
-            if st.button("💾 Salvar IDs", use_container_width=True, key="pluggy_btn_save_ids"):
-                extraidos = [x.lower() for x in _UUID_PLUGGY_RE.findall(novos_ids_txt or "")]
-                _salvar_item_ids_pluggy(extraidos)
-                st.session_state.pop("_pluggy_preview_investimentos", None)
-                st.success(f"{len(extraidos)} Item ID(s) salvo(s)!")
-                st.rerun()
+            c_id_in, c_id_btn = st.columns([3.0, 1.1], vertical_alignment="bottom")
+            with c_id_in:
+                novos_ids_txt = st.text_area(
+                    "Item IDs conectados (um por linha ou separados por vírgula):",
+                    value="\n".join(item_ids_salvos),
+                    height=78,
+                    placeholder="Ex: e062ab2b-9006-4c3a-9c56-1234567890ab",
+                    key="pluggy_item_ids_input",
+                )
+            with c_id_btn:
+                if st.button("💾 Salvar IDs", use_container_width=True, key="pluggy_btn_save_ids"):
+                    extraidos = [x.lower() for x in _UUID_PLUGGY_RE.findall(novos_ids_txt or "")]
+                    _salvar_item_ids_pluggy(extraidos)
+                    st.session_state.pop("_pluggy_preview_investimentos", None)
+                    st.success(f"{len(extraidos)} Item ID(s) salvo(s)!")
+                    st.rerun()
 
-    c_btn_conn, c_btn_sync = st.columns([1.3, 1.0])
+    opcoes_filtro_of = ["🌐 Puxar Tudo", "🏦 Somente CDB (Renda Fixa)", "📈 Somente Ações"]
+    if hasattr(st, "segmented_control"):
+        filtro_of_sel = st.segmented_control(
+            "O que deseja puxar do Open Finance:",
+            options=opcoes_filtro_of,
+            default=opcoes_filtro_of[0],
+            key="pluggy_filtro_tipo",
+            width="stretch",
+        )
+        if not filtro_of_sel:
+            filtro_of_sel = opcoes_filtro_of[0]
+    else:
+        filtro_of_sel = st.radio(
+            "O que deseja puxar do Open Finance:",
+            options=opcoes_filtro_of,
+            index=0,
+            horizontal=True,
+            key="pluggy_filtro_tipo",
+        )
+
+    c_btn_conn, c_btn_sync = st.columns(2, gap="medium")
     with c_btn_conn:
+        st.markdown("<span class='pluggy-main-btns-host' style='display:none;'></span>", unsafe_allow_html=True)
         abrir_conector = st.button("🔗 Conectar Novo Banco / Corretora", type="primary", use_container_width=True, key="pluggy_btn_open_conn")
     with c_btn_sync:
         disparar_sync = st.button("⚡ Puxar Investimentos", use_container_width=True, key="pluggy_btn_sync")
@@ -12752,17 +12832,34 @@ def modal_sincronizar_pluggy(tickers_acoes: list[str]):
             )
         else:
             set_acoes_b3 = set(tickers_acoes)
-            novos_itens, novos_proventos_of = _converter_investimentos_pluggy(raw_invs, set_acoes_b3)
+            novos_itens_raw, novos_proventos_raw = _converter_investimentos_pluggy(raw_invs, set_acoes_b3)
+            if filtro_of_sel.startswith("🏦"):
+                novos_itens = [x for x in novos_itens_raw if _eh_renda_fixa(x.get("tipo_ativo", ""))]
+                novos_proventos_of = []
+            elif filtro_of_sel.startswith("📈"):
+                novos_itens = [x for x in novos_itens_raw if x.get("tipo_ativo") == "Ações"]
+                tks_acoes_of = {x["ticker"] for x in novos_itens}
+                novos_proventos_of = [p for p in novos_proventos_raw if p.get("ticker") in tks_acoes_of]
+            else:
+                novos_itens = novos_itens_raw
+                novos_proventos_of = novos_proventos_raw
+
             if not novos_itens and not novos_proventos_of:
-                st.warning(
-                    f"A Pluggy retornou {len(raw_invs)} registro(s), mas nenhum com saldo ativo de Renda Fixa ou ticker da B3 reconhecido."
-                )
+                if novos_itens_raw or novos_proventos_raw:
+                    st.warning(
+                        f"A Pluggy retornou {len(novos_itens_raw)} lançamento(s), mas nenhum corresponde ao filtro **{filtro_of_sel}**. "
+                        "Selecione outra opção acima (ex: **🌐 Puxar Tudo**)."
+                    )
+                else:
+                    st.warning(
+                        f"A Pluggy retornou {len(raw_invs)} registro(s), mas nenhum com saldo ativo de Renda Fixa ou ticker da B3 reconhecido."
+                    )
             else:
                 n_rv = sum(1 for x in novos_itens if not _eh_renda_fixa(x.get("tipo_ativo", "")))
                 n_rf = sum(1 for x in novos_itens if _eh_renda_fixa(x.get("tipo_ativo", "")))
                 msg_prov_of = f" · 💰 {len(novos_proventos_of)} Provento(s) do histórico" if novos_proventos_of else ""
 
-                st.markdown(f"##### 📋 {len(novos_itens)} Lançamento(s) Encontrado(s) — {n_rv} Renda Variável · {n_rf} Renda Fixa{msg_prov_of}")
+                st.markdown(f"##### 📋 {len(novos_itens)} Lançamento(s) Encontrado(s) ({filtro_of_sel}) — {n_rv} Renda Variável · {n_rf} Renda Fixa{msg_prov_of}")
                 df_prev = pd.DataFrame([
                     {
                         "Data": x["data"],
@@ -12778,25 +12875,63 @@ def modal_sincronizar_pluggy(tickers_acoes: list[str]):
                 ])
                 st.dataframe(df_prev, use_container_width=True, height=210)
 
-                modo_mescla = st.radio(
-                    "Como deseja atualizar sua carteira:",
-                    [
+                if filtro_of_sel.startswith("🏦"):
+                    op_mescla_of = [
+                        "Mesclar apenas Renda Fixa (CDBs) com a carteira atual (preserva suas Ações)",
+                        "Substituir apenas os lançamentos de Renda Fixa (preserva suas Ações)",
+                    ]
+                elif filtro_of_sel.startswith("📈"):
+                    op_mescla_of = [
+                        "Mesclar apenas Ações com a carteira atual (evita duplicatas)",
+                        "Substituir apenas as Ações da carteira (preserva seus CDBs/Renda Fixa e demais classes)",
+                    ]
+                else:
+                    op_mescla_of = [
                         "Adicionar / Atualizar apenas Renda Fixa (CDBs) — preserva Preço Médio histórico das ações da B3",
                         "Mesclar tudo com a carteira atual (evitando duplicatas exatas)",
                         "Substituir todos os lançamentos da carteira",
-                    ],
+                    ]
+
+                modo_mescla = st.radio(
+                    "Como deseja atualizar sua carteira:",
+                    op_mescla_of,
                     index=0,
                     key="pluggy_modo_mescla",
                 )
 
                 if st.button("✅ Confirmar e Salvar na Minha Carteira", type="primary", use_container_width=True, key="pluggy_btn_confirm_save"):
                     cart_atual = list(st.session_state.get("lancamentos", []))
-                    if modo_mescla.startswith("Adicionar / Atualizar apenas Renda Fixa"):
+                    if modo_mescla.startswith("Adicionar / Atualizar apenas Renda Fixa") or modo_mescla.startswith("Mesclar apenas Renda Fixa"):
                         cart_rv = [x for x in cart_atual if not _eh_renda_fixa(x.get("tipo_ativo", ""))]
                         itens_rf = [x for x in novos_itens if _eh_renda_fixa(x.get("tipo_ativo", ""))]
                         cart_rf_ant = [x for x in cart_atual if _eh_renda_fixa(x.get("tipo_ativo", ""))]
                         rf_mesclado, _, _ = _mesclar_lancamentos(cart_rf_ant, itens_rf)
                         st.session_state["lancamentos"] = cart_rv + rf_mesclado
+                    elif modo_mescla.startswith("Substituir apenas os lançamentos de Renda Fixa"):
+                        cart_nao_rf = [x for x in cart_atual if not _eh_renda_fixa(x.get("tipo_ativo", ""))]
+                        itens_rf = [x for x in novos_itens if _eh_renda_fixa(x.get("tipo_ativo", ""))]
+                        st.session_state["lancamentos"] = cart_nao_rf + itens_rf
+                    elif modo_mescla.startswith("Mesclar apenas Ações"):
+                        st.session_state["lancamentos"], _, _ = _mesclar_lancamentos(cart_atual, novos_itens)
+                        atuais_p = list(st.session_state.get("proventos_open_finance", []))
+                        vistos_p = {(str(p.get("ticker") or ""), str(p.get("data") or ""), round(float(p.get("valor") or 0.0), 2)) for p in atuais_p}
+                        for p_nv in novos_proventos_of:
+                            ch_p = (p_nv["ticker"], p_nv["data"], round(p_nv["valor"], 2))
+                            if ch_p not in vistos_p:
+                                atuais_p.append(p_nv)
+                                vistos_p.add(ch_p)
+                        st.session_state["proventos_open_finance"] = atuais_p
+                    elif modo_mescla.startswith("Substituir apenas as Ações"):
+                        cart_nao_ac = [x for x in cart_atual if x.get("tipo_ativo", "Ações") != "Ações"]
+                        st.session_state["lancamentos"] = cart_nao_ac + novos_itens
+                        atuais_p = list(st.session_state.get("proventos_open_finance", []))
+                        vistos_p = {(str(p.get("ticker") or ""), str(p.get("data") or ""), round(float(p.get("valor") or 0.0), 2)) for p in atuais_p}
+                        for p_nv in novos_proventos_of:
+                            ch_p = (p_nv["ticker"], p_nv["data"], round(p_nv["valor"], 2))
+                            if ch_p not in vistos_p:
+                                atuais_p.append(p_nv)
+                                vistos_p.add(ch_p)
+                        st.session_state["proventos_open_finance"] = atuais_p
                     elif modo_mescla.startswith("Mesclar tudo"):
                         st.session_state["lancamentos"], _, _ = _mesclar_lancamentos(cart_atual, novos_itens)
                         atuais_p = list(st.session_state.get("proventos_open_finance", []))
@@ -12818,14 +12953,15 @@ def modal_sincronizar_pluggy(tickers_acoes: list[str]):
                     st.rerun()
 
     st.markdown("---")
-    c_m_fechar, c_m_reset = st.columns([2.0, 1.0])
+    c_m_fechar, c_m_reset = st.columns(2, gap="medium")
     with c_m_fechar:
-        if st.button("Fechar", use_container_width=True, key="pluggy_btn_fechar_modal"):
+        st.markdown("<span class='pluggy-foot-btns-host' style='display:none;'></span>", unsafe_allow_html=True)
+        if st.button("✖️ Fechar", use_container_width=True, key="pluggy_btn_fechar_modal"):
             st.session_state.pop("_pluggy_preview_investimentos", None)
             st.session_state.pop("_pluggy_preview_erros", None)
             st.rerun()
     with c_m_reset:
-        if st.button("Trocar Chaves da Pluggy", use_container_width=True, key="pluggy_btn_reset_creds"):
+        if st.button("🔌 Trocar Chaves da Pluggy", use_container_width=True, key="pluggy_btn_reset_creds"):
             st.session_state["pluggy_client_id"] = ""
             st.session_state["pluggy_client_secret"] = ""
             st.session_state.pop("_pluggy_preview_investimentos", None)

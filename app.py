@@ -16968,27 +16968,17 @@ with tab3:
     if not usuario_atual:
         render_tela_login(key_prefix="tab_cart")
     else:
-        if "cart_modo_ir_flag" not in st.session_state:
-            st.session_state["cart_modo_ir_flag"] = True
-        descontar_ir_cart = bool(st.session_state["cart_modo_ir_flag"])
+        # Bruto e Líquido são exibidos juntos em toda a aba; esta flag só define a visão
+        # "principal" (gráfico, rosca, totais das seções e Renda Fixa): Líquido.
+        descontar_ir_cart = True
         st.markdown(CSS_TOPO_CARTEIRA, unsafe_allow_html=True)
 
-        c_cart_hdr, c_cart_limp, c_cart_b1, c_cart_b2 = st.columns([1.9, 0.8, 1.05, 1.05], gap="small", vertical_alignment="center")
+        c_cart_hdr, c_cart_limp = st.columns([2.9, 0.8], gap="small", vertical_alignment="center")
         with c_cart_hdr:
             st.markdown(html_cabecalho_carteira(usuario_atual), unsafe_allow_html=True)
         with c_cart_limp:
             if st.button("🧹 Limpar Tudo", key="cart_btn_limpar_tudo_top", type="secondary", use_container_width=True, disabled=not bool(st.session_state.get("lancamentos"))):
                 modal_confirmar_limpar_tudo()
-        with c_cart_b1:
-            if st.button("💧 Líquido (c/ IR descontado)", key="cart_btn_ir_liq", type="primary" if descontar_ir_cart else "secondary", use_container_width=True):
-                if not descontar_ir_cart:
-                    st.session_state["cart_modo_ir_flag"] = True
-                    st.rerun()
-        with c_cart_b2:
-            if st.button("💰 Bruto (s/ desconto de IR)", key="cart_btn_ir_bruto", type="primary" if not descontar_ir_cart else "secondary", use_container_width=True):
-                if descontar_ir_cart:
-                    st.session_state["cart_modo_ir_flag"] = False
-                    st.rerun()
 
         # Cards colapsáveis lado a lado: FGTS & Cartão de Crédito + Lançamentos
         val_fgts_atual = float(st.session_state.get("cart_valor_fgts", 0.0) or 0.0)

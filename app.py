@@ -738,6 +738,8 @@ def carregar_dados_usuario_nuvem(email: str):
         st.session_state["proventos_open_finance"] = provs_of if isinstance(provs_of, list) else []
         st.session_state["cart_valor_fgts"] = float(u.get("valor_fgts", 0.0) or 0.0)
         st.session_state["cart_valor_cartao"] = float(u.get("valor_cartao", 0.0) or 0.0)
+        st.session_state["input_fgts_manual"] = st.session_state["cart_valor_fgts"]
+        st.session_state["input_cc_manual"] = st.session_state["cart_valor_cartao"]
         st.session_state["nuvem_carregada_para"] = email.lower()
     except Exception:
         st.warning("Não foi possível carregar dados da nuvem. Confira seu GITHUB_TOKEN e GIST_ID nos Secrets.")
@@ -16605,12 +16607,19 @@ with tab3:
                     "O valor de **FGTS** é somado ao seu Patrimônio Total (ativo garantidor). "
                     "O valor de **Cartão de Crédito** (fatura em aberto/fechada) é subtraído do Patrimônio Total como passivo de curto prazo."
                 )
+                _sync_cc = st.session_state.pop("_sync_input_cc_of", None)
+                if _sync_cc is not None:
+                    st.session_state["input_cc_manual"] = float(_sync_cc)
+                elif "input_cc_manual" not in st.session_state:
+                    st.session_state["input_cc_manual"] = val_cartao_atual
+                if "input_fgts_manual" not in st.session_state:
+                    st.session_state["input_fgts_manual"] = val_fgts_atual
+
                 c_fgts_inp, c_cc_inp, c_of_auto = st.columns([1.1, 1.1, 1.2], gap="medium", vertical_alignment="bottom")
                 with c_fgts_inp:
                     novo_fgts = st.number_input(
                         "🏦 Saldo do FGTS (R$):",
                         min_value=0.0,
-                        value=val_fgts_atual,
                         step=500.0,
                         format="%.2f",
                         key="input_fgts_manual",
@@ -16620,7 +16629,6 @@ with tab3:
                     novo_cc = st.number_input(
                         "💳 Fatura do Cartão de Crédito (R$):",
                         min_value=0.0,
-                        value=val_cartao_atual,
                         step=100.0,
                         format="%.2f",
                         key="input_cc_manual",
@@ -16638,14 +16646,19 @@ with tab3:
                                 if ak_c:
                                     tot_cc_of, det_cc_of = _pluggy_buscar_faturas_cartao(ak_c, i_ids_c)
                                     if tot_cc_of > 0:
-                                        st.session_state["cart_valor_cartao"] = tot_cc_of
+                                        st.session_state["cart_valor_cartao"] = float(tot_cc_of)
+                                        st.session_state["_sync_input_cc_of"] = float(tot_cc_of)
+                                        st.session_state["_cc_of_feedback"] = f"Faturas encontradas: R$ {fmt_num(tot_cc_of)} ({', '.join(det_cc_of)})"
                                         salvar_dados_usuario_nuvem()
-                                        st.success(f"Faturas encontradas: R$ {fmt_num(tot_cc_of)} ({', '.join(det_cc_of)})")
                                         st.rerun()
                                     else:
                                         st.info("Nenhuma fatura de cartão em aberto retornada pelos bancos conectados.")
                                 else:
                                     st.error("Erro ao autenticar no Open Finance.")
+
+                _cc_fb_msg = st.session_state.pop("_cc_of_feedback", None)
+                if _cc_fb_msg:
+                    st.success(_cc_fb_msg)
 
                 if novo_fgts != val_fgts_atual or novo_cc != val_cartao_atual:
                     st.session_state["cart_valor_fgts"] = float(novo_fgts)

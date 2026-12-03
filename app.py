@@ -3,6 +3,7 @@ import gc
 import hashlib
 import hmac
 import html
+from decimal import Decimal, ROUND_FLOOR, ROUND_HALF_UP
 import inspect
 import io
 import json
@@ -25,6 +26,7 @@ import unicodedata
 import pandas as pd
 import plotly.graph_objects as go
 import requests
+from requests.adapters import HTTPAdapter
 import streamlit as st
 import streamlit.components.v1 as components
 import yfinance as yf
@@ -102,14 +104,17 @@ def _criar_estado_persistente(_v: int = 5) -> dict:
     """
     miss = object()
     limites = {
-        "yf": (1200, 900), "yf_leve": (1200, 900), "i10": (1200, 900), "news": (1200, 86400),
-        "fund_det": (120, 3600), "divs_cart": (60, 1800), "divs_at": (80, 1800),
-        "cambio": (8, 86400), "setores_id": (60, 86400), "i10_chart": (50, 300),
-        "ohlcv": (35, 180), "hist_fund": (25, 900), "selic": (8, 43200),
+        "yf": (600, 900), "yf_leve": (600, 900), "i10": (600, 900), "news": (450, 14400),
+        "fund_det": (60, 3600), "divs_cart": (40, 1800), "divs_at": (50, 1800),
+        "cambio": (6, 86400), "setores_id": (50, 86400), "i10_chart": (25, 300),
+        "ohlcv": (15, 180), "hist_fund": (12, 900), "selic": (8, 43200),
+        "cvm_doc": (6, 86400),
     }
     return {
         "miss": miss,
         "caches": {k: _BoundedTTLCache(mx, ttl, miss) for k, (mx, ttl) in limites.items()},
+        "cvm_lock": threading.Lock(),
+        "cvm_locks": {},
         "setores": {
             "lock": threading.Lock(),
             "thread": None,
@@ -142,6 +147,7 @@ _CACHE_I10_CHART = _ESTADO["caches"]["i10_chart"]
 _CACHE_OHLCV = _ESTADO["caches"]["ohlcv"]
 _CACHE_HIST_FUND = _ESTADO["caches"]["hist_fund"]
 _CACHE_SELIC = _ESTADO["caches"]["selic"]
+_CACHE_CVM_DOC = _ESTADO["caches"]["cvm_doc"]
 
 _TODAS_CACHES_MEMORIA = (
     _CACHE_YF,
@@ -157,7 +163,23 @@ _TODAS_CACHES_MEMORIA = (
     _CACHE_OHLCV,
     _CACHE_HIST_FUND,
     _CACHE_SELIC,
+    _CACHE_CVM_DOC,
 )
+
+_HTTP_SESS_LOCAL = threading.local()
+
+
+def _get_http_session() -> requests.Session:
+    """Sessão HTTP por thread com pool keep-alive para reutilizar conexões TCP/TLS."""
+    sess = getattr(_HTTP_SESS_LOCAL, "sess", None)
+    if sess is None:
+        sess = requests.Session()
+        adapter = HTTPAdapter(pool_connections=16, pool_maxsize=16)
+        sess.mount("https://", adapter)
+        sess.mount("http://", adapter)
+        sess.headers.update(HEADERS)
+        _HTTP_SESS_LOCAL.sess = sess
+    return sess
 
 
 def _limpar_caches_memoria():
@@ -430,7 +452,7 @@ class _BackgroundLoader:
                     _CACHE_YF.set(tk_r, dados_r, ttl=None if dados_r else TTL_FALHA_YAHOO)
                     self._avancar(2.0)
 
-                _executar_lote_cancelavel_bg(self.falt_yf, _w_yf, 4, _on_yf, self.cancel_ev)
+                _executar_lote_cancelavel_bg(self.falt_yf, _w_yf, 6, _on_yf, self.cancel_ev)
 
             if self.falt_i10 and not self.cancel_ev.is_set():
                 self._set_etapa("Investidor10", self.n_i10)
@@ -446,7 +468,7 @@ class _BackgroundLoader:
                     _CACHE_I10.set(tk_r, dados_r, ttl=None if dados_r else TTL_FALHA_YAHOO)
                     self._avancar(2.0)
 
-                _executar_lote_cancelavel_bg(self.falt_i10, _w_i10, 4, _on_i10, self.cancel_ev)
+                _executar_lote_cancelavel_bg(self.falt_i10, _w_i10, 6, _on_i10, self.cancel_ev)
 
             if self.falt_nw and not self.cancel_ev.is_set():
                 self._set_etapa("Notícias", self.n_nw)
@@ -459,14 +481,14 @@ class _BackgroundLoader:
                     _guardar_noticias(tk_r, itens_r)
                     self._avancar(1.5)
 
-                _executar_lote_cancelavel_bg(self.falt_nw, _w_nw, 4, _on_nw, self.cancel_ev)
+                _executar_lote_cancelavel_bg(self.falt_nw, _w_nw, 6, _on_nw, self.cancel_ev)
         finally:
             with self._lock:
                 self.done = True
             gc.collect()
 
 
-@st.fragment(run_every=timedelta(seconds=1.2))
+@st.fragment(run_every=timedelta(seconds=1.5))
 def _frag_progresso_bg():
     job_f = st.session_state.get("_bg_job")
     if job_f is None or job_f.cancelled:
@@ -1408,7 +1430,7 @@ def _fetch_noticias_worker(ticker: str, cancel_ev: threading.Event | None = None
             params = {"q": q_str, "hl": "pt-BR", "gl": "BR", "ceid": "BR:pt-419"}
             conteudo = None
             for tentativa in range(3):
-                with requests.get(url, params=params, headers=HEADERS, timeout=6) as resp:
+                with _get_http_session().get(url, params=params, headers=HEADERS, timeout=6) as resp:
                     if resp.status_code in (429, 503) and tentativa < 2:
                         espera = 2.0 * (tentativa + 1)
                     else:
@@ -1503,8 +1525,7 @@ def buscar_noticias_lote(tickers_tuple: tuple[str, ...], _v: int = 3, on_step=No
             if on_step:
                 on_step()
 
-        _executar_lote_cancelavel(faltantes, _one, max_workers=4, on_item=_on_item_nw)
-        gc.collect()
+        _executar_lote_cancelavel(faltantes, _one, max_workers=6, on_item=_on_item_nw)
     return out
 
 
@@ -1924,7 +1945,7 @@ def carregar_setores_fundamentus() -> dict[str, str]:
     url = "https://www.fundamentus.com.br/buscaavancada.php"
     soup = None
     try:
-        with requests.get(url, headers=HEADERS, timeout=15) as resp:
+        with _get_http_session().get(url, headers=HEADERS, timeout=15) as resp:
             resp.raise_for_status()
             soup = BeautifulSoup(resp.text, "lxml")
         select = soup.find("select", {"name": "setor"})
@@ -1942,7 +1963,7 @@ def carregar_setores_fundamentus() -> dict[str, str]:
 
 
 def _ler_tabela_fundamentus(url: str, session: requests.Session | None = None, timeout: float = 20) -> list[dict]:
-    cliente = session or requests
+    cliente = session or _get_http_session()
     soup = None
     try:
         with cliente.get(url, headers=HEADERS, timeout=timeout) as resp:
@@ -1978,7 +1999,7 @@ def buscar_detalhes_fundamentus(ticker: str) -> dict:
     soup = None
     try:
         url = f"https://www.fundamentus.com.br/detalhes.php?papel={tk_up}"
-        with requests.get(url, headers=HEADERS, timeout=15) as resp:
+        with _get_http_session().get(url, headers=HEADERS, timeout=15) as resp:
             resp.raise_for_status()
             soup = BeautifulSoup(resp.text, "lxml")
         dados = {}
@@ -2075,7 +2096,7 @@ def buscar_proporcao_jcp_ativo(ticker: str) -> dict:
     try:
         url = f"https://www.fundamentus.com.br/proventos.php?papel={tk_up}&tipo=2"
         hdrs_f = {**HEADERS, "Referer": f"https://www.fundamentus.com.br/detalhes.php?papel={tk_up}"}
-        with requests.get(url, headers=hdrs_f, timeout=8) as resp:
+        with _get_http_session().get(url, headers=hdrs_f, timeout=8) as resp:
             if resp.status_code == 200:
                 if not resp.encoding or resp.encoding.lower() in ("ascii", "utf-8"):
                     resp.encoding = "ISO-8859-1"
@@ -2100,7 +2121,7 @@ def buscar_proporcao_jcp_ativo(ticker: str) -> dict:
                 "Accept-Language": "pt-BR,pt;q=0.9,en-US;q=0.8",
                 "Referer": "https://investidor10.com.br/",
             }
-            with requests.get(url_i10, headers=hdrs_i10, timeout=8) as r_i10:
+            with _get_http_session().get(url_i10, headers=hdrs_i10, timeout=8) as r_i10:
                 if r_i10.status_code == 200 and "cf-browser-verification" not in r_i10.text[:1500]:
                     soup_i10 = BeautifulSoup(r_i10.text, "lxml")
                     eventos = _extrair_eventos_proventos_soup(soup_i10)
@@ -2200,7 +2221,7 @@ def _fetch_investidor10(ticker: str) -> tuple[str, dict]:
             "Accept-Language": "pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7",
             "Referer": "https://investidor10.com.br/",
         }
-        with requests.get(url, headers=i10_headers, timeout=10) as resp:
+        with _get_http_session().get(url, headers=i10_headers, timeout=10) as resp:
             if resp.status_code != 200 or f"/{ticker.lower()}" not in resp.url.lower():
                 return ticker, {}
             html_txt = resp.text
@@ -2384,8 +2405,7 @@ def buscar_investidor10_lote(tickers_tuple: tuple[str, ...], _v: int = 2, on_ste
             if on_step:
                 on_step()
 
-        _executar_lote_cancelavel(faltantes, _worker_i10, max_workers=4, on_item=_on_item_i10)
-        gc.collect()
+        _executar_lote_cancelavel(faltantes, _worker_i10, max_workers=6, on_item=_on_item_i10)
     return out
 
 
@@ -2442,7 +2462,7 @@ def _descobrir_rotas_chart_i10(script_urls: tuple[str, ...], _v: int = 7) -> lis
 
     def _ler_js(su: str):
         try:
-            with requests.get(su, headers=HEADERS, timeout=2.5) as r:
+            with _get_http_session().get(su, headers=HEADERS, timeout=2.5) as r:
                 if r.status_code == 200:
                     return [p for _, p in (pat.findall(r.text) + pat_api.findall(r.text))]
         except Exception:
@@ -2460,7 +2480,7 @@ def _descobrir_rotas_chart_i10(script_urls: tuple[str, ...], _v: int = 7) -> lis
     return rotas
 
 
-@st.cache_data(ttl=86400, show_spinner=False, max_entries=50)
+@st.cache_data(ttl=86400, show_spinner=False, max_entries=25)
 def _obter_meta_chart_i10(ticker: str, _v: int = 5) -> dict:
     url_pg = f"https://investidor10.com.br/acoes/{ticker.lower()}/"
     i10_cookie = str(get_secret("INVESTIDOR10_COOKIE", "") or "").strip()
@@ -3443,58 +3463,72 @@ def _extrair_metricas_periodo(dre_c: dict, bpa_c: dict, bpp_c: dict, dfc_c: dict
     }
 
 
-@st.cache_data(ttl=86400, show_spinner=False, max_entries=10)
 def carregar_cvm_doc_ano(tipo: str, ano: int) -> dict[tuple[str, str], dict]:
     """Baixa (em disco) e resume DFP ou ITR de um ano da CVM por (CNPJ_CIA, DT_REFER)."""
-    base = "DFP" if tipo == "DFP" else "ITR"
-    url = f"https://dados.cvm.gov.br/dados/CIA_ABERTA/DOC/{base}/DADOS/{tipo.lower()}_cia_aberta_{ano}.zip"
-    tmp_path = None
-    try:
-        with requests.get(url, headers=HEADERS, timeout=45, stream=True) as resp:
-            if resp.status_code != 200:
-                return {}
-            with tempfile.NamedTemporaryFile(suffix=".zip", delete=False) as tf:
-                tmp_path = tf.name
-                for chunk in resp.iter_content(chunk_size=1024 * 1024):
-                    if chunk:
-                        tf.write(chunk)
+    cache_k = (str(tipo).upper(), int(ano))
+    cached = _CACHE_CVM_DOC.get(cache_k)
+    if cached is not _CACHE_MISS:
+        return cached
 
-        with zipfile.ZipFile(tmp_path) as zf:
-            pref = f"{tipo.lower()}_cia_aberta"
-            dre_m = _ler_e_consolidar_cvm_zip(zf, f"{pref}_DRE_ind", f"{pref}_DRE_con", "DRE", eh_fluxo=True)
-            bpa_m = _ler_e_consolidar_cvm_zip(zf, f"{pref}_BPA_ind", f"{pref}_BPA_con", "BPA", eh_fluxo=False)
-            bpp_m = _ler_e_consolidar_cvm_zip(zf, f"{pref}_BPP_ind", f"{pref}_BPP_con", "BPP", eh_fluxo=False)
-            dfc_m = _ler_e_consolidar_cvm_zip(zf, f"{pref}_DFC_MI_ind", f"{pref}_DFC_MI_con", "DFC_MI", eh_fluxo=True)
+    with _ESTADO["cvm_lock"]:
+        lk = _ESTADO["cvm_locks"].setdefault(cache_k, threading.Lock())
+    with lk:
+        cached2 = _CACHE_CVM_DOC.get(cache_k)
+        if cached2 is not _CACHE_MISS:
+            return cached2
 
-        chaves = set(dre_m.keys()) | set(bpp_m.keys())
-        resumo: dict[tuple[str, str], dict] = {}
-        for k in chaves:
-            met = _extrair_metricas_periodo(
-                dre_m.get(k, {}).get("contas", {}),
-                bpa_m.get(k, {}).get("contas", {}),
-                bpp_m.get(k, {}).get("contas", {}),
-                dfc_m.get(k, {}).get("contas", {}),
-            )
-            if met is not None:
-                resumo[k] = met
-        dre_m.clear()
-        bpa_m.clear()
-        bpp_m.clear()
-        dfc_m.clear()
-        gc.collect()
-        return resumo
-    except Exception:
-        return {}
-    finally:
-        if tmp_path and os.path.exists(tmp_path):
-            try:
-                os.unlink(tmp_path)
-            except OSError:
-                pass
+        base = "DFP" if cache_k[0] == "DFP" else "ITR"
+        url = f"https://dados.cvm.gov.br/dados/CIA_ABERTA/DOC/{base}/DADOS/{base.lower()}_cia_aberta_{cache_k[1]}.zip"
+        tmp_path = None
+        try:
+            with _get_http_session().get(url, headers=HEADERS, timeout=45, stream=True) as resp:
+                if resp.status_code != 200:
+                    _CACHE_CVM_DOC.set(cache_k, {}, ttl=120)
+                    return {}
+                with tempfile.NamedTemporaryFile(suffix=".zip", delete=False) as tf:
+                    tmp_path = tf.name
+                    for chunk in resp.iter_content(chunk_size=1024 * 1024):
+                        if chunk:
+                            tf.write(chunk)
+
+            with zipfile.ZipFile(tmp_path) as zf:
+                pref = f"{base.lower()}_cia_aberta"
+                dre_m = _ler_e_consolidar_cvm_zip(zf, f"{pref}_DRE_ind", f"{pref}_DRE_con", "DRE", eh_fluxo=True)
+                bpa_m = _ler_e_consolidar_cvm_zip(zf, f"{pref}_BPA_ind", f"{pref}_BPA_con", "BPA", eh_fluxo=False)
+                bpp_m = _ler_e_consolidar_cvm_zip(zf, f"{pref}_BPP_ind", f"{pref}_BPP_con", "BPP", eh_fluxo=False)
+                dfc_m = _ler_e_consolidar_cvm_zip(zf, f"{pref}_DFC_MI_ind", f"{pref}_DFC_MI_con", "DFC_MI", eh_fluxo=True)
+
+            chaves = set(dre_m.keys()) | set(bpp_m.keys())
+            resumo: dict[tuple[str, str], dict] = {}
+            for k in chaves:
+                met = _extrair_metricas_periodo(
+                    dre_m.get(k, {}).get("contas", {}),
+                    bpa_m.get(k, {}).get("contas", {}),
+                    bpp_m.get(k, {}).get("contas", {}),
+                    dfc_m.get(k, {}).get("contas", {}),
+                )
+                if met is not None:
+                    resumo[k] = met
+            dre_m.clear()
+            bpa_m.clear()
+            bpp_m.clear()
+            dfc_m.clear()
+            _CACHE_CVM_DOC.set(cache_k, resumo)
+            gc.collect()
+            return resumo
+        except Exception:
+            _CACHE_CVM_DOC.set(cache_k, {}, ttl=120)
+            return {}
+        finally:
+            if tmp_path and os.path.exists(tmp_path):
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
 
 
 def buscar_dados_cvm_empresa(ticker: str, det_fund: dict) -> tuple[dict[int, dict], dict | None]:
-    """Retorna (anuais_por_ano, ttm_cvm) direto da CVM em R$ (processamento sequencial com baixo uso de RAM)."""
+    """Retorna (anuais_por_ano, ttm_cvm) direto da CVM em R$ (concorrência limitada a 2 ZIPs para conter RAM)."""
     mapa_tk, _ = carregar_mapa_cvm_tickers()
     cnpj = mapa_tk.get(ticker)
     if not cnpj:
@@ -3504,23 +3538,24 @@ def buscar_dados_cvm_empresa(ticker: str, det_fund: dict) -> tuple[dict[int, dic
     anos_dfp = list(range(ano_atual - 4, ano_atual))
 
     anuais: dict[int, dict] = {}
-    for a_dfp in anos_dfp:
-        dados_ano = carregar_cvm_doc_ano("DFP", a_dfp)
-        for (c_cnpj, dt_ref), met in dados_ano.items():
-            if c_cnpj == cnpj:
-                yr = int(str(dt_ref)[:4])
-                anuais[yr] = met
+    with ThreadPoolExecutor(max_workers=2) as ex_dfp:
+        for dados_ano in ex_dfp.map(lambda a_: carregar_cvm_doc_ano("DFP", a_), anos_dfp):
+            for (c_cnpj, dt_ref), met in dados_ano.items():
+                if c_cnpj == cnpj:
+                    yr = int(str(dt_ref)[:4])
+                    anuais[yr] = met
 
     if not anuais:
         return {}, None
 
     ult_yr = max(anuais.keys())
-    if ult_yr + 1 == ano_atual:
-        itr_curr = carregar_cvm_doc_ano("ITR", ano_atual)
-        itr_prev = carregar_cvm_doc_ano("ITR", ano_atual - 1)
-    else:
-        itr_curr = carregar_cvm_doc_ano("ITR", ult_yr + 1)
-        itr_prev = carregar_cvm_doc_ano("ITR", ult_yr)
+    yr_itr_c = ano_atual if (ult_yr + 1 == ano_atual) else (ult_yr + 1)
+    yr_itr_p = (ano_atual - 1) if (ult_yr + 1 == ano_atual) else ult_yr
+    with ThreadPoolExecutor(max_workers=2) as ex_itr:
+        f_curr = ex_itr.submit(carregar_cvm_doc_ano, "ITR", yr_itr_c)
+        f_prev = ex_itr.submit(carregar_cvm_doc_ano, "ITR", yr_itr_p)
+        itr_curr = f_curr.result()
+        itr_prev = f_prev.result()
 
     # TTM via CVM: DFP(último_ano) + ITR_atual - ITR_mesmo_trimestre_ano_anterior
     ttm_cvm = None
@@ -4046,8 +4081,7 @@ def buscar_yahoo_lote(tickers_tuple: tuple[str, ...], _v: int = 2, on_step=None)
             if on_step:
                 on_step()
 
-        _executar_lote_cancelavel(faltantes, _worker_yf, max_workers=4, on_item=_on_item_yf)
-        gc.collect()
+        _executar_lote_cancelavel(faltantes, _worker_yf, max_workers=6, on_item=_on_item_yf)
     return resultados
 
 
@@ -4163,8 +4197,7 @@ def buscar_yahoo_leve_lote(tickers_tuple: tuple[str, ...], on_step=None) -> dict
             if on_step:
                 on_step()
 
-        _executar_lote_cancelavel(faltantes, _worker_yf_leve, max_workers=4, on_item=_on_item_yf_leve)
-        gc.collect()
+        _executar_lote_cancelavel(faltantes, _worker_yf_leve, max_workers=6, on_item=_on_item_yf_leve)
     return resultados
 
 
@@ -4346,7 +4379,7 @@ def buscar_historico_preco(
     return df["Close"].dropna()
 
 
-@st.cache_data(ttl=300, show_spinner=False, max_entries=60)
+@st.cache_data(ttl=300, show_spinner=False, max_entries=25)
 def buscar_prev_close_ativo(ticker: str, ref_date: date | None = None, ajustada: bool = False, _v: int = 2) -> float | None:
     try:
         tk = yf.Ticker(f"{ticker}.SA")
@@ -4370,7 +4403,7 @@ def buscar_prev_close_ativo(ticker: str, ref_date: date | None = None, ajustada:
     return None
 
 
-@st.cache_data(ttl=1800, show_spinner=False, max_entries=25)
+@st.cache_data(ttl=1800, show_spinner=False, max_entries=10)
 def buscar_serie_max_ajustada(ticker: str) -> pd.Series:
     tk = yf.Ticker(f"{ticker}.SA")
     df = tk.history(period="max", interval="1d", auto_adjust=True)
@@ -4430,20 +4463,26 @@ def buscar_historico_selic_bcb() -> tuple[pd.Series, float | None]:
     ]
 
     def _baixar_serie_sgs(cod_serie: int) -> pd.Series:
-        regs = []
-        for d_ini, d_fim in janelas:
+        def _jan(par):
+            d_ini, d_fim = par
             try:
                 url = (
                     f"https://api.bcb.gov.br/dados/serie/bcdata.sgs.{cod_serie}/dados"
                     f"?formato=json&dataInicial={d_ini.strftime('%d/%m/%Y')}&dataFinal={d_fim.strftime('%d/%m/%Y')}"
                 )
-                with requests.get(url, headers=HEADERS, timeout=12) as resp:
+                with _get_http_session().get(url, headers=HEADERS, timeout=12) as resp:
                     if resp.status_code == 200:
                         js = resp.json()
                         if isinstance(js, list):
-                            regs.extend(js)
+                            return js
             except Exception:
-                continue
+                pass
+            return []
+
+        regs = []
+        with ThreadPoolExecutor(max_workers=len(janelas)) as ex_sgs:
+            for lote_j in ex_sgs.map(_jan, janelas):
+                regs.extend(lote_j)
         if not regs:
             return pd.Series(dtype=float)
         df_s = pd.DataFrame(regs)
@@ -4467,7 +4506,7 @@ def buscar_historico_selic_bcb() -> tuple[pd.Series, float | None]:
                 f"https://api.bcb.gov.br/dados/serie/bcdata.sgs.{cod_aa}/dados"
                 f"?formato=json&dataInicial={(hoje_brt - timedelta(days=30)).strftime('%d/%m/%Y')}&dataFinal={hoje_brt.strftime('%d/%m/%Y')}"
             )
-            with requests.get(url_aa, headers=HEADERS, timeout=8) as resp_aa:
+            with _get_http_session().get(url_aa, headers=HEADERS, timeout=8) as resp_aa:
                 if resp_aa.status_code == 200:
                     arr_aa = resp_aa.json()
                     if isinstance(arr_aa, list) and arr_aa:
@@ -4497,20 +4536,30 @@ def _baixar_serie_sgs_bcb(cod_serie: int, anos: int = 16) -> pd.Series:
         ]
     else:
         janelas = [(hoje_brt - timedelta(days=365 * anos + 30), hoje_brt)]
-    regs = []
-    for d_ini, d_fim in janelas:
+    def _jan_bcb(par):
+        d_ini, d_fim = par
         try:
             url = (
                 f"https://api.bcb.gov.br/dados/serie/bcdata.sgs.{cod_serie}/dados"
                 f"?formato=json&dataInicial={d_ini.strftime('%d/%m/%Y')}&dataFinal={d_fim.strftime('%d/%m/%Y')}"
             )
-            with requests.get(url, headers=HEADERS, timeout=12) as resp:
+            with _get_http_session().get(url, headers=HEADERS, timeout=12) as resp:
                 if resp.status_code == 200:
                     js = resp.json()
                     if isinstance(js, list):
-                        regs.extend(js)
+                        return js
         except Exception:
-            continue
+            pass
+        return []
+
+    regs = []
+    if len(janelas) > 1:
+        with ThreadPoolExecutor(max_workers=len(janelas)) as ex_bcb:
+            for lote_b in ex_bcb.map(_jan_bcb, janelas):
+                regs.extend(lote_b)
+    else:
+        for par_b in janelas:
+            regs.extend(_jan_bcb(par_b))
     if not regs:
         return pd.Series(dtype=float)
     df_s = pd.DataFrame(regs)
@@ -4538,7 +4587,7 @@ def buscar_historico_cdi_bcb() -> tuple[pd.Series, float | None]:
             "https://api.bcb.gov.br/dados/serie/bcdata.sgs.4389/dados"
             f"?formato=json&dataInicial={(hoje_brt - timedelta(days=30)).strftime('%d/%m/%Y')}&dataFinal={hoje_brt.strftime('%d/%m/%Y')}"
         )
-        with requests.get(url_aa, headers=HEADERS, timeout=8) as resp_aa:
+        with _get_http_session().get(url_aa, headers=HEADERS, timeout=8) as resp_aa:
             if resp_aa.status_code == 200:
                 arr_aa = resp_aa.json()
                 if isinstance(arr_aa, list) and arr_aa:
@@ -4583,7 +4632,7 @@ def buscar_selic_meta_efetiva_bcb() -> dict:
     for chave, cod in (("meta", 432), ("efetiva", 1178)):
         try:
             url = f"https://api.bcb.gov.br/dados/serie/bcdata.sgs.{cod}/dados/ultimos/1?formato=json"
-            with requests.get(url, headers=HEADERS, timeout=8) as resp:
+            with _get_http_session().get(url, headers=HEADERS, timeout=8) as resp:
                 if resp.status_code == 200:
                     arr = resp.json()
                     if isinstance(arr, list) and arr:
@@ -4626,7 +4675,7 @@ def buscar_cotacao_fx_painel(codigo: str) -> dict | None:
         pass
     if out is None or out.get("var_pct") is None:
         try:
-            with requests.get(f"https://economia.awesomeapi.com.br/json/last/{cod}-BRL", headers=HEADERS, timeout=8) as resp:
+            with _get_http_session().get(f"https://economia.awesomeapi.com.br/json/last/{cod}-BRL", headers=HEADERS, timeout=8) as resp:
                 if resp.status_code == 200:
                     d = resp.json().get(f"{cod}BRL")
                     if isinstance(d, dict):
@@ -4647,7 +4696,7 @@ def buscar_cotacoes_fx_lote(codigos: tuple) -> dict:
     out: dict = {c: None for c in codigos}
     try:
         pares = ",".join(f"{c}-BRL" for c in codigos)
-        with requests.get(f"https://economia.awesomeapi.com.br/json/last/{pares}", headers=HEADERS, timeout=8) as resp:
+        with _get_http_session().get(f"https://economia.awesomeapi.com.br/json/last/{pares}", headers=HEADERS, timeout=8) as resp:
             if resp.status_code == 200:
                 js = resp.json()
                 for c in codigos:
@@ -4658,9 +4707,11 @@ def buscar_cotacoes_fx_lote(codigos: tuple) -> dict:
                             out[c] = {"valor": v, "var_pct": float(d.get("pctChange") or 0.0)}
     except Exception:
         pass
-    for c in codigos:
-        if out[c] is None:
-            out[c] = buscar_cotacao_fx_painel(c)
+    falt_fx = [c for c in codigos if out[c] is None]
+    if falt_fx:
+        with ThreadPoolExecutor(max_workers=min(4, len(falt_fx))) as ex_fx:
+            for c, d_fx in zip(falt_fx, ex_fx.map(buscar_cotacao_fx_painel, falt_fx)):
+                out[c] = d_fx
     return out
 
 
@@ -4690,7 +4741,7 @@ _INDICES_INFLACAO_PAINEL = (
 def _baixar_ultimos_sgs_bcb(cod_serie: int, n: int = 18) -> pd.Series:
     try:
         url = f"https://api.bcb.gov.br/dados/serie/bcdata.sgs.{cod_serie}/dados/ultimos/{int(n)}?formato=json"
-        with requests.get(url, headers=HEADERS, timeout=10) as resp:
+        with _get_http_session().get(url, headers=HEADERS, timeout=10) as resp:
             if resp.status_code != 200:
                 return pd.Series(dtype=float)
             js = resp.json()
@@ -4870,7 +4921,6 @@ _REGRA_ARRED_RF_BANCO: dict[str, dict[str, str]] = {
 
 def _arred_cent(x: float, modo: str = "round") -> float:
     """Arredonda para centavos de forma determinística (meio para cima ou truncando)."""
-    from decimal import Decimal, ROUND_HALF_UP, ROUND_FLOOR
     d = Decimal(str(round(float(x), 8)))
     return float(d.quantize(Decimal("0.01"), rounding=ROUND_FLOOR if modo == "floor" else ROUND_HALF_UP))
 
@@ -4933,7 +4983,9 @@ def _valorizar_lote_rf(
         fator_juros = (1.0 + max(0.0, taxa) / 100.0) ** (du / 252.0)
         fator_ipca = 1.0
         if serie_ipca is not None and not serie_ipca.empty:
-            for dt_m, val_m in serie_ipca.items():
+            ini_jan = pd.Timestamp(year=dt_ini.year, month=dt_ini.month, day=1)
+            sub_ipca = serie_ipca[(serie_ipca.index >= ini_jan) & (serie_ipca.index <= dt_fim)]
+            for dt_m, val_m in sub_ipca.items():
                 ini_m = pd.Timestamp(year=dt_m.year, month=dt_m.month, day=1)
                 fim_m = ini_m + pd.offsets.MonthEnd(1) + pd.Timedelta(days=1)
                 ov_ini = max(dt_ini, ini_m)
@@ -5657,7 +5709,7 @@ def calcular_selic_calculadora_cidadao(dt_ini_str: str, dt_fim_str: str, valor: 
             "dataFinal": dt_fim_str,
             "valorCorrecao": f"{valor:.2f}".replace(".", ","),
         }
-        with requests.post(
+        with _get_http_session().post(
             url,
             data=payload,
             headers={
@@ -5732,7 +5784,7 @@ def _fetch_google_finance_ibov() -> dict:
             **HEADERS,
             "Accept-Language": "pt-BR,pt;q=0.9,en-US;q=0.8",
         }
-        with requests.get(url_gf, headers=hdrs_gf, timeout=5) as resp:
+        with _get_http_session().get(url_gf, headers=hdrs_gf, timeout=5) as resp:
             if resp.status_code != 200:
                 return out
             html_gf = resp.text
@@ -6440,12 +6492,11 @@ def buscar_divs_e_precos_carteira(tickers_tuple: tuple[str, ...]) -> dict[str, d
             faltantes.append(t)
 
     if faltantes:
-        with ThreadPoolExecutor(max_workers=4) as ex:
+        with ThreadPoolExecutor(max_workers=6) as ex:
             for t, res in ex.map(_one, faltantes):
                 ttl_res = None if (not res["px"].empty or not res["divs"].empty) else 120
                 _CACHE_DIVS_CART.set(t, res, ttl=ttl_res)
                 out[t] = res
-        gc.collect()
     return out
 
 
@@ -8242,8 +8293,8 @@ def render_grafico_e_tabela_ativo(
             lbl_per_exib = periodo
             with ThreadPoolExecutor(max_workers=3) as ex_g:
                 f_i10 = ex_g.submit(buscar_serie_investidor10_chart_com_info, ticker, periodo, ajustada, cot_ref_live) if not eh_candles_req else None
+                f_i10_alt = ex_g.submit(buscar_serie_investidor10_chart, ticker, periodo, ajustada_alt, cot_ref_live) if (not eh_candles_req and periodo != "1 D") else None
                 f_yh = ex_g.submit(buscar_ohlcv_preco, ticker, periodo, ajustada, cot_ref_live) if eh_candles_req else None
-                f_alt_yh = None
 
                 serie_i10_c, diag_i10_graf = f_i10.result() if f_i10 is not None else (pd.Series(dtype=float), "")
                 i10_eh_diaria_7d = (periodo == "7 D") and ("diária 7 D" in diag_i10_graf)
@@ -8276,8 +8327,8 @@ def render_grafico_e_tabela_ativo(
 
                 serie_alt = pd.Series(dtype=float)
                 if not serie.empty and periodo != "1 D":
-                    if usou_i10_graf and not eh_candles_req:
-                        serie_alt = buscar_serie_investidor10_chart(ticker, periodo, ajustada_alt, cot_live=cot_ref_live)
+                    if usou_i10_graf and not eh_candles_req and f_i10_alt is not None:
+                        serie_alt = f_i10_alt.result()
                     if serie_alt.empty and not usou_i10_graf:
                         serie_alt = buscar_historico_preco(ticker, periodo, ajustada_alt, cot_ref_live)
             if not serie_alt.empty and serie_alt.index[0].normalize() < serie.index[0].normalize():
@@ -8785,38 +8836,37 @@ def render_grafico_e_tabela_ativo(
             f_divs = ex_sim.submit(buscar_dividendos_ativo, ticker)
             if reusa_adj and ajustada and not serie.empty:
                 serie_sim = serie
-                f_sim_adj_i10, f_sim_adj_yh = None, None
+                f_sim_adj_i10 = None
             elif reusa_adj and (not ajustada) and not serie_alt.empty:
                 serie_sim = serie_alt
-                f_sim_adj_i10, f_sim_adj_yh = None, None
+                f_sim_adj_i10 = None
             else:
                 f_sim_adj_i10 = ex_sim.submit(buscar_serie_investidor10_chart, ticker, per_sim_key, True, cot_ref_live)
-                f_sim_adj_yh = ex_sim.submit(buscar_historico_preco, ticker, per_sim_key, True, cot_ref_live)
                 serie_sim = pd.Series(dtype=float)
 
             if reusa_adj and (not ajustada) and not serie.empty:
                 serie_sim_simples = serie
-                f_sim_smp_i10, f_sim_smp_yh = None, None
+                f_sim_smp_i10 = None
             elif reusa_adj and ajustada and not serie_alt.empty:
                 serie_sim_simples = serie_alt
-                f_sim_smp_i10, f_sim_smp_yh = None, None
+                f_sim_smp_i10 = None
             else:
                 f_sim_smp_i10 = ex_sim.submit(buscar_serie_investidor10_chart, ticker, per_sim_key, False, cot_ref_live)
-                f_sim_smp_yh = ex_sim.submit(buscar_historico_preco, ticker, per_sim_key, False, cot_ref_live)
                 serie_sim_simples = pd.Series(dtype=float)
 
             serie_selic_bcb, _ = f_selic.result()
             divs_sim_s = f_divs.result()
-            if serie_sim.empty:
-                if f_sim_adj_i10 is not None:
-                    serie_sim = f_sim_adj_i10.result()
-                if serie_sim.empty and f_sim_adj_yh is not None:
-                    serie_sim = f_sim_adj_yh.result()
-            if serie_sim_simples.empty:
-                if f_sim_smp_i10 is not None:
-                    serie_sim_simples = f_sim_smp_i10.result()
-                if serie_sim_simples.empty and f_sim_smp_yh is not None:
-                    serie_sim_simples = f_sim_smp_yh.result()
+            if serie_sim.empty and f_sim_adj_i10 is not None:
+                serie_sim = f_sim_adj_i10.result()
+            if serie_sim_simples.empty and f_sim_smp_i10 is not None:
+                serie_sim_simples = f_sim_smp_i10.result()
+            # Só consulta Yahoo Finance como fallback se o Investidor10 não retornar a série
+            f_fb_adj = ex_sim.submit(buscar_historico_preco, ticker, per_sim_key, True, cot_ref_live) if serie_sim.empty else None
+            f_fb_smp = ex_sim.submit(buscar_historico_preco, ticker, per_sim_key, False, cot_ref_live) if serie_sim_simples.empty else None
+            if f_fb_adj is not None:
+                serie_sim = f_fb_adj.result()
+            if f_fb_smp is not None:
+                serie_sim_simples = f_fb_smp.result()
 
         if serie_sim.empty:
             serie_max_fb = buscar_serie_max_ajustada(ticker)
@@ -10982,7 +11032,7 @@ def buscar_pagamentos_proventos(tickers_tuple: tuple[str, ...]) -> dict[str, lis
             soup = None
             try:
                 hdrs = {**HEADERS, "Referer": f"https://www.fundamentus.com.br/detalhes.php?papel={tk_up}"}
-                with requests.get(url_f, headers=hdrs, timeout=8) as resp:
+                with _get_http_session().get(url_f, headers=hdrs, timeout=8) as resp:
                     if resp.status_code == 200:
                         if not resp.encoding or resp.encoding.lower() in ("ascii", "utf-8"):
                             resp.encoding = "ISO-8859-1"
@@ -11008,7 +11058,7 @@ def buscar_pagamentos_proventos(tickers_tuple: tuple[str, ...]) -> dict[str, lis
         for url_i10 in urls_i10:
             soup_i10 = None
             try:
-                with requests.get(url_i10, headers=hdrs_i10, timeout=8) as r_i10:
+                with _get_http_session().get(url_i10, headers=hdrs_i10, timeout=8) as r_i10:
                     if r_i10.status_code == 200 and "cf-browser-verification" not in r_i10.text[:1500]:
                         soup_i10 = BeautifulSoup(r_i10.text, "lxml")
                         evs = _extrair_pagamentos_fundamentus(soup_i10)
@@ -11031,7 +11081,7 @@ def buscar_pagamentos_proventos(tickers_tuple: tuple[str, ...]) -> dict[str, lis
         else:
             faltantes.append(t)
     if faltantes:
-        with ThreadPoolExecutor(max_workers=4) as ex:
+        with ThreadPoolExecutor(max_workers=6) as ex:
             for t, res in ex.map(_one, faltantes):
                 _CACHE_DIVS_AT.set(("pagamentos_v3", t), res, ttl=6 * 3600 if res else 120)
                 out[t] = res
@@ -15563,7 +15613,6 @@ def _executar_rankear(atualizar_noticias: bool, exibir_tks: list[str] | None = N
             buscar_ret_ibov_30d.clear()
         except Exception:
             pass
-        gc.collect()
 
     if mesclar:
         st.session_state["rankear_tickers"] = set(st.session_state.get("rankear_tickers", set())) | set(exibir_tks)
@@ -18517,19 +18566,25 @@ with tab1:
 with tab2:
     st.subheader("⚖️ Comparador Lado a Lado")
     if "ms_comp" not in st.session_state:
-        default_comp = [r["ticker"] for r in resultados[:min(3, len(resultados))]] if resultados else tickers_b3[:3]
-        st.session_state["ms_comp"] = default_comp
+        st.session_state["ms_comp"] = list(st.session_state.get("comp_selecionados", []))
     selecionados = st.multiselect(
         "Escolha 2 ou mais ativos para comparar:",
         options=tickers_b3,
         key="ms_comp",
+        placeholder="Escolha 2 ou mais ativos (ou marque ⚖️ na tabela)...",
     )
     if st.session_state.get("comp_selecionados") or len(selecionados) != len(st.session_state.get("comp_selecionados", [])):
         if st.session_state.get("comp_selecionados"):
             st.session_state["comp_selecionados"] = list(selecionados)
 
     if len(selecionados) < 2:
-        st.info("Selecione pelo menos 2 ativos acima para visualizar a comparação.")
+        st.info("Selecione pelo menos 2 ativos acima (ou marque ⚖️ na tabela) para comparar lado a lado — assim o painel não gasta rede nem memória sem necessidade.")
+        if len(resultados) >= 2:
+            if st.button("⚡ Carregar Top 3 do filtro atual", key="btn_comp_top3"):
+                top3_tks = [r["ticker"] for r in resultados[:min(3, len(resultados))]]
+                st.session_state["ms_comp"] = top3_tks
+                st.session_state["comp_selecionados"] = list(top3_tks)
+                st.rerun()
     else:
         mapa_todos = {a["ticker"]: a for a in todos_ativos}
         mapa_res = {r["ticker"]: r for r in resultados}
@@ -18617,11 +18672,13 @@ with tab2:
         )
         st.caption("💡 DEXTools: Segure **Shift + Botão Esquerdo e arraste** (ou clique em **📏 Medir**) para medir a variação (%) · Role o mouse para zoom · Arraste para mover.")
 
-        st.markdown("### 🔍 Gráfico Individual e Histórico Fundamentalista dos Ativos Comparados")
-        subtabs = st.tabs([f"📊 {r['ticker']}" for r in itens_comp])
-        for st_tab, r in zip(subtabs, itens_comp):
-            with st_tab:
-                render_grafico_e_tabela_ativo(r["ticker"], r["nome"], base_ativo=r, key_prefix="comp_sub")
+        st.markdown("### 🔍 Gráfico Individual e Histórico Fundamentalista (sob demanda)")
+        opcs_det_comp = ["(Selecione um ativo para carregar gráfico e histórico CVM)"] + [r["ticker"] for r in itens_comp]
+        tk_det_comp = st.selectbox("Ver Raio-X completo de:", options=opcs_det_comp, key="comp_det_ativo_sel")
+        if tk_det_comp != opcs_det_comp[0]:
+            r_det_c = next((x for x in itens_comp if x["ticker"] == tk_det_comp), None)
+            if r_det_c:
+                render_grafico_e_tabela_ativo(r_det_c["ticker"], r_det_c["nome"], base_ativo=r_det_c, key_prefix="comp_sub")
 
 # ==================== ABA 3: MINHA CARTEIRA (PROTEGIDA POR LOGIN) ====================
 with tab3:
@@ -20337,7 +20394,17 @@ with tab3:
                 unsafe_allow_html=True,
             )
 
-            with st.expander("🧭 Assistente de Aporte Inteligente — Sugestão de Onde Aportar este Mês", expanded=False):
+            @st.fragment
+            def _frag_assistente_aporte():
+                if not st.session_state.get("ap_assistente_ativo", False):
+                    st.caption("Para manter o site rápido e com baixo uso de memória, o Assistente de Aporte só processa os dados quando ativado.")
+                    if st.button("🧭 Ativar Assistente de Aporte", type="primary", key="btn_ativar_ap"):
+                        st.session_state["ap_assistente_ativo"] = True
+                        st.rerun()
+                    return
+                if st.button("⏸️ Pausar Assistente de Aporte (economizar memória)", key="btn_desativar_ap"):
+                    st.session_state["ap_assistente_ativo"] = False
+                    st.rerun()
                 st.markdown(
                     "<span class='ap-ctrl-anchor' style='display:none;'></span>"
                     "<style>"
@@ -20724,8 +20791,8 @@ with tab3:
                         falt_mn = tuple(t for t in tks_b3_m if _CACHE_NEWS.get(t) is _CACHE_MISS)
                         if falt_my or falt_mi or falt_mn:
                             with st.spinner("Analisando fundamentos, indicadores técnicos e notícias das ações selecionadas..."):
-                                if ibov_ret_30d_global is None:
-                                    ibov_ret_30d_global = buscar_ret_ibov_30d()
+                                if globals().get("ibov_ret_30d_global") is None:
+                                    globals()["ibov_ret_30d_global"] = buscar_ret_ibov_30d()
                                 if falt_my:
                                     dados_yf.update(buscar_yahoo_lote(falt_my))
                                 if falt_mi:
@@ -21169,6 +21236,8 @@ with tab3:
                             unsafe_allow_html=True,
                         )
 
+            with st.expander("🧭 Assistente de Aporte Inteligente — Sugestão de Onde Aportar este Mês", expanded=False):
+                _frag_assistente_aporte()
 
             _emitir_js_tabela_raiox()
 

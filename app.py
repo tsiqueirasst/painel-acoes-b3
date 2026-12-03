@@ -4565,6 +4565,24 @@ def consolidar_lotes_rf(lancamentos: list[dict], dt_limite: pd.Timestamp | None 
                 ativos.append(lt)
     return ativos
 
+# Convenção de centavos de cada instituição (chave = nome em minúsculas, sem espaços).
+#   "bruto":    como o valor bruto do título é arredondado (padrão: "round")
+#   "impostos": como IOF e IR são arredondados (padrão: "round")
+# Modos: "round" (meio para cima), "floor" (trunca). Títulos de outras instituições seguem o padrão.
+# Calibrado com os saldos reais: Nubank = trunca IR/IOF; PicPay = trunca o valor bruto.
+_REGRA_ARRED_RF_BANCO: dict[str, dict[str, str]] = {
+    "nubank": {"impostos": "floor"},
+    "picpay": {"bruto": "floor"},
+}
+
+
+def _arred_cent(x: float, modo: str = "round") -> float:
+    """Arredonda para centavos de forma determinística (meio para cima ou truncando)."""
+    from decimal import Decimal, ROUND_HALF_UP, ROUND_FLOOR
+    d = Decimal(str(round(float(x), 8)))
+    return float(d.quantize(Decimal("0.01"), rounding=ROUND_FLOOR if modo == "floor" else ROUND_HALF_UP))
+
+
 def _valorizar_lote_rf(
     lote: dict,
     dt_ref: pd.Timestamp,
@@ -4638,6 +4656,10 @@ def _valorizar_lote_rf(
     if taxa <= 0.0 and float(lote.get("valor_atual_ref") or 0.0) > 0.0 and dt_fim >= pd.Timestamp.now().tz_localize(None).normalize():
         valor_bruto = float(lote["valor_atual_ref"])
 
+    _inst_key = str(lote.get("instituicao") or "").strip().lower().replace(" ", "")
+    _regra_bk = _REGRA_ARRED_RF_BANCO.get(_inst_key, {})
+    if _regra_bk.get("bruto", "round") != "round":
+        valor_bruto = _arred_cent(valor_bruto, _regra_bk["bruto"])
     ganho_bruto = max(0.0, valor_bruto - val_ap)
     if isento:
         iof_v, ir_v, al_iof, al_ir, imp_tot = 0.0, 0.0, 0.0, 0.0, 0.0
@@ -4645,11 +4667,19 @@ def _valorizar_lote_rf(
         iof_v, ir_v, al_iof, al_ir, imp_tot = _calc_impostos_renda_fixa(ganho_bruto, dias_corridos)
     # Arredonda por lote em centavos (como a corretora mostra cada título), para que a soma dos
     # títulos bata com o total do card, sem acumular frações de centavo.
-    valor_bruto = round(valor_bruto, 2)
-    ganho_bruto = max(0.0, valor_bruto - val_ap)
-    iof_v, ir_v = round(iof_v, 2), round(ir_v, 2)
-    imp_tot = iof_v + ir_v
-    valor_liq = round(max(0.0, valor_bruto - imp_tot), 2)
+    if _regra_bk:
+        valor_bruto = _arred_cent(valor_bruto, _regra_bk.get("bruto", "round"))
+        ganho_bruto = max(0.0, valor_bruto - val_ap)
+        _m_imp = _regra_bk.get("impostos", "round")
+        iof_v, ir_v = _arred_cent(iof_v, _m_imp), _arred_cent(ir_v, _m_imp)
+        imp_tot = iof_v + ir_v
+        valor_liq = _arred_cent(max(0.0, valor_bruto - imp_tot))
+    else:
+        valor_bruto = round(valor_bruto, 2)
+        ganho_bruto = max(0.0, valor_bruto - val_ap)
+        iof_v, ir_v = round(iof_v, 2), round(ir_v, 2)
+        imp_tot = iof_v + ir_v
+        valor_liq = round(max(0.0, valor_bruto - imp_tot), 2)
     ganho_liq = valor_liq - val_ap
     rent_liq = ((valor_liq / val_ap) - 1.0) * 100.0 if val_ap > 0.0 else 0.0
     return {
@@ -4665,6 +4695,70 @@ def _valorizar_lote_rf(
         "rent_liq_pct": rent_liq,
         "dias_corridos": dias_corridos,
     }
+
+def _cdi_real_carteira_rf(itens: list[dict], dt_ref: pd.Timestamp, serie_cdi: pd.Series | None, cdi_aa: float | None) -> tuple[float, float | None] | None:
+    """Taxa efetiva anual (base 252 d.u.) bruta da carteira de RF e seu equivalente em % do CDI.
+
+    Resolve r tal que sum(aplicado_i * (1+r)^(du_i/252)) = sum(bruto_i), ponderando por valor e prazo
+    (assim títulos 100%, 120%, 121% do CDI viram uma única taxa média). Ignora títulos do mesmo dia.
+    """
+    base = []
+    for it in itens:
+        ap = float(it.get("valor_aplicado") or 0.0)
+        br = float(it.get("valor_bruto") or 0.0)
+        if ap <= 0.0 or br <= 0.0:
+            continue
+        du = _contar_dias_uteis_aprox(pd.Timestamp(it["data"]).date(), dt_ref.date(), serie_cdi)
+        if du <= 0:
+            continue
+        base.append((ap, br, du))
+    if not base:
+        return None
+    alvo = sum(b for _, b, _ in base)
+
+    def _soma(r: float) -> float:
+        return sum(a * (1.0 + r) ** (d / 252.0) for a, _, d in base)
+
+    lo, hi = -0.99, 10.0
+    if _soma(lo) > alvo or _soma(hi) < alvo:
+        return None
+    for _ in range(100):
+        mid = (lo + hi) / 2.0
+        if _soma(mid) < alvo:
+            lo = mid
+        else:
+            hi = mid
+    r_real = (lo + hi) / 2.0
+    pct_cdi = None
+    # % do CDI medido contra o CDI que realmente correu em cada período (o CDI mudou ao longo do tempo)
+    if serie_cdi is not None and not serie_cdi.empty:
+        subs = []
+        for it in itens:
+            ap = float(it.get("valor_aplicado") or 0.0)
+            br = float(it.get("valor_bruto") or 0.0)
+            if ap <= 0.0 or br <= 0.0:
+                continue
+            dt_i = pd.Timestamp(it["data"]).normalize()
+            sub = serie_cdi[(serie_cdi.index >= dt_i) & (serie_cdi.index < dt_ref.normalize())]
+            if not sub.empty:
+                subs.append((ap, (sub / 100.0).to_numpy(dtype=float)))
+        if subs:
+            def _soma_p(pc: float) -> float:
+                return sum(a * float((1.0 + c * pc).prod()) for a, c in subs)
+            alvo_p = sum(b for _, b, _ in base)
+            lo_p, hi_p = 0.0, 5.0
+            if _soma_p(lo_p) <= alvo_p <= _soma_p(hi_p):
+                for _ in range(80):
+                    mid_p = (lo_p + hi_p) / 2.0
+                    if _soma_p(mid_p) < alvo_p:
+                        lo_p = mid_p
+                    else:
+                        hi_p = mid_p
+                pct_cdi = (lo_p + hi_p) / 2.0 * 100.0
+    if pct_cdi is None and cdi_aa and cdi_aa > 0:
+        pct_cdi = math.log1p(r_real) / math.log1p(cdi_aa / 100.0) * 100.0
+    return r_real * 100.0, pct_cdi
+
 
 def _parse_num_import(val) -> float | None:
     if val is None:
@@ -18707,8 +18801,15 @@ with tab3:
                         f"{_td_excluir(rf['ticker'], lanc_idx_rf)}"
                         "</tr>"
                     )
+                _cdi_real_rf = _cdi_real_carteira_rf(itens_tabela_rf, hoje_norm_dt, serie_cdi, cdi_aa)
+                _txt_cdi_real = ""
+                if _cdi_real_rf is not None:
+                    _r_real, _p_real = _cdi_real_rf
+                    _txt_cdi_real = f" &nbsp;|&nbsp; CDI real dos investimentos (bruto): <strong>{fmt_num(_r_real, 2)}% a.a.</strong>"
+                    if _p_real is not None:
+                        _txt_cdi_real += f" equivalente a <strong>{fmt_num(_p_real, 1)}% do CDI</strong>"
                 cdi_rodape_rf = (
-                    f"<div style='padding:8px 14px; font-size:11.5px; opacity:0.72; border-top:1px solid rgba(148,163,184,0.16);'>CDI atual (BCB): <strong>{fmt_num(cdi_aa, 2)}% a.a.</strong></div>"
+                    f"<div style='padding:8px 14px; font-size:11.5px; opacity:0.72; border-top:1px solid rgba(148,163,184,0.16);'>CDI atual (BCB): <strong>{fmt_num(cdi_aa, 2)}% a.a.</strong>{_txt_cdi_real}</div>"
                     if cdi_aa
                     else ""
                 )

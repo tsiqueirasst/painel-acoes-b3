@@ -1002,9 +1002,12 @@ def _classificar_sentimento_noticia(titulo: str, fonte: str = "", link: str = ""
     elif re.search(r"\b(?:vai pagar|vao pagar|pagara|paga|pagam|distribui|distribuira)\b(?:\s+\w+){0,5}?\s+(?:r\$\s*)?\d+(?:\s+\d+)?(?:\s*(?:bi|mi|mil))?\s+por acao\b", t_work):
         score += 1.0
 
-    # 2.2) Prejuízo declarado sem verbo de variação explícito
-    if re.search(r"\b(?:registra|registrou|teve|apresenta|apresentou|fecha|fechou|tem|reporta|reportou|amarga|amargou|acumula|acumulou|sofre|sofreu|apura|apurou|anota|anotou|marca|marcou)\s+(?:\w+\s+){0,3}prejuizo\b", t_work) and not re.search(r"\b(?:encolh|diminu|reduz|menor|recu|sem prejuizo)\b", t_work):
-        score -= 2.2
+    # 2.2) Prejuízo declarado sem verbo de variação explícito (ignora redução/menor apenas quando modifica o próprio prejuízo)
+    if (
+        re.search(r"\b(?:registra|registrou|teve|apresenta|apresentou|fecha|fechou|tem|reporta|reportou|amarga|amargou|acumula|acumulou|sofre|sofreu|apura|apurou|anota|anotou|marca|marcou)\s+(?:\w+\s+){0,3}prejuizo\b", t_work)
+        and not re.search(r"\b(?:encolh\w*|diminu\w*|reduz\w*|menor|recu\w*|sem)\s+(?:\w+\s+){0,2}prejuizo\b|\bprejuizo\s+(?:\w+\s+){0,2}(?:encolh|diminu|reduz|recu)", t_work)
+    ):
+        score -= 2.6
         t_work = re.sub(r"\bprejuizo\b", " ", t_work, count=1)
 
     prej_encolhendo = bool(re.search(r"\bprejuizo\b(?:\s+\w+){0,5}\s+(?:encolh|diminu|reduz|recu)|\b(?:menor|reduz\w*|encolh\w*)\s+prejuizo\b", t_work))
@@ -1045,7 +1048,7 @@ def _classificar_sentimento_noticia(titulo: str, fonte: str = "", link: str = ""
 
     if abs(score) < 0.05:
         corp_kw = (
-            "privatiz", "leilao", "fusao", "aquisicao", " compra ", " venda ",
+            "privatiz", "leilao", "fusao", "aquisicao", "permuta", " compra ", " venda ",
             "fato relevante", "estatiz", "governo", "desestatiz", "bonificacao",
         )
         if any(k in t_work for k in corp_kw):
@@ -10426,6 +10429,8 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         ))
         if mm200 is not None and mm200 > 0 and cot > 0 and cot < (mm200 * 0.95):
             ratio_m200 = cot / mm200
+            if mm50 is not None and mm50 > 0 and cot < mm50:
+                ratio_m200 = min(ratio_m200, (cot / mm50) + 0.04)
             teto_ifr_raw = 12.0 if ratio_m200 <= 0.85 else (12.0 + ((ratio_m200 - 0.85) / 0.10) * 18.0)
             if pts_ifr > teto_ifr_raw:
                 pts_ifr = teto_ifr_raw
@@ -15051,20 +15056,23 @@ def montar_item_completo(a: dict) -> dict:
 
     dy_ref_proj = dy_12m if dy_12m > 0 else dy_fund
     dpa_ref_proj = dpa_12m if dpa_12m > 0 else dpa_confiavel
-    if (
-        lpa is not None and float(lpa) > 0.0 and dpa_ref_proj > float(lpa) * 1.25
-        and mapear_trilha(mapa_setores_ativos.get(t, "") or mapa_fin_seg.get(t, ""), ticker=t) != "COMMODITIES_CICLICAS"
-    ):
-        dpa_ref_proj = float(lpa)
-    dpa_proj_yf = yf_info.get("dpa_proj")
-    if dpa_proj_yf is not None and cot > 0:
-        dy_yf_proj = (float(dpa_proj_yf) / cot) * 100.0
-        if dy_ref_proj > 0:
-            dpa_proj = dpa_ref_proj if (dy_yf_proj > dy_ref_proj * 1.40 or (dy_ref_proj <= 20.0 and dy_yf_proj < dy_ref_proj * 0.40)) else float(dpa_proj_yf)
-        else:
-            dpa_proj = 0.0 if (dpa_12m == 0.0 and dy_yf_proj > 1.0) else float(dpa_proj_yf)
+    if (lpa is not None and float(lpa) <= 0.0) or (roe is not None and float(roe) <= 0.0):
+        dpa_proj = float(dpa_med_6a) if (dpa_med_6a and float(dpa_med_6a) > 0.0) else None
     else:
-        dpa_proj = dpa_ref_proj if dpa_ref_proj > 0 else None
+        if (
+            lpa is not None and float(lpa) > 0.0 and dpa_ref_proj > float(lpa) * 1.25
+            and mapear_trilha(mapa_setores_ativos.get(t, "") or mapa_fin_seg.get(t, ""), ticker=t) != "COMMODITIES_CICLICAS"
+        ):
+            dpa_ref_proj = float(lpa)
+        dpa_proj_yf = yf_info.get("dpa_proj")
+        if dpa_proj_yf is not None and cot > 0:
+            dy_yf_proj = (float(dpa_proj_yf) / cot) * 100.0
+            if dy_ref_proj > 0:
+                dpa_proj = dpa_ref_proj if (dy_yf_proj > dy_ref_proj * 1.40 or (dy_ref_proj <= 20.0 and dy_yf_proj < dy_ref_proj * 0.40)) else float(dpa_proj_yf)
+            else:
+                dpa_proj = 0.0 if (dpa_12m == 0.0 and dy_yf_proj > 1.0) else float(dpa_proj_yf)
+        else:
+            dpa_proj = dpa_ref_proj if dpa_ref_proj > 0 else None
 
     # Bazin Dinâmico (Yield exigido entre 6% e 7,5%)
     pt_med = (dpa_med_6a / yield_bazin_din) if (dpa_med_6a and dpa_med_6a > 0) else None

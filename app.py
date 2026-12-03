@@ -19368,7 +19368,7 @@ with tab3:
                         )
                     ocultar_fgts = val_fgts_cfg > 0 and st.toggle("Tirar FGTS do gráfico", key="cart_rosca_sem_fgts")
                     classe_por_ticker = {t: _classe_ativo(pos) for t, pos in posicoes_rv.items()}
-            classe_por_ticker.update({_nome_titulo_rf_exibicao(lt["ticker"], lt.get("instituicao") or ""): "Renda Fixa" for lt in lotes_rf_ativos})
+                    classe_por_ticker.update({_nome_titulo_rf_exibicao(lt["ticker"], lt.get("instituicao") or ""): "Renda Fixa" for lt in lotes_rf_ativos})
                     if val_fgts_cfg > 0:
                         classe_por_ticker["FGTS"] = "FGTS"
                     if modo_pizza == "Por Ativo":

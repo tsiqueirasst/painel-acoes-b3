@@ -18966,6 +18966,12 @@ with tab3:
                     "🏦", "background:rgba(59,130,246,0.15); border:1.5px solid rgba(59,130,246,0.55); color:#60a5fa;",
                     "Renda Fixa", "Títulos", len(itens_tabela_rf), "Valor líquido" if descontar_ir_cart else "Valor bruto", total_liquido_rf, None, rent_rf_tot_pct, pct_rf_cart, corpo_rf_html,
                     investido=total_investido_rf, modo_liquido=descontar_ir_cart,
+                    bl={
+                        "valor_bruto": total_bruto_rf,
+                        "valor_liq": total_rf_liq_pleno,
+                        "rent_bruto": ((total_bruto_rf / total_investido_rf) - 1.0) * 100.0 if total_investido_rf > 0 else 0.0,
+                        "rent_liq": ((total_rf_liq_pleno / total_investido_rf) - 1.0) * 100.0 if total_investido_rf > 0 else 0.0,
+                    },
                 ),
                 unsafe_allow_html=True,
             )

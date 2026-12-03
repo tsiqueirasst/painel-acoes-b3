@@ -4643,7 +4643,13 @@ def _valorizar_lote_rf(
         iof_v, ir_v, al_iof, al_ir, imp_tot = 0.0, 0.0, 0.0, 0.0, 0.0
     else:
         iof_v, ir_v, al_iof, al_ir, imp_tot = _calc_impostos_renda_fixa(ganho_bruto, dias_corridos)
-    valor_liq = max(0.0, valor_bruto - imp_tot)
+    # Arredonda por lote em centavos (como a corretora mostra cada título), para que a soma dos
+    # títulos bata com o total do card, sem acumular frações de centavo.
+    valor_bruto = round(valor_bruto, 2)
+    ganho_bruto = max(0.0, valor_bruto - val_ap)
+    iof_v, ir_v = round(iof_v, 2), round(ir_v, 2)
+    imp_tot = iof_v + ir_v
+    valor_liq = round(max(0.0, valor_bruto - imp_tot), 2)
     ganho_liq = valor_liq - val_ap
     rent_liq = ((valor_liq / val_ap) - 1.0) * 100.0 if val_ap > 0.0 else 0.0
     return {

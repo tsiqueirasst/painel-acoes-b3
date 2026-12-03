@@ -16873,6 +16873,7 @@ def _emitir_js_tabela_raiox():
             const sortSel = tb.querySelector('select[data-role="sort"]');
             const dirBtn = tb.querySelector('button[data-role="dir"]');
             const resetBtn = tb.querySelector('button[data-role="reset"]');
+            const fitBtn = tb.querySelector('button[data-role="fit"]');
 
             let saved = null;
             if (tbId) {
@@ -16940,6 +16941,37 @@ def _emitir_js_tabela_raiox():
                     if (dirBtn) dirBtn.setAttribute("data-dir", tb.getAttribute("data-def-dir") || "desc");
                     saveCartToolbarState(tb);
                     applyCartToolbar(tb);
+                });
+            }
+
+            if (fitBtn) {
+                fitBtn.addEventListener("click", function() {
+                    const topT = tb.parentElement ? tb.parentElement.querySelector("table.cart-table") : null;
+                    if (!topT) return;
+                    const botT = findCartSplitPair(topT);
+                    const thsT = Array.from(topT.querySelectorAll("thead tr th"));
+                    if (!thsT.length) return;
+                    const widthsFit = thsT.map(function(_, idx) {
+                        return calcAutoFitCartColWidth(topT, idx, botT);
+                    });
+                    const totalFit = widthsFit.reduce(function(a, b) { return a + b; }, 0);
+                    applyColgroupToTable(topT, widthsFit, totalFit);
+                    widthsFit.forEach(function(w, i) { thsT[i].style.width = w + "px"; });
+                    if (botT) {
+                        applyColgroupToTable(botT, widthsFit, totalFit);
+                        botT.dataset.resizeReady = "2";
+                    }
+                    const storageKey = topT.getAttribute("data-cart-resize-key") || "painel_b3_cart_col_widths_v1";
+                    const obj = {};
+                    widthsFit.forEach(function(w, i) { obj[i] = w; });
+                    try {
+                        pWin.localStorage.setItem(storageKey, JSON.stringify(obj));
+                    } catch (e) {}
+                    const origTxt = fitBtn.textContent;
+                    fitBtn.textContent = "✓ Ajustado";
+                    setTimeout(function() {
+                        if (fitBtn.isConnected) fitBtn.textContent = origTxt;
+                    }, 1200);
                 });
             }
 
@@ -19669,6 +19701,10 @@ with tab3:
                 "border-radius:7px;padding:0 10px;height:32px;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;"
                 "display:none;align-items:center;gap:4px;transition:all 0.15s ease;}"
                 ".cart-tb-reset:hover{background:rgba(148,163,184,0.25);color:#ffffff;}"
+                ".cart-tb-fit{background:rgba(148,163,184,0.12);color:#e2e8f0;border:1px solid rgba(148,163,184,0.32);"
+                "border-radius:7px;padding:0 10px;height:32px;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;"
+                "display:inline-flex;align-items:center;gap:5px;transition:all 0.15s ease;}"
+                ".cart-tb-fit:hover{background:rgba(59,130,246,0.22);color:#ffffff;border-color:#60a5fa;}"
                 ".cart-tb-count{font-size:11.5px;color:#94a3b8;white-space:nowrap;align-self:center;padding-left:2px;}"
                 "tr.cart-row-hidden{display:none!important;}"
                 ".cart-rf-summary{display:none;flex-basis:100%;width:100%;flex-wrap:wrap;align-items:stretch;gap:8px;"
@@ -19893,6 +19929,7 @@ with tab3:
                     "</label>"
                     f"<button type='button' class='cart-tb-dir' data-role='dir' data-dir='{def_dir}' title='Alternar direção da ordenação'>↓ Maior → Menor</button>"
                     "<button type='button' class='cart-tb-reset' data-role='reset' title='Limpar filtros e voltar à ordenação padrão'>↺ Limpar</button>"
+                    "<button type='button' class='cart-tb-fit' data-role='fit' title='Ajustar automaticamente todas as colunas ao conteúdo (equivalente ao duplo clique em cada coluna)'>↔️ Ajustar colunas</button>"
                     f"{extra_btn_html}"
                     "<span class='cart-tb-count' data-role='count'></span>"
                     "</div>"

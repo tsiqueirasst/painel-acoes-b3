@@ -15717,6 +15717,32 @@ def _emitir_js_tabela_raiox():
                 if (idx !== "") sendBridgeInput("cart_rf_bank_bridge_input", idx + "|" + val + "|" + Date.now());
             }, true);
         }
+        if (!pWin.__cartRaioxListener) {
+            pWin.__cartRaioxListener = true;
+            pDoc.addEventListener("click", function(ev) {
+                if (ev.target && ev.target.closest && ev.target.closest("a, button, input, select, textarea, .col-resizer, .cart-edit-btn, .cart-del-btn")) return;
+                const row = ev.target && ev.target.closest ? ev.target.closest("table.cart-table tbody tr[data-cart-raiox-ticker]") : null;
+                if (!row) return;
+                const selTxt = pWin.getSelection ? pWin.getSelection().toString() : "";
+                if (selTxt && selTxt.length > 0) return;
+                ev.preventDefault();
+                ev.stopPropagation();
+                const tk = (row.getAttribute("data-cart-raiox-ticker") || "").trim().toUpperCase();
+                if (!tk) return;
+                const anc = pDoc.getElementById("cart-raiox-anchor");
+                const atual = anc ? (anc.getAttribute("data-ticker") || "").trim().toUpperCase() : "";
+                const vaiFechar = (atual === tk);
+                pWin.__cartRaioxPendingScroll = vaiFechar ? null : tk;
+                if (!vaiFechar) {
+                    setTimeout(function() {
+                        if (pWin.__cartRaioxPendingScroll === tk) {
+                            pWin.__cartRaioxPendingScroll = null;
+                        }
+                    }, 3000);
+                }
+                sendBridgeInput("cart_raiox_bridge_input", tk + "|" + Date.now());
+            }, true);
+        }
 
         function calcAutoFitColWidth(topTbl, botTbl, colIdx) {
             const wrap = pDoc.createElement("div");
@@ -16376,6 +16402,15 @@ def _emitir_js_tabela_raiox():
                                     activeRow.scrollIntoView({ behavior: "smooth", block: "start" });
                                 }, 80);
                             }
+                        }
+                    }
+                    if (pWin.__cartRaioxPendingScroll) {
+                        const ancCart = pDoc.getElementById("cart-raiox-anchor");
+                        if (ancCart && (ancCart.getAttribute("data-ticker") || "").trim().toUpperCase() === pWin.__cartRaioxPendingScroll) {
+                            pWin.__cartRaioxPendingScroll = null;
+                            setTimeout(function() {
+                                ancCart.scrollIntoView({ behavior: "smooth", block: "start" });
+                            }, 80);
                         }
                     }
                 });
@@ -18916,7 +18951,7 @@ with tab3:
                 "<style>"
                 "div[data-testid='stAppViewContainer'] div[role='tabpanel']:has(.cart-sec-card) div[data-testid='stElementContainer']:has([data-testid='stMarkdownContainer']>style:only-child){"
                 "display:none!important;margin:0!important;padding:0!important;height:0!important;}"
-                "div[data-testid='stAppViewContainer'] div[role='tabpanel']:has(.cart-sec-card) div[data-testid='stVerticalBlock']:not([data-testid='stColumn'] *):not([data-testid='stExpander'] *){"
+                "div[data-testid='stAppViewContainer'] div[role='tabpanel']:has(.cart-sec-card) div[data-testid='stVerticalBlock']:not([data-testid='stColumn'] *):not([data-testid='stExpander'] *):not(:has(> div .raiox-blocks-host)):not(:has(> div > div .raiox-blocks-host)){"
                 "gap:26px!important;row-gap:26px!important;}"
                 "div[data-testid='stAppViewContainer'] div[role='tabpanel']:has(.cart-sec-card) div[data-testid='stHorizontalBlock']:not([data-testid='stColumn'] *):not([data-testid='stExpander'] *){"
                 "gap:26px!important;column-gap:26px!important;row-gap:26px!important;margin-bottom:0!important;}"
@@ -18971,13 +19006,22 @@ with tab3:
                 "div[data-testid='stElementContainer']:has(input[aria-label='cart_edit_bridge_input']),"
                 "div.element-container:has(input[aria-label='cart_edit_bridge_input']),"
                 "div[data-testid='stElementContainer']:has(input[aria-label='cart_rf_bank_bridge_input']),"
-                "div.element-container:has(input[aria-label='cart_rf_bank_bridge_input']){"
+                "div.element-container:has(input[aria-label='cart_rf_bank_bridge_input']),"
+                "div[data-testid='stElementContainer']:has(input[aria-label='cart_raiox_bridge_input']),"
+                "div.element-container:has(input[aria-label='cart_raiox_bridge_input']){"
                 "position:fixed!important;left:-9999px!important;top:0!important;width:1px!important;height:1px!important;"
                 "opacity:0!important;pointer-events:none!important;overflow:hidden!important;margin:0!important;padding:0!important;}"
+                "div[data-testid='stElementContainer']:has(.cart-rx-box-host),"
+                "div.element-container:has(.cart-rx-box-host){display:none!important;margin:0!important;padding:0!important;height:0!important;}"
+                "div[data-testid='stVerticalBlockBorderWrapper']:has(.cart-rx-box-host){"
+                "border:1px solid rgba(59,130,246,0.42)!important;border-radius:14px!important;padding:14px 16px!important;"
+                "background:rgba(15,23,42,0.45)!important;box-shadow:0 4px 18px rgba(0,0,0,0.28)!important;}"
                 "div[data-testid='stVerticalBlockBorderWrapper']:has(> div[data-testid='stVerticalBlock'] > div[data-testid='stElementContainer']:only-child details.cart-sec-card){"
                 "border:none!important;padding:0!important;background:transparent!important;box-shadow:none!important;}"
                 "div[data-testid='stMarkdownContainer']:has(> details.cart-sec-card){margin:0!important;padding:0!important;}"
                 "details.cart-sec-card>summary.cart-sec-summary{margin:0!important;}"
+                ".cart-table tbody tr.cart-raiox-row{cursor:pointer;}"
+                ".cart-table tbody tr.cart-raiox-active td{background-color:rgba(59,130,246,0.16)!important;border-bottom-color:rgba(59,130,246,0.45)!important;}"
                 ".cart-toolbar{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:10px 14px;"
                 "padding:10px 14px;background:rgba(15,23,42,0.52);border-bottom:1px solid rgba(148,163,184,0.18);}"
                 ".cart-tb-group{display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px 10px;}"
@@ -19061,6 +19105,29 @@ with tab3:
                 key="cart_rf_bank_bridge",
                 label_visibility="collapsed",
                 on_change=_ao_mudar_banco_rf,
+            )
+
+            def _ao_clicar_raiox_cart():
+                raw_crx = st.session_state.get("cart_raiox_bridge", "").strip().upper()
+                st.session_state["cart_raiox_bridge"] = ""
+                if not raw_crx:
+                    return
+                tk_crx = raw_crx.split("|")[0].strip()
+                if not tk_crx:
+                    return
+                for _k_co in [k for k in st.session_state.keys() if k.startswith("cart_rx_chart_open_")]:
+                    st.session_state.pop(_k_co, None)
+                if st.session_state.get("cart_raiox_visivel", False) and st.session_state.get("cart_raiox_ativo_sel") == tk_crx:
+                    st.session_state["cart_raiox_visivel"] = False
+                else:
+                    st.session_state["cart_raiox_ativo_sel"] = tk_crx
+                    st.session_state["cart_raiox_visivel"] = True
+
+            st.text_input(
+                "cart_raiox_bridge_input",
+                key="cart_raiox_bridge",
+                label_visibility="collapsed",
+                on_change=_ao_clicar_raiox_cart,
             )
             _req_excluir = st.session_state.pop("_cart_del_req", None)
             _req_editar = st.session_state.pop("_cart_edit_req", None)
@@ -19214,6 +19281,8 @@ with tab3:
             itens_cripto = sorted([r for r in itens_tabela_cart if r.get("classe") == "Criptomoedas"], key=lambda x: x["saldo"], reverse=True)
 
             # ------------------------- AÇÕES -------------------------
+            cart_rx_vis = bool(st.session_state.get("cart_raiox_visivel", False))
+            cart_rx_tk = str(st.session_state.get("cart_raiox_ativo_sel") or "").strip().upper()
             if itens_acoes:
                 rows_c = []
                 setores_ac_disp: set[str] = set()
@@ -19282,8 +19351,10 @@ with tab3:
                         f"data-s-ticker='{html.escape(r['ticker'], quote=True)}' data-s-setor='{html.escape(setor_exib_c, quote=True)}'"
                     )
 
+                    eh_rx_c = cart_rx_vis and (r["ticker"] == cart_rx_tk)
+                    cls_rx_c = "cart-raiox-row cart-raiox-active" if eh_rx_c else "cart-raiox-row"
                     rows_c.append(
-                        f"<tr {attrs_c}>"
+                        f"<tr class='{cls_rx_c}' data-cart-raiox-ticker='{html.escape(r['ticker'], quote=True)}' {attrs_c}>"
                         f"<td><div style='display:flex; align-items:center; gap:10px;'>{logo_c}<div style='min-width:0;'><span style='color:#60a5fa; font-weight:700;'>{html.escape(r['ticker'])}</span>{estrela_c}<br><small style='opacity:0.88;'>{nome_esc_c}</small>{setor_badge_c}</div></div></td>"
                         f"<td>Qtd: <strong>{_fmt_qtd_cart(r['qtd'])}</strong><br>PM: {_html_pm(r['pm'], cot)}<br>Atual: <strong>R$ {fmt_num(cot)}</strong></td>"
                         f"<td>Investido: <strong>R$ {fmt_num(r['inv'])}</strong>"
@@ -19375,6 +19446,44 @@ with tab3:
                 ),
                 unsafe_allow_html=True,
             )
+
+            mapa_acoes_rx = {r["ticker"]: r for r in itens_acoes}
+            if cart_rx_vis and cart_rx_tk in mapa_acoes_rx:
+                item_rx_c = mapa_acoes_rx[cart_rx_tk]
+                _pos_rk_m = next((r.get("pos_ranking") for r in resultados if r["ticker"] == cart_rx_tk and r.get("pos_ranking")), None)
+                if _pos_rk_m and not item_rx_c.get("pos_ranking"):
+                    item_rx_c = {**item_rx_c, "pos_ranking": _pos_rk_m}
+                st.markdown(f"<div id='cart-raiox-anchor' data-ticker='{html.escape(cart_rx_tk, quote=True)}'></div>", unsafe_allow_html=True)
+                with st.container(border=True):
+                    st.markdown("<span class='cart-rx-box-host' style='display:none;'></span>", unsafe_allow_html=True)
+                    c_rx_h1, c_rx_h2, c_rx_h3 = st.columns([3.6, 1.3, 0.85], vertical_alignment="center")
+                    with c_rx_h1:
+                        logo_rx_c = html_logo_ativo(cart_rx_tk, item_rx_c.get("logo_i10", ""), size=30, radius=7)
+                        sub_nm_c = f" — {html.escape(item_rx_c['nome'])}" if (item_rx_c.get("nome") and item_rx_c["nome"] != cart_rx_tk) else ""
+                        st.markdown(
+                            f"<div style='display:flex; align-items:center; gap:9px; font-size:18px; font-weight:700;'>"
+                            f"{logo_rx_c}<span>🔍 Raio-X {html.escape(cart_rx_tk)}{sub_nm_c}</span></div>",
+                            unsafe_allow_html=True,
+                        )
+                    with c_rx_h2:
+                        eh_fav_crx = cart_rx_tk in st.session_state["favoritos"]
+                        lbl_fav_crx = "★ Remover Favoritos" if eh_fav_crx else "⭐ Favoritar"
+                        if st.button(lbl_fav_crx, key=f"cart_rx_favbtn_{cart_rx_tk}", use_container_width=True):
+                            toggle_favorito(cart_rx_tk)
+                            st.rerun(scope="app")
+                    with c_rx_h3:
+                        if st.button("✖️ Fechar", key=f"btn_fechar_cart_rx_{cart_rx_tk}", use_container_width=True):
+                            st.session_state["cart_raiox_visivel"] = False
+                            st.rerun()
+                    render_grafico_e_tabela_ativo(
+                        cart_rx_tk,
+                        item_rx_c.get("nome", cart_rx_tk),
+                        base_ativo=item_rx_c,
+                        key_prefix="cart_rx",
+                        modo_score_chave="score_geral",
+                        mostrar_cabecalho=False,
+                        expandir_padrao=False,
+                    )
 
             # --------------- FIIs, ETFs e BDRs / CRIPTOMOEDAS (tabela leve) ---------------
             _BADGE_CLASSE = {

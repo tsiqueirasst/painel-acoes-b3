@@ -488,7 +488,7 @@ class _BackgroundLoader:
             gc.collect()
 
 
-@st.fragment(run_every=timedelta(seconds=1.5))
+@st.fragment(run_every=timedelta(seconds=1.0))
 def _frag_progresso_bg():
     job_f = st.session_state.get("_bg_job")
     if job_f is None or job_f.cancelled:
@@ -18946,7 +18946,21 @@ with tab3:
             tickers_cart = tuple(posicoes_rv.keys())
             tickers_cart_b3 = tuple(t for t in tickers_cart if "-" not in t)  # cripto (SIGLA-BRL) não tem dados de ações
             if tickers_cart:
-                faltantes_c = tuple(t for t in tickers_cart_b3 if t not in dados_yf)
+                _bg_job_c = st.session_state.get("_bg_job")
+                _bg_ativo_c = (
+                    st.session_state.get("bg_estado") == "running"
+                    and _bg_job_c is not None
+                    and not _bg_job_c.done
+                    and not _bg_job_c.cancelled
+                )
+                _bg_tks_c = (
+                    set(getattr(_bg_job_c, "tks_yf", ()))
+                    | set(getattr(_bg_job_c, "tks_i10", ()))
+                    | set(getattr(_bg_job_c, "tks_leve", ()))
+                    if _bg_ativo_c
+                    else set()
+                )
+                faltantes_c = tuple(t for t in tickers_cart_b3 if t not in dados_yf and t not in _bg_tks_c)
                 if faltantes_c:
                     dados_yf.update(buscar_yahoo_lote(faltantes_c))
                 faltantes_cn = tuple(t for t in tickers_cart_b3 if t not in dados_news)
@@ -18955,11 +18969,11 @@ with tab3:
                 _sem_nw_cart = st.session_state.get("rankear_sem_news_tickers", set())
                 faltantes_cn_rk = tuple(
                     t for t in tickers_cart_b3
-                    if t in rankear_tickers and t not in _sem_nw_cart and _CACHE_NEWS.get(t) is _CACHE_MISS
+                    if t in rankear_tickers and t not in _sem_nw_cart and _CACHE_NEWS.get(t) is _CACHE_MISS and t not in _bg_tks_c
                 )
                 if faltantes_cn_rk:
                     dados_news.update(buscar_sentimento_noticias_lote(faltantes_cn_rk))
-                faltantes_ci = tuple(t for t in tickers_cart_b3 if t not in dados_i10)
+                faltantes_ci = tuple(t for t in tickers_cart_b3 if t not in dados_i10 and t not in _bg_tks_c)
                 if faltantes_ci:
                     dados_i10.update(buscar_investidor10_lote(faltantes_ci))
                 hist_cart = buscar_divs_e_precos_carteira(tickers_cart)

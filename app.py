@@ -4449,9 +4449,22 @@ def _calc_impostos_renda_fixa(ganho_bruto: float, dias_corridos: int) -> tuple[f
     return iof_val, ir_val, aliq_iof_pct, aliq_ir_pct, (iof_val + ir_val)
 
 
+def _ttl_serie_diaria_bcb(serie: pd.Series, agora_brt: datetime) -> float | None:
+    """Se o último dia útil anterior ainda não saiu no BCB, usa TTL curto de manhã (20 min) para capturar a atualização."""
+    if serie is None or serie.empty:
+        return 600.0
+    ult_util_esp = agora_brt.date() - timedelta(days=1)
+    while ult_util_esp.weekday() >= 5:
+        ult_util_esp -= timedelta(days=1)
+    if serie.index.max().date() >= ult_util_esp:
+        return None
+    return 1200.0 if agora_brt.hour < 14 else 14400.0
+
+
 def buscar_historico_selic_bcb() -> tuple[pd.Series, float | None]:
     """Retorna (serie_selic_diaria_pct, selic_anual_atual_pct) via API SGS do Banco Central."""
-    hoje_brt = datetime.now(BRT).date()
+    agora_brt = datetime.now(BRT)
+    hoje_brt = agora_brt.date()
     cache_k = hoje_brt.isoformat()
     cached = _CACHE_SELIC.get(cache_k)
     if cached is not _CACHE_MISS:
@@ -4523,7 +4536,7 @@ def buscar_historico_selic_bcb() -> tuple[pd.Series, float | None]:
             selic_aa = ((1.0 + r_ult) ** 252.0 - 1.0) * 100.0
 
     res = (serie, selic_aa)
-    _CACHE_SELIC.set(cache_k, res)
+    _CACHE_SELIC.set(cache_k, res, ttl=_ttl_serie_diaria_bcb(serie, agora_brt))
     return res
 
 def _baixar_serie_sgs_bcb(cod_serie: int, anos: int = 16) -> pd.Series:
@@ -4574,7 +4587,8 @@ def _baixar_serie_sgs_bcb(cod_serie: int, anos: int = 16) -> pd.Series:
 
 def buscar_historico_cdi_bcb() -> tuple[pd.Series, float | None]:
     """Retorna (serie_cdi_diaria_pct, cdi_anual_atual_pct) via API SGS do Banco Central."""
-    hoje_brt = datetime.now(BRT).date()
+    agora_brt = datetime.now(BRT)
+    hoje_brt = agora_brt.date()
     cache_k = ("cdi", hoje_brt.isoformat())
     cached = _CACHE_SELIC.get(cache_k)
     if cached is not _CACHE_MISS:
@@ -4608,7 +4622,7 @@ def buscar_historico_cdi_bcb() -> tuple[pd.Series, float | None]:
             cdi_aa = ((1.0 + r_ult) ** 252.0 - 1.0) * 100.0
 
     res = (serie_cdi, cdi_aa)
-    _CACHE_SELIC.set(cache_k, res)
+    _CACHE_SELIC.set(cache_k, res, ttl=_ttl_serie_diaria_bcb(serie_cdi, agora_brt))
     return res
 
 def buscar_historico_ipca_bcb() -> pd.Series:

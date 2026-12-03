@@ -19585,8 +19585,8 @@ with tab3:
                 _bot_disp_css = "" if _rows_bot_c else " style='display:none;'"
 
                 with st.container():
+                    st.markdown("<span class='cart-acoes-card-host' style='display:none;'></span>", unsafe_allow_html=True)
                     st.markdown(
-                        "<span class='cart-acoes-card-host' style='display:none;'></span>"
                         f"{_hdr_ac_split}{tb_acoes}"
                         f"<div class='cart-wrap cart-wrap-top'><table class='cart-table cart-table-top' data-cart-resize-key='painel_b3_cart_rv_col_widths_v2'>{thead_ac_html}<tbody>{_rows_top_c}{empty_ac_html}</tbody></table></div>",
                         unsafe_allow_html=True,
@@ -19597,26 +19597,6 @@ with tab3:
                             "<span class='raiox-indent-host' style='display:none;'></span>",
                             unsafe_allow_html=True,
                         )
-                        c_rx_h1, c_rx_h2, c_rx_h3 = st.columns([4.0, 1.35, 0.9], vertical_alignment="center")
-                        with c_rx_h1:
-                            st.markdown("<span class='cart-rx-hdr-host' style='display:none;'></span>", unsafe_allow_html=True)
-                            logo_rx_c = html_logo_ativo(cart_rx_tk, item_rx_c.get("logo_i10", ""), size=28, radius=6)
-                            sub_nm_c = f" — {html.escape(item_rx_c['nome'])}" if (item_rx_c.get("nome") and item_rx_c["nome"] != cart_rx_tk) else ""
-                            st.markdown(
-                                f"<div style='display:flex; align-items:center; gap:9px; font-size:17px; font-weight:700; padding-left:14px;'>"
-                                f"{logo_rx_c}<span>🔍 Raio-X {html.escape(cart_rx_tk)}{sub_nm_c}</span></div>",
-                                unsafe_allow_html=True,
-                            )
-                        with c_rx_h2:
-                            eh_fav_crx = cart_rx_tk in st.session_state["favoritos"]
-                            lbl_fav_crx = "★ Remover Favoritos" if eh_fav_crx else "⭐ Favoritar"
-                            if st.button(lbl_fav_crx, key=f"cart_rx_favbtn_{cart_rx_tk}", use_container_width=True):
-                                toggle_favorito(cart_rx_tk)
-                                st.rerun(scope="app")
-                        with c_rx_h3:
-                            if st.button("✖️ Fechar", key=f"btn_fechar_cart_rx_{cart_rx_tk}", use_container_width=True):
-                                st.session_state["cart_raiox_visivel"] = False
-                                st.rerun()
                         render_grafico_e_tabela_ativo(
                             cart_rx_tk,
                             item_rx_c.get("nome", cart_rx_tk),

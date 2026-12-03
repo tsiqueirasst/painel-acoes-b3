@@ -16379,8 +16379,17 @@ def _emitir_js_tabela_raiox():
 
         function initCartToolbar(tb) {
             if (!tb || tb.offsetParent === null) return;
-            if (tb.dataset.tbReady === "1") return;
+            const topTbl = tb.parentElement ? tb.parentElement.querySelector("table.cart-table") : null;
+            const hasBot = !!(topTbl && findCartSplitPair(topTbl));
+            if (tb.dataset.tbReady === "1") {
+                if (hasBot && tb.dataset.tbSplitSynced !== "1") {
+                    tb.dataset.tbSplitSynced = "1";
+                    applyCartToolbar(tb);
+                }
+                return;
+            }
             tb.dataset.tbReady = "1";
+            if (hasBot) tb.dataset.tbSplitSynced = "1";
 
             const tbId = tb.getAttribute("data-cart-tb") || "";
             const qInp = tb.querySelector('input[data-role="q"]');
@@ -19215,32 +19224,6 @@ with tab3:
                 label_visibility="collapsed",
                 on_change=_ao_mudar_banco_rf,
             )
-
-            def _ao_clicar_raiox_cart():
-                raw_crx = st.session_state.get("cart_raiox_bridge", "").strip().upper()
-                st.session_state["cart_raiox_bridge"] = ""
-                if not raw_crx:
-                    return
-                partes_crx = raw_crx.split("|")
-                tk_crx = partes_crx[0].strip()
-                if not tk_crx:
-                    return
-                if len(partes_crx) >= 3 and partes_crx[1].strip():
-                    st.session_state["cart_raiox_order"] = [x.strip() for x in partes_crx[1].split(",") if x.strip()]
-                for _k_co in [k for k in st.session_state.keys() if k.startswith("cart_rx_chart_open_")]:
-                    st.session_state.pop(_k_co, None)
-                if st.session_state.get("cart_raiox_visivel", False) and st.session_state.get("cart_raiox_ativo_sel") == tk_crx:
-                    st.session_state["cart_raiox_visivel"] = False
-                else:
-                    st.session_state["cart_raiox_ativo_sel"] = tk_crx
-                    st.session_state["cart_raiox_visivel"] = True
-
-            st.text_input(
-                "cart_raiox_bridge_input",
-                key="cart_raiox_bridge",
-                label_visibility="collapsed",
-                on_change=_ao_clicar_raiox_cart,
-            )
             _req_excluir = st.session_state.pop("_cart_del_req", None)
             _req_editar = st.session_state.pop("_cart_edit_req", None)
             _req_rf_bank_idx = st.session_state.pop("_cart_rf_bank_custom_idx", None)
@@ -19393,237 +19376,267 @@ with tab3:
             itens_cripto = sorted([r for r in itens_tabela_cart if r.get("classe") == "Criptomoedas"], key=lambda x: x["saldo"], reverse=True)
 
             # ------------------------- AÇÕES -------------------------
-            cart_rx_vis = bool(st.session_state.get("cart_raiox_visivel", False))
-            cart_rx_tk = str(st.session_state.get("cart_raiox_ativo_sel") or "").strip().upper()
-            ord_pref_c = st.session_state.get("cart_raiox_order") or []
-            if cart_rx_vis and ord_pref_c:
-                rank_ord_c = {tk_o: i_o for i_o, tk_o in enumerate(ord_pref_c)}
-                itens_acoes_exib = sorted(
-                    itens_acoes,
-                    key=lambda x: (0, rank_ord_c[x["ticker"]]) if x["ticker"] in rank_ord_c else (1, 0),
-                )
-            else:
-                itens_acoes_exib = itens_acoes
-
-            rs_ac = _resumo_secao(itens_acoes)
-            idx_split_c = None
-            if itens_acoes_exib:
-                rows_c = []
-                setores_ac_disp: set[str] = set()
-                fav_set_c = set(st.session_state.get("favoritos", []))
-                for idx_c, r in enumerate(itens_acoes_exib):
-                    cot = r["cotacao"]
-                    pct_cart = (r["saldo"] / total_atual * 100) if total_atual > 0 else 0.0
-                    _i10r = dados_i10.get(r["ticker"]) or {}
-                    _yfr = dados_yf.get(r["ticker"]) or dados_yf_leve.get(r["ticker"]) or {}
-
-                    lpa_v = _first(r.get("lpa"), _i10r.get("lpa_i10"), _yfr.get("lpa_yf"))
-                    vpa_v = _first(r.get("vpa"), _i10r.get("vpa_i10"), _yfr.get("vpa_yf"))
-                    pl_v = _first(r.get("pl"), _i10r.get("pl_i10") if (lpa_v is None or float(lpa_v) > 0) else None)
-                    pvp_v = _first(r.get("pvp"), _i10r.get("pvp_i10") if (vpa_v is None or float(vpa_v) > 0) else None)
-                    roe_v = _first(r.get("roe"), _i10r.get("roe_i10"), _yfr.get("roe_yf"))
-                    dy_v = r.get("dy_12m") if (_ok(r.get("dy_12m")) and float(r.get("dy_12m")) > 0) else _first(_i10r.get("dy_i10"), r.get("dy_12m"))
-                    dpa12_v = r.get("dpa_12m") if (_ok(r.get("dpa_12m")) and float(r.get("dpa_12m")) > 0) else _first(
-                        _yfr.get("dpa_12m_yf"),
-                        (float(cot) * float(dy_v) / 100.0) if (_ok(dy_v) and float(dy_v) > 0 and cot) else None,
-                        r.get("dpa_12m"),
-                    )
-
-                    if _ok(pvp_v):
-                        cor_pvp = "#22c55e" if float(pvp_v) < 1 else "#ef4444"
-                        pvp_html = f"<span class='cv' style='color:{cor_pvp}; font-weight:600;'>{fmt_num(float(pvp_v))} {'🟢' if float(pvp_v) < 1 else '🔴'}</span>"
+            @st.fragment
+            def _render_cart_acoes_raiox():
+                def _ao_clicar_raiox_cart():
+                    raw_crx = st.session_state.get("cart_raiox_bridge", "").strip().upper()
+                    st.session_state["cart_raiox_bridge"] = ""
+                    if not raw_crx:
+                        return
+                    partes_crx = raw_crx.split("|")
+                    tk_crx = partes_crx[0].strip()
+                    if not tk_crx:
+                        return
+                    if len(partes_crx) >= 3 and partes_crx[1].strip():
+                        st.session_state["cart_raiox_order"] = [x.strip() for x in partes_crx[1].split(",") if x.strip()]
+                    for _k_co in [k for k in st.session_state.keys() if k.startswith("cart_rx_chart_open_")]:
+                        st.session_state.pop(_k_co, None)
+                    if st.session_state.get("cart_raiox_visivel", False) and st.session_state.get("cart_raiox_ativo_sel") == tk_crx:
+                        st.session_state["cart_raiox_visivel"] = False
                     else:
-                        pvp_html = "<span class='cv'>—</span>"
+                        st.session_state["cart_raiox_ativo_sel"] = tk_crx
+                        st.session_state["cart_raiox_visivel"] = True
 
-                    sufixo_6a = "*" if 0 < r.get("anos_hist", 0) < 6 else ""
-                    nome_esc_c = html.escape(r["nome"])
-                    setor_exib_c = r.get("setor_nome") or SETOR_CURTO.get(r["setor_t"], r["setor_t"])
-                    if setor_exib_c:
-                        setores_ac_disp.add(setor_exib_c)
-                    setor_badge_c = f"<br><small style='opacity:0.72;'>{html.escape(setor_exib_c)}</small>" if setor_exib_c else ""
-                    estrela_c = " ⭐" if r["ticker"] in fav_set_c else ""
-                    logo_c = html_logo_ativo(r["ticker"], r.get("logo_i10", ""), size=36, radius=7)
+                st.text_input(
+                    "cart_raiox_bridge_input",
+                    key="cart_raiox_bridge",
+                    label_visibility="collapsed",
+                    on_change=_ao_clicar_raiox_cart,
+                )
 
-                    ir_badge_c = f" <small style='opacity:0.74;'>(IR est. -R$ {fmt_num(r['ir_calc'])})</small>" if float(r.get("ir_calc") or 0.0) > 0.005 else ""
-                    ms_med_v = calc_ms(r.get("pt_med"), cot)
-                    ms_proj_v = calc_ms(r.get("pt_proj"), cot)
-                    ms_bazin_v = calc_ms(r.get("pt_bazin"), cot)
-                    ms_graham_v = calc_ms(r.get("graham"), cot)
-                    f_lucro_c = "pos" if r["ganho_liq"] > 0.004 else ("neg" if r["ganho_liq"] < -0.004 else "zero")
-                    f_pvp1_c = "1" if (_ok(pvp_v) and float(pvp_v) < 1.0) else "0"
-                    f_bazin_c = "1" if (ms_bazin_v is not None and ms_bazin_v > 0.0) else "0"
-                    f_graham_c = "1" if (ms_graham_v is not None and ms_graham_v > 0.0) else "0"
-                    q_busca_c = _norm_txt(f"{r['ticker']} {r['nome']} {setor_exib_c}")
-
-                    attrs_c = (
-                        f"data-orig-idx='{idx_c}' "
-                        f"data-f-q='{html.escape(q_busca_c, quote=True)}' "
-                        f"data-f-setor='{html.escape(setor_exib_c, quote=True)}' "
-                        f"data-f-lucro='{f_lucro_c}' data-f-pvp1='{f_pvp1_c}' data-f-bazin='{f_bazin_c}' data-f-graham='{f_graham_c}' "
-                        f"data-f-liq='{_s_num(r['saldo_liq'])}' "
-                        f"data-s-saldo='{_s_num(r['saldo_liq'])}' data-s-saldo_bruto='{_s_num(r['saldo_bruto'])}' "
-                        f"data-s-inv='{_s_num(r['inv'])}' data-s-ganho_liq='{_s_num(r['ganho_liq'])}' "
-                        f"data-s-var_liq_pct='{_s_num(r['var_liq_pct'])}' data-s-ganho_bruto='{_s_num(r['ganho_bruto'])}' "
-                        f"data-s-var_bruto_pct='{_s_num(r['var_bruto_pct'])}' data-s-rent_liq_pct='{_s_num(r['rent_liq_pct'])}' "
-                        f"data-s-rent_bruto_pct='{_s_num(r['rent_bruto_pct'])}' data-s-peso='{_s_num(pct_cart)}' "
-                        f"data-s-cotacao='{_s_num(cot)}' data-s-pm='{_s_num(r['pm'])}' data-s-qtd='{_s_num(r['qtd'])}' "
-                        f"data-s-pl='{_s_num(pl_v)}' data-s-pvp='{_s_num(pvp_v)}' data-s-roe='{_s_num(roe_v)}' data-s-dy='{_s_num(dy_v)}' "
-                        f"data-s-lpa='{_s_num(lpa_v)}' data-s-vpa='{_s_num(vpa_v)}' "
-                        f"data-s-dpa12='{_s_num(dpa12_v)}' data-s-dpa6='{_s_num(r.get('dpa_med_6a'))}' data-s-dpap='{_s_num(r.get('dpa_proj'))}' "
-                        f"data-s-ms_med='{_s_num(ms_med_v)}' data-s-ms_proj='{_s_num(ms_proj_v)}' "
-                        f"data-s-ms_bazin='{_s_num(ms_bazin_v)}' data-s-ms_graham='{_s_num(ms_graham_v)}' "
-                        f"data-s-ticker='{html.escape(r['ticker'], quote=True)}' data-s-setor='{html.escape(setor_exib_c, quote=True)}'"
+                cart_rx_vis = bool(st.session_state.get("cart_raiox_visivel", False))
+                cart_rx_tk = str(st.session_state.get("cart_raiox_ativo_sel") or "").strip().upper()
+                ord_pref_c = st.session_state.get("cart_raiox_order") or []
+                if cart_rx_vis and ord_pref_c:
+                    rank_ord_c = {tk_o: i_o for i_o, tk_o in enumerate(ord_pref_c)}
+                    itens_acoes_exib = sorted(
+                        itens_acoes,
+                        key=lambda x: (0, rank_ord_c[x["ticker"]]) if x["ticker"] in rank_ord_c else (1, 0),
                     )
+                else:
+                    itens_acoes_exib = itens_acoes
 
-                    eh_rx_c = cart_rx_vis and (r["ticker"] == cart_rx_tk)
-                    if eh_rx_c:
-                        idx_split_c = idx_c
-                    cls_rx_c = "cart-raiox-row cart-raiox-active" if eh_rx_c else "cart-raiox-row"
-                    rows_c.append(
-                        f"<tr class='{cls_rx_c}' data-cart-raiox-ticker='{html.escape(r['ticker'], quote=True)}' {attrs_c}>"
-                        f"<td><div style='display:flex; align-items:center; gap:10px;'>{logo_c}<div style='min-width:0;'><span style='color:#60a5fa; font-weight:700;'>{html.escape(r['ticker'])}</span>{estrela_c}<br><small style='opacity:0.88;'>{nome_esc_c}</small>{setor_badge_c}</div></div></td>"
-                        f"<td>Qtd: <strong>{_fmt_qtd_cart(r['qtd'])}</strong><br>PM: {_html_pm(r['pm'], cot)}<br>Atual: <strong>R$ {fmt_num(cot)}</strong></td>"
-                        f"<td>Investido: <strong>R$ {fmt_num(r['inv'])}</strong>"
-                        f"<br>Bruto: <strong>R$ {fmt_num(r['saldo_bruto'])}</strong>"
-                        f"<br>Líquido: <strong>R$ {fmt_num(r['saldo_liq'])}</strong>{ir_badge_c}"
-                        f"<br>Dif. bruta: <span style='color:{_cor_sinal_cart(r['ganho_bruto'])}; font-weight:600;'>{_brl_dif_cart(r['ganho_bruto'])}</span> ({_fmt_pct_sinal_cart(r['var_bruto_pct'], 2)})"
-                        f"<br>Dif. líq.: <span style='color:{_cor_sinal_cart(r['ganho_liq'])}; font-weight:600;'>{_brl_dif_cart(r['ganho_liq'])}</span> ({_fmt_pct_sinal_cart(r['var_liq_pct'], 2)})"
-                        f"<br><small>Peso: {fmt_num(pct_cart, 1)}% | Rent. bruta: {_fmt_pct_sinal_cart(r['rent_bruto_pct'], 2)} | Rent. líq.: {_fmt_pct_sinal_cart(r['rent_liq_pct'], 2)}</small></td>"
-                        f"<td>P/L: {_cel_num(pl_v, colorir=False)}<br>P/VP: {pvp_html}<br>ROE: {_cel_num(roe_v, 1, sufixo='%', colorir=False)} | DY: {_cel_num(dy_v, 2, sufixo='%', colorir=False)}</td>"
-                        f"<td>LPA: {_cel_num(lpa_v, 2, 'R$ ', colorir=False)} | VPA: {_cel_num(vpa_v, 2, 'R$ ', colorir=False)}<br>12m: {_cel_num(dpa12_v, 2, 'R$ ', colorir=False)} | 6a: {_cel_num(r.get('dpa_med_6a'), 2, 'R$ ', colorir=False)}<br>Proj: {_cel_num(r.get('dpa_proj'), 2, 'R$ ', colorir=False)}</td>"
-                        f"<td>{html_preco_ms(r['pt_med'], cot, sufixo_6a)}</td>"
-                        f"<td>{html_preco_ms(r['pt_proj'], cot)}</td>"
-                        f"<td>{html_preco_ms(r['pt_bazin'], cot)}</td>"
-                        f"<td>{html_preco_ms(r['graham'], cot)}</td>"
-                        f"{_td_excluir(r['ticker'])}"
-                        "</tr>"
+                rs_ac = _resumo_secao(itens_acoes)
+                idx_split_c = None
+                if itens_acoes_exib:
+                    rows_c = []
+                    setores_ac_disp: set[str] = set()
+                    fav_set_c = set(st.session_state.get("favoritos", []))
+                    for idx_c, r in enumerate(itens_acoes_exib):
+                        cot = r["cotacao"]
+                        pct_cart = (r["saldo"] / total_atual * 100) if total_atual > 0 else 0.0
+                        _i10r = dados_i10.get(r["ticker"]) or {}
+                        _yfr = dados_yf.get(r["ticker"]) or dados_yf_leve.get(r["ticker"]) or {}
+
+                        lpa_v = _first(r.get("lpa"), _i10r.get("lpa_i10"), _yfr.get("lpa_yf"))
+                        vpa_v = _first(r.get("vpa"), _i10r.get("vpa_i10"), _yfr.get("vpa_yf"))
+                        pl_v = _first(r.get("pl"), _i10r.get("pl_i10") if (lpa_v is None or float(lpa_v) > 0) else None)
+                        pvp_v = _first(r.get("pvp"), _i10r.get("pvp_i10") if (vpa_v is None or float(vpa_v) > 0) else None)
+                        roe_v = _first(r.get("roe"), _i10r.get("roe_i10"), _yfr.get("roe_yf"))
+                        dy_v = r.get("dy_12m") if (_ok(r.get("dy_12m")) and float(r.get("dy_12m")) > 0) else _first(_i10r.get("dy_i10"), r.get("dy_12m"))
+                        dpa12_v = r.get("dpa_12m") if (_ok(r.get("dpa_12m")) and float(r.get("dpa_12m")) > 0) else _first(
+                            _yfr.get("dpa_12m_yf"),
+                            (float(cot) * float(dy_v) / 100.0) if (_ok(dy_v) and float(dy_v) > 0 and cot) else None,
+                            r.get("dpa_12m"),
+                        )
+
+                        if _ok(pvp_v):
+                            cor_pvp = "#22c55e" if float(pvp_v) < 1 else "#ef4444"
+                            pvp_html = f"<span class='cv' style='color:{cor_pvp}; font-weight:600;'>{fmt_num(float(pvp_v))} {'🟢' if float(pvp_v) < 1 else '🔴'}</span>"
+                        else:
+                            pvp_html = "<span class='cv'>—</span>"
+
+                        sufixo_6a = "*" if 0 < r.get("anos_hist", 0) < 6 else ""
+                        nome_esc_c = html.escape(r["nome"])
+                        setor_exib_c = r.get("setor_nome") or SETOR_CURTO.get(r["setor_t"], r["setor_t"])
+                        if setor_exib_c:
+                            setores_ac_disp.add(setor_exib_c)
+                        setor_badge_c = f"<br><small style='opacity:0.72;'>{html.escape(setor_exib_c)}</small>" if setor_exib_c else ""
+                        estrela_c = " ⭐" if r["ticker"] in fav_set_c else ""
+                        logo_c = html_logo_ativo(r["ticker"], r.get("logo_i10", ""), size=36, radius=7)
+
+                        ir_badge_c = f" <small style='opacity:0.74;'>(IR est. -R$ {fmt_num(r['ir_calc'])})</small>" if float(r.get("ir_calc") or 0.0) > 0.005 else ""
+                        ms_med_v = calc_ms(r.get("pt_med"), cot)
+                        ms_proj_v = calc_ms(r.get("pt_proj"), cot)
+                        ms_bazin_v = calc_ms(r.get("pt_bazin"), cot)
+                        ms_graham_v = calc_ms(r.get("graham"), cot)
+                        f_lucro_c = "pos" if r["ganho_liq"] > 0.004 else ("neg" if r["ganho_liq"] < -0.004 else "zero")
+                        f_pvp1_c = "1" if (_ok(pvp_v) and float(pvp_v) < 1.0) else "0"
+                        f_bazin_c = "1" if (ms_bazin_v is not None and ms_bazin_v > 0.0) else "0"
+                        f_graham_c = "1" if (ms_graham_v is not None and ms_graham_v > 0.0) else "0"
+                        q_busca_c = _norm_txt(f"{r['ticker']} {r['nome']} {setor_exib_c}")
+
+                        attrs_c = (
+                            f"data-orig-idx='{idx_c}' "
+                            f"data-f-q='{html.escape(q_busca_c, quote=True)}' "
+                            f"data-f-setor='{html.escape(setor_exib_c, quote=True)}' "
+                            f"data-f-lucro='{f_lucro_c}' data-f-pvp1='{f_pvp1_c}' data-f-bazin='{f_bazin_c}' data-f-graham='{f_graham_c}' "
+                            f"data-f-liq='{_s_num(r['saldo_liq'])}' "
+                            f"data-s-saldo='{_s_num(r['saldo_liq'])}' data-s-saldo_bruto='{_s_num(r['saldo_bruto'])}' "
+                            f"data-s-inv='{_s_num(r['inv'])}' data-s-ganho_liq='{_s_num(r['ganho_liq'])}' "
+                            f"data-s-var_liq_pct='{_s_num(r['var_liq_pct'])}' data-s-ganho_bruto='{_s_num(r['ganho_bruto'])}' "
+                            f"data-s-var_bruto_pct='{_s_num(r['var_bruto_pct'])}' data-s-rent_liq_pct='{_s_num(r['rent_liq_pct'])}' "
+                            f"data-s-rent_bruto_pct='{_s_num(r['rent_bruto_pct'])}' data-s-peso='{_s_num(pct_cart)}' "
+                            f"data-s-cotacao='{_s_num(cot)}' data-s-pm='{_s_num(r['pm'])}' data-s-qtd='{_s_num(r['qtd'])}' "
+                            f"data-s-pl='{_s_num(pl_v)}' data-s-pvp='{_s_num(pvp_v)}' data-s-roe='{_s_num(roe_v)}' data-s-dy='{_s_num(dy_v)}' "
+                            f"data-s-lpa='{_s_num(lpa_v)}' data-s-vpa='{_s_num(vpa_v)}' "
+                            f"data-s-dpa12='{_s_num(dpa12_v)}' data-s-dpa6='{_s_num(r.get('dpa_med_6a'))}' data-s-dpap='{_s_num(r.get('dpa_proj'))}' "
+                            f"data-s-ms_med='{_s_num(ms_med_v)}' data-s-ms_proj='{_s_num(ms_proj_v)}' "
+                            f"data-s-ms_bazin='{_s_num(ms_bazin_v)}' data-s-ms_graham='{_s_num(ms_graham_v)}' "
+                            f"data-s-ticker='{html.escape(r['ticker'], quote=True)}' data-s-setor='{html.escape(setor_exib_c, quote=True)}'"
+                        )
+
+                        eh_rx_c = cart_rx_vis and (r["ticker"] == cart_rx_tk)
+                        if eh_rx_c:
+                            idx_split_c = idx_c
+                        cls_rx_c = "cart-raiox-row cart-raiox-active" if eh_rx_c else "cart-raiox-row"
+                        rows_c.append(
+                            f"<tr class='{cls_rx_c}' data-cart-raiox-ticker='{html.escape(r['ticker'], quote=True)}' {attrs_c}>"
+                            f"<td><div style='display:flex; align-items:center; gap:10px;'>{logo_c}<div style='min-width:0;'><span style='color:#60a5fa; font-weight:700;'>{html.escape(r['ticker'])}</span>{estrela_c}<br><small style='opacity:0.88;'>{nome_esc_c}</small>{setor_badge_c}</div></div></td>"
+                            f"<td>Qtd: <strong>{_fmt_qtd_cart(r['qtd'])}</strong><br>PM: {_html_pm(r['pm'], cot)}<br>Atual: <strong>R$ {fmt_num(cot)}</strong></td>"
+                            f"<td>Investido: <strong>R$ {fmt_num(r['inv'])}</strong>"
+                            f"<br>Bruto: <strong>R$ {fmt_num(r['saldo_bruto'])}</strong>"
+                            f"<br>Líquido: <strong>R$ {fmt_num(r['saldo_liq'])}</strong>{ir_badge_c}"
+                            f"<br>Dif. bruta: <span style='color:{_cor_sinal_cart(r['ganho_bruto'])}; font-weight:600;'>{_brl_dif_cart(r['ganho_bruto'])}</span> ({_fmt_pct_sinal_cart(r['var_bruto_pct'], 2)})"
+                            f"<br>Dif. líq.: <span style='color:{_cor_sinal_cart(r['ganho_liq'])}; font-weight:600;'>{_brl_dif_cart(r['ganho_liq'])}</span> ({_fmt_pct_sinal_cart(r['var_liq_pct'], 2)})"
+                            f"<br><small>Peso: {fmt_num(pct_cart, 1)}% | Rent. bruta: {_fmt_pct_sinal_cart(r['rent_bruto_pct'], 2)} | Rent. líq.: {_fmt_pct_sinal_cart(r['rent_liq_pct'], 2)}</small></td>"
+                            f"<td>P/L: {_cel_num(pl_v, colorir=False)}<br>P/VP: {pvp_html}<br>ROE: {_cel_num(roe_v, 1, sufixo='%', colorir=False)} | DY: {_cel_num(dy_v, 2, sufixo='%', colorir=False)}</td>"
+                            f"<td>LPA: {_cel_num(lpa_v, 2, 'R$ ', colorir=False)} | VPA: {_cel_num(vpa_v, 2, 'R$ ', colorir=False)}<br>12m: {_cel_num(dpa12_v, 2, 'R$ ', colorir=False)} | 6a: {_cel_num(r.get('dpa_med_6a'), 2, 'R$ ', colorir=False)}<br>Proj: {_cel_num(r.get('dpa_proj'), 2, 'R$ ', colorir=False)}</td>"
+                            f"<td>{html_preco_ms(r['pt_med'], cot, sufixo_6a)}</td>"
+                            f"<td>{html_preco_ms(r['pt_proj'], cot)}</td>"
+                            f"<td>{html_preco_ms(r['pt_bazin'], cot)}</td>"
+                            f"<td>{html_preco_ms(r['graham'], cot)}</td>"
+                            f"{_td_excluir(r['ticker'])}"
+                            "</tr>"
+                        )
+                    hdr_inv_vs = "Investido vs Bruto e Líquido"
+                    thead_ac_html = (
+                        "<thead><tr>"
+                        "<th>Ativo / Setor</th><th>Posição<br><small>(Qtd | PM | Atual)</small></th>"
+                        f"<th>{hdr_inv_vs}<br><small>(Dif. R$/% | Peso | Rent.)</small></th>"
+                        "<th>Indicadores<br><small>(P/L | P/VP | ROE | DY)</small></th>"
+                        "<th>Dados Base<br><small>(LPA | VPA | DPAs)</small></th>"
+                        "<th>PT Médio (6a) & MS</th><th>PT Projetivo & MS</th>"
+                        "<th>PT Bazin (12m) & MS</th><th>Graham & MS</th>"
+                        "<th class='cart-col-del'>Editar / Excluir</th>"
+                        "</tr></thead>"
                     )
-                hdr_inv_vs = "Investido vs Bruto e Líquido"
-                thead_ac_html = (
-                    "<thead><tr>"
-                    "<th>Ativo / Setor</th><th>Posição<br><small>(Qtd | PM | Atual)</small></th>"
-                    f"<th>{hdr_inv_vs}<br><small>(Dif. R$/% | Peso | Rent.)</small></th>"
-                    "<th>Indicadores<br><small>(P/L | P/VP | ROE | DY)</small></th>"
-                    "<th>Dados Base<br><small>(LPA | VPA | DPAs)</small></th>"
-                    "<th>PT Médio (6a) & MS</th><th>PT Projetivo & MS</th>"
-                    "<th>PT Bazin (12m) & MS</th><th>Graham & MS</th>"
-                    "<th class='cart-col-del'>Editar / Excluir</th>"
-                    "</tr></thead>"
-                )
-                empty_ac_html = "<tr class='cart-empty-filter-row' style='display:none;'><td colspan='10' style='text-align:center;padding:18px;color:#94a3b8;'>Nenhuma ação encontrada para o filtro selecionado.</td></tr>"
-                tb_acoes = _html_toolbar_cart(
-                    "acoes",
-                    "Código, empresa ou setor...",
-                    [
-                        ("Setor", "setor", [("", "Todos os setores")] + [(s_o, s_o) for s_o in sorted(setores_ac_disp, key=_norm_txt)]),
-                        ("Situação", "situacao", [
-                            ("", "Todas"),
-                            ("lucro", "Em lucro (Dif. líq. > 0)"),
-                            ("prej", "Em prejuízo (Dif. líq. < 0)"),
-                            ("pvp1", "P/VP < 1,0"),
-                            ("bazin", "Abaixo do Teto Bazin"),
-                            ("graham", "Abaixo do Preço Graham"),
-                        ]),
-                    ],
-                    [
-                        ("saldo", "Valor líquido (R$)", "num", "desc"),
-                        ("saldo_bruto", "Valor bruto (R$)", "num", "desc"),
-                        ("inv", "Valor investido (R$)", "num", "desc"),
-                        ("ganho_liq", "Diferença líquida (R$)", "num", "desc"),
-                        ("var_liq_pct", "Diferença líquida (%)", "num", "desc"),
-                        ("ganho_bruto", "Diferença bruta (R$)", "num", "desc"),
-                        ("var_bruto_pct", "Diferença bruta (%)", "num", "desc"),
-                        ("rent_liq_pct", "Rentabilidade líquida (%)", "num", "desc"),
-                        ("rent_bruto_pct", "Rentabilidade bruta (%)", "num", "desc"),
-                        ("peso", "Peso na carteira (%)", "num", "desc"),
-                        ("pl", "P/L", "num", "asc"),
-                        ("pvp", "P/VP", "num", "asc"),
-                        ("roe", "ROE (%)", "num", "desc"),
-                        ("dy", "Dividend Yield (%)", "num", "desc"),
-                        ("ms_bazin", "Margem Bazin 12m (%)", "num", "desc"),
-                        ("ms_graham", "Margem Graham (%)", "num", "desc"),
-                        ("ms_med", "Margem PT Médio 6a (%)", "num", "desc"),
-                        ("ms_proj", "Margem PT Projetivo (%)", "num", "desc"),
-                        ("cotacao", "Cotação atual (R$)", "num", "desc"),
-                        ("pm", "Preço Médio (R$)", "num", "desc"),
-                        ("qtd", "Quantidade", "num", "desc"),
-                        ("lpa", "LPA (R$)", "num", "desc"),
-                        ("vpa", "VPA (R$)", "num", "desc"),
-                        ("dpa12", "DPA 12m (R$)", "num", "desc"),
-                        ("dpa6", "DPA Médio 6a (R$)", "num", "desc"),
-                        ("dpap", "DPA Projetivo (R$)", "num", "desc"),
-                        ("ticker", "Ativo (A-Z)", "str", "asc"),
-                        ("setor", "Setor (A-Z)", "str", "asc"),
-                    ],
-                    def_sort="saldo",
-                    def_dir="desc",
-                )
-            else:
-                thead_ac_html = ""
-                empty_ac_html = ""
-                tb_acoes = ""
-                corpo_rv_html = _aviso_vazio("Nenhuma ação na carteira. Use <b>➕ Adicionar Lançamento</b> e escolha <b>Ações</b>.")
-
-            if idx_split_c is not None:
-                _card_ac_full = html_card_secao_carteira(
-                    "S", "background:rgba(245,158,11,0.14); border:1.5px solid rgba(245,158,11,0.55); color:#fbbf24;",
-                    "Ações", "Ativos", rs_ac["n"], "Valor total", rs_ac["saldo"], rs_ac["var"], rs_ac["rent"], rs_ac["pct"], "",
-                    investido=rs_ac["inv"], modo_liquido=descontar_ir_cart, bl=rs_ac["bl"],
-                )
-                _hdr_ac_split = re.sub(
-                    r"^<details\b[^>]*><summary class='cart-sec-summary'[^>]*>(.*?)</summary></details>$",
-                    r"<div class='cart-sec-summary cart-acoes-summary'>\1</div>",
-                    _card_ac_full,
-                    flags=re.DOTALL,
-                )
-                item_rx_c = itens_acoes_exib[idx_split_c]
-                _pos_rk_m = next((r.get("pos_ranking") for r in resultados if r["ticker"] == cart_rx_tk and r.get("pos_ranking")), None)
-                if _pos_rk_m and not item_rx_c.get("pos_ranking"):
-                    item_rx_c = {**item_rx_c, "pos_ranking": _pos_rk_m}
-                _rows_top_c = ''.join(rows_c[:idx_split_c + 1])
-                _rows_bot_c = ''.join(rows_c[idx_split_c + 1:])
-                _bot_disp_css = "" if _rows_bot_c else " style='display:none;'"
-
-                with st.container():
-                    st.markdown("<span class='cart-acoes-card-host' style='display:none;'></span>", unsafe_allow_html=True)
-                    st.markdown(
-                        f"{_hdr_ac_split}{tb_acoes}"
-                        f"<div class='cart-wrap cart-wrap-top'><table class='cart-table cart-table-top' data-cart-resize-key='painel_b3_cart_rv_col_widths_v2'>{thead_ac_html}<tbody>{_rows_top_c}{empty_ac_html}</tbody></table></div>",
-                        unsafe_allow_html=True,
+                    empty_ac_html = "<tr class='cart-empty-filter-row' style='display:none;'><td colspan='10' style='text-align:center;padding:18px;color:#94a3b8;'>Nenhuma ação encontrada para o filtro selecionado.</td></tr>"
+                    tb_acoes = _html_toolbar_cart(
+                        "acoes",
+                        "Código, empresa ou setor...",
+                        [
+                            ("Setor", "setor", [("", "Todos os setores")] + [(s_o, s_o) for s_o in sorted(setores_ac_disp, key=_norm_txt)]),
+                            ("Situação", "situacao", [
+                                ("", "Todas"),
+                                ("lucro", "Em lucro (Dif. líq. > 0)"),
+                                ("prej", "Em prejuízo (Dif. líq. < 0)"),
+                                ("pvp1", "P/VP < 1,0"),
+                                ("bazin", "Abaixo do Teto Bazin"),
+                                ("graham", "Abaixo do Preço Graham"),
+                            ]),
+                        ],
+                        [
+                            ("saldo", "Valor líquido (R$)", "num", "desc"),
+                            ("saldo_bruto", "Valor bruto (R$)", "num", "desc"),
+                            ("inv", "Valor investido (R$)", "num", "desc"),
+                            ("ganho_liq", "Diferença líquida (R$)", "num", "desc"),
+                            ("var_liq_pct", "Diferença líquida (%)", "num", "desc"),
+                            ("ganho_bruto", "Diferença bruta (R$)", "num", "desc"),
+                            ("var_bruto_pct", "Diferença bruta (%)", "num", "desc"),
+                            ("rent_liq_pct", "Rentabilidade líquida (%)", "num", "desc"),
+                            ("rent_bruto_pct", "Rentabilidade bruta (%)", "num", "desc"),
+                            ("peso", "Peso na carteira (%)", "num", "desc"),
+                            ("pl", "P/L", "num", "asc"),
+                            ("pvp", "P/VP", "num", "asc"),
+                            ("roe", "ROE (%)", "num", "desc"),
+                            ("dy", "Dividend Yield (%)", "num", "desc"),
+                            ("ms_bazin", "Margem Bazin 12m (%)", "num", "desc"),
+                            ("ms_graham", "Margem Graham (%)", "num", "desc"),
+                            ("ms_med", "Margem PT Médio 6a (%)", "num", "desc"),
+                            ("ms_proj", "Margem PT Projetivo (%)", "num", "desc"),
+                            ("cotacao", "Cotação atual (R$)", "num", "desc"),
+                            ("pm", "Preço Médio (R$)", "num", "desc"),
+                            ("qtd", "Quantidade", "num", "desc"),
+                            ("lpa", "LPA (R$)", "num", "desc"),
+                            ("vpa", "VPA (R$)", "num", "desc"),
+                            ("dpa12", "DPA 12m (R$)", "num", "desc"),
+                            ("dpa6", "DPA Médio 6a (R$)", "num", "desc"),
+                            ("dpap", "DPA Projetivo (R$)", "num", "desc"),
+                            ("ticker", "Ativo (A-Z)", "str", "asc"),
+                            ("setor", "Setor (A-Z)", "str", "asc"),
+                        ],
+                        def_sort="saldo",
+                        def_dir="desc",
                     )
+                else:
+                    thead_ac_html = ""
+                    empty_ac_html = ""
+                    tb_acoes = ""
+                    corpo_rv_html = _aviso_vazio("Nenhuma ação na carteira. Use <b>➕ Adicionar Lançamento</b> e escolha <b>Ações</b>.")
+
+                if idx_split_c is not None:
+                    _card_ac_full = html_card_secao_carteira(
+                        "S", "background:rgba(245,158,11,0.14); border:1.5px solid rgba(245,158,11,0.55); color:#fbbf24;",
+                        "Ações", "Ativos", rs_ac["n"], "Valor total", rs_ac["saldo"], rs_ac["var"], rs_ac["rent"], rs_ac["pct"], "",
+                        investido=rs_ac["inv"], modo_liquido=descontar_ir_cart, bl=rs_ac["bl"],
+                    )
+                    _hdr_ac_split = re.sub(
+                        r"^<details\b[^>]*><summary class='cart-sec-summary'[^>]*>(.*?)</summary></details>$",
+                        r"<div class='cart-sec-summary cart-acoes-summary'>\1</div>",
+                        _card_ac_full,
+                        flags=re.DOTALL,
+                    )
+                    item_rx_c = itens_acoes_exib[idx_split_c]
+                    _pos_rk_m = next((r.get("pos_ranking") for r in resultados if r["ticker"] == cart_rx_tk and r.get("pos_ranking")), None)
+                    if _pos_rk_m and not item_rx_c.get("pos_ranking"):
+                        item_rx_c = {**item_rx_c, "pos_ranking": _pos_rk_m}
+                    _rows_top_c = ''.join(rows_c[:idx_split_c + 1])
+                    _rows_bot_c = ''.join(rows_c[idx_split_c + 1:])
+                    _bot_disp_css = "" if _rows_bot_c else " style='display:none;'"
+
                     with st.container():
+                        st.markdown("<span class='cart-acoes-card-host' style='display:none;'></span>", unsafe_allow_html=True)
                         st.markdown(
-                            f"<div id='cart-raiox-anchor' data-ticker='{html.escape(cart_rx_tk, quote=True)}'></div>"
-                            "<span class='raiox-indent-host' style='display:none;'></span>",
+                            f"{_hdr_ac_split}{tb_acoes}"
+                            f"<div class='cart-wrap cart-wrap-top'><table class='cart-table cart-table-top' data-cart-resize-key='painel_b3_cart_rv_col_widths_v2'>{thead_ac_html}<tbody>{_rows_top_c}{empty_ac_html}</tbody></table></div>",
                             unsafe_allow_html=True,
                         )
-                        render_grafico_e_tabela_ativo(
-                            cart_rx_tk,
-                            item_rx_c.get("nome", cart_rx_tk),
-                            base_ativo=item_rx_c,
-                            key_prefix="cart_rx",
-                            modo_score_chave="score_geral",
-                            mostrar_cabecalho=False,
-                            expandir_padrao=False,
+                        with st.container():
+                            st.markdown(
+                                f"<div id='cart-raiox-anchor' data-ticker='{html.escape(cart_rx_tk, quote=True)}'></div>"
+                                "<span class='raiox-indent-host' style='display:none;'></span>",
+                                unsafe_allow_html=True,
+                            )
+                            render_grafico_e_tabela_ativo(
+                                cart_rx_tk,
+                                item_rx_c.get("nome", cart_rx_tk),
+                                base_ativo=item_rx_c,
+                                key_prefix="cart_rx",
+                                modo_score_chave="score_geral",
+                                mostrar_cabecalho=False,
+                                expandir_padrao=False,
+                            )
+                        st.markdown(
+                            f"<div class='cart-wrap cart-wrap-bot'{_bot_disp_css}><table class='cart-table cart-table-bot' data-cart-resize-key='painel_b3_cart_rv_col_widths_v2'><tbody>{_rows_bot_c}</tbody></table></div>",
+                            unsafe_allow_html=True,
+                        )
+                else:
+                    if itens_acoes_exib:
+                        corpo_rv_html = (
+                            f"{tb_acoes}"
+                            f"<div class='cart-wrap'><table class='cart-table' data-cart-resize-key='painel_b3_cart_rv_col_widths_v2'>{thead_ac_html}<tbody>{''.join(rows_c)}{empty_ac_html}</tbody></table></div>"
                         )
                     st.markdown(
-                        f"<div class='cart-wrap cart-wrap-bot'{_bot_disp_css}><table class='cart-table cart-table-bot' data-cart-resize-key='painel_b3_cart_rv_col_widths_v2'><tbody>{_rows_bot_c}</tbody></table></div>",
+                        html_card_secao_carteira(
+                            "S", "background:rgba(245,158,11,0.14); border:1.5px solid rgba(245,158,11,0.55); color:#fbbf24;",
+                            "Ações", "Ativos", rs_ac["n"], "Valor total", rs_ac["saldo"], rs_ac["var"], rs_ac["rent"], rs_ac["pct"], corpo_rv_html,
+                            investido=rs_ac["inv"], modo_liquido=descontar_ir_cart, bl=rs_ac["bl"],
+                        ),
                         unsafe_allow_html=True,
                     )
-            else:
-                if itens_acoes_exib:
-                    corpo_rv_html = (
-                        f"{tb_acoes}"
-                        f"<div class='cart-wrap'><table class='cart-table' data-cart-resize-key='painel_b3_cart_rv_col_widths_v2'>{thead_ac_html}<tbody>{''.join(rows_c)}{empty_ac_html}</tbody></table></div>"
-                    )
-                st.markdown(
-                    html_card_secao_carteira(
-                        "S", "background:rgba(245,158,11,0.14); border:1.5px solid rgba(245,158,11,0.55); color:#fbbf24;",
-                        "Ações", "Ativos", rs_ac["n"], "Valor total", rs_ac["saldo"], rs_ac["var"], rs_ac["rent"], rs_ac["pct"], corpo_rv_html,
-                        investido=rs_ac["inv"], modo_liquido=descontar_ir_cart, bl=rs_ac["bl"],
-                    ),
-                    unsafe_allow_html=True,
-                )
+
+            _render_cart_acoes_raiox()
 
             # --------------- FIIs, ETFs e BDRs / CRIPTOMOEDAS (tabela leve) ---------------
             _BADGE_CLASSE = {

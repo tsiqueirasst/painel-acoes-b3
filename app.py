@@ -17033,7 +17033,7 @@ def _emitir_js_tabela_raiox():
                 }
             }, 1500);
             const tbl = rankBtn.closest("table.val-table");
-            const scope = (tbl && tbl.getAttribute("data-vt-scope")) || "tab1";
+            const scope = rankBtn.getAttribute("data-rank-scope") || (tbl && tbl.getAttribute("data-vt-scope")) || "tab1";
             if (pWin.__rankSyncBridge) {
                 pWin.__rankSyncBridge(scope);
             }
@@ -17259,6 +17259,11 @@ def gerar_relatorio_auditoria_carteira(ctx: dict | None = None) -> str:
 _relatorio_ia_ranking_txt = ""
 _qtd_itens_ia_ranking = 0
 _relatorio_carteira_txt = gerar_relatorio_auditoria_carteira(None)
+
+modo_score_lbl = st.session_state["tab1_modo_score_val"]
+chave_score_ativo = MODO_SCORE_OPCOES.get(modo_score_lbl, "score_geral")
+total_rk_tab_analisados = 0
+mapa_rk_tab_pos: dict[str, tuple[int, int, float, str]] = {}
 
 # ==================== ABA 1: TABELA, RAIO-X, RANKING E NOTÍCIAS ====================
 with tab1:
@@ -17546,6 +17551,12 @@ with tab1:
             if not r.get("_rankeado"):
                 item_tab["_ord_score_ativo"] = _score_ordem(r, chave_score_ativo)
             resultados_tab.append(item_tab)
+        total_rk_tab_analisados = idx_rk_tab
+        mapa_rk_tab_pos = {
+            r["ticker"]: (r["pos_ranking"], total_rk_tab_analisados, float(r.get("score_ativo") or 0.0), str(r.get("veredito") or ""))
+            for r in resultados_tab
+            if r.get("_rankeado") and r.get("pos_ranking")
+        }
         if filtro_vereditos:
             ver_prefixos = tuple(" ".join(v.split()[:2]) for v in filtro_vereditos)
             resultados_tab = [r for r in resultados_tab if str(r.get("veredito", "")).startswith(ver_prefixos)]
@@ -19602,7 +19613,9 @@ with tab3:
                 "div[data-testid='stElementContainer']:has(input[aria-label='cart_rf_bank_bridge_input']),"
                 "div.element-container:has(input[aria-label='cart_rf_bank_bridge_input']),"
                 "div[data-testid='stElementContainer']:has(input[aria-label='cart_raiox_bridge_input']),"
-                "div.element-container:has(input[aria-label='cart_raiox_bridge_input']){"
+                "div.element-container:has(input[aria-label='cart_raiox_bridge_input']),"
+                "div[data-testid='stElementContainer']:has(input[aria-label='cart_rank_bridge_input']),"
+                "div.element-container:has(input[aria-label='cart_rank_bridge_input']){"
                 "position:fixed!important;left:-9999px!important;top:0!important;width:1px!important;height:1px!important;"
                 "opacity:0!important;pointer-events:none!important;overflow:hidden!important;margin:0!important;padding:0!important;}"
                 "div[data-testid='stElementContainer']:has(.cart-acoes-card-host),"
@@ -19832,6 +19845,7 @@ with tab3:
                 sort_opcoes: list[tuple[str, str, str, str]],
                 def_sort: str,
                 def_dir: str = "desc",
+                extra_btn_html: str = "",
             ) -> str:
                 f_html = []
                 for lbl_f, attr_f, opcs_f in filtros:
@@ -19865,6 +19879,7 @@ with tab3:
                     "</label>"
                     f"<button type='button' class='cart-tb-dir' data-role='dir' data-dir='{def_dir}' title='Alternar direção da ordenação'>↓ Maior → Menor</button>"
                     "<button type='button' class='cart-tb-reset' data-role='reset' title='Limpar filtros e voltar à ordenação padrão'>↺ Limpar</button>"
+                    f"{extra_btn_html}"
                     "<span class='cart-tb-count' data-role='count'></span>"
                     "</div>"
                     f"{summary_rf_html}"
@@ -19897,12 +19912,26 @@ with tab3:
                         st.session_state["cart_raiox_ativo_sel"] = tk_crx
                         st.session_state["cart_raiox_visivel"] = True
 
+                def _ao_clicar_rank_cart():
+                    raw_crk = st.session_state.get("cart_rank_bridge", "").strip()
+                    st.session_state["cart_rank_bridge"] = ""
+                    if raw_crk:
+                        st.session_state["_abrir_modal_rankear_cart"] = True
+
                 st.text_input(
                     "cart_raiox_bridge_input",
                     key="cart_raiox_bridge",
                     label_visibility="collapsed",
                     on_change=_ao_clicar_raiox_cart,
                 )
+                st.text_input(
+                    "cart_rank_bridge_input",
+                    key="cart_rank_bridge",
+                    label_visibility="collapsed",
+                    on_change=_ao_clicar_rank_cart,
+                )
+                if st.session_state.pop("_abrir_modal_rankear_cart", False):
+                    modal_confirmar_rankear([x["ticker"] for x in itens_acoes], mesclar=True)
 
                 cart_rx_vis = bool(st.session_state.get("cart_raiox_visivel", False))
                 cart_rx_tk = str(st.session_state.get("cart_raiox_ativo_sel") or "").strip().upper()
@@ -19915,6 +19944,17 @@ with tab3:
                     )
                 else:
                     itens_acoes_exib = itens_acoes
+
+                _rk_cart_ord = sorted(
+                    [x for x in itens_acoes if x["ticker"] in rankear_tickers and x["ticker"] in dados_yf],
+                    key=lambda x: (float(x.get(chave_score_ativo) or 0.0), float(x.get("score_lp") or 0.0), float(x.get("score_geral") or 0.0)),
+                    reverse=True,
+                )
+                _tot_rk_cart_fb = len(_rk_cart_ord)
+                mapa_rk_cart_fb = {
+                    x["ticker"]: (i_fb, _tot_rk_cart_fb, float(x.get(chave_score_ativo) or 0.0), str(x.get("veredito") or ""))
+                    for i_fb, x in enumerate(_rk_cart_ord, start=1)
+                }
 
                 rs_ac = _resumo_secao(itens_acoes)
                 idx_split_c = None
@@ -19960,6 +20000,48 @@ with tab3:
                         ms_proj_v = calc_ms(r.get("pt_proj"), cot)
                         ms_bazin_v = calc_ms(r.get("pt_bazin"), cot)
                         ms_graham_v = calc_ms(r.get("graham"), cot)
+                        var_dia_c = _first(
+                            r.get("var_dia_pct"),
+                            _var_i10_valida(_i10r.get("var_dia_i10"), _yfr.get("var_dia_pct")),
+                            _yfr.get("var_dia_pct"),
+                        )
+                        if _ok(var_dia_c):
+                            vd_f = float(var_dia_c)
+                            vd_rnd = round(vd_f, 2)
+                            if vd_rnd > 0:
+                                cor_vdc, seta_vdc, sinal_vdc = "#22c55e", " ▲", "+"
+                            elif vd_rnd < 0:
+                                cor_vdc, seta_vdc, sinal_vdc = "#ef4444", " ▼", ""
+                            else:
+                                cor_vdc, seta_vdc, sinal_vdc = "#94a3b8", "", ""
+                            var_dia_cell_c = (
+                                f"<span class='cv' title='Valorização ou desvalorização da cotação no dia' "
+                                f"style='color:{cor_vdc}; font-weight:700;'>{sinal_vdc}{fmt_num(vd_f, 2)}%{seta_vdc}</span>"
+                            )
+                        else:
+                            var_dia_cell_c = "<span class='cv'>—</span>"
+
+                        rk_info_c = mapa_rk_tab_pos.get(r["ticker"]) or mapa_rk_cart_fb.get(r["ticker"])
+                        if rk_info_c:
+                            pos_rk_c, tot_rk_c, sc_rk_c, ver_rk_c = rk_info_c
+                            lbl_at_rk = "ativo analisado" if tot_rk_c == 1 else "ativos analisados"
+                            tit_rk_c = html.escape(
+                                f"Posição no ranking ({modo_score_lbl}): {pos_rk_c}º de {tot_rk_c} {lbl_at_rk} · Score {fmt_num(sc_rk_c, 1)}/100 · {ver_rk_c}",
+                                quote=True,
+                            )
+                            rank_cell_c = (
+                                f"<br><span title='{tit_rk_c}' style='color:#fbbf24; font-weight:700;'>🏆 {pos_rk_c}º</span> "
+                                f"<small style='opacity:0.86;'>de {tot_rk_c} {lbl_at_rk}</small>"
+                                f"<br><small style='opacity:0.86;'>Score: <strong>{fmt_num(sc_rk_c, 1)}</strong></small> {badge_veredito_html(ver_rk_c)}"
+                            )
+                            pos_rk_sort_c = pos_rk_c
+                        else:
+                            rank_cell_c = (
+                                "<br><small style='opacity:0.65;' title='Clique em 🏆 Rankear para calcular o ranking deste ativo'>"
+                                "🏆 Rank: — (não rankeado)</small>"
+                            )
+                            pos_rk_sort_c = None
+
                         f_lucro_c = "pos" if r["ganho_liq"] > 0.004 else ("neg" if r["ganho_liq"] < -0.004 else "zero")
                         f_pvp1_c = "1" if (_ok(pvp_v) and float(pvp_v) < 1.0) else "0"
                         f_bazin_c = "1" if (ms_bazin_v is not None and ms_bazin_v > 0.0) else "0"
@@ -19978,6 +20060,7 @@ with tab3:
                             f"data-s-var_bruto_pct='{_s_num(r['var_bruto_pct'])}' data-s-rent_liq_pct='{_s_num(r['rent_liq_pct'])}' "
                             f"data-s-rent_bruto_pct='{_s_num(r['rent_bruto_pct'])}' data-s-peso='{_s_num(pct_cart)}' "
                             f"data-s-cotacao='{_s_num(cot)}' data-s-pm='{_s_num(r['pm'])}' data-s-qtd='{_s_num(r['qtd'])}' "
+                            f"data-s-var_dia='{_s_num(var_dia_c)}' data-s-rank_pos='{_s_num(pos_rk_sort_c)}' "
                             f"data-s-pl='{_s_num(pl_v)}' data-s-pvp='{_s_num(pvp_v)}' data-s-roe='{_s_num(roe_v)}' data-s-dy='{_s_num(dy_v)}' "
                             f"data-s-lpa='{_s_num(lpa_v)}' data-s-vpa='{_s_num(vpa_v)}' "
                             f"data-s-dpa12='{_s_num(dpa12_v)}' data-s-dpa6='{_s_num(r.get('dpa_med_6a'))}' data-s-dpap='{_s_num(r.get('dpa_proj'))}' "
@@ -20000,7 +20083,7 @@ with tab3:
                             f"<br>Dif. bruta: <span style='color:{_cor_sinal_cart(r['ganho_bruto'])}; font-weight:600;'>{_brl_dif_cart(r['ganho_bruto'])}</span> ({_fmt_pct_sinal_cart(r['var_bruto_pct'], 2)})"
                             f"<br>Dif. líq.: <span style='color:{_cor_sinal_cart(r['ganho_liq'])}; font-weight:600;'>{_brl_dif_cart(r['ganho_liq'])}</span> ({_fmt_pct_sinal_cart(r['var_liq_pct'], 2)})"
                             f"<br><small>Peso: {fmt_num(pct_cart, 1)}% | Rent. bruta: {_fmt_pct_sinal_cart(r['rent_bruto_pct'], 2)} | Rent. líq.: {_fmt_pct_sinal_cart(r['rent_liq_pct'], 2)}</small></td>"
-                            f"<td>P/L: {_cel_num(pl_v, colorir=False)}<br>P/VP: {pvp_html}<br>ROE: {_cel_num(roe_v, 1, sufixo='%', colorir=False)} | DY: {_cel_num(dy_v, 2, sufixo='%', colorir=False)}</td>"
+                            f"<td>Dia: {var_dia_cell_c}<br>P/L: {_cel_num(pl_v, colorir=False)} | P/VP: {pvp_html}<br>ROE: {_cel_num(roe_v, 1, sufixo='%', colorir=False)} | DY: {_cel_num(dy_v, 2, sufixo='%', colorir=False)}{rank_cell_c}</td>"
                             f"<td>LPA: {_cel_num(lpa_v, 2, 'R$ ', colorir=False)} | VPA: {_cel_num(vpa_v, 2, 'R$ ', colorir=False)}<br>12m: {_cel_num(dpa12_v, 2, 'R$ ', colorir=False)} | 6a: {_cel_num(r.get('dpa_med_6a'), 2, 'R$ ', colorir=False)}<br>Proj: {_cel_num(r.get('dpa_proj'), 2, 'R$ ', colorir=False)}</td>"
                             f"<td>{html_preco_ms(r['pt_med'], cot, sufixo_6a)}</td>"
                             f"<td>{html_preco_ms(r['pt_proj'], cot)}</td>"
@@ -20014,7 +20097,7 @@ with tab3:
                         "<thead><tr>"
                         "<th>Ativo / Setor</th><th>Posição<br><small>(Qtd | PM | Atual)</small></th>"
                         f"<th>{hdr_inv_vs}<br><small>(Dif. R$/% | Peso | Rent.)</small></th>"
-                        "<th>Indicadores<br><small>(P/L | P/VP | ROE | DY)</small></th>"
+                        "<th>Indicadores &amp; Rank<br><small>(Dia | P/L | P/VP | ROE | DY)</small></th>"
                         "<th>Dados Base<br><small>(LPA | VPA | DPAs)</small></th>"
                         "<th>PT Médio (6a) & MS</th><th>PT Projetivo & MS</th>"
                         "<th>PT Bazin (12m) & MS</th><th>Graham & MS</th>"
@@ -20022,6 +20105,21 @@ with tab3:
                         "</tr></thead>"
                     )
                     empty_ac_html = "<tr class='cart-empty-filter-row' style='display:none;'><td colspan='10' style='text-align:center;padding:18px;color:#94a3b8;'>Nenhuma ação encontrada para o filtro selecionado.</td></tr>"
+                    all_cart_rk = bool(itens_acoes_exib) and all(
+                        (x["ticker"] in mapa_rk_tab_pos or x["ticker"] in mapa_rk_cart_fb)
+                        for x in itens_acoes_exib
+                    )
+                    cart_rk_cls = "rank-action-btn active" if all_cart_rk else "rank-action-btn"
+                    cart_rk_lbl = "✅ Rankeado" if all_cart_rk else "🏆 Rankear"
+                    cart_rk_tit = (
+                        "Ações da carteira rankeadas (clique para atualizar o ranking)"
+                        if all_cart_rk
+                        else "Calcular Score, IFR, Notícias e Ranking das ações da carteira"
+                    )
+                    cart_rk_btn_html = (
+                        f"<button type='button' class='{cart_rk_cls}' data-rank-scope='cart' "
+                        f"style='height:32px; padding:0 11px; font-size:12px;' title='{html.escape(cart_rk_tit, quote=True)}'>{cart_rk_lbl}</button>"
+                    )
                     tb_acoes = _html_toolbar_cart(
                         "acoes",
                         "Código, empresa ou setor...",
@@ -20047,6 +20145,8 @@ with tab3:
                             ("rent_liq_pct", "Rentabilidade líquida (%)", "num", "desc"),
                             ("rent_bruto_pct", "Rentabilidade bruta (%)", "num", "desc"),
                             ("peso", "Peso na carteira (%)", "num", "desc"),
+                            ("var_dia", "Variação no dia (%)", "num", "desc"),
+                            ("rank_pos", "Posição no Ranking", "num", "asc"),
                             ("pl", "P/L", "num", "asc"),
                             ("pvp", "P/VP", "num", "asc"),
                             ("roe", "ROE (%)", "num", "desc"),
@@ -20068,6 +20168,7 @@ with tab3:
                         ],
                         def_sort="saldo",
                         def_dir="desc",
+                        extra_btn_html=cart_rk_btn_html,
                     )
                 else:
                     thead_ac_html = ""
@@ -20088,7 +20189,8 @@ with tab3:
                         flags=re.DOTALL,
                     )
                     item_rx_c = itens_acoes_exib[idx_split_c]
-                    _pos_rk_m = next((r.get("pos_ranking") for r in resultados if r["ticker"] == cart_rx_tk and r.get("pos_ranking")), None)
+                    _rk_rx_info = mapa_rk_tab_pos.get(cart_rx_tk) or mapa_rk_cart_fb.get(cart_rx_tk)
+                    _pos_rk_m = _rk_rx_info[0] if _rk_rx_info else next((r.get("pos_ranking") for r in resultados if r["ticker"] == cart_rx_tk and r.get("pos_ranking")), None)
                     if _pos_rk_m and not item_rx_c.get("pos_ranking"):
                         item_rx_c = {**item_rx_c, "pos_ranking": _pos_rk_m}
                     _rows_top_c = ''.join(rows_c[:idx_split_c + 1])
@@ -20113,7 +20215,7 @@ with tab3:
                                 item_rx_c.get("nome", cart_rx_tk),
                                 base_ativo=item_rx_c,
                                 key_prefix="cart_rx",
-                                modo_score_chave="score_geral",
+                                modo_score_chave=chave_score_ativo,
                                 mostrar_cabecalho=False,
                                 expandir_padrao=False,
                             )

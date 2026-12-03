@@ -4855,6 +4855,83 @@ def _extrair_ticker_b3(texto: str) -> str:
         tk = tk[:-1]
     return tk
 
+def _inferir_taxas_cdi_b3(pendentes: list[dict], serie_cdi: pd.Series, hoje: date) -> dict[int, tuple[float, bool]]:
+    """Descobre o % do CDI de cada título da posição da B3 (que só traz o indexador 'DI').
+
+    pendentes: [{"i": id, "val_ap": float, "val_at": float, "dt": "YYYY-MM-DD"}]
+    A posição da B3 é de D-1 (um dia útil antes de hoje), então testamos várias datas de corte e ficamos com a
+    que deixa os percentuais mais "redondos" (110, 120, 130...). Resolve p em  val_at/val_ap = prod(1 + CDI_dia * p).
+    Retorna {id: (taxa, confiavel)}. Títulos novos ou pequenos demais (pouco rendimento) herdam a taxa mais comum.
+    """
+    if serie_cdi is None or serie_cdi.empty or not pendentes:
+        return {}
+    idx = serie_cdi.index
+    vals = serie_cdi.to_numpy(dtype=float) / 100.0
+    hoje_ts = pd.Timestamp(hoje)
+
+    def _snap5(x: float) -> float:
+        return round(x / 5.0) * 5.0
+
+    def _resolver(pd_item: dict, corte: pd.Timestamp):
+        dt_i = pd.Timestamp(pd_item["dt"])
+        if dt_i >= corte:
+            return None
+        m = (idx >= dt_i) & (idx < corte)
+        n = int(m.sum())
+        if n < 8:
+            return None
+        c = vals[m]
+        alvo = pd_item["val_at"] / pd_item["val_ap"]
+        gan = pd_item["val_at"] - pd_item["val_ap"]
+        if gan <= 0:
+            return None
+        f = lambda pc: float((1.0 + c * pc).prod())
+        lo, hi = 0.3, 2.5
+        if f(lo) > alvo or f(hi) < alvo:
+            return None
+        for _ in range(60):
+            mid = (lo + hi) / 2.0
+            if f(mid) < alvo:
+                lo = mid
+            else:
+                hi = mid
+        pc = (lo + hi) / 2.0
+        ruido_pt = pc * (0.005 / gan) * 100.0  # erro de centavo no valor da B3, em pontos percentuais
+        return pc * 100.0, ruido_pt <= 1.0
+
+    melhor = None
+    for k in range(0, 7):
+        corte = hoje_ts - pd.Timedelta(days=k)
+        res = {}
+        for it in pendentes:
+            r = _resolver(it, corte)
+            if r is not None and r[1]:
+                res[it["i"]] = r[0]
+        if not res:
+            continue
+        erro = sum(abs(v - _snap5(v)) for v in res.values()) / len(res)
+        if melhor is None or erro < melhor[0] - 1e-9:
+            melhor = (erro, corte, res)
+    if melhor is None:
+        return {}
+
+    _, corte_ok, brutas = melhor
+    snapped: dict[int, float] = {}
+    for i_id, v in brutas.items():
+        sn = _snap5(v)
+        snapped[i_id] = sn if abs(v - sn) <= 1.0 else round(v, 1)
+    contagem = Counter(snapped.values())
+    moda = contagem.most_common(1)[0][0] if contagem else None
+
+    saida: dict[int, tuple[float, bool]] = {}
+    for it in pendentes:
+        if it["i"] in snapped:
+            saida[it["i"]] = (snapped[it["i"]], True)
+        elif moda is not None:
+            saida[it["i"]] = (moda, False)
+    return saida
+
+
 def _importar_arquivo_carteira(raw_bytes: bytes, nome_arquivo: str, set_acoes_b3: set[str]) -> tuple[list[dict], list[str]]:
     nome_low = str(nome_arquivo or "").lower()
     if nome_low.endswith(".csv"):
@@ -4903,6 +4980,7 @@ def _importar_arquivo_carteira(raw_bytes: bytes, nome_arquivo: str, set_acoes_b3
     cnt_rv_neg = 0
     cnt_rv_pos = 0
     cnt_rf = 0
+    serie_cdi_b3 = pd.Series(dtype=float)
 
     for sh in xl.sheet_names:
         sh_norm = _norm_txt(sh)
@@ -5046,6 +5124,8 @@ def _importar_arquivo_carteira(raw_bytes: bytes, nome_arquivo: str, set_acoes_b3
                 serie_cdi_imp, _ = buscar_historico_cdi_bcb()
             except Exception:
                 serie_cdi_imp = pd.Series(dtype=float)
+            if not serie_cdi_imp.empty:
+                serie_cdi_b3 = serie_cdi_imp
 
             for _, row in df_sh.iterrows():
                 prod_raw = " ".join(str(row.get(c_prod) or "").split())
@@ -5096,18 +5176,15 @@ def _importar_arquivo_carteira(raw_bytes: bytes, nome_arquivo: str, set_acoes_b3
                 venc_s = (_parse_data_import(row.get(c_venc)) if c_venc else None) or ""
 
                 taxa_val = _parse_num_import(taxa_raw)
+                inferir_pend = False
                 if taxa_val is None:
                     m_tx_p = re.search(r"(\d+(?:[.,]\d+)?)\s*%", str(prod_raw))
                     if m_tx_p:
                         taxa_val = _parse_num_import(m_tx_p.group(1))
                     elif idx_code == "CDI" and val_at and val_at > val_ap and dt_s < hoje_iso and not serie_cdi_imp.empty:
-                        sub_cdi = serie_cdi_imp[(serie_cdi_imp.index >= pd.Timestamp(dt_s)) & (serie_cdi_imp.index < pd.Timestamp(hoje_iso))]
-                        r_cdi_100 = float((1.0 + (sub_cdi / 100.0)).prod()) - 1.0 if not sub_cdi.empty else 0.0
-                        r_real_rf = (val_at / val_ap) - 1.0
-                        if r_cdi_100 > 0.002 and r_real_rf > 0.0:
-                            taxa_val = max(50.0, min(160.0, round((r_real_rf / r_cdi_100) * 100.0, 1)))
-                        else:
-                            taxa_val = 100.0
+                        # O % do CDI é descoberto depois, em lote, por _inferir_taxas_cdi_b3 (a posição da B3 é de D-1).
+                        taxa_val = 100.0
+                        inferir_pend = True
                     else:
                         taxa_val = 100.0 if idx_code == "CDI" else 0.0
                 elif isinstance(taxa_raw, (int, float)):
@@ -5127,7 +5204,7 @@ def _importar_arquivo_carteira(raw_bytes: bytes, nome_arquivo: str, set_acoes_b3
                 )
                 inst_curta = inst_clean.split(" - ")[0][:22] if inst_clean else ""
                 nome_rf = prod_raw if eh_tesouro else " ".join(p for p in (prod_raw.split()[0].upper(), inst_curta, taxa_lbl, cod_rf[:14]) if p)
-                importados.append({
+                item_rf = {
                     "ticker": nome_rf,
                     "tipo_ativo": tipo_at,
                     "qtd": float(val_ap),
@@ -5141,7 +5218,14 @@ def _importar_arquivo_carteira(raw_bytes: bytes, nome_arquivo: str, set_acoes_b3
                     "vencimento": venc_s,
                     "isento_ir": isento,
                     "valor_atual_ref": float(val_at) if (val_at and val_at > 0) else 0.0,
-                })
+                }
+                if inferir_pend:
+                    item_rf["_inferir"] = {
+                        "val_ap": float(val_ap),
+                        "val_at": float(val_at),
+                        "partes": (prod_raw.split()[0].upper(), inst_curta, cod_rf[:14]),
+                    }
+                importados.append(item_rf)
                 cnt_rf += 1
             continue
 
@@ -5176,6 +5260,31 @@ def _importar_arquivo_carteira(raw_bytes: bytes, nome_arquivo: str, set_acoes_b3
                 })
                 cnt_rv_pos += 1
 
+    pend_inf = [
+        {"i": k, "val_ap": it["_inferir"]["val_ap"], "val_at": it["_inferir"]["val_at"], "dt": it["data"]}
+        for k, it in enumerate(importados) if it.get("_inferir")
+    ]
+    if pend_inf:
+        taxas_inf = _inferir_taxas_cdi_b3(pend_inf, serie_cdi_b3, datetime.now(BRT).date())
+        n_conf = n_herd = 0
+        for k, it in enumerate(importados):
+            info = it.pop("_inferir", None)
+            if not info:
+                continue
+            if k in taxas_inf:
+                tx, conf = taxas_inf[k]
+                it["taxa"] = float(tx)
+                it["_taxa_confiavel"] = bool(conf)
+                n_conf += 1 if conf else 0
+                n_herd += 0 if conf else 1
+                p1, p2, p3 = info["partes"]
+                it["ticker"] = " ".join(x for x in (p1, p2, f"{fmt_num(tx, 0)}% CDI", p3) if x)
+        if n_conf or n_herd:
+            avisos.append(
+                f"🧮 % do CDI descoberto automaticamente pela posição da B3: {n_conf} título(s) calculado(s)"
+                + (f" e {n_herd} novo(s)/pequeno(s) com a taxa mais comum da carteira (confira no comprovante)." if n_herd else ".")
+            )
+
     if not importados:
         raise ValueError(
             "Não foram encontrados lançamentos reconhecíveis no Excel. "
@@ -5205,11 +5314,35 @@ def _mesclar_lancamentos(atuais: list[dict], novos: list[dict]) -> tuple[list[di
             round(float(l.get("preco") or 0.0), 4),
         )
 
+    def _chave_rf(l: dict) -> tuple:
+        return (
+            str(l.get("tipo_ativo") or ""),
+            str(l.get("data") or ""),
+            round(float(l.get("qtd") or 0.0), 2),
+            str(l.get("vencimento") or ""),
+            _norm_txt(str(l.get("instituicao") or "")),
+        )
+
     cont_exist = Counter(_chave_dedup(x) for x in atuais)
     resultado = list(atuais)
     adicionados = 0
     ignorados = 0
     for item in novos:
+        # Reimportar a posição da B3 corrige a taxa de títulos de RF já importados (só quando a taxa nova é confiável).
+        if item.get("_taxa_confiavel") and _eh_renda_fixa(item.get("tipo_ativo", "")):
+            ch_rf = _chave_rf(item)
+            alvo_rf = next(
+                (x for x in resultado
+                 if x.get("origem") == "excel" and _eh_renda_fixa(x.get("tipo_ativo", "")) and _chave_rf(x) == ch_rf),
+                None,
+            )
+            if alvo_rf is not None:
+                if abs(float(alvo_rf.get("taxa") or 0.0) - float(item["taxa"])) > 0.05:
+                    alvo_rf["taxa"] = float(item["taxa"])
+                    alvo_rf["ticker"] = item["ticker"]
+                alvo_rf["valor_atual_ref"] = item.get("valor_atual_ref", 0.0)
+                ignorados += 1
+                continue
         ch = _chave_dedup(item)
         if cont_exist[ch] > 0:
             cont_exist[ch] -= 1
@@ -17739,12 +17872,14 @@ with tab3:
                             if modo_imp.startswith("Mesclar"):
                                 nova_cart, n_add, n_ign = _mesclar_lancamentos(st.session_state["lancamentos"], novos_totais)
                                 st.session_state["lancamentos"] = nova_cart
-                                resumo_msg = f"Importação concluída: **{n_add}** novo(s) lançamento(s) adicionado(s) e **{n_ign}** duplicata(s) ignorada(s)."
+                                resumo_msg = f"Importação concluída: **{n_add}** novo(s) lançamento(s) adicionado(s) e **{n_ign}** já existente(s) (duplicata ou taxa de Renda Fixa atualizada)."
                             else:
                                 st.session_state["lancamentos"] = novos_totais
                                 st.session_state["proventos_open_finance"] = []
                                 resumo_msg = f"Carteira substituída com **{len(novos_totais)}** lançamento(s) importado(s)."
 
+                            for _l_flag in st.session_state["lancamentos"]:
+                                _l_flag.pop("_taxa_confiavel", None)
                             salvar_dados_usuario_nuvem()
                             st.session_state["_cart_import_feedback"] = (resumo_msg, avisos_totais)
                             st.rerun()

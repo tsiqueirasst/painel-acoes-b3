@@ -777,7 +777,8 @@ def _eh_pagina_seo_ou_irrelevante(titulo: str, fonte: str = "", link: str = "") 
         "preco alvo, dividendos", "valor justo e dividendos", "o que saber antes",
         "cotacao hoje, dividendos", "cotacao de hoje", "graficos e noticias",
         "acoes - cotacao", "ficha tecnica", "raiox completo", "raio-x completo",
-        "veja o calendario", "historico de cotacoes",
+        "veja o calendario", "historico de cotacoes", "comparacao de pares",
+        "acoes semelhantes",
     )
     if any(p in t for p in padroes_seo_exatos):
         return True
@@ -853,25 +854,42 @@ _NEWS_SUBJ = {
     "perdas": (0.9, True),
 }
 _NEWS_DIR = {
-    "dispara": 3.0, "disparou": 3.0, "dispararam": 3.0, "salta": 3.0, "saltou": 3.0, "saltaram": 3.0,
-    "salto": 3.0, "explode": 3.0, "multiplica": 3.0, "multiplicou": 3.0, "triplica": 3.0, "triplicou": 3.0,
-    "dobra": 2.5, "dobrou": 2.5, "sobe": 2.0, "subiu": 2.0, "subiram": 2.0,
-    "cresce": 2.0, "cresceu": 2.0, "cresceram": 2.0, "crescimento": 2.0, "aumenta": 2.0, "aumentou": 2.0,
-    "aumentaram": 2.0, "aumento": 2.0, "avanca": 2.0, "avancou": 2.0, "avancaram": 2.0, "avanco": 2.0,
-    "eleva": 2.0, "elevou": 2.0, "melhora": 2.0, "melhorou": 2.0, "melhoraram": 2.0, "melhoria": 2.0,
-    "amplia": 2.0, "ampliou": 2.0, "expande": 2.0, "supera": 2.0, "superou": 2.0,
-    "recupera": 1.5, "recuperacao": 1.5, "alta": 1.5,
-    "despenca": -3.0, "despencou": -3.0, "despencaram": -3.0, "despencarem": -3.0,
-    "desaba": -3.0, "desabou": -3.0, "desabaram": -3.0, "desabarem": -3.0,
-    "derrete": -3.0, "derreteu": -3.0, "derreteram": -3.0, "derreterem": -3.0,
-    "tomba": -3.0, "tombo": -3.0, "afunda": -3.0, "zera": -3.0, "zerou": -3.0,
-    "reverte": -2.5, "reverteu": -2.5, "elimina": -2.5, "corta": -2.5, "cortou": -2.5, "cortaram": -2.5,
-    "corte": -2.5, "suspende": -2.5, "suspendeu": -2.5, "suspenderam": -2.5, "cai": -2.0, "caiu": -2.0,
-    "cairam": -2.0, "queda": -2.0, "recua": -2.0, "recuou": -2.0, "recuaram": -2.0, "recuo": -2.0,
-    "reduz": -2.0, "reduziu": -2.0, "reducao": -2.0, "diminui": -2.0, "diminuiu": -2.0,
-    "encolhe": -2.0, "encolheu": -2.0, "encolheram": -2.0, "piora": -2.0, "piorou": -2.0, "pioraram": -2.0,
-    "deteriora": -2.0, "desacelera": -2.0, "desacelerou": -2.0, "desaceleracao": -2.0,
+    "dispara": 3.0, "disparou": 3.0, "dispararam": 3.0, "disparam": 3.0,
+    "salta": 3.0, "saltou": 3.0, "saltaram": 3.0, "saltam": 3.0,
+    "salto": 3.0, "explode": 3.0, "multiplica": 3.0, "multiplicou": 3.0, "multiplicam": 3.0,
+    "triplica": 3.0, "triplicou": 3.0, "triplicam": 3.0,
+    "dobra": 2.5, "dobrou": 2.5, "dobram": 2.5,
+    "sobe": 2.0, "subiu": 2.0, "subiram": 2.0, "sobem": 2.0,
+    "cresce": 2.0, "cresceu": 2.0, "cresceram": 2.0, "crescem": 2.0, "crescimento": 2.0,
+    "aumenta": 2.0, "aumentou": 2.0, "aumentaram": 2.0, "aumentam": 2.0, "aumento": 2.0,
+    "avanca": 2.0, "avancou": 2.0, "avancaram": 2.0, "avancam": 2.0, "avanco": 2.0,
+    "eleva": 2.0, "elevou": 2.0, "elevam": 2.0,
+    "melhora": 2.0, "melhorou": 2.0, "melhoraram": 2.0, "melhoram": 2.0, "melhoria": 2.0,
+    "amplia": 2.0, "ampliou": 2.0, "ampliam": 2.0, "expande": 2.0, "expandem": 2.0,
+    "supera": 2.0, "superou": 2.0, "superam": 2.0,
+    "recupera": 1.5, "recuperam": 1.5, "recuperacao": 1.5, "alta": 1.5,
+    "valoriza": 1.8, "valorizou": 1.8, "valorizam": 1.8,
+    "impulsiona": 1.5, "impulsionou": 1.5, "impulsionam": 1.5,
+    "despenca": -3.0, "despencou": -3.0, "despencaram": -3.0, "despencam": -3.0, "despencarem": -3.0,
+    "desaba": -3.0, "desabou": -3.0, "desabaram": -3.0, "desabam": -3.0, "desabarem": -3.0,
+    "derrete": -3.0, "derreteu": -3.0, "derreteram": -3.0, "derretem": -3.0, "derreterem": -3.0,
+    "tomba": -3.0, "tombam": -3.0, "tombo": -3.0, "afunda": -3.0, "afundam": -3.0,
+    "zera": -3.0, "zerou": -3.0, "zeram": -3.0,
+    "reverte": -2.5, "reverteu": -2.5, "revertem": -2.5, "elimina": -2.5, "eliminam": -2.5,
+    "corta": -2.5, "cortou": -2.5, "cortaram": -2.5, "cortam": -2.5, "corte": -2.5,
+    "suspende": -2.5, "suspendeu": -2.5, "suspenderam": -2.5, "suspendem": -2.5,
+    "cai": -2.0, "caiu": -2.0, "cairam": -2.0, "caem": -2.0, "queda": -2.0,
+    "recua": -2.0, "recuou": -2.0, "recuaram": -2.0, "recuam": -2.0, "recuo": -2.0,
+    "reduz": -2.0, "reduziu": -2.0, "reduzem": -2.0, "reducao": -2.0,
+    "diminui": -2.0, "diminuiu": -2.0, "diminuem": -2.0,
+    "encolhe": -2.0, "encolheu": -2.0, "encolheram": -2.0, "encolhem": -2.0,
+    "piora": -2.0, "piorou": -2.0, "pioraram": -2.0, "pioram": -2.0,
+    "deteriora": -2.0, "deterioram": -2.0,
+    "desacelera": -2.0, "desacelerou": -2.0, "desaceleram": -2.0, "desaceleracao": -2.0,
     "freia": -1.8, "freou": -1.8, "baixa": -1.5, "menor": -1.8, "menores": -1.8,
+    "desvaloriza": -1.8, "desvalorizou": -1.8, "desvalorizam": -1.8,
+    "pressiona": -1.5, "pressionou": -1.5, "pressionam": -1.5,
+    "preocupa": -1.6, "preocupou": -1.6, "preocupam": -1.6,
     "diminuir": -2.0, "cair": -2.0, "reduzir": -2.0, "encolher": -2.0, "despencar": -3.0, "desabar": -3.0, "cortar": -2.5,
     "subir": 2.0, "crescer": 2.0, "aumentar": 2.0, "disparar": 3.0, "saltar": 3.0,
 }
@@ -885,7 +903,9 @@ _NEWS_FRASES = (
     ("suspensao de cobrancas", -2.5), ("suspensao de acoes", -2.0),
     ("reestruturacao de divida", -2.0), ("acordo com credores", -1.5),
     ("desacelera crescimento", -2.2), ("desaceleracao do crescimento", -2.2),
-    ("acende alerta", -2.0), ("acendem alerta", -2.0), ("sinal de alerta", -1.6),
+    ("acende alerta", -2.0), ("acendem alerta", -2.0), ("acende sinal de alerta", -2.0), ("sinal de alerta", -1.6),
+    ("penhora", -2.0), ("penhorado", -2.0), ("penhorada", -2.0), ("sob pressao", -1.8),
+    ("lucro preocupa", -1.8), ("margem sobe", 1.6), ("divida pode cair", 1.2),
     ("ocorrencia em caldeira", -1.5), ("vao a hospital", -1.5), ("hospitalizados", -1.5),
     ("explosao", -2.0), ("incendio", -2.0),
     ("reenquadrar acoes", -1.5), ("reenquadramento", -1.5), ("grupamento", -1.2), ("deslistagem", -2.5),
@@ -983,7 +1003,7 @@ def _classificar_sentimento_noticia(titulo: str, fonte: str = "", link: str = ""
         score += 1.0
 
     # 2.2) Prejuízo declarado sem verbo de variação explícito
-    if re.search(r"\b(?:registra|registrou|teve|apresenta|apresentou|fecha|fechou|tem|reporta|reportou)\s+(?:\w+\s+){0,3}prejuizo\b", t_work) and not re.search(r"\b(?:encolh|diminu|reduz|menor|recu|sem prejuizo)\b", t_work):
+    if re.search(r"\b(?:registra|registrou|teve|apresenta|apresentou|fecha|fechou|tem|reporta|reportou|amarga|amargou|acumula|acumulou|sofre|sofreu|apura|apurou|anota|anotou|marca|marcou)\s+(?:\w+\s+){0,3}prejuizo\b", t_work) and not re.search(r"\b(?:encolh|diminu|reduz|menor|recu|sem prejuizo)\b", t_work):
         score -= 2.2
         t_work = re.sub(r"\bprejuizo\b", " ", t_work, count=1)
 
@@ -1341,7 +1361,12 @@ def _fetch_noticias_worker(ticker: str, cancel_ev: threading.Event | None = None
     agora = agora_ts if agora_ts is not None else time.time()
     coletadas: dict[str, dict] = {}
     rz_set, al_set, q_nome = _obter_identidade_empresa_noticias(ticker)
-    q_extra = f'intitle:"{q_nome}" when:30d' if q_nome else f'intitle:"{ticker}" ações when:30d'
+    if q_nome and " " in q_nome:
+        q_extra = f'intitle:"{q_nome}" when:30d'
+    elif q_nome:
+        q_extra = f'intitle:"{q_nome}" (ações OR B3 OR lucro OR prejuízo OR resultado OR dividendos OR {ticker[:4]}) when:30d'
+    else:
+        q_extra = f'intitle:"{ticker}" ações when:30d'
     consultas = (
         f'intitle:"{ticker}" when:30d',
         f'"{ticker}" (lucro OR prejuízo OR resultado OR dividendos OR dívida OR JCP) when:30d',
@@ -1459,24 +1484,35 @@ def buscar_noticias_lote(tickers_tuple: tuple[str, ...], _v: int = 3, on_step=No
 
 
 _STOP_EMP_NEWS = {
-    "brasil", "brasileiro", "brasileira", "brasileiros", "brasileiras",
+    "brasil", "brasileiro", "brasileira", "brasileiros", "brasileiras", "brazil",
     "companhia", "cia", "empresa", "empresas", "participacoes", "participacao",
-    "holding", "holdings", "servicos", "servico", "comercio", "comercial",
+    "holding", "holdings", "servicos", "servico", "comercio", "comercial", "commercial",
     "industria", "industrial", "industriais", "energia", "eletrica", "eletrico",
-    "eletricas", "energetica", "energetico", "transmissao", "transmissora",
-    "geracao", "distribuicao", "saneamento", "agua", "petroleo", "gas",
+    "eletricas", "eletricos", "centrais", "energetica", "energetico", "transmissao", "transmissora",
+    "geracao", "distribuicao", "distribuidora", "saneamento", "agua", "petroleo", "gas",
     "banco", "bancos", "seguros", "seguro", "seguridade", "previdencia",
     "capital", "credito", "financeira", "financeiro", "financeiros",
-    "gestao", "empreendimentos", "imobiliarios", "imobiliario", "imobiliaria",
-    "construcao", "incorporadora", "mineracao", "siderurgia", "metalurgia",
-    "alimentos", "bebidas", "logistica", "transporte", "transportes",
-    "tecnologia", "investimentos", "investimento", "grupo", "nacional",
-    "internacional", "global", "sul", "norte", "leste", "oeste", "centro",
-    "minas", "gerais", "paulo", "rio", "catarina", "parana", "brasilia",
-    "estado", "estadual", "federal", "novo", "nova", "grande", "rede", "redes",
-    "sistema", "sistemas", "solucoes", "saude", "educacao", "varejo",
+    "gestao", "administracao", "empreendimento", "empreendimentos", "desenvolvimento",
+    "imobiliarios", "imobiliario", "imobiliaria", "properties", "property", "realty",
+    "construcao", "construtora", "incorporadora", "engenharia", "mineracao", "siderurgia", "metalurgia",
+    "metalurgica", "alimentos", "bebidas", "logistica", "transporte", "transportes",
+    "tecnologia", "investimentos", "investimento", "invest", "grupo", "group", "corp",
+    "nacional", "internacional", "global", "mundial", "uniao", "sul", "norte", "leste", "oeste", "centro",
+    "minas", "gerais", "paulo", "rio", "catarina", "parana", "brasilia", "bahia", "ceara",
+    "estado", "estadual", "federal", "municipal", "novo", "nova", "grande", "pequeno", "rede", "redes",
+    "sistema", "sistemas", "solucoes", "saude", "educacao", "educacional", "varejo", "atacado",
     "america", "latina", "central", "unidos", "estados", "para", "sobre",
-    "alianca", "porto", "azul", "gol", "lojas", "vale",
+    "alianca", "porto", "azul", "gol", "lojas", "loja", "casa", "casas", "vale",
+    "santa", "santo", "carlos", "moura", "lucas", "joao", "maria", "jose", "pedro",
+    "antonio", "luiz", "marcos", "roberto", "ricardo", "fernando", "eduardo",
+    "silva", "santos", "oliveira", "souza", "costa", "pereira", "ferreira", "rodrigues", "martins",
+    "leve", "metal", "plano", "viver", "vamos", "ouro", "fino", "real", "total", "geral",
+    "alta", "alto", "baixo", "baixa", "maior", "menor", "melhor", "terra", "agua",
+    "locacao", "equipamentos", "computadores", "automoveis", "motocicletas",
+    "medicamentos", "diagnosticos", "analises", "produtos", "quimicos", "quimica",
+    "tecidos", "vestuario", "calcados", "hoteis", "restaurantes", "viagens", "lazer",
+    "madeira", "papel", "celulose", "agropecuaria", "programas", "eletronica", "eletronico",
+    "telecomunicacao", "telecomunicacoes", "corretora", "partners", "ventures", "management",
 }
 
 _ALIASES_EMP_EXTRA: dict[str, set[str]] = {
@@ -1498,49 +1534,165 @@ _ALIASES_EMP_EXTRA: dict[str, set[str]] = {
     "CPLE": {"copel"},
     "CPFE": {"cpfl"},
     "EQTL": {"equatorial"},
+    "EQPA": {"equatorial para"},
     "ENEV": {"eneva"},
     "KLBN": {"klabin"},
     "SUZB": {"suzano"},
     "GGBR": {"gerdau"},
+    "GOAU": {"gerdau metalurgica", "metalurgica gerdau"},
     "CSNA": {"csn", "siderurgica nacional"},
+    "CMIN": {"csn mineracao"},
+    "USIM": {"usiminas"},
+    "FESA": {"ferbasa"},
     "EMBR": {"embraer"},
+    "EMBJ": {"embraer"},
     "WEGE": {"weg"},
+    "LEVE": {"mahle", "metal leve"},
     "RENT": {"localiza"},
     "RADL": {"raia drogasil", "rd saude"},
     "HAPV": {"hapvida"},
     "ABEV": {"ambev"},
     "JBSS": {"jbs"},
     "BRFS": {"brf"},
+    "BEEF": {"minerva"},
+    "MBRF": {"marfrig"},
+    "MDIA": {"m dias branco"},
     "PRIO": {"prio", "petrorio"},
     "BRAV": {"brava", "brava energia"},
     "RECV": {"petroreconcavo"},
     "UGPA": {"ultrapar", "ipiranga"},
     "VBBR": {"vibra"},
     "CSAN": {"cosan"},
+    "RAIZ": {"raizen"},
     "RAIL": {"rumo"},
     "CCRO": {"ccr", "motiva"},
     "MOTV": {"motiva", "ccr"},
+    "ECOR": {"ecorodovias"},
     "BPAC": {"btg", "btg pactual"},
     "BRSR": {"banrisul"},
+    "BMGB": {"banco bmg"},
+    "ABCB": {"banco abc", "abc brasil"},
+    "PINE": {"banco pine"},
+    "BEES": {"banestes"},
+    "BMEB": {"banco mercantil"},
+    "BAZA": {"banco da amazonia"},
     "PSSA": {"porto seguro"},
     "BBSE": {"bb seguridade"},
     "CXSE": {"caixa seguridade"},
     "IRBR": {"irb", "irb brasil"},
+    "WIZC": {"wiz co"},
     "TOTS": {"totvs"},
+    "LWSA": {"locaweb", "lwsa"},
+    "BMOB": {"bemobi"},
+    "CASH": {"meliuz"},
     "VIVT": {"vivo", "telefonica"},
     "TIMS": {"tim brasil"},
+    "FIQE": {"unifique"},
+    "DESK": {"desktop"},
+    "BRST": {"brisanet"},
+    "TELB": {"telebras"},
     "RDOR": {"rede dor"},
     "FLRY": {"fleury"},
+    "ONCO": {"oncoclinicas"},
+    "MATD": {"mater dei"},
+    "AALR": {"alliar", "allianca"},
+    "QUAL": {"qualicorp"},
+    "DASA": {"dasa"},
+    "PFRM": {"profarma"},
+    "OFSA": {"ouro fino", "ourofino"},
+    "BLAU": {"blau farmaceutica"},
+    "HYPE": {"hypera"},
+    "PNVL": {"panvel", "dimed"},
     "CYRE": {"cyrela"},
     "EZTC": {"eztec"},
     "MRVE": {"mrv"},
     "DIRR": {"direcional"},
     "CURY": {"cury"},
+    "PLPL": {"plano e plano", "plano&plano"},
+    "MDNE": {"moura dubeux"},
+    "LAVV": {"lavvi"},
+    "MTRE": {"mitre realty"},
+    "TRIS": {"trisul"},
+    "TEND": {"tenda"},
+    "EVEN": {"even construtora"},
+    "MELK": {"melnick"},
+    "HBOR": {"helbor"},
+    "GFSA": {"gafisa"},
+    "TCSA": {"tecnisa"},
+    "PDGR": {"pdg realty"},
+    "VIVR": {"viver incorporadora"},
+    "SCAR": {"sao carlos"},
+    "LOGG": {"log commercial", "log cp"},
+    "HBRE": {"hbr realty"},
+    "SYNE": {"syn prop"},
     "MULT": {"multiplan"},
     "ALOS": {"allos"},
     "IGTI": {"iguatemi"},
     "MGLU": {"magalu", "magazine luiza"},
     "LREN": {"renner", "lojas renner"},
+    "BHIA": {"casas bahia"},
+    "AMAR": {"lojas marisa", "marisa"},
+    "AMER": {"americanas"},
+    "PCAR": {"pao de acucar", "grupo pao de acucar"},
+    "ASAI": {"assai"},
+    "GMAT": {"grupo mateus"},
+    "LJQQ": {"quero-quero", "lojas quero quero"},
+    "CEAB": {"c&a"},
+    "AZZA": {"azzas", "arezzo"},
+    "SBFG": {"grupo sbf", "centauro"},
+    "VIVA": {"vivara"},
+    "GRND": {"grendene"},
+    "VULC": {"vulcabras"},
+    "ALPA": {"alpargatas"},
+    "CAMB": {"cambuci"},
+    "TFCO": {"track field", "track & field"},
+    "TECN": {"technos"},
+    "CLSC": {"celesc"},
+    "COCE": {"coelce"},
+    "ALUP": {"alupar"},
+    "ENGI": {"energisa"},
+    "LIGT": {"light"},
+    "AURE": {"auren"},
+    "TGMA": {"tegma"},
+    "MILS": {"mills"},
+    "JSLG": {"jsl"},
+    "SIMH": {"simpar"},
+    "VAMO": {"vamos"},
+    "MOVI": {"movida"},
+    "HBSA": {"hidrovias do brasil"},
+    "INTB": {"intelbras"},
+    "MLAS": {"multilaser"},
+    "DEXP": {"dexxos"},
+    "BRKM": {"braskem"},
+    "UNIP": {"unipar"},
+    "DXCO": {"dexco"},
+    "RANI": {"irani"},
+    "SEER": {"ser educacional"},
+    "VTRU": {"vitru"},
+    "ANIM": {"anima educacao"},
+    "COGN": {"cogna"},
+    "YDUQ": {"yduqs"},
+    "CSED": {"cruzeiro do sul"},
+    "POMO": {"marcopolo"},
+    "SHUL": {"schulz"},
+    "KEPL": {"kepler weber"},
+    "RAPT": {"randon"},
+    "TUPY": {"tupy"},
+    "MYPK": {"iochpe maxion"},
+    "FRAS": {"fras-le", "frasle"},
+    "TASA": {"taurus armas"},
+    "SLCE": {"slc agricola"},
+    "SMTO": {"sao martinho"},
+    "AGRO": {"brasilagro"},
+    "SOJA": {"boa safra"},
+    "TTEN": {"3tentos"},
+    "CAML": {"camil"},
+    "JALL": {"jalles machado"},
+    "AURA": {"aura minerals"},
+    "CSUD": {"csu digital"},
+    "GGPS": {"grupo gps"},
+    "SMFT": {"smart fit", "smartfit"},
+    "CVCB": {"cvc"},
     "B3SA": {"b3"},
     "AZUL": {"azul linhas aereas"},
     "GOLL": {"gol linhas aereas"},
@@ -1618,10 +1770,14 @@ def _obter_identidade_empresa_noticias(ticker: str) -> tuple[set[str], set[str],
     if rz == "ISAE":
         rz_set.add("TRPL")
     al_set = set(idx.get("aliases_emp", {}).get(emp_k, set()))
-    al_set.update(_ALIASES_EMP_EXTRA.get(rz, set()))
+    curados = _ALIASES_EMP_EXTRA.get(rz, set())
+    al_set.update(curados)
 
     q_nome = ""
-    cands_q = sorted((a for a in al_set if len(a) >= 4), key=lambda x: (len(x.split()), len(x)))
+    if curados:
+        cands_q = sorted((a for a in curados if len(a) >= 3), key=lambda x: (len(x.split()), len(x)))
+    else:
+        cands_q = sorted((a for a in al_set if len(a) >= 5), key=lambda x: (-len(x.split()), len(x)))
     if cands_q:
         q_nome = cands_q[0]
     return rz_set, al_set, q_nome
@@ -3617,6 +3773,11 @@ def _fetch_yf(ticker: str) -> tuple[str, dict]:
                         hist_1y = _hist_adj
             if hist_1y is not None and not hist_1y.empty and "Close" in hist_1y.columns:
                 close_s = hist_1y["Close"].dropna()
+                # Se ainda restou salto espúrio >3x na série ajustada (split não ajustado pelo Yahoo), descarta históricos técnicos
+                if len(close_s) >= 2:
+                    _r_pos_adj = (close_s / close_s.shift(1)).dropna()
+                    if len(_r_pos_adj) and float(_r_pos_adj.max()) > 3.0:
+                        close_s = pd.Series(dtype=float)
                 if not cot_yf and not close_s.empty:
                     cot_yf = float(close_s.iloc[-1])
 
@@ -9842,12 +10003,12 @@ def _interp(x, pontos) -> float:
     return float(pontos[-1][1])
 
 
-def _teto_suave(score: float, teto: float, faixa: float = 8.0) -> float:
-    """Limita o score ao teto do selo sem criar empates: comprime [teto-faixa, 100] em [teto-faixa, teto]."""
+def _teto_suave(score: float, teto: float, faixa: float = 8.0, topo_in: float = 100.0) -> float:
+    """Limita o score ao teto do selo sem criar empates: comprime [teto-faixa, topo_in] em [teto-faixa, teto]."""
     piso = teto - faixa
-    if score <= piso:
-        return score
-    return piso + (score - piso) * faixa / (100.0 - piso)
+    if score <= piso or topo_in <= piso:
+        return min(score, teto)
+    return min(teto, piso + (score - piso) * faixa / (topo_in - piso))
 
 
 def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazin: float | None, graham: float | None) -> dict:
@@ -10010,9 +10171,15 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
     alertas_graves = []
     if dy_12m > 25.0:
         alertas_graves.append(f"DY de {fmt_num(dy_12m, 1)}% é extraordinário ou dado distorcido")
-    if (not eh_banco_seg) and marg_liq is not None and marg_ebit is not None and (
-        (marg_liq > 10.0 and marg_liq > max(marg_ebit, 0.0) * 1.5 and (marg_liq - marg_ebit) > 10.0)
-        or (marg_liq > 25.0 and marg_ebit > 0.0 and marg_liq > marg_ebit * 1.20 and (marg_liq - marg_ebit) > 5.0)
+    if (not eh_banco_seg) and marg_liq is not None and (
+        marg_liq > 100.0
+        or (
+            marg_ebit is not None
+            and (
+                (marg_liq > 10.0 and marg_liq > max(marg_ebit, 0.0) * 1.5 and (marg_liq - marg_ebit) > 10.0)
+                or (marg_liq > 25.0 and marg_ebit > 0.0 and marg_liq > marg_ebit * 1.20 and (marg_liq - marg_ebit) > 5.0)
+            )
+        )
     ):
         alertas_graves.append("lucro acima do resultado operacional (possível ganho não recorrente)")
     if eh_real_estate and div_liq_efetiva is not None and div_liq_efetiva > 6.0:
@@ -10020,7 +10187,8 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
     if (not eh_banco_seg) and div_liq_efetiva is not None and ev_ebitda is not None and ev_ebitda > 0 and div_liq_efetiva > ev_ebitda + 1.0:
         alertas_graves.append(f"Dív.Líq/EBITDA ({fmt_num(div_liq_efetiva)}x) incompatível com EV/EBITDA ({fmt_num(ev_ebitda)}x)")
     if (
-        lpa is not None and float(lpa) > 0.0 and dpa_12m_v > float(lpa) * 1.10 and dy_12m > 3.0
+        lpa is not None and float(lpa) > 0.0
+        and ((dpa_12m_v > float(lpa) * 1.35 and dy_12m > 6.0) or (dpa_12m_v > float(lpa) * 1.10 and dy_12m > 15.0))
         and not (eh_ciclica and dpa_med_5a > 0.0 and dpa_12m_v <= dpa_med_5a * 1.10)
     ):
         alertas_graves.append(
@@ -10207,6 +10375,9 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         armadilha_motivos.append("risco de falência / recuperação judicial")
 
     eh_value_trap = len(armadilha_motivos) > 0
+    # Compressão suave acima de 85 (120 bruto -> 100): evita empates/saturação no topo sem alterar quem pontua até 85
+    if score_lp_bruto > 85.0:
+        score_lp_bruto = 85.0 + (score_lp_bruto - 85.0) * (15.0 / 35.0)
     # Valuation instável (métodos divergindo > 5x) ou 2+ alertas graves: o LP não pode ocupar o topo do ranking
     teto_lp_instavel = None
     if dispersao > 4.5 and score_lp_bruto > 80.0:
@@ -10218,11 +10389,8 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
     # Retorno sobre o patrimônio abaixo de 5% (pior que renda fixa) não sustenta LP no topo do ranking
     if roe is not None and 0.0 < float(roe) < 5.0:
         teto_lp_instavel = 62.0 if teto_lp_instavel is None else min(teto_lp_instavel, 62.0)
-    if teto_lp_instavel is not None and score_lp_bruto > teto_lp_instavel:
-        score_lp_bruto = teto_lp_instavel
-    # Compressão suave acima de 85 (120 bruto -> 100): evita empates/saturação no topo sem alterar quem pontua até 85
-    if score_lp_bruto > 85.0:
-        score_lp_bruto = 85.0 + (score_lp_bruto - 85.0) * (15.0 / 35.0)
+    if teto_lp_instavel is not None and score_lp_bruto > teto_lp_instavel - 8.0:
+        score_lp_bruto = _teto_suave(score_lp_bruto, teto_lp_instavel, faixa=8.0, topo_in=100.0)
     fator_alerta = 1.0 if not alertas_graves else (0.92 if len(alertas_graves) == 1 else 0.85)
     score_lp = round((min(score_lp_bruto, 50.0) if eh_value_trap else min(100.0, score_lp_bruto)) * fator_alerta, 1)
 
@@ -10271,6 +10439,7 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
     tem_follow_on_news = bool(re.search(r"follow-on|oferta (?:publica|subsequente)|block trade", tits_news_txt))
 
     trava_vol_dist = False
+    intensidade_dist = 0.0
     if razao_volume is not None:
         # Intensidade da distribuição de 0 a 1 (gradual): maior sinal entre as três condições
         sinais = [0.0]
@@ -10291,6 +10460,8 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         pts_vol = pts_vol * (1.0 - intensidade_dist) + 3.0 * intensidade_dist
     else:
         pts_vol = 7.5
+    if intensidade_dist > 0.0 and pts_ifr > 20.0:
+        pts_ifr = 20.0 + (pts_ifr - 20.0) * (1.0 - 0.35 * intensidade_dist)
 
     if forca_rel_ibov is not None:
         if -3.0 <= forca_rel_ibov <= 5.0:
@@ -10383,6 +10554,9 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         and score_lp >= 70.0
         and score_cp >= 50.0
         and not trava_ifr_mm200
+        and not trava_vol_dist
+        and news_score > -1.5
+        and not news_resumo.startswith("🔴")
         and n_metodos == 3
         and dispersao <= 5.0
         and roe is not None and roe >= 10.0
@@ -14877,11 +15051,16 @@ def montar_item_completo(a: dict) -> dict:
 
     dy_ref_proj = dy_12m if dy_12m > 0 else dy_fund
     dpa_ref_proj = dpa_12m if dpa_12m > 0 else dpa_confiavel
+    if (
+        lpa is not None and float(lpa) > 0.0 and dpa_ref_proj > float(lpa) * 1.25
+        and mapear_trilha(mapa_setores_ativos.get(t, "") or mapa_fin_seg.get(t, ""), ticker=t) != "COMMODITIES_CICLICAS"
+    ):
+        dpa_ref_proj = float(lpa)
     dpa_proj_yf = yf_info.get("dpa_proj")
     if dpa_proj_yf is not None and cot > 0:
         dy_yf_proj = (float(dpa_proj_yf) / cot) * 100.0
         if dy_ref_proj > 0:
-            dpa_proj = dpa_ref_proj if (abs(dy_yf_proj - dy_ref_proj) / dy_ref_proj > 0.40) else float(dpa_proj_yf)
+            dpa_proj = dpa_ref_proj if (dy_yf_proj > dy_ref_proj * 1.40 or (dy_ref_proj <= 20.0 and dy_yf_proj < dy_ref_proj * 0.40)) else float(dpa_proj_yf)
         else:
             dpa_proj = 0.0 if (dpa_12m == 0.0 and dy_yf_proj > 1.0) else float(dpa_proj_yf)
     else:

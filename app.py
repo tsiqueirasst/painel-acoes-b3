@@ -4843,6 +4843,20 @@ def consolidar_lotes_rf(lancamentos: list[dict], dt_limite: pd.Timestamp | None 
                 ativos.append(lt)
     return ativos
 
+
+def _nome_titulo_rf_exibicao(ticker: str, instituicao: str = "") -> str:
+    """Substitui 'MeuPluggy' no título de Renda Fixa pelo banco/instituição renomeado."""
+    tk = str(ticker or "").strip()
+    inst = str(instituicao or "").strip()
+    if not tk or not inst:
+        return tk
+    if _norm_txt(inst).replace(" ", "") == "meupluggy":
+        return tk
+    inst_curta = inst.split(" - ")[0][:20].strip()
+    if not inst_curta:
+        return tk
+    return re.sub(r"\bmeu\s*pluggy\b", inst_curta, tk, flags=re.IGNORECASE)
+
 # Convenção de centavos de cada instituição (chave = nome em minúsculas, sem espaços).
 #   "bruto":    como o valor bruto do título é arredondado (padrão: "round")
 #   "impostos": como IOF e IR são arredondados (padrão: "round")
@@ -11662,7 +11676,7 @@ def calcular_ganho_aproximado_carteira(
         res["rf_a_liq"] += vb * ra * (1.0 - aliq_ir)
         res["base_bru"] += vb
         res["base_liq"] += vl
-        res["det_rf"].append((str(it.get("ticker") or "RF"), desc, ra * 100.0, gm_b, gm_l))
+        res["det_rf"].append((_nome_titulo_rf_exibicao(it.get("ticker") or "RF", it.get("instituicao") or ""), desc, ra * 100.0, gm_b, gm_l))
     for it in itens_rv:
         classe = str(it.get("classe") or "Ações")
         if classe == "Criptomoedas":
@@ -12780,7 +12794,11 @@ def modal_excluir_lancamentos(ticker: str, lanc_idx: int | None = None):
     idxs = [i for i, l in enumerate(lancs) if str(l.get("ticker")) == ticker]
     if lanc_idx is not None and 0 <= lanc_idx < len(lancs) and lanc_idx not in idxs:
         idxs.insert(0, lanc_idx)
-    nome_exib = ticker[:-4] if ticker.endswith("-BRL") else ticker
+    if idxs and _eh_renda_fixa(lancs[idxs[0]].get("tipo_ativo", "")):
+        idx_ref_n = lanc_idx if (lanc_idx is not None and lanc_idx in idxs) else idxs[0]
+        nome_exib = _nome_titulo_rf_exibicao(ticker, str(lancs[idx_ref_n].get("instituicao") or ""))
+    else:
+        nome_exib = ticker[:-4] if ticker.endswith("-BRL") else ticker
     if not idxs:
         st.info("Nenhum lançamento encontrado para este ativo.")
         if st.button("Fechar", use_container_width=True):
@@ -12822,7 +12840,7 @@ def modal_alterar_banco_rf(lanc_idx: int):
             st.rerun()
         return
     item = lancs[lanc_idx]
-    st.markdown(f"**Título:** {html.escape(str(item.get('ticker') or ''))}")
+    st.markdown(f"**Título:** {html.escape(_nome_titulo_rf_exibicao(str(item.get('ticker') or ''), str(item.get('instituicao') or '')))}")
     novo_banco = st.text_input(
         "Nome do Banco / Instituição:",
         value=str(item.get("instituicao") or ""),
@@ -13052,7 +13070,7 @@ def modal_editar_lancamentos(ticker: str, lanc_idx: int | None = None):
 
         c_rf7, c_rf8 = st.columns([1.5, 1.0])
         with c_rf7:
-            nome_rf = st.text_input("Nome do título na carteira", value=str(item.get("ticker") or ""), key=f"edit_rf_nome_{idx_alvo}")
+            nome_rf = st.text_input("Nome do título na carteira", value=_nome_titulo_rf_exibicao(str(item.get("ticker") or ""), inst_cur), key=f"edit_rf_nome_{idx_alvo}")
         with c_rf8:
             venc_atual = pd.to_datetime(item.get("vencimento"), errors="coerce")
             dt_venc_rf = st.date_input("Vencimento (opcional)", value=venc_atual.date() if pd.notna(venc_atual) else None, format="DD/MM/YYYY", key=f"edit_rf_venc_{idx_alvo}")
@@ -16481,6 +16499,8 @@ def _emitir_js_tabela_raiox():
             const dirBtn = tb.querySelector('button[data-role="dir"]');
             const resetBtn = tb.querySelector('button[data-role="reset"]');
             const cntEl = tb.querySelector('[data-role="count"]');
+            const rfSummaryEl = tb.querySelector('[data-role="rf-summary"]');
+            const tbIdCur = tb.getAttribute("data-cart-tb") || "";
 
             const qVal = normCartTxt(qInp ? qInp.value : "");
             const rows = Array.from(tbody.querySelectorAll("tr:not(.cart-empty-filter-row)"));
@@ -16493,6 +16513,8 @@ def _emitir_js_tabela_raiox():
 
             let visCount = 0;
             let sumLiq = 0;
+            let sumBruto = 0;
+            const rfGroups = {};
             let hasFilter = !!qVal;
 
             rows.forEach(function(tr) {
@@ -16528,6 +16550,31 @@ def _emitir_js_tabela_raiox():
                     visCount++;
                     const liqV = Number(tr.getAttribute("data-f-liq"));
                     if (Number.isFinite(liqV)) sumLiq += liqV;
+                    if (tbIdCur === "rf") {
+                        const brutoV = Number(tr.getAttribute("data-s-val_bruto"));
+                        const bVal = Number.isFinite(brutoV) ? brutoV : 0;
+                        const lVal = Number.isFinite(liqV) ? liqV : 0;
+                        sumBruto += bVal;
+                        const idxCode = (tr.getAttribute("data-f-idx") || "CDI").trim();
+                        const taxaRaw = Number(tr.getAttribute("data-s-taxa"));
+                        const taxaNum = Number.isFinite(taxaRaw) ? (Math.round(taxaRaw * 100) / 100) : 0;
+                        const gKey = idxCode + "|" + taxaNum.toFixed(2);
+                        if (!rfGroups[gKey]) {
+                            const taxaStr = Math.abs(taxaNum - Math.round(taxaNum)) < 1e-4
+                                ? String(Math.round(taxaNum))
+                                : taxaNum.toLocaleString("pt-BR", { minimumFractionDigits: 1, maximumFractionDigits: 2 });
+                            let gLbl = "";
+                            if (idxCode === "CDI") gLbl = taxaStr + "% CDI";
+                            else if (idxCode === "CDI+") gLbl = "CDI + " + taxaStr + "%";
+                            else if (idxCode === "IPCA+") gLbl = "IPCA + " + taxaStr + "%";
+                            else if (idxCode === "Prefixado") gLbl = "Pré " + taxaStr + "%";
+                            else gLbl = idxCode + " " + taxaStr + "%";
+                            rfGroups[gKey] = { label: gLbl, idxCode: idxCode, taxa: taxaNum, count: 0, bruto: 0, liq: 0 };
+                        }
+                        rfGroups[gKey].count += 1;
+                        rfGroups[gKey].bruto += bVal;
+                        rfGroups[gKey].liq += lVal;
+                    }
                 }
             });
 
@@ -16601,9 +16648,79 @@ def _emitir_js_tabela_raiox():
             if (cntEl) {
                 const tot = rows.length;
                 if (hasFilter) {
-                    cntEl.textContent = "Exibindo " + visCount + " de " + tot + " · Líq.: R$ " + fmtBrlCart(sumLiq);
+                    if (tbIdCur === "rf") {
+                        cntEl.textContent = "Exibindo " + visCount + " de " + tot + " · Bruto: R$ " + fmtBrlCart(sumBruto) + " · Líq.: R$ " + fmtBrlCart(sumLiq);
+                    } else {
+                        cntEl.textContent = "Exibindo " + visCount + " de " + tot + " · Líq.: R$ " + fmtBrlCart(sumLiq);
+                    }
                 } else {
                     cntEl.textContent = tot + (tot === 1 ? " item" : " itens");
+                }
+            }
+
+            if (rfSummaryEl) {
+                if (tbIdCur === "rf" && hasFilter && visCount > 0) {
+                    rfSummaryEl.replaceChildren();
+                    const instSel = tb.querySelector('select[data-filter-attr="inst"]');
+                    const instVal = instSel ? instSel.value : "";
+                    const instLbl = (instSel && instVal && instSel.selectedIndex >= 0)
+                        ? instSel.options[instSel.selectedIndex].text
+                        : "";
+
+                    function makeSumPill(headTxt, cntTxt, brutoVal, liqVal, isTotal) {
+                        const pill = pDoc.createElement("div");
+                        pill.className = "cart-rf-sum-pill" + (isTotal ? " total" : "");
+                        const head = pDoc.createElement("div");
+                        head.className = "cart-rf-sum-head";
+                        const spTitle = pDoc.createElement("span");
+                        spTitle.textContent = headTxt;
+                        head.appendChild(spTitle);
+                        if (cntTxt) {
+                            const spCnt = pDoc.createElement("span");
+                            spCnt.className = "cart-rf-sum-cnt";
+                            spCnt.textContent = cntTxt;
+                            head.appendChild(spCnt);
+                        }
+                        const vals = pDoc.createElement("div");
+                        vals.className = "cart-rf-sum-vals";
+                        const spB = pDoc.createElement("span");
+                        spB.appendChild(pDoc.createTextNode("Bruto: "));
+                        const stB = pDoc.createElement("strong");
+                        stB.textContent = "R$ " + fmtBrlCart(brutoVal);
+                        spB.appendChild(stB);
+                        const spL = pDoc.createElement("span");
+                        spL.appendChild(pDoc.createTextNode("Líquido: "));
+                        const stL = pDoc.createElement("strong");
+                        stL.className = "liq";
+                        stL.textContent = "R$ " + fmtBrlCart(liqVal);
+                        spL.appendChild(stL);
+                        vals.appendChild(spB);
+                        vals.appendChild(spL);
+                        pill.appendChild(head);
+                        pill.appendChild(vals);
+                        return pill;
+                    }
+
+                    const totalTitle = instLbl ? ("🏦 " + instLbl) : "📊 Total filtrado";
+                    const totalCnt = "(" + visCount + (visCount === 1 ? " título" : " títulos") + ")";
+                    rfSummaryEl.appendChild(makeSumPill(totalTitle, totalCnt, sumBruto, sumLiq, true));
+
+                    const grupos = Object.values(rfGroups).sort(function(a, b) {
+                        const ai = a.idxCode === "CDI" ? 0 : 1;
+                        const bi = b.idxCode === "CDI" ? 0 : 1;
+                        if (ai !== bi) return ai - bi;
+                        if (a.idxCode !== b.idxCode) return a.idxCode.localeCompare(b.idxCode, "pt-BR");
+                        return b.taxa - a.taxa;
+                    });
+                    grupos.forEach(function(g) {
+                        const gCnt = "(" + g.count + (g.count === 1 ? " título" : " títulos") + ")";
+                        rfSummaryEl.appendChild(makeSumPill(g.label, gCnt, g.bruto, g.liq, false));
+                    });
+
+                    rfSummaryEl.classList.add("visible");
+                } else {
+                    rfSummaryEl.classList.remove("visible");
+                    rfSummaryEl.replaceChildren();
                 }
             }
         }
@@ -17011,7 +17128,7 @@ def gerar_relatorio_auditoria_carteira(ctx: dict | None = None) -> str:
             ganho_ex = val_ex - rf["valor_aplicado"]
             rent_ex = ((val_ex / rf["valor_aplicado"]) - 1.0) * 100.0 if rf["valor_aplicado"] > 0 else 0.0
             L.append(
-                f"- {rf['ticker']} ({rf.get('tipo_ativo', '')}, {rf.get('instituicao') or '—'}): "
+                f"- {_nome_titulo_rf_exibicao(rf['ticker'], rf.get('instituicao') or '')} ({rf.get('tipo_ativo', '')}, {rf.get('instituicao') or '—'}): "
                 f"Aplicado=R$ {fmt_num(rf['valor_aplicado'])} em {rf['data'].strftime('%d/%m/%Y')} ({rf['dias_corridos']}d) | "
                 f"Taxa={rf.get('indexador', 'CDI')} {fmt_num(float(rf.get('taxa') or 0.0), 1)} | "
                 f"Bruto=R$ {fmt_num(rf['valor_bruto'])} (+R$ {fmt_num(rf['ganho_bruto'])}) | "
@@ -18607,7 +18724,7 @@ with tab3:
                         for i, x in enumerate(st.session_state["lancamentos"]):
                             if _eh_renda_fixa(x.get("tipo_ativo", "")):
                                 acao_lbl = "Aplicação" if x.get("tipo", "C") == "C" else "Resgate"
-                                op_del.append(f"{i}: {x['data']} | {acao_lbl} R$ {fmt_num(float(x['qtd']) * float(x['preco']))} {x['ticker']}")
+                                op_del.append(f"{i}: {x['data']} | {acao_lbl} R$ {fmt_num(float(x['qtd']) * float(x['preco']))} {_nome_titulo_rf_exibicao(x['ticker'], x.get('instituicao') or '')}")
                             else:
                                 acao_lbl = "Compra" if x.get("tipo", "C") == "C" else "Venda"
                                 op_del.append(f"{i}: {x['data']} | {acao_lbl} {x['qtd']:g} {x['ticker']} @ R$ {x['preco']:.2f}")
@@ -18953,7 +19070,8 @@ with tab3:
                 total_liquido_rf += val_rf_exib
                 total_imposto_rf += (val_r["iof"] + val_r["ir"]) if descontar_ir_cart else 0.0
                 valor_por_setor["Renda Fixa (CDB/LCI/LCA)"] = valor_por_setor.get("Renda Fixa (CDB/LCI/LCA)", 0.0) + val_rf_exib
-                valor_por_ativo_pizza[lt["ticker"]] = valor_por_ativo_pizza.get(lt["ticker"], 0.0) + val_rf_exib
+                nome_rf_exib = _nome_titulo_rf_exibicao(lt["ticker"], lt.get("instituicao") or "")
+                valor_por_ativo_pizza[nome_rf_exib] = valor_por_ativo_pizza.get(nome_rf_exib, 0.0) + val_rf_exib
                 itens_tabela_rf.append({**lt, **val_r})
 
             # Totais incluem proventos de ativos que já foram vendidos
@@ -19250,7 +19368,7 @@ with tab3:
                         )
                     ocultar_fgts = val_fgts_cfg > 0 and st.toggle("Tirar FGTS do gráfico", key="cart_rosca_sem_fgts")
                     classe_por_ticker = {t: _classe_ativo(pos) for t, pos in posicoes_rv.items()}
-                    classe_por_ticker.update({lt["ticker"]: "Renda Fixa" for lt in lotes_rf_ativos})
+            classe_por_ticker.update({_nome_titulo_rf_exibicao(lt["ticker"], lt.get("instituicao") or ""): "Renda Fixa" for lt in lotes_rf_ativos})
                     if val_fgts_cfg > 0:
                         classe_por_ticker["FGTS"] = "FGTS"
                     if modo_pizza == "Por Ativo":
@@ -19413,6 +19531,19 @@ with tab3:
                 ".cart-tb-reset:hover{background:rgba(148,163,184,0.25);color:#ffffff;}"
                 ".cart-tb-count{font-size:11.5px;color:#94a3b8;white-space:nowrap;align-self:center;padding-left:2px;}"
                 "tr.cart-row-hidden{display:none!important;}"
+                ".cart-rf-summary{display:none;flex-basis:100%;width:100%;flex-wrap:wrap;align-items:stretch;gap:8px;"
+                "padding-top:9px;margin-top:2px;border-top:1px solid rgba(148,163,184,0.16);}"
+                ".cart-rf-summary.visible{display:flex;}"
+                ".cart-rf-sum-pill{display:flex;flex-direction:column;justify-content:center;gap:2px;padding:6px 11px;"
+                "border-radius:8px;background:rgba(15,23,42,0.85);border:1px solid rgba(148,163,184,0.24);font-size:11.5px;line-height:1.35;}"
+                ".cart-rf-sum-pill.total{background:linear-gradient(135deg,rgba(30,58,138,0.42) 0%,rgba(15,23,42,0.92) 100%);"
+                "border-color:rgba(59,130,246,0.52);}"
+                ".cart-rf-sum-head{font-weight:700;color:#fbbf24;display:flex;align-items:center;gap:5px;white-space:nowrap;}"
+                ".cart-rf-sum-pill.total .cart-rf-sum-head{color:#93c5fd;}"
+                ".cart-rf-sum-cnt{font-weight:500;color:#94a3b8;font-size:11px;}"
+                ".cart-rf-sum-vals{display:flex;align-items:center;gap:10px;flex-wrap:wrap;color:#cbd5e1;white-space:nowrap;}"
+                ".cart-rf-sum-vals strong{color:#f8fafc;}"
+                ".cart-rf-sum-vals .liq{color:#4ade80;font-weight:700;}"
                 "</style>"
             )
             st.markdown(css_c, unsafe_allow_html=True)
@@ -19605,6 +19736,7 @@ with tab3:
                     f"{' selected' if k_s == def_sort else ''}>{html.escape(lbl_s)}</option>"
                     for k_s, lbl_s, tp_s, dd_s in sort_opcoes
                 )
+                summary_rf_html = "<div class='cart-rf-summary' data-role='rf-summary'></div>" if tb_id == "rf" else ""
                 return (
                     f"<div class='cart-toolbar' data-cart-tb='{html.escape(tb_id, quote=True)}' "
                     f"data-def-sort='{html.escape(def_sort, quote=True)}' data-def-dir='{def_dir}'>"
@@ -19622,6 +19754,7 @@ with tab3:
                     "<button type='button' class='cart-tb-reset' data-role='reset' title='Limpar filtros e voltar à ordenação padrão'>↺ Limpar</button>"
                     "<span class='cart-tb-count' data-role='count'></span>"
                     "</div>"
+                    f"{summary_rf_html}"
                     "</div>"
                 )
 
@@ -20068,7 +20201,8 @@ with tab3:
                         if (not descontar_ir_cart and imp_rf > 0.0)
                         else f"R$ {fmt_num(imp_rf)}"
                     )
-                    q_busca_rf = _norm_txt(f"{rf['ticker']} {inst_cur_rf} {rf['tipo_ativo']} {idx_r}")
+                    titulo_rf_exib = _nome_titulo_rf_exibicao(rf["ticker"], inst_cur_rf)
+                    q_busca_rf = _norm_txt(f"{titulo_rf_exib} {inst_cur_rf} {rf['tipo_ativo']} {idx_r}")
                     inst_attr_rf = inst_cur_rf if inst_cur_rf else "__SEM_INST__"
                     isento_attr_rf = "1" if rf.get("isento_ir") else "0"
                     attrs_rf = (
@@ -20085,11 +20219,11 @@ with tab3:
                         f"data-s-data_ap='{dt_ap_iso}' data-s-venc='{venc_iso_rf}' "
                         f"data-s-imposto='{_s_num(imp_rf)}' data-s-peso='{_s_num(pct_cart_rf)}' "
                         f"data-s-inst='{html.escape(inst_cur_rf, quote=True)}' "
-                        f"data-s-titulo='{html.escape(rf['ticker'], quote=True)}'"
+                        f"data-s-titulo='{html.escape(titulo_rf_exib, quote=True)}'"
                     )
                     rows_rf.append(
                         f"<tr {attrs_rf}>"
-                        f"<td><strong style='color:#fbbf24;'>{html.escape(rf['ticker'])}</strong>{inst_badge}<br><small style='opacity:0.72;'>{html.escape(rf['tipo_ativo'])}</small></td>"
+                        f"<td><strong style='color:#fbbf24;'>{html.escape(titulo_rf_exib)}</strong>{inst_badge}<br><small style='opacity:0.72;'>{html.escape(rf['tipo_ativo'])}</small></td>"
                         f"<td><strong>{html.escape(tx_str)}</strong><br><small>Venc.: {venc_str}</small></td>"
                         f"<td>Aplic.: {dt_ap_str}<br><small>{rf['dias_corridos']} dias · {ir_str}</small></td>"
                         f"<td><strong>R$ {fmt_num(rf['valor_aplicado'])}</strong></td>"

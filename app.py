@@ -11656,7 +11656,7 @@ def _barra_svg(x: float, larg: float, y0: float, y1: float, cor: str, arred_topo
 
 def html_grafico_evolucao(
     labels: list[str], aplicado: list[float], ganho_bruto: list[float], ganho_liq: list[float],
-    barras_liquido: bool = False,
+    barras_liquido: bool = False, fgts: float = 0.0, cartao: float = 0.0,
 ) -> str:
     """Gráfico no estilo do Investidor 10. As barras seguem Bruto ou Líquido; o balão mostra os dois lado a lado."""
     cor_ap, cor_gn = "#2fc97e", "#98e9c1"
@@ -11677,11 +11677,21 @@ def html_grafico_evolucao(
     slot = (W - ML - MR) / n
     larg = min(40.0, slot * 0.72)
     passo_lb = max(1, math.ceil(n / 18))
-    tw, th = 238, 148
+    tw, th_base = 238, 148
     tooltips = []
+    tem_aj = float(fgts) > 0.0 or float(cartao) > 0.0
+    if float(fgts) > 0.0 and float(cartao) > 0.0:
+        lbl_aj = "Com FGTS (- Cartão)"
+    elif float(fgts) > 0.0:
+        lbl_aj = "Com FGTS"
+    else:
+        lbl_aj = "Patrim. (- Cartão)"
     for i, (lb, a, g, gb, gl) in enumerate(zip(labels, aplicado, ganho, ganho_bruto, ganho_liq)):
         cx = ML + slot * (i + 0.5)
         x = cx - larg / 2
+        # FGTS e fatura do cartão só existem como saldo atual: o ajuste aparece apenas no último mês
+        extra_aj = tem_aj and i == n - 1
+        th = th_base + (31 if extra_aj else 0)
         barras = _barra_svg(x, larg, y(a), y(0), cor_ap, arred_topo=g <= 0)
         if g > 0:
             barras += _barra_svg(x, larg, y(a + g), y(a), cor_gn, arred_topo=True)
@@ -11702,11 +11712,17 @@ def html_grafico_evolucao(
             f"<text x='{c1:.1f}' y='{MT + 40}' font-size='10' font-weight='700' fill='#ff6b6b'>BRUTO</text>",
             f"<text x='{c2:.1f}' y='{MT + 40}' font-size='10' font-weight='700' fill='#60a5fa'>LÍQUIDO</text>",
         ]
-        linhas = (
+        linhas = [
             ("Patrimônio", "#34498f", a + gb, a + gl),
             ("Valor aplicado", "#22975f", a, a),
             ("Ganho de Capital", "#17704a", gb, gl),
-        )
+        ]
+        if extra_aj:
+            linhas.append((
+                lbl_aj, "#8b5cf6",
+                max(0.0, a + gb + float(fgts) - float(cartao)),
+                max(0.0, a + gl + float(fgts) - float(cartao)),
+            ))
         for j, (nome, cor_q, vb, vl) in enumerate(linhas):
             ly = MT + 58 + j * 31
             for cx_col, valor in ((c1, vb), (c2, vl)):
@@ -11883,7 +11899,7 @@ def html_card_secao_carteira(
             "</div>"
         )
     return (
-        "<details class='cart-sec-card' open>"
+        f"<details class='cart-sec-card'{' open' if n_itens > 0 else ''}>"
         "<summary class='cart-sec-summary' title='Clique para minimizar ou maximizar'>"
         "<div class='cart-sec-left'>"
         "<span class='cart-sec-grip'>⋮⋮</span>"
@@ -18437,7 +18453,11 @@ with tab3:
                         vals_ganho_liq.append(sal_liq_m - ap_m)
                     vals_ganho = vals_ganho_liq if descontar_ir_cart else vals_ganho_bru
                     st.markdown(
-                        html_grafico_evolucao(labels_mes, vals_aplicado, vals_ganho_bru, vals_ganho_liq, valor_ev == "Líquido"),
+                        html_grafico_evolucao(
+                            labels_mes, vals_aplicado, vals_ganho_bru, vals_ganho_liq, valor_ev == "Líquido",
+                            fgts=val_fgts_cfg if tipo_ev == "Todos os tipos" else 0.0,
+                            cartao=val_cartao_cfg if tipo_ev == "Todos os tipos" else 0.0,
+                        ),
                         unsafe_allow_html=True,
                     )
 

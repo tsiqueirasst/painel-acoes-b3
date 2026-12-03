@@ -4922,6 +4922,48 @@ def _nome_titulo_rf_exibicao(ticker: str, instituicao: str = "") -> str:
         return tk
     return re.sub(r"\bmeu\s*pluggy\b", inst_curta, tk, flags=re.IGNORECASE)
 
+
+def _nome_agrupado_rf_grafico(lt: dict) -> str:
+    """Agrupa títulos de Renda Fixa nos gráficos por instituição + tipo + taxa/indexador."""
+    tk_exib = _nome_titulo_rf_exibicao(str(lt.get("ticker") or ""), str(lt.get("instituicao") or ""))
+    tipo_at = str(lt.get("tipo_ativo") or "")
+    eh_tes = "tesouro" in tipo_at.lower() or tk_exib.lower().startswith("tesouro")
+    if eh_tes:
+        return tk_exib or "Tesouro Direto"
+
+    inst = str(lt.get("instituicao") or "").strip()
+    inst_curta = inst.split(" - ")[0][:20].strip() if inst else ""
+    idx_code = str(lt.get("indexador") or "CDI").strip()
+    taxa = float(lt.get("taxa") if lt.get("taxa") is not None else 100.0)
+    taxa_str = f"{taxa:.2f}".rstrip("0").rstrip(".").replace(".", ",")
+    if idx_code == "CDI":
+        taxa_lbl = f"{taxa_str}% CDI"
+    elif idx_code == "CDI+":
+        taxa_lbl = f"CDI+{taxa_str}%"
+    elif idx_code == "IPCA+":
+        taxa_lbl = f"IPCA+{taxa_str}%"
+    elif idx_code == "Prefixado":
+        taxa_lbl = f"Pré {taxa_str}%"
+    else:
+        taxa_lbl = f"{idx_code} {taxa_str}%"
+
+    tk_up = tk_exib.upper()
+    if lt.get("isento_ir") or "LCI" in tipo_at.upper() or "LCA" in tipo_at.upper() or tk_up.startswith(("LCI", "LCA")):
+        prefix_sub = "LCI/LCA"
+    elif tk_up.startswith("RDB"):
+        prefix_sub = "RDB"
+    elif tk_up.startswith("CRI"):
+        prefix_sub = "CRI"
+    elif tk_up.startswith("CRA"):
+        prefix_sub = "CRA"
+    else:
+        prefix_sub = "CDB"
+
+    if inst_curta:
+        return f"{prefix_sub} {inst_curta} {taxa_lbl}"
+    sem_cod = re.sub(r"\s+(?:CDB|LCI|LCA|RDB|CRI|CRA|DEB|LC)[A-Z0-9]{5,}$", "", tk_exib, flags=re.IGNORECASE).strip()
+    return sem_cod or f"{prefix_sub} {taxa_lbl}"
+
 # Convenção de centavos de cada instituição (chave = nome em minúsculas, sem espaços).
 #   "bruto":    como o valor bruto do título é arredondado (padrão: "round")
 #   "impostos": como IOF e IR são arredondados (padrão: "round")
@@ -19141,8 +19183,8 @@ with tab3:
                 total_liquido_rf += val_rf_exib
                 total_imposto_rf += (val_r["iof"] + val_r["ir"]) if descontar_ir_cart else 0.0
                 valor_por_setor["Renda Fixa (CDB/LCI/LCA)"] = valor_por_setor.get("Renda Fixa (CDB/LCI/LCA)", 0.0) + val_rf_exib
-                nome_rf_exib = _nome_titulo_rf_exibicao(lt["ticker"], lt.get("instituicao") or "")
-                valor_por_ativo_pizza[nome_rf_exib] = valor_por_ativo_pizza.get(nome_rf_exib, 0.0) + val_rf_exib
+                nome_rf_graf = _nome_agrupado_rf_grafico(lt)
+                valor_por_ativo_pizza[nome_rf_graf] = valor_por_ativo_pizza.get(nome_rf_graf, 0.0) + val_rf_exib
                 itens_tabela_rf.append({**lt, **val_r})
 
             # Totais incluem proventos de ativos que já foram vendidos
@@ -19439,7 +19481,7 @@ with tab3:
                         )
                     ocultar_fgts = val_fgts_cfg > 0 and st.toggle("Tirar FGTS do gráfico", key="cart_rosca_sem_fgts")
                     classe_por_ticker = {t: _classe_ativo(pos) for t, pos in posicoes_rv.items()}
-                    classe_por_ticker.update({_nome_titulo_rf_exibicao(lt["ticker"], lt.get("instituicao") or ""): "Renda Fixa" for lt in lotes_rf_ativos})
+                    classe_por_ticker.update({_nome_agrupado_rf_grafico(lt): "Renda Fixa" for lt in lotes_rf_ativos})
                     if val_fgts_cfg > 0:
                         classe_por_ticker["FGTS"] = "FGTS"
                     if modo_pizza == "Por Ativo":

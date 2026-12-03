@@ -4490,6 +4490,98 @@ def calcular_ipca_acum_12m(serie_ipca: pd.Series | None) -> tuple[float | None, 
     return acum, f"{_MESES_ABREV_PT[dt_ref.month - 1]}/{dt_ref.year}"
 
 
+_INDICES_INFLACAO_PAINEL = (
+    ("IGP-M", "IGP-M (FGV)", 28655, 189, "Índice Geral de Preços – Mercado (FGV)"),
+    ("IGP-DI", "IGP-DI (FGV)", 190, None, "Índice Geral de Preços – Disponibilidade Interna (FGV)"),
+    ("INPC", "INPC (IBGE)", 188, None, "Índice Nacional de Preços ao Consumidor (IBGE)"),
+    ("IPCA", "IPCA (IBGE)", 433, None, "Índice Nacional de Preços ao Consumidor Amplo (IBGE)"),
+    ("IPCA-E", "IPCA-E (IBGE)", 10764, None, "IPCA Especial / IPCA-15 mensal (IBGE)"),
+    ("IPC-BRASIL", "IPC-BRASIL (FGV)", 191, None, "Índice de Preços ao Consumidor – Brasil (FGV)"),
+    ("IPC-SP", "IPC-SP (FIPE)", 193, None, "Índice de Preços ao Consumidor – Município de São Paulo (FIPE)"),
+)
+
+
+def _baixar_ultimos_sgs_bcb(cod_serie: int, n: int = 18) -> pd.Series:
+    try:
+        url = f"https://api.bcb.gov.br/dados/serie/bcdata.sgs.{cod_serie}/dados/ultimos/{int(n)}?formato=json"
+        with requests.get(url, headers=HEADERS, timeout=10) as resp:
+            if resp.status_code != 200:
+                return pd.Series(dtype=float)
+            js = resp.json()
+            if not isinstance(js, list) or not js:
+                return pd.Series(dtype=float)
+        df_s = pd.DataFrame(js)
+        if not {"data", "valor"}.issubset(df_s.columns):
+            return pd.Series(dtype=float)
+        df_s["dt"] = pd.to_datetime(df_s["data"], format="%d/%m/%Y", errors="coerce")
+        df_s["val"] = pd.to_numeric(df_s["valor"].astype(str).str.replace(",", ".", regex=False), errors="coerce")
+        df_s = df_s.dropna(subset=["dt", "val"]).drop_duplicates(subset=["dt"]).sort_values("dt")
+        if df_s.empty:
+            return pd.Series(dtype=float)
+        return pd.Series(df_s["val"].values, index=pd.DatetimeIndex(df_s["dt"]))
+    except Exception:
+        return pd.Series(dtype=float)
+
+
+def _calcular_resumo_inflacao_serie(serie: pd.Series | None) -> dict:
+    if serie is None or serie.empty:
+        return {"acum_12m": None, "acum_3m": None, "ultimo_mes": None, "ref": ""}
+    s = serie.dropna().sort_index()
+    if s.empty:
+        return {"acum_12m": None, "acum_3m": None, "ultimo_mes": None, "ref": ""}
+    dt_ref = s.index[-1]
+    ref_str = f"{_MESES_ABREV_PT[dt_ref.month - 1]}/{dt_ref.year}"
+    acum_12m = (float((1.0 + s.iloc[-12:] / 100.0).prod()) - 1.0) * 100.0 if len(s) >= 12 else None
+    acum_3m = (float((1.0 + s.iloc[-3:] / 100.0).prod()) - 1.0) * 100.0 if len(s) >= 3 else None
+    ultimo_mes = float(s.iloc[-1])
+    return {"acum_12m": acum_12m, "acum_3m": acum_3m, "ultimo_mes": ultimo_mes, "ref": ref_str}
+
+
+def buscar_indices_inflacao_painel(serie_ipca: pd.Series | None = None) -> dict[str, dict]:
+    """Retorna acumulados (12m, 3m e último mês) dos principais índices de preços via API SGS do Banco Central."""
+    hoje_brt = datetime.now(BRT).date()
+    cache_k = ("indices_inflacao", hoje_brt.isoformat())
+    cached = _CACHE_SELIC.get(cache_k)
+    salvos: dict[str, dict] = dict(cached) if isinstance(cached, dict) else {}
+
+    out: dict[str, dict] = {}
+    faltantes = []
+    for cod, rotulo, sgs_cod, sgs_fb, desc in _INDICES_INFLACAO_PAINEL:
+        if cod == "IPCA" and serie_ipca is not None and not serie_ipca.empty:
+            res_ipca = _calcular_resumo_inflacao_serie(serie_ipca)
+            out[cod] = {"rotulo": rotulo, "sgs": sgs_cod, "desc": desc, **res_ipca}
+            continue
+        item_c = salvos.get(cod)
+        if item_c and item_c.get("acum_12m") is not None:
+            out[cod] = item_c
+        else:
+            faltantes.append((cod, rotulo, sgs_cod, sgs_fb, desc))
+
+    if faltantes:
+        def _fetch_one(spec):
+            cod_i, rot_i, sgs_i, fb_i, desc_i = spec
+            s_i = _baixar_ultimos_sgs_bcb(sgs_i, 18)
+            if s_i.empty:
+                s_i = _baixar_serie_sgs_bcb(sgs_i, anos=2)
+            if s_i.empty and fb_i is not None:
+                s_i = _baixar_ultimos_sgs_bcb(fb_i, 18)
+                if s_i.empty:
+                    s_i = _baixar_serie_sgs_bcb(fb_i, anos=2)
+            res_i = _calcular_resumo_inflacao_serie(s_i)
+            return cod_i, {"rotulo": rot_i, "sgs": sgs_i, "desc": desc_i, **res_i}
+
+        with ThreadPoolExecutor(max_workers=len(faltantes)) as ex_inf:
+            for cod_i, dados_i in ex_inf.map(_fetch_one, faltantes):
+                out[cod_i] = dados_i
+                if dados_i.get("acum_12m") is not None:
+                    salvos[cod_i] = dados_i
+
+        if salvos:
+            _CACHE_SELIC.set(cache_k, salvos, ttl=3600)
+
+    return out
+
+
 _RF_TIPOS_RE = re.compile(r"\b(?:renda fixa|cdb|lci|lca|tesouro|rdb|cri|cra|debent\w*)\b")
 
 def _eh_renda_fixa(tipo_ativo: str) -> bool:
@@ -11401,9 +11493,9 @@ def _seguro_md(h: str) -> str:
 
 
 def partes_faixa_macro_carteira(
-    macro: dict, g: dict | None, modo_liquido: bool, taxa_sel: str, moeda_sel: str, ganho_sel: str = "Diário",
+    macro: dict, g: dict | None, modo_liquido: bool, taxa_sel: str, moeda_sel: str, ganho_sel: str = "Diário", indice_inf: str = "IPCA",
 ) -> dict:
-    """Partes (HTML) do bloco único: Inflação, Selic/CDI (com seletor), Moedas (com seletor) e Ganho Aproximado."""
+    """Partes (HTML) do bloco único: Inflação (com seletor), Selic & CDI, Moedas (com seletor) e Ganho Aproximado."""
     verde, vermelho = "#2fe6b5", "#ff6b6b"
     cor = lambda v: verde if v >= 0 else vermelho
     esc = lambda s: html.escape(str(s), quote=True)
@@ -11431,36 +11523,62 @@ def partes_faixa_macro_carteira(
 
     aa = "<span style='font-size:12px;font-weight:600;color:#a9a9a9;'>a.a.</span>"
 
-    # --- Inflação 12m
-    ipca12, ipca_ref = macro.get("ipca12"), macro.get("ipca_ref") or ""
-    inf = _cab(
-        _SVG_MACRO["inflacao"], "Inflação 12 meses",
-        "IPCA acumulado dos últimos 12 meses (IBGE via Banco Central, SGS 433): produto de (1 + IPCA mensal) − 1.",
-    ) + _corpo(
-        f"<div class='pc-mbig'>{_pct_aa(ipca12)}</div><div class='pc-msub'>IPCA · acum. 12m até {ipca_ref or '—'}</div>"
+    # --- Inflação (12m, 3m e último mês por índice)
+    indices_inf = macro.get("indices_inf") or {}
+    meta_inf = next((x for x in _INDICES_INFLACAO_PAINEL if x[0] == indice_inf), _INDICES_INFLACAO_PAINEL[3])
+    cod_inf, rot_inf, sgs_inf, _, desc_inf = meta_inf
+    d_inf = indices_inf.get(cod_inf) or {}
+    if not d_inf and cod_inf == "IPCA":
+        d_inf = {"acum_12m": macro.get("ipca12"), "acum_3m": None, "ultimo_mes": None, "ref": macro.get("ipca_ref") or ""}
+
+    inf_cab = _cab(
+        _SVG_MACRO["inflacao"], "Inflação",
+        f"{rot_inf} — {desc_inf} (BCB SGS {sgs_inf}).\n"
+        "Acumulados de 12 meses e 3 meses calculados pelo produto composto de (1 + variação mensal / 100) − 1.",
+    )
+    inf_12 = d_inf.get("acum_12m")
+    inf_3 = d_inf.get("acum_3m")
+    inf_1 = d_inf.get("ultimo_mes")
+    inf_ref = d_inf.get("ref") or ""
+    inf_corpo = _corpo(
+        "<div class='pc-lbl' style='margin-top:0;'>Últimos 12 meses</div>"
+        f"<div class='pc-mbig'>{_pct_aa(inf_12)}</div>"
+        f"<div class='pc-msub' style='margin-top:2px;margin-bottom:8px;'>{esc(cod_inf)} · até {esc(inf_ref) if inf_ref else '—'}</div>"
+        "<div class='pc-duo'>"
+        f"<div><div class='pc-lbl' style='margin-top:0;'>Últimos 3 meses</div><div class='pc-sub2'>{_pct_aa(inf_3)}</div></div>"
+        f"<div><div class='pc-lbl' style='margin-top:0;'>Último mês</div><div class='pc-sub2'>{_pct_aa(inf_1)}</div></div>"
+        "</div>"
     )
 
-    # --- Selic / CDI (escolha)
+    # --- Selic (esquerda) e CDI (direita)
     sel_meta, sel_ef = macro.get("selic_meta"), macro.get("selic_efetiva")
     cdi_aa, cdi_d = macro.get("cdi_aa"), macro.get("cdi_diario")
-    if taxa_sel == "CDI":
-        tx_cab = _cab(
-            _SVG_MACRO["cdi"], "CDI hoje",
-            "Taxa DI anualizada (base 252 dias úteis), BCB SGS 4389. Embaixo, o CDI do último dia útil (SGS 12).",
-        )
-        sub = f"<div class='pc-msub'>Diário: <b>{fmt_num(cdi_d, 4)}%</b> a.d.u.</div>" if cdi_d is not None else ""
-        tx_corpo = _corpo(f"<div class='pc-mbig'>{_pct_aa(cdi_aa)} {aa}</div>{sub}")
-    else:
-        tx_cab = _cab(
-            _SVG_MACRO["selic"], "Selic hoje",
-            "Selic Meta definida pelo Copom (BCB SGS 432) é o número principal. A Selic Efetiva/Over (SGS 1178) é a taxa "
-            "média realmente praticada no overnight e fica logo abaixo da meta.",
-        )
-        principal = sel_meta if sel_meta is not None else sel_ef
-        sub = "<div class='pc-msub'>Meta Copom (principal)</div>" if sel_meta is not None else ""
-        if sel_ef is not None:
-            sub += f"<div class='pc-msub'>Efetiva (Over): <b>{_pct_aa(sel_ef)}</b> a.a.</div>"
-        tx_corpo = _corpo(f"<div class='pc-mbig'>{_pct_aa(principal)} {aa}</div>{sub}")
+    principal_sel = sel_meta if sel_meta is not None else sel_ef
+    sub_sel = "<div class='pc-msub'>Meta Copom</div>" if sel_meta is not None else ""
+    if sel_ef is not None:
+        sub_sel += f"<div class='pc-lbl'>Efetiva (Over)</div><div class='pc-sub2'>{_pct_aa(sel_ef)} {aa}</div>"
+    sub_cdi = "<div class='pc-msub'>Taxa DI (252 d.u.)</div>"
+    if cdi_d is not None:
+        sub_cdi += f"<div class='pc-lbl'>Diário</div><div class='pc-sub2'>{fmt_num(cdi_d, 4)}% <span style='font-size:11px;font-weight:600;color:#a9a9a9;'>a.d.u.</span></div>"
+
+    tx = _cab(
+        _SVG_MACRO["selic"], "Selic &amp; CDI hoje",
+        "Selic Meta definida pelo Copom (BCB SGS 432) e Selic Efetiva/Over (SGS 1178).\n"
+        "CDI anualizado base 252 dias úteis (BCB SGS 4389) e CDI do último dia útil (SGS 12).",
+    ) + _corpo(
+        "<div class='pc-duo'>"
+        "<div>"
+        "<div class='pc-tag'>Selic</div>"
+        f"<div class='pc-val2'>{_pct_aa(principal_sel)} {aa}</div>"
+        f"{sub_sel}"
+        "</div>"
+        "<div style='border-left:1px solid rgba(255,255,255,0.08);padding-left:10px;'>"
+        "<div class='pc-tag'>CDI</div>"
+        f"<div class='pc-val2'>{_pct_aa(cdi_aa)} {aa}</div>"
+        f"{sub_cdi}"
+        "</div>"
+        "</div>"
+    )
 
     # --- Moeda (escolha)
     nome_m, simb_m, casas_m = _MOEDAS_PAINEL.get(moeda_sel, (moeda_sel, "$", 4))
@@ -11549,18 +11667,18 @@ def partes_faixa_macro_carteira(
         )
 
     return {
-        "inf": inf, "tx_cab": tx_cab, "tx_corpo": tx_corpo, "fx_cab": fx_cab, "fx_corpo": fx_corpo,
+        "inf_cab": inf_cab, "inf_corpo": inf_corpo, "tx": tx, "fx_cab": fx_cab, "fx_corpo": fx_corpo,
         "gn_cab": gn_cab, "gn_corpo": gn_corpo, "foot": _seguro_md(foot) if foot else "",
     }
 
 
 def html_faixa_macro_iframe(macro: dict, g: dict | None, modo_liquido: bool, fx_todas: dict) -> str:
-    """4 cards (Inflação, Selic/CDI, Moeda, Ganho aproximado) na mesma grade/CSS dos cards do topo, com seletores."""
-    ptd = partes_faixa_macro_carteira({**macro, "fx_sel": fx_todas.get("USD")}, g, modo_liquido, "Selic", "USD", "Diário")
-    dados: dict = {"inf": ptd["inf"], "foot": ptd["foot"], "tx": {}, "fx": {}, "gn": {}}
-    for t in ("Selic", "CDI"):
-        p = partes_faixa_macro_carteira(macro, g, modo_liquido, t, "USD", "Diário")
-        dados["tx"][t] = {"cab": p["tx_cab"], "corpo": p["tx_corpo"]}
+    """4 cards (Inflação, Selic & CDI, Moeda, Ganho aproximado) na mesma grade/CSS dos cards do topo, com seletores."""
+    ptd = partes_faixa_macro_carteira({**macro, "fx_sel": fx_todas.get("USD")}, g, modo_liquido, "Selic", "USD", "Diário", "IPCA")
+    dados: dict = {"tx": ptd["tx"], "foot": ptd["foot"], "inf": {}, "fx": {}, "gn": {}}
+    for cod_inf, *_ in _INDICES_INFLACAO_PAINEL:
+        p = partes_faixa_macro_carteira(macro, g, modo_liquido, "Selic", "USD", "Diário", cod_inf)
+        dados["inf"][cod_inf] = {"cab": p["inf_cab"], "corpo": p["inf_corpo"]}
     for c in _MOEDAS_PAINEL:
         p = partes_faixa_macro_carteira({**macro, "fx_sel": fx_todas.get(c)}, g, modo_liquido, "Selic", c, "Diário")
         dados["fx"][c] = {"cab": p["fx_cab"], "corpo": p["fx_corpo"]}
@@ -11568,8 +11686,8 @@ def html_faixa_macro_iframe(macro: dict, g: dict | None, modo_liquido: bool, fx_
         p = partes_faixa_macro_carteira(macro, g, modo_liquido, "Selic", "USD", gp)
         dados["gn"][gp] = {"cab": p["gn_cab"], "corpo": p["gn_corpo"]}
     cartoes = [
-        {"id": "inf", "key": None, "opts": None},
-        {"id": "tx", "key": "taxa", "opts": [[k, k] for k in ("Selic", "CDI")]},
+        {"id": "inf", "key": "inflacao", "def": "IPCA", "opts": [[cod, rot] for cod, rot, *_ in _INDICES_INFLACAO_PAINEL]},
+        {"id": "tx", "key": None, "opts": None},
         {"id": "fx", "key": "moeda", "opts": [[c, f"{c} · {v[0]}"] for c, v in _MOEDAS_PAINEL.items()]},
         {"id": "gn", "key": "ganho", "opts": [[k, k] for k in ("Diário", "Mensal", "Anual")]},
     ]
@@ -11603,7 +11721,7 @@ def html_faixa_macro_iframe(macro: dict, g: dict | None, modo_liquido: bool, fx_
         " const cab=document.createElement('div'),sel=document.createElement('select'),corpo=document.createElement('div');"
         " sel.className='pc-sel';"
         " c.opts.forEach(function(o){const op=document.createElement('option');op.value=o[0];op.textContent=o[1];sel.appendChild(op);});"
-        " let cur=c.opts[0][0];"
+        " let cur=c.def||c.opts[0][0];"
         " try{const s=localStorage.getItem('pcm_'+c.key);if(s&&c.opts.some(function(o){return o[0]===s;}))cur=s;}catch(e){}"
         " function draw(){sel.value=cur;cab.innerHTML=D[c.id][cur].cab;corpo.innerHTML=D[c.id][cur].corpo;fit();}"
         " sel.addEventListener('change',function(){cur=sel.value;try{localStorage.setItem('pcm_'+c.key,cur);}catch(e){}draw();});"
@@ -18386,6 +18504,7 @@ with tab3:
             try:
                 _serie_ipca_pn = serie_ipca if (serie_ipca is not None and not serie_ipca.empty) else buscar_historico_ipca_bcb()
                 _ipca12_pn, _ipca_ref_pn = calcular_ipca_acum_12m(_serie_ipca_pn)
+                _indices_inf_pn = buscar_indices_inflacao_painel(_serie_ipca_pn)
                 _serie_cdi_pn, _cdi_aa_pn = (serie_cdi, cdi_aa) if (cdi_aa and not serie_cdi.empty) else buscar_historico_cdi_bcb()
                 _sel_pn = buscar_selic_meta_efetiva_bcb()
                 _fator_liq_prov_pn = (
@@ -18401,13 +18520,14 @@ with tab3:
                     html_faixa_macro_iframe(
                         {
                             "ipca12": _ipca12_pn, "ipca_ref": _ipca_ref_pn,
+                            "indices_inf": _indices_inf_pn,
                             "selic_meta": _sel_pn.get("meta"), "selic_efetiva": _sel_pn.get("efetiva"),
                             "cdi_aa": _cdi_aa_pn,
                             "cdi_diario": (float(_serie_cdi_pn.iloc[-1]) if (_serie_cdi_pn is not None and not _serie_cdi_pn.empty) else None),
                         },
                         _ganho_pn, descontar_ir_cart, _fx_todas,
                     ),
-                    height=232,
+                    height=245,
                 )
             except Exception as _exc_macro:
                 st.caption(f"⚠️ Não foi possível montar a faixa de indicadores/ganho aproximado agora: {_exc_macro}")

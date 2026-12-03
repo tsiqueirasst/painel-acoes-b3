@@ -6,6 +6,7 @@ import html
 import inspect
 import io
 import json
+import logging
 import math
 import os
 import re
@@ -13,14 +14,14 @@ import secrets
 import tempfile
 import threading
 import time
+import unicodedata
 import xml.etree.ElementTree as ET
 import zipfile
 from collections import Counter, OrderedDict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
-from urllib.parse import urlencode
-import unicodedata
+from pathlib import Path
 
 import pandas as pd
 import plotly.graph_objects as go
@@ -40,6 +41,59 @@ HEADERS = {
         "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
     )
 }
+
+ASSETS_DIR = Path(__file__).resolve().parent / "assets"
+_LOG = logging.getLogger("painel_b3")
+if os.environ.get("PAINEL_B3_DEBUG") and not _LOG.handlers:
+    _LOG.addHandler(logging.StreamHandler())
+    _LOG.setLevel(logging.DEBUG)
+
+
+@st.cache_resource(show_spinner=False)
+def _ler_asset(caminho: str, mtime_ns: int) -> str:
+    """Lê um arquivo de assets/. O mtime entra na chave do cache: editar o arquivo invalida a leitura."""
+    with open(caminho, encoding="utf-8") as f:
+        return f.read()
+
+
+def _asset(subpasta: str, nome: str, extensao: str) -> str:
+    caminho = ASSETS_DIR / subpasta / f"{nome}.{extensao}"
+    return _ler_asset(str(caminho), caminho.stat().st_mtime_ns)
+
+
+def carregar_css(nome: str) -> str:
+    """assets/css/<nome>.css (uma regra por linha) -> uma única linha dentro de <style>."""
+    return "<style>" + _asset("css", nome, "css").replace("\n", "") + "</style>"
+
+
+def carregar_html(nome: str) -> str:
+    """assets/html/<nome>.html (um trecho por linha) -> fragmento HTML em uma única linha."""
+    return _asset("html", nome, "html").replace("\n", "")
+
+
+def carregar_js(nome: str, unir_linhas: bool = False) -> str:
+    """assets/js/<nome>.js -> <script>. Com unir_linhas=True as quebras de linha são removidas."""
+    js = _asset("js", nome, "js")
+    if unir_linhas:
+        return "<script>" + js.replace("\n", "") + "</script>"
+    return "<script>\n" + js.rstrip("\n") + "\n</script>"
+
+
+def carregar_documento(nome: str) -> str:
+    """assets/documentos/<nome>.html -> documento HTML completo, como está no arquivo."""
+    return _asset("documentos", nome, "html")
+
+
+def renderizar_documento(nome: str, valores: dict) -> str:
+    """Preenche os marcadores __NOME__ de um documento em uma única passada.
+
+    O texto inserido não é reprocessado, então um valor que contenha "__OUTRO__" não é substituído de novo.
+    """
+    return re.sub(
+        r"__([A-Z0-9_]+)__",
+        lambda m: str(valores[m.group(1)]) if m.group(1) in valores else m.group(0),
+        carregar_documento(nome),
+    )
 
 
 class _BoundedTTLCache:
@@ -142,29 +196,6 @@ _CACHE_I10_CHART = _ESTADO["caches"]["i10_chart"]
 _CACHE_OHLCV = _ESTADO["caches"]["ohlcv"]
 _CACHE_HIST_FUND = _ESTADO["caches"]["hist_fund"]
 _CACHE_SELIC = _ESTADO["caches"]["selic"]
-
-_TODAS_CACHES_MEMORIA = (
-    _CACHE_YF,
-    _CACHE_YF_LEVE,
-    _CACHE_I10,
-    _CACHE_NEWS,
-    _CACHE_FUND_DET,
-    _CACHE_DIVS_CART,
-    _CACHE_DIVS_AT,
-    _CACHE_CAMBIO,
-    _CACHE_SETORES_ID,
-    _CACHE_I10_CHART,
-    _CACHE_OHLCV,
-    _CACHE_HIST_FUND,
-    _CACHE_SELIC,
-)
-
-
-def _limpar_caches_memoria():
-    for c_mem in _TODAS_CACHES_MEMORIA:
-        c_mem.clear()
-    gc.collect()
-
 
 class _ProgressoLote:
     def __init__(self, titulo: str, total_peso: float, key_prefix: str | None = None):
@@ -824,10 +855,6 @@ def _fator_idade_trimestre_noticia(titulo: str, agora_ts: float | None = None) -
         return 0.35
     return 1.0
 
-def _classificar_noticia(titulo: str) -> str:
-    return _classificar_sentimento_noticia(titulo)[0]
-
-
 _RJ_PAT = re.compile(r"recuperacao (?:extra)?judicial|pedido de falencia|\bfalencia\b")
 _RJ_SAIDA = re.compile(r"\b(?:sai|saiu|saida|encerra|encerrou|encerramento|fim|termino)\b(?:\s+\w+){0,3}\s+recuperacao")
 
@@ -1276,44 +1303,6 @@ def _forcar_atualizacao_noticias(tickers: list[str] | None = None):
     st.session_state["news_pausado"] = False
     st.session_state["news_parado"] = False
     st.session_state["news_aviso_parado_oculto"] = False
-
-
-def _obter_ts_ultima_atualizacao_noticias(tickers: list[str] | None = None) -> float | None:
-    meta = _ESTADO["news_meta"]
-    with meta["lock"]:
-        if tickers:
-            ts_vals = [
-                meta["ts_por_ticker"][t]
-                for t in tickers
-                if t in meta["ts_por_ticker"] and _CACHE_NEWS.get(t) is not _CACHE_MISS
-            ]
-            if ts_vals:
-                return max(ts_vals)
-        return meta.get("ultima_atualizacao")
-
-
-def _fmt_status_noticias(tickers: list[str] | None = None, compacto: bool = False) -> str:
-    ts_ult = _obter_ts_ultima_atualizacao_noticias(tickers)
-    if ts_ult is None:
-        return (
-            "🕒 Última atualiz. notícias: ainda não realizada."
-            if compacto
-            else "🕒 **Última atualização das notícias:** ainda não realizada nesta sessão."
-        )
-    dt_brt = datetime.fromtimestamp(ts_ult, tz=BRT)
-    dt_str = dt_brt.strftime("%d/%m/%Y às %H:%M:%S")
-    dt_curto = dt_brt.strftime("%d/%m %H:%M")
-    idade_seg = max(0.0, time.time() - ts_ult)
-    idade_min = max(0, int(idade_seg // 60))
-    h_id, m_id = divmod(idade_min, 60)
-    idade_txt = f"{h_id}h {m_id:02d}min" if h_id else f"{m_id}min"
-    if idade_seg < TTL_NOTICIAS:
-        if compacto:
-            return f"🕒 Notícias: {dt_curto} (há {idade_txt} · < 3h)"
-        return f"🕒 **Última atualização das notícias:** {dt_str} BRT (há **{idade_txt}** — menos de 3 horas atrás)."
-    if compacto:
-        return f"🕒 Notícias: {dt_curto} (há {idade_txt} · +3h)"
-    return f"🕒 **Última atualização das notícias:** {dt_str} BRT (há **{idade_txt}** — mais de 3 horas atrás)."
 
 
 MAX_NOTICIAS_ATIVO = 30
@@ -1870,7 +1859,7 @@ def _extrair_eventos_proventos_soup(soup) -> list[tuple[date | None, float, str]
                 dt_ev = datetime.strptime(dt_txt[:10], fmt_dt).date()
                 break
             except Exception:
-                pass
+                _LOG.debug("_extrair_eventos_proventos_soup: falha ignorada", exc_info=True)
         eventos.append((dt_ev, float(val_num), "jcp" if eh_jcp else "div"))
     return eventos
 
@@ -1903,7 +1892,7 @@ def buscar_proporcao_jcp_ativo(ticker: str) -> dict:
                 if eventos:
                     fonte_ok = "Fundamentus"
     except Exception:
-        pass
+        _LOG.debug("buscar_proporcao_jcp_ativo: falha ignorada", exc_info=True)
     finally:
         if soup is not None:
             soup.decompose()
@@ -1926,7 +1915,7 @@ def buscar_proporcao_jcp_ativo(ticker: str) -> dict:
                     if eventos:
                         fonte_ok = "Investidor10"
         except Exception:
-            pass
+            _LOG.debug("buscar_proporcao_jcp_ativo: falha ignorada", exc_info=True)
         finally:
             if soup_i10 is not None:
                 soup_i10.decompose()
@@ -2224,7 +2213,7 @@ def buscar_cambio_brl(moeda: str) -> pd.Series:
             _CACHE_CAMBIO.set(m_up, s_fx)
             return s_fx
     except Exception:
-        pass
+        _LOG.debug("buscar_cambio_brl: falha ignorada", exc_info=True)
     return pd.Series(dtype=float)
 
 
@@ -2241,7 +2230,7 @@ def buscar_dividendos_ativo(ticker: str) -> pd.Series:
             _CACHE_DIVS_AT.set(tk_up, s_div)
             return s_div
     except Exception:
-        pass
+        _LOG.debug("buscar_dividendos_ativo: falha ignorada", exc_info=True)
     empty_s = pd.Series(dtype=float)
     _CACHE_DIVS_AT.set(tk_up, empty_s)
     return empty_s
@@ -2265,7 +2254,7 @@ def _descobrir_rotas_chart_i10(script_urls: tuple[str, ...], _v: int = 7) -> lis
                 if r.status_code == 200:
                     return [p for _, p in (pat.findall(r.text) + pat_api.findall(r.text))]
         except Exception:
-            pass
+            _LOG.debug("_ler_js: falha ignorada", exc_info=True)
         return []
 
     with ThreadPoolExecutor(max_workers=4) as ex_js:
@@ -2927,7 +2916,7 @@ def _carregar_cad_cia_aberta_completo() -> tuple[dict[str, str], dict[str, str],
                 mapa_cnpj_setor[cnpj_c] = setor_cvm
         del txt_cad
     except Exception:
-        pass
+        _LOG.debug("_carregar_cad_cia_aberta_completo: falha ignorada", exc_info=True)
     gc.collect()
     return mapa_cod, mapa_cnpj_nome, mapa_cnpj_setor, mapa_cnpj_pares
 
@@ -3468,7 +3457,7 @@ def _baixar_setores_fundamentus(setor_ids: list[str]):
         try:
             sess_s.get("https://www.fundamentus.com.br/buscaavancada.php", timeout=8)
         except Exception:
-            pass
+            _LOG.debug("_baixar_setores_fundamentus: falha ignorada", exc_info=True)
         falhas_seg = 0
         # Quem já falhou vai para o fim da fila, para não travar os demais setores
         for sid in sorted(setor_ids, key=lambda x: est["falhas"].get(x, 0)):
@@ -3484,7 +3473,7 @@ def _baixar_setores_fundamentus(setor_ids: list[str]):
                     if papeis_ok:
                         break
                 except Exception:
-                    pass
+                    _LOG.debug("_baixar_setores_fundamentus: falha ignorada", exc_info=True)
                 time.sleep(1.0 * (tentativa + 1))
             if papeis_ok:
                 falhas_seg = 0
@@ -3539,7 +3528,7 @@ def carregar_mapa_todos_setores() -> dict[str, str]:
     try:
         mapa.update(carregar_setores_cvm_tickers())
     except Exception:
-        pass
+        _LOG.debug("carregar_mapa_todos_setores: falha ignorada", exc_info=True)
     mapa.update(est["por_ticker"])
     try:
         setores_dict = carregar_setores_fundamentus()
@@ -3551,7 +3540,7 @@ def carregar_mapa_todos_setores() -> dict[str, str]:
                 est["thread"].start()
         mapa.update(_mapa_dos_setores(ids_todos, setores_dict))
     except Exception:
-        pass
+        _LOG.debug("carregar_mapa_todos_setores: falha ignorada", exc_info=True)
     return mapa
 
 
@@ -3585,7 +3574,7 @@ def _fetch_yf(ticker: str) -> tuple[str, dict]:
                 cot_yf = fi.get("lastPrice") or fi.get("regularMarketPrice")
                 fi_pc = fi.get("previousClose") or fi.get("regularMarketPreviousClose")
         except Exception:
-            pass
+            _LOG.debug("_fetch_yf: falha ignorada", exc_info=True)
         if not cot_yf:
             cot_yf = info.get("currentPrice") or info.get("regularMarketPrice")
         if not fi_pc:
@@ -3702,7 +3691,7 @@ def _fetch_yf(ticker: str) -> tuple[str, dict]:
                         if vol_60d > 0:
                             razao_volume = vol_5d / vol_60d
         except Exception:
-            pass
+            _LOG.debug("_fetch_yf: falha ignorada", exc_info=True)
 
         fin_curr = (info.get("financialCurrency") or "BRL").upper()
         fx_atual_yf = 1.0
@@ -3892,7 +3881,7 @@ def _fetch_yf_leve(ticker: str) -> tuple[str, dict]:
                         if fi_pc and float(fi_pc) > 0 and abs(float(fi_pc) - c_ult) <= max(0.03, c_ult * 0.005):
                             prev_ref = float(fi_pc)
                 except Exception:
-                    pass
+                    _LOG.debug("_fetch_yf_leve: falha ignorada", exc_info=True)
             if prev_ref and prev_ref > 0:
                 var_dia_pct = ((c_ult / prev_ref) - 1.0) * 100.0
 
@@ -3941,47 +3930,6 @@ def _fetch_yf_leve(ticker: str) -> tuple[str, dict]:
         return ticker, {}
 
 
-def buscar_yahoo_leve_lote(tickers_tuple: tuple[str, ...], on_step=None) -> dict[str, dict]:
-    if not tickers_tuple:
-        return {}
-    resultados: dict[str, dict] = {}
-    faltantes: list[str] = []
-    vistos: set[str] = set()
-    for tk in tickers_tuple:
-        if tk in vistos:
-            continue
-        vistos.add(tk)
-        full_c = _CACHE_YF.get(tk)
-        if full_c is not _CACHE_MISS and full_c:
-            resultados[tk] = full_c
-            continue
-        cached = _CACHE_YF_LEVE.get(tk)
-        if cached is not _CACHE_MISS:
-            resultados[tk] = cached
-        else:
-            faltantes.append(tk)
-
-    if faltantes:
-        def _worker_yf_leve(tk_f: str, cancel_ev: threading.Event):
-            if cancel_ev.is_set():
-                return None
-            res = _fetch_yf_leve(tk_f)
-            if cancel_ev.is_set():
-                return None
-            return res
-
-        def _on_item_yf_leve(res):
-            ticker, dados = res
-            _CACHE_YF_LEVE.set(ticker, dados, ttl=None if dados else TTL_FALHA_YAHOO)
-            resultados[ticker] = dados
-            if on_step:
-                on_step()
-
-        _executar_lote_cancelavel(faltantes, _worker_yf_leve, max_workers=4, on_item=_on_item_yf_leve)
-        gc.collect()
-    return resultados
-
-
 @st.cache_data(ttl=600, show_spinner=False, max_entries=2)
 def buscar_ret_ibov_30d() -> float | None:
     try:
@@ -3991,7 +3939,7 @@ def buscar_ret_ibov_30d() -> float | None:
             if len(c) >= 22 and float(c.iloc[-22]) > 0:
                 return ((float(c.iloc[-1]) / float(c.iloc[-22])) - 1.0) * 100.0
     except Exception:
-        pass
+        _LOG.debug("buscar_ret_ibov_30d: falha ignorada", exc_info=True)
     return None
 
 
@@ -4004,7 +3952,7 @@ def buscar_yield_exigido_bazin() -> float:
             ntnb_est = 0.045 + max(0.0, (float(selic_aa) - 10.0) * 0.004)
             return max(0.060, min(0.075, ntnb_est + 0.010))
     except Exception:
-        pass
+        _LOG.debug("buscar_yield_exigido_bazin: falha ignorada", exc_info=True)
     return 0.065
 
 
@@ -4091,7 +4039,7 @@ def _buscar_ohlcv_preco_base(
                         }
                         df.loc[d_n] = {k: nova_linha[k] for k in df.columns}
         except Exception:
-            pass
+            _LOG.debug("_buscar_ohlcv_preco_base: falha ignorada", exc_info=True)
         df = _recortar_ohlcv_periodo(df.sort_index(), periodo_label)
 
     df = df.sort_index()
@@ -4180,7 +4128,7 @@ def buscar_prev_close_ativo(ticker: str, ref_date: date | None = None, ajustada:
                 if pc and float(pc) > 0:
                     return float(pc)
     except Exception:
-        pass
+        _LOG.debug("buscar_prev_close_ativo: falha ignorada", exc_info=True)
     return None
 
 
@@ -4360,7 +4308,7 @@ def buscar_historico_cdi_bcb() -> tuple[pd.Series, float | None]:
                     if v_aa > 0:
                         cdi_aa = v_aa
     except Exception:
-        pass
+        _LOG.debug("buscar_historico_cdi_bcb: falha ignorada", exc_info=True)
 
     if serie_cdi.empty:
         s_sel, sel_aa = buscar_historico_selic_bcb()
@@ -4437,7 +4385,7 @@ def buscar_cotacao_fx_painel(codigo: str) -> dict | None:
                 var = ((valor / float(s.iloc[-2])) - 1.0) * 100.0 if len(s) >= 2 and float(s.iloc[-2]) > 0 else None
                 out = {"valor": valor, "var_pct": var}
     except Exception:
-        pass
+        _LOG.debug("buscar_cotacao_fx_painel: falha ignorada", exc_info=True)
     if out is None or out.get("var_pct") is None:
         try:
             with requests.get(f"https://economia.awesomeapi.com.br/json/last/{cod}-BRL", headers=HEADERS, timeout=8) as resp:
@@ -4451,7 +4399,7 @@ def buscar_cotacao_fx_painel(codigo: str) -> dict | None:
                         elif out is not None:
                             out["var_pct"] = pct
         except Exception:
-            pass
+            _LOG.debug("buscar_cotacao_fx_painel: falha ignorada", exc_info=True)
     return out
 
 
@@ -4471,7 +4419,7 @@ def buscar_cotacoes_fx_lote(codigos: tuple) -> dict:
                         if v > 0:
                             out[c] = {"valor": v, "var_pct": float(d.get("pctChange") or 0.0)}
     except Exception:
-        pass
+        _LOG.debug("buscar_cotacoes_fx_lote: falha ignorada", exc_info=True)
     for c in codigos:
         if out[c] is None:
             out[c] = buscar_cotacao_fx_painel(c)
@@ -4859,7 +4807,7 @@ def _parse_num_import(val) -> float | None:
         if pd.isna(val):
             return None
     except Exception:
-        pass
+        _LOG.debug("_parse_num_import: falha ignorada", exc_info=True)
     if isinstance(val, (int, float)):
         v = float(val)
         return v if math.isfinite(v) else None
@@ -4893,7 +4841,7 @@ def _parse_data_import(val) -> str | None:
         if pd.isna(val):
             return None
     except Exception:
-        pass
+        _LOG.debug("_parse_data_import: falha ignorada", exc_info=True)
     if isinstance(val, (datetime, date, pd.Timestamp)):
         return pd.Timestamp(val).strftime("%Y-%m-%d")
     s = str(val).strip()
@@ -5479,29 +5427,11 @@ def calcular_selic_calculadora_cidadao(dt_ini_str: str, dt_fim_str: str, valor: 
             if fator and fator > 0:
                 return valor * fator
     except Exception:
-        pass
+        _LOG.debug("calcular_selic_calculadora_cidadao: falha ignorada", exc_info=True)
     finally:
         if soup is not None:
             soup.decompose()
     return None
-
-
-def _calc_tesouro_selic_capital_mensal(meta_mensal: float, selic_aa_pct: float, aliq_ir: float) -> float:
-    """Calcula capital necessário hoje no Tesouro Selic para gerar meta_mensal líquida (com IR e Custódia B3 0,20% a.a. > R$ 10k)."""
-    if meta_mensal <= 0.0 or selic_aa_pct <= 0.0:
-        return 0.0
-    selic_am_bruto = ((1.0 + (selic_aa_pct / 100.0)) ** (1.0 / 12.0)) - 1.0
-    taxa_liq_sem_b3 = selic_am_bruto * (1.0 - aliq_ir)
-    if taxa_liq_sem_b3 <= 0.0:
-        return 0.0
-    cap_0 = meta_mensal / taxa_liq_sem_b3
-    if cap_0 <= 10_000.0:
-        return cap_0
-    taxa_b3_am = ((1.0 + 0.002) ** (1.0 / 12.0)) - 1.0
-    denom = taxa_liq_sem_b3 - taxa_b3_am
-    if denom <= 0.0:
-        return cap_0
-    return (meta_mensal - (10_000.0 * taxa_b3_am)) / denom
 
 
 def _calc_cdb_di_capital_mensal(meta_mensal: float, taxa_di_aa_pct: float, aliq_ir: float) -> float:
@@ -5585,7 +5515,7 @@ def _fetch_google_finance_ibov() -> dict:
                     dt_u = datetime.fromtimestamp(float(ts_raw), tz=timezone.utc).astimezone(BRT).replace(tzinfo=None)
                     out["dt_ult"] = dt_u
                 except Exception:
-                    pass
+                    _LOG.debug("_fetch_google_finance_ibov: falha ignorada", exc_info=True)
             pc_attr = el_px.get("data-previous-close")
             if pc_attr and "prev_close" not in out:
                 try:
@@ -5709,7 +5639,7 @@ def _fetch_google_finance_ibov() -> dict:
                         if (1.0 + pct_v / 100.0) > 0:
                             out["prev_close"] = out["last_price"] / (1.0 + pct_v / 100.0)
     except Exception:
-        pass
+        _LOG.debug("_fetch_google_finance_ibov: falha ignorada", exc_info=True)
     finally:
         if soup is not None:
             soup.decompose()
@@ -5742,7 +5672,7 @@ def buscar_dados_ibov_google(periodo: str, _v: int = 4) -> dict:
                 alt_52s = alt_52s or fi.get("yearHigh")
                 bai_52s = bai_52s or fi.get("yearLow")
         except Exception:
-            pass
+            _LOG.debug("buscar_dados_ibov_google: falha ignorada", exc_info=True)
 
         if any(v is None for v in (last_price, prev_close, abertura, alta, baixa, alt_52s, bai_52s, dt_ult)):
             try:
@@ -5757,7 +5687,7 @@ def buscar_dados_ibov_google(periodo: str, _v: int = 4) -> dict:
                 if dt_ult is None and info_ib.get("regularMarketTime"):
                     dt_ult = datetime.fromtimestamp(float(info_ib["regularMarketTime"]), tz=timezone.utc).astimezone(BRT).replace(tzinfo=None)
             except Exception:
-                pass
+                _LOG.debug("buscar_dados_ibov_google: falha ignorada", exc_info=True)
 
         h1y = tk.history(period="1y", interval="1d", auto_adjust=False)
         if h1y is not None and not h1y.empty:
@@ -5850,7 +5780,7 @@ def buscar_dados_ibov_google(periodo: str, _v: int = 4) -> dict:
         if dt_ult is None and not serie.empty:
             dt_ult = serie.index[-1].to_pydatetime()
     except Exception:
-        pass
+        _LOG.debug("buscar_dados_ibov_google: falha ignorada", exc_info=True)
 
     ref_px = float(prev_close) if (periodo == "1 D" and prev_close) else (float(serie.iloc[0]) if not serie.empty else None)
     return {
@@ -5885,30 +5815,7 @@ def render_widget_ibov_google():
 
     with st.container(border=True):
         st.markdown(
-            "<span class='ibov-google-anchor' style='display:none;'></span>"
-            "<style>"
-            "div[data-testid='stElementContainer']:has(.ibov-google-anchor),"
-            "div.element-container:has(.ibov-google-anchor),"
-            "div[data-testid='stElementContainer']:has(.ibov-chart-inner-host),"
-            "div.element-container:has(.ibov-chart-inner-host){display:none!important;margin:0!important;padding:0!important;height:0!important;}"
-            "div[data-testid='stVerticalBlockBorderWrapper']:has(.ibov-google-anchor){"
-            "padding:14px 16px!important;"
-            "background:linear-gradient(145deg, rgba(16,32,68,0.28) 0%, rgba(10,16,30,0.96) 100%)!important;"
-            "border:1px solid rgba(59,130,246,0.34)!important;border-radius:14px!important;}"
-            "div[data-testid='stVerticalBlockBorderWrapper']:has(.ibov-google-anchor) > div,"
-            "div[data-testid='stVerticalBlockBorderWrapper']:has(.ibov-google-anchor) [data-testid='stVerticalBlock']{"
-            "padding-top:0!important;padding-bottom:0!important;margin-top:0!important;margin-bottom:0!important;gap:10px!important;}"
-            "div[data-testid='stVerticalBlockBorderWrapper']:has(.ibov-google-anchor) [data-testid='stElementContainer']{margin-bottom:0!important;}"
-            "div[data-testid='stVerticalBlockBorderWrapper']:has(.ibov-google-anchor) [data-testid='stMarkdown'],"
-            "div[data-testid='stVerticalBlockBorderWrapper']:has(.ibov-google-anchor) [data-testid='stMarkdownContainer'],"
-            "div[data-testid='stVerticalBlockBorderWrapper']:has(.ibov-google-anchor) .stMarkdown{margin-bottom:0!important;padding-bottom:0!important;}"
-            "div[data-testid='stVerticalBlockBorderWrapper']:has(.ibov-google-anchor) [data-testid='stButtonGroup'] button,"
-            "div[data-testid='stVerticalBlockBorderWrapper']:has(.ibov-google-anchor) div[role='radiogroup'] label{"
-            "padding:4px 7px!important;min-height:32px!important;font-size:12px!important;}"
-            "div[data-testid='stVerticalBlockBorderWrapper']:has(.ibov-chart-inner-host){"
-            "padding:12px 14px!important;background:rgba(0,0,0,0.22)!important;border:1px solid rgba(59,130,246,0.24)!important;border-radius:12px!important;}"
-            "div[data-testid='stVerticalBlockBorderWrapper']:has(.ibov-chart-inner-host) [data-testid='stCaptionContainer'] p{margin-bottom:0!important;}"
-            "</style>",
+            carregar_html("ibov_google"),
             unsafe_allow_html=True,
         )
 
@@ -6212,7 +6119,7 @@ def buscar_divs_e_precos_carteira(tickers_tuple: tuple[str, ...]) -> dict[str, d
                     if not px.empty:
                         px.index = _idx_para_brt_naive(px.index)
             except Exception:
-                pass
+                _LOG.debug("_one: falha ignorada", exc_info=True)
             try:
                 d_raw = tk.dividends
                 if d_raw is not None and not d_raw.empty:
@@ -6221,9 +6128,9 @@ def buscar_divs_e_precos_carteira(tickers_tuple: tuple[str, ...]) -> dict[str, d
                         d_raw.index = _idx_para_brt_naive(d_raw.index)
                         divs = d_raw.sort_index()
             except Exception:
-                pass
+                _LOG.debug("_one: falha ignorada", exc_info=True)
         except Exception:
-            pass
+            _LOG.debug("_one: falha ignorada", exc_info=True)
         return t, {"px": px, "divs": divs}
 
     out: dict[str, dict] = {}
@@ -6306,7 +6213,7 @@ def _buscar_historico_fundamentalista_base(ticker: str) -> tuple[list[dict], boo
         if fi_h:
             cot_yf_live = fi_h.get("lastPrice") or fi_h.get("regularMarketPrice")
     except Exception:
-        pass
+        _LOG.debug("_buscar_historico_fundamentalista_base: falha ignorada", exc_info=True)
     cot_atual = cot_yf_live or info.get("currentPrice") or info.get("regularMarketPrice") or cot_fund
     if not cot_atual and not hist_px.empty:
         cot_atual = float(hist_px["Close"].iloc[-1])
@@ -6511,7 +6418,7 @@ def _buscar_historico_fundamentalista_base(ticker: str) -> tuple[list[dict], boo
                 ano_bal = int(dt_parts[0])
                 mes_atual_bal = int(dt_parts[1])
             except Exception:
-                pass
+                _LOG.debug("_buscar_historico_fundamentalista_base: falha ignorada", exc_info=True)
         if ano_bal <= ult_ano_dfp:
             dt_ult_str = (det_fund.get("Últ balanço processado") or "").strip()
             m_dt = re.match(r"^\d{2}/(\d{2})/(\d{4})$", dt_ult_str)
@@ -7052,19 +6959,6 @@ def _dados_faixa_preco(r: dict) -> dict:
         "eh_banco_seg": eh_banco_seg_fp,
         "regra_sp_lbl": regra_sp_lbl,
     }
-
-
-def fmt_faixa_preco_modelo(r: dict) -> str:
-    d_fp = _dados_faixa_preco(r)
-    if not d_fp["tem_dados"]:
-        return "🎯 **Faixa de Preço do Modelo:** Indisponível (sem lucro positivo ou histórico suficiente de dividendos)."
-    return (
-        "🎯 **Faixa de Preço do Modelo:**  \n"
-        f"- 🟢 **Zona de Desconto / Oportunidade:** {d_fp['z_desc']} _(Preço sugerido de entrada com margem de segurança)_  \n"
-        f"- 🟡 **Zona Neutra / Preço Justo:** {d_fp['z_neutro']}  \n"
-        f"- 🔴 **Zona de Sobrepreço / Alerta:** {d_fp['z_sobre']} _(Região de esticamento · {d_fp['regra_sp_lbl']})_  \n"
-        f"- 📌 **Veredito do Preço:** {d_fp['veredito_px']}"
-    )
 
 
 def fmt_faixa_preco_html(r: dict, margin_css: str = "8px 0 10px 0") -> str:
@@ -7835,41 +7729,7 @@ def render_grafico_e_tabela_ativo(
         st.session_state[k_provs] = False
 
     st.markdown(
-        "<span class='raiox-blocks-host' style='display:none;'></span>"
-        "<style>"
-        "div[data-testid='stElementContainer']:has(.raiox-blocks-host),"
-        "div.element-container:has(.raiox-blocks-host),"
-        "div[data-testid='stElementContainer']:has(.raiox-indent-host),"
-        "div.element-container:has(.raiox-indent-host){"
-        "display:none!important;margin:0!important;padding:0!important;height:0!important;}"
-        "div[data-testid='stVerticalBlock']:has(> div .raiox-blocks-host),"
-        "div[data-testid='stVerticalBlock']:has(> div > div .raiox-blocks-host){"
-        "gap:0!important;margin:0!important;padding:0!important;}"
-        "div[data-testid='stVerticalBlock']:has(> div .raiox-blocks-host) > div[data-testid='stElementContainer'],"
-        "div[data-testid='stVerticalBlock']:has(> div > div .raiox-blocks-host) > div.element-container{"
-        "margin:0!important;padding:0!important;}"
-        "div[data-testid='stVerticalBlock']:has(> div .raiox-blocks-host) > div[data-testid='stExpander'],"
-        "div[data-testid='stVerticalBlock']:has(> div > div .raiox-blocks-host) > div > div[data-testid='stExpander']{"
-        "border:1px solid rgba(59,130,246,0.42)!important;"
-        "border-left:4px solid #3b82f6!important;"
-        "border-radius:0!important;"
-        "margin-top:-1px!important;"
-        "margin-bottom:0!important;"
-        "overflow:hidden;}"
-        "div[data-testid='stVerticalBlock']:has(> div .raiox-indent-host) > div[data-testid='stExpander'],"
-        "div[data-testid='stVerticalBlock']:has(> div > div .raiox-indent-host) > div > div[data-testid='stExpander']{"
-        "margin-left:16px!important;width:calc(100% - 16px)!important;}"
-        "div[data-testid='stVerticalBlock']:has(> div .raiox-blocks-host) > div[data-testid='stExpander'] details > summary,"
-        "div[data-testid='stVerticalBlock']:has(> div > div .raiox-blocks-host) > div > div[data-testid='stExpander'] details > summary{"
-        "background:linear-gradient(90deg, rgba(59,130,246,0.22) 0%, rgba(59,130,246,0.08) 100%)!important;"
-        "font-weight:600!important;}"
-        "div[data-testid='stVerticalBlock']:has(> div .raiox-blocks-host) > div[data-testid='stExpander'] details > summary:hover,"
-        "div[data-testid='stVerticalBlock']:has(> div > div .raiox-blocks-host) > div > div[data-testid='stExpander'] details > summary:hover{"
-        "background:linear-gradient(90deg, rgba(59,130,246,0.32) 0%, rgba(59,130,246,0.14) 100%)!important;}"
-        "div[data-testid='stExpander']:has(.cot-hdr-host) div[data-testid='stExpanderDetails'] > div[data-testid='stVerticalBlock'],"
-        "div[data-testid='stExpander']:has(.rp-gap-host) div[data-testid='stExpanderDetails'] > div[data-testid='stVerticalBlock']{"
-        "gap:22px!important;row-gap:22px!important;}"
-        "</style>",
+        carregar_html("raiox_blocos"),
         unsafe_allow_html=True,
     )
 
@@ -7881,23 +7741,7 @@ def render_grafico_e_tabela_ativo(
     @st.fragment
     def _frag_cotacao_sim():
         st.markdown(
-            "<span class='cot-hdr-host' style='display:none;'></span>"
-            "<style>"
-            "div[data-testid='stElementContainer']:has(.cot-hdr-host),"
-            "div.element-container:has(.cot-hdr-host),"
-            "div[data-testid='stElementContainer']:has(.cot-chart-box-host),"
-            "div.element-container:has(.cot-chart-box-host){display:none!important;margin:0!important;padding:0!important;height:0!important;}"
-            "div[data-testid='stHorizontalBlock']:has(.cot-hdr-host) [data-testid='stColumn']{"
-            "display:flex!important;flex-direction:column!important;justify-content:center!important;}"
-            "div[data-testid='stHorizontalBlock']:has(.cot-hdr-host) [data-testid='stMarkdownContainer']{"
-            "margin-bottom:0!important;}"
-            "div[data-testid='stHorizontalBlock']:has(.cot-hdr-host) [data-testid='stElementContainer']{"
-            "margin-bottom:0!important;}"
-            "div[data-testid='stHorizontalBlock']:has(.cot-hdr-host) [data-testid='stButtonGroup'] button,"
-            "div[data-testid='stHorizontalBlock']:has(.cot-hdr-host) div[role='radiogroup'] label{"
-            "padding:4px 7px!important;min-height:34px!important;font-size:12px!important;}"
-            "div[data-testid='stVerticalBlockBorderWrapper']:has(.cot-chart-box-host){margin-top:10px!important;}"
-            "</style>",
+            carregar_html("cotacao_simulador"),
             unsafe_allow_html=True,
         )
         c_hdr_card, c_hdr_px, c_hdr_per, c_hdr_cal = st.columns([1.42, 1.58, 2.65, 0.35], vertical_alignment="center")
@@ -8233,7 +8077,7 @@ def render_grafico_e_tabela_ativo(
                                 )
                                 y_all_vals.extend(list(pct_ib.values))
                     except Exception:
-                        pass
+                        _LOG.debug("_frag_cotacao_sim: falha ignorada", exc_info=True)
                 if comp_selic_on:
                     s_sel_c, _ = buscar_historico_selic_bcb()
                     if not s_sel_c.empty:
@@ -9023,15 +8867,7 @@ def render_grafico_e_tabela_ativo(
                 "</div>"
             )
 
-            css_h = (
-                "<style>"
-                ".hist-wrap{width:100%;overflow-x:auto;overflow-y:hidden;margin:0 0 10px 0;}"
-                ".hist-table{width:100%;border-collapse:collapse;font-size:13px;text-align:center;}"
-                ".hist-table th{background-color:rgba(128,128,128,0.18);padding:10px 8px;border-bottom:2px solid rgba(128,128,128,0.35);font-weight:600;white-space:nowrap;}"
-                ".hist-table td{padding:9px 8px;border-bottom:1px solid rgba(128,128,128,0.2);white-space:nowrap;}"
-                ".hist-table tr:hover td{background-color:rgba(128,128,128,0.08);}"
-                "</style>"
-            )
+            css_h = carregar_css("historico_tabela")
             html_h = (
                 f"{css_h}{hdr_hf_html}<div class='hist-wrap'><table class='hist-table'><thead><tr>"
                 "<th title='Ano do exercício fiscal, ÚLT. 12M (acumulado 12 meses), MÉDIA histórica e ATUAL'>Ano</th>"
@@ -10736,7 +10572,7 @@ def buscar_pagamentos_proventos(tickers_tuple: tuple[str, ...]) -> dict[str, lis
                         if evs:
                             return t, evs
             except Exception:
-                pass
+                _LOG.debug("_one: falha ignorada", exc_info=True)
             finally:
                 if soup is not None:
                     soup.decompose()
@@ -10760,7 +10596,7 @@ def buscar_pagamentos_proventos(tickers_tuple: tuple[str, ...]) -> dict[str, lis
                         if evs:
                             return t, evs
             except Exception:
-                pass
+                _LOG.debug("_one: falha ignorada", exc_info=True)
             finally:
                 if soup_i10 is not None:
                     soup_i10.decompose()
@@ -10968,147 +10804,10 @@ def rentabilidade_no_periodo(serie: pd.Series, dt_ini: pd.Timestamp) -> float:
     return ((1.0 + float(serie.iloc[-1]) / 100.0) / base - 1.0) * 100.0 if base else 0.0
 
 
-CSS_PAINEL_CARTEIRA = (
-    "<style>"
-    ".pc-cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:13px;margin:4px 0;}"
-    "@media(max-width:1000px){.pc-cards{grid-template-columns:repeat(2,minmax(0,1fr));}}"
-    "@media(max-width:560px){.pc-cards{grid-template-columns:1fr;}}"
-    ".pc-card{position:relative;background:#1e1f21;border:1px solid #5c574b;border-radius:7px;padding:10px 14px 12px;min-height:124px;color:#e8e8e8;line-height:1.3;}"
-    ".pc-top{display:flex;align-items:center;gap:8px;font-size:12.5px;font-weight:600;margin-bottom:8px;}"
-    ".pc-ico{width:25px;height:25px;border-radius:50%;background:#101113;display:inline-flex;align-items:center;justify-content:center;flex:none;}"
-    ".pc-info{position:absolute;top:8px;right:10px;font-size:12px;opacity:.55;cursor:help;}"
-    ".pc-body{padding-left:33px;}"
-    ".pc-val{font-size:17px;font-weight:700;white-space:nowrap;}"
-    ".pc-pct{font-size:12px;font-weight:700;margin-left:6px;}"
-    ".pc-lbl{font-size:12px;color:#a9a9a9;margin-top:8px;}"
-    ".pc-sub{font-size:13px;font-weight:600;white-space:nowrap;}"
-    ".pc-duo{display:grid;grid-template-columns:1fr 1fr;gap:8px;}"
-    ".pc-pill{display:inline-block;margin-top:3px;padding:1px 9px;border-radius:10px;font-size:12.5px;font-weight:700;white-space:nowrap;}"
-    ".pc-val2{font-size:15px;font-weight:700;white-space:nowrap;}"
-    ".pc-sub2{font-size:12.5px;font-weight:600;white-space:nowrap;}"
-    ".pc-pill2{display:block;width:fit-content;margin-top:3px;padding:1px 8px;border-radius:10px;font-size:11.5px;font-weight:700;white-space:nowrap;}"
-    ".pc-tag{font-weight:700;font-size:10.5px;letter-spacing:.3px;text-transform:uppercase;color:#a9a9a9;margin-bottom:2px;}"
-    ".pc-bru .pc-tag,.pc-bru .pc-lbl{color:#ff6b6b;}"
-    ".pc-liq .pc-tag,.pc-liq .pc-lbl{color:#60a5fa;}"
-    ".pc-titulo{font-size:16px;font-weight:700;padding-top:6px;}"
-    ".pc-chart{width:100%;height:auto;display:block;font-family:inherit;}"
-    ".pc-chart .pc-tip{opacity:0;pointer-events:none;transition:opacity .1s;}"
-    ".pc-chart .pc-col:hover .pc-tip{opacity:1;}"
-    ".pc-legenda{display:flex;justify-content:center;gap:16px;font-size:11.5px;color:#b5b5b5;border-top:1px solid rgba(128,128,128,.35);padding-top:12px;}"
-    ".pc-legenda i{display:inline-block;width:19px;height:11px;border-radius:3px;margin-right:5px;vertical-align:-1px;}"
-    ".pc-rosca{display:flex;align-items:center;justify-content:center;gap:34px;flex-wrap:wrap;border-top:1px solid rgba(128,128,128,.35);padding-top:14px;min-height:272px;}"
-    ".pc-rosca-leg{min-width:150px;max-height:230px;overflow-y:auto;font-size:11.5px;}"
-    ".pc-rosca-leg div{display:flex;align-items:center;gap:7px;padding:2px 4px;}"
-    ".pc-rosca-leg i{width:12px;height:12px;border-radius:2px;flex:none;}"
-    ".pc-rosca-leg span{flex:1;}"
-    "details.cart-sec{margin:12px 0;}"
-    "details.cart-sec>summary{cursor:pointer;list-style:none;font-size:19px;font-weight:700;padding:8px 4px;border-radius:6px;user-select:none;}"
-    "details.cart-sec>summary::-webkit-details-marker{display:none;}"
-    "details.cart-sec>summary:hover{background:rgba(128,128,128,.10);}"
-    "details.cart-sec>summary::after{content:'▸';float:right;opacity:.7;padding-right:6px;}"
-    "details.cart-sec[open]>summary::after{content:'▾';}"
-    "details.cart-sec .cart-wrap{margin-top:4px;}"
-    ".cart-vazio{padding:12px 6px;font-size:13px;opacity:.75;}"
-    "</style>"
-)
+CSS_PAINEL_CARTEIRA = carregar_css("painel_carteira")
 
 
-CSS_TOPO_CARTEIRA = (
-    "<span class='cart-top-css-host' style='display:none;'></span>"
-    "<style>"
-    "div[data-testid='stElementContainer']:has(.cart-top-css-host),"
-    "div.element-container:has(.cart-top-css-host),"
-    "div[data-testid='stElementContainer']:has(.cart-exp-fgts-host),"
-    "div.element-container:has(.cart-exp-fgts-host),"
-    "div[data-testid='stElementContainer']:has(.cart-exp-lanc-host),"
-    "div.element-container:has(.cart-exp-lanc-host),"
-    "div[data-testid='stElementContainer']:has(.cart-act-btns-host),"
-    "div.element-container:has(.cart-act-btns-host){"
-    "display:none!important;margin:0!important;padding:0!important;height:0!important;}"
-    "div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host){"
-    "background:linear-gradient(90deg, rgba(8,16,36,0.88) 0%, rgba(6,11,24,0.98) 100%)!important;"
-    "border:1.5px solid rgba(59,130,246,0.52)!important;border-radius:16px!important;"
-    "padding:12px 18px!important;margin-bottom:0!important;gap:12px!important;"
-    "align-items:center!important;flex-wrap:nowrap!important;"
-    "box-shadow:0 0 20px rgba(37,99,235,0.25), 0 4px 18px rgba(0,0,0,0.45)!important;}"
-    "@media(max-width:960px){div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host){flex-wrap:wrap!important;}}"
-    "div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host) [data-testid='stMarkdownContainer']{"
-    "margin-bottom:0!important;}"
-    "div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host) > [data-testid='stColumn']:nth-child(1){"
-    "flex:1 1 auto!important;min-width:0!important;width:auto!important;}"
-    "div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host) > [data-testid='stColumn']:nth-child(2),"
-    "div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host) > [data-testid='stColumn']:nth-child(3),"
-    "div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host) > [data-testid='stColumn']:nth-child(4){"
-    "flex:0 0 auto!important;width:auto!important;min-width:max-content!important;}"
-    "div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host) > [data-testid='stColumn']:nth-child(2) button,"
-    "div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host) > [data-testid='stColumn']:nth-child(3) button,"
-    "div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host) > [data-testid='stColumn']:nth-child(4) button{"
-    "border-radius:12px!important;min-height:42px!important;font-size:13px!important;font-weight:600!important;"
-    "padding:6px 16px!important;white-space:nowrap!important;transition:all 0.15s ease!important;}"
-    "div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host) > [data-testid='stColumn'] button[kind='secondary'],"
-    "div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host) > [data-testid='stColumn'] button[data-testid='stBaseButton-secondary'],"
-    "div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host) > [data-testid='stColumn'] button{"
-    "background:linear-gradient(135deg, rgba(14,28,58,0.92) 0%, rgba(8,16,38,0.98) 100%)!important;"
-    "border:1.5px solid rgba(59,130,246,0.85)!important;color:#f8fafc!important;"
-    "box-shadow:0 0 14px rgba(37,99,235,0.40)!important;}"
-    "div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host) > [data-testid='stColumn'] button:hover{"
-    "border-color:#60a5fa!important;box-shadow:0 0 18px rgba(59,130,246,0.65)!important;color:#ffffff!important;}"
-    "div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host) > [data-testid='stColumn'] button[kind='primary'],"
-    "div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host) > [data-testid='stColumn'] button[data-testid='stBaseButton-primary']{"
-    "background:linear-gradient(135deg, #b91c1c 0%, #dc2626 50%, #ef4444 100%)!important;"
-    "border:1.5px solid #f87171!important;color:#ffffff!important;"
-    "box-shadow:0 0 18px rgba(239,68,68,0.60)!important;}"
-    "div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host) > [data-testid='stColumn'] button[kind='primary']:hover,"
-    "div[data-testid='stHorizontalBlock']:has(.cart-top-bar-host) > [data-testid='stColumn'] button[data-testid='stBaseButton-primary']:hover{"
-    "filter:brightness(1.1)!important;box-shadow:0 0 22px rgba(239,68,68,0.80)!important;color:#ffffff!important;}"
-    "div[data-testid='stVerticalBlock']:has(> div .cart-exp-fgts-host) [data-testid='stExpander'],"
-    "div[data-testid='stVerticalBlock']:has(> div .cart-exp-lanc-host) [data-testid='stExpander']{"
-    "border:none!important;background:transparent!important;margin:0!important;padding:0!important;}"
-    "div[data-testid='stVerticalBlock']:has(> div .cart-exp-fgts-host) [data-testid='stExpander'] details,"
-    "div[data-testid='stVerticalBlock']:has(> div .cart-exp-lanc-host) [data-testid='stExpander'] details{"
-    "border-radius:16px!important;overflow:hidden!important;margin:0!important;transition:all 0.18s ease!important;"
-    "border:1.5px solid rgba(59,130,246,0.68)!important;"
-    "background:linear-gradient(135deg, rgba(16,36,75,0.78) 0%, rgba(8,14,28,0.98) 100%)!important;"
-    "box-shadow:0 0 18px rgba(37,99,235,0.32)!important;}"
-    "div[data-testid='stVerticalBlock']:has(> div .cart-exp-fgts-host) [data-testid='stExpander'] details > summary,"
-    "div[data-testid='stVerticalBlock']:has(> div .cart-exp-lanc-host) [data-testid='stExpander'] details > summary{"
-    "min-height:51px!important;padding:4px 44px!important;display:flex!important;flex-direction:row!important;"
-    "align-items:center!important;justify-content:center!important;background:transparent!important;cursor:pointer!important;"
-    "position:relative!important;list-style:none!important;}"
-    "div[data-testid='stVerticalBlock']:has(> div .cart-exp-fgts-host) [data-testid='stExpander'] details > summary:hover,"
-    "div[data-testid='stVerticalBlock']:has(> div .cart-exp-lanc-host) [data-testid='stExpander'] details > summary:hover{"
-    "background:rgba(59,130,246,0.08)!important;}"
-    "div[data-testid='stVerticalBlock']:has(> div .cart-exp-fgts-host) [data-testid='stExpander'] details > summary [data-testid='stMarkdownContainer'],"
-    "div[data-testid='stVerticalBlock']:has(> div .cart-exp-lanc-host) [data-testid='stExpander'] details > summary [data-testid='stMarkdownContainer'],"
-    "div[data-testid='stVerticalBlock']:has(> div .cart-exp-fgts-host) [data-testid='stExpander'] details > summary p,"
-    "div[data-testid='stVerticalBlock']:has(> div .cart-exp-lanc-host) [data-testid='stExpander'] details > summary p{"
-    "margin:0!important;padding:0!important;text-align:center!important;width:100%!important;"
-    "display:flex!important;flex-direction:row!important;flex-wrap:wrap!important;align-items:center!important;justify-content:center!important;column-gap:8px!important;}"
-    "div[data-testid='stVerticalBlock']:has(> div .cart-exp-fgts-host) [data-testid='stExpander'] details > summary strong,"
-    "div[data-testid='stVerticalBlock']:has(> div .cart-exp-lanc-host) [data-testid='stExpander'] details > summary strong{"
-    "font-size:15.5px!important;font-weight:700!important;color:#f8fafc!important;display:block!important;line-height:1.25!important;}"
-    "div[data-testid='stVerticalBlock']:has(> div .cart-exp-fgts-host) [data-testid='stExpander'] details > summary em,"
-    "div[data-testid='stVerticalBlock']:has(> div .cart-exp-lanc-host) [data-testid='stExpander'] details > summary em{"
-    "font-size:13px!important;font-style:normal!important;font-weight:500!important;display:block!important;line-height:1.25!important;"
-    "color:#94a3b8!important;}"
-    "div[data-testid='stVerticalBlock']:has(> div .cart-exp-fgts-host) [data-testid='stExpander'] details > summary svg,"
-    "div[data-testid='stVerticalBlock']:has(> div .cart-exp-lanc-host) [data-testid='stExpander'] details > summary svg{"
-    "position:absolute!important;right:18px!important;top:50%!important;transform:translateY(-50%)!important;color:#93c5fd!important;}"
-    "div[data-testid='stHorizontalBlock']:has(.cart-act-btns-host){gap:14px!important;}"
-    "div[data-testid='stHorizontalBlock']:has(.cart-act-btns-host) [data-testid='stColumn'] button,"
-    "div[data-testid='stHorizontalBlock']:has(.cart-act-btns-host) [data-testid='stColumn'] button[kind='primary'],"
-    "div[data-testid='stHorizontalBlock']:has(.cart-act-btns-host) [data-testid='stColumn'] button[kind='secondary'],"
-    "div[data-testid='stHorizontalBlock']:has(.cart-act-btns-host) [data-testid='stColumn'] button[data-testid='stBaseButton-primary'],"
-    "div[data-testid='stHorizontalBlock']:has(.cart-act-btns-host) [data-testid='stColumn'] button[data-testid='stBaseButton-secondary']{"
-    "background:linear-gradient(135deg, rgba(16,36,75,0.78) 0%, rgba(8,14,28,0.98) 100%)!important;"
-    "border:1.5px solid rgba(59,130,246,0.68)!important;border-radius:16px!important;"
-    "min-height:54px!important;font-size:15.5px!important;font-weight:700!important;color:#f8fafc!important;"
-    "box-shadow:0 0 18px rgba(37,99,235,0.32)!important;transition:all 0.18s ease!important;}"
-    "div[data-testid='stHorizontalBlock']:has(.cart-act-btns-host) [data-testid='stColumn'] button:hover{"
-    "border-color:#60a5fa!important;background:linear-gradient(135deg, rgba(24,50,104,0.88) 0%, rgba(12,22,44,0.98) 100%)!important;"
-    "box-shadow:0 0 22px rgba(59,130,246,0.52)!important;color:#ffffff!important;}"
-    "</style>"
-)
+CSS_TOPO_CARTEIRA = carregar_html("topo_carteira")
 
 
 def html_cabecalho_carteira(email: str) -> str:
@@ -11177,99 +10876,6 @@ def _sparkline_html(valores: list[float], cor: str) -> str:
         f"<polygon points='2,28 {linha} {xf:.1f},28' fill='{cor}' opacity='.12'/>"
         f"<polyline points='{linha}' fill='none' stroke='{cor}' stroke-width='1.5'/>"
         f"<circle cx='{xf:.1f}' cy='{yf_:.1f}' r='3' fill='#1e1f21' stroke='{cor}' stroke-width='1.5'/></svg>"
-    )
-
-
-def html_cards_carteira(
-    patrimonio: float, investido: float, var_pct: float, lucro: float, ganho_cap: float,
-    divs_12m: float, divs_total: float, rent_12m: float, rent_total: float,
-    spark_12m: list[float], spark_total: list[float],
-    dica_patrimonio: str = "", dica_proventos: str = "",
-    divs_a_receber: float = 0.0, modo_liquido: bool = True,
-    patrimonio_com_fgts: float | None = None,
-    tem_fgts: bool = False,
-    tem_cartao: bool = False,
-) -> str:
-    verde, vermelho = "#2fe6b5", "#ff6b6b"
-    cor = lambda v: verde if v >= 0 else vermelho
-
-    def _col_rent(rotulo, valor, spark):
-        c = cor(valor)
-        fundo = "rgba(47,230,181,.14)" if valor >= 0 else "rgba(255,107,107,.14)"
-        return (
-            f"<div><div class='pc-lbl' style='margin-top:0;'>{rotulo}</div>{_sparkline_html(spark, c)}"
-            f"<span class='pc-pill' style='color:{c};background:{fundo};'>{_pct_br(valor)} {'↗' if valor >= 0 else '↘'}</span></div>"
-        )
-
-    bloco_prov_sub = (
-        f"<div class='pc-duo'><div><div class='pc-lbl'>Total</div><div class='pc-sub'>R$ {fmt_num(divs_total)}</div></div>"
-        f"<div><div class='pc-lbl'>A receber</div><div class='pc-sub' style='color:#fbbf24;'>R$ {fmt_num(divs_a_receber)}</div></div></div>"
-        if divs_a_receber > 0.0
-        else f"<div class='pc-lbl'>Total</div><div class='pc-sub'>R$ {fmt_num(divs_total)}</div>"
-    )
-    dica_lucro = (
-        "Ganho de capital líquido (já descontando IR/IOF estimado) da carteira atual somado aos proventos líquidos recebidos."
-        if modo_liquido
-        else "Ganho de capital bruto (sem desconto de IR/IOF) da carteira atual somado aos proventos brutos recebidos."
-    )
-    dica_prov_padrao = (
-        "Dividendos e JCP (valores líquidos, já descontando IRRF) nos últimos 12 meses."
-        if modo_liquido
-        else "Dividendos e JCP (valores brutos, sem desconto de IRRF) nos últimos 12 meses."
-    )
-    dica_rent = (
-        "Rentabilidade líquida ponderada pelo tempo, com proventos e impostos devidos estimados já descontados. Aportes e resgates não contam como ganho."
-        if modo_liquido
-        else "Rentabilidade bruta ponderada pelo tempo, com proventos e sem desconto de impostos. Aportes e resgates não contam como ganho."
-    )
-
-    if tem_fgts or tem_cartao:
-        pat_aj = patrimonio if patrimonio_com_fgts is None else float(patrimonio_com_fgts)
-        if tem_fgts and tem_cartao:
-            lbl_aj = "Com FGTS (- Cartão)"
-        elif tem_fgts:
-            lbl_aj = "Com FGTS"
-        else:
-            lbl_aj = "Líquido (- Cartão)"
-        sub_topo_pat = "<div style='font-size:11px;color:#94a3b8;margin-top:2px;'>Sem FGTS</div>" if tem_fgts else ""
-        corpo_patrimonio = (
-            f"<div><span class='pc-val'>R$ {fmt_num(patrimonio)}</span><span class='pc-pct' style='color:{cor(var_pct)};'>{_pct_br(var_pct)} {'▲' if var_pct >= 0 else '▼'}</span></div>"
-            f"{sub_topo_pat}"
-            f"<div class='pc-duo'><div><div class='pc-lbl'>Valor investido</div><div class='pc-sub'>R$ {fmt_num(investido)}</div></div>"
-            f"<div><div class='pc-lbl'>{lbl_aj}</div><div class='pc-sub' style='color:#60a5fa;'>R$ {fmt_num(pat_aj)}</div></div></div>"
-        )
-    else:
-        corpo_patrimonio = (
-            f"<div><span class='pc-val'>R$ {fmt_num(patrimonio)}</span><span class='pc-pct' style='color:{cor(var_pct)};'>{_pct_br(var_pct)} {'▲' if var_pct >= 0 else '▼'}</span></div>"
-            f"<div class='pc-lbl'>Valor investido</div><div class='pc-sub'>R$ {fmt_num(investido)}</div>"
-        )
-
-    return (
-        "<div class='pc-cards'>"
-        + _card_html(
-            "patrimonio", "Patrimônio total",
-            dica_patrimonio or "Valor atual da carteira e variação sobre o valor investido.",
-            corpo_patrimonio,
-        )
-        + _card_html(
-            "lucro", "Lucro total", dica_lucro,
-            f"<div class='pc-val' style='color:{cor(lucro)};'>{_brl_sinal(lucro)}</div>"
-            f"<div class='pc-duo'><div><div class='pc-lbl'>Ganho de Capital</div><div class='pc-sub'>{_brl_sinal(ganho_cap)}</div></div>"
-            f"<div><div class='pc-lbl'>Dividendos Recebidos</div><div class='pc-sub'>R$ {fmt_num(divs_total)}</div></div></div>",
-        )
-        + _card_html(
-            "proventos", "Proventos Recebidos (12M)",
-            dica_proventos or dica_prov_padrao,
-            f"<div class='pc-val'>R$ {fmt_num(divs_12m)}</div>{bloco_prov_sub}",
-        )
-        + _card_html(
-            "rentab", "Rentabilidade", dica_rent,
-            "<div class='pc-duo'>"
-            + _col_rent("Últimos 12 meses", rent_12m, spark_12m)
-            + _col_rent("Total", rent_total, spark_total)
-            + "</div>",
-        )
-        + "</div>"
     )
 
 
@@ -11465,26 +11071,7 @@ _SVG_MACRO = {
     "cdi": "<path d='M19 5L5 19'/><circle cx='7.5' cy='7.5' r='2'/><circle cx='16.5' cy='16.5' r='2'/>",
 }
 
-CSS_FAIXA_MACRO = (
-    "<style>"
-    ".pc-cell{position:relative;color:#e8e8e8;line-height:1.3;}"
-    ".pc-cell .pc-top{padding-right:20px;margin-bottom:6px;}"
-    ".pc-cell .pc-info{top:2px;right:0;}"
-    ".pc-mbody{padding-left:33px;}"
-    ".pc-mbig{font-size:19px;font-weight:700;white-space:nowrap;color:#f1f1f1;}"
-    ".pc-msub{font-size:11.5px;color:#a9a9a9;margin-top:3px;}"
-    ".pc-msub b{color:#d9d9d9;}"
-    ".pc-mvar{font-size:12.5px;font-weight:700;margin-top:3px;white-space:nowrap;}"
-    ".pc-macro-foot{margin:2px 0 8px;padding:0 4px;font-size:12px;color:#a9a9a9;line-height:1.5;}"
-    ".pc-macro-foot b{color:#d9d9d9;}"
-    ".pc-macro-foot .pc-bru-t b{color:#ff6b6b;}"
-    ".pc-macro-foot .pc-liq-t b{color:#60a5fa;}"
-    "div[data-testid='stColumn']:has(.pc-m4-host) div[data-testid='stVerticalBlockBorderWrapper']{"
-    "background:#1e1f21!important;border:1px solid #5c574b!important;border-radius:7px!important;min-height:232px;}"
-    "div[data-testid='stColumn']:has(.pc-m4-host) div[data-testid='stVerticalBlock']{gap:.45rem;}"
-    "div[data-testid='stElementContainer']:has(.pc-m4-host){display:none!important;}"
-    "</style>"
-)
+CSS_FAIXA_MACRO = carregar_css("faixa_macro")
 
 
 def _seguro_md(h: str) -> str:
@@ -11692,45 +11279,8 @@ def html_faixa_macro_iframe(macro: dict, g: dict | None, modo_liquido: bool, fx_
         {"id": "gn", "key": "ganho", "opts": [[k, k] for k in ("Diário", "Mensal", "Anual")]},
     ]
     js_dados = json.dumps({"D": dados, "C": cartoes}, ensure_ascii=False).replace("</", "<\\/")
-    css_extra = (
-        "<style>"
-        "html,body{margin:0;padding:0;background:transparent;color:#e8e8e8;font-size:14px;}"
-        "#wrap{padding:2px 0 4px;}"
-        ".pc-card{min-height:0;}"
-        ".pc-cell{position:static;}"
-        ".pc-cell .pc-top{padding-right:22px;margin-bottom:8px;}"
-        ".pc-cell .pc-info{top:8px;right:10px;}"
-        ".pc-mbody{padding-left:33px;}"
-        ".pc-sel{display:block;box-sizing:border-box;width:calc(100% - 33px);margin:0 0 9px 33px;padding:5px 8px;"
-        "background:#2a2b2e;color:#e8e8e8;border:1px solid #5c574b;border-radius:6px;font:inherit;font-size:12.5px;cursor:pointer;}"
-        ".pc-sel:hover{border-color:#8b8576;}"
-        ".pc-sel option{background:#2a2b2e;color:#e8e8e8;}"
-        ".pc-macro-foot{margin:8px 0 0;padding:0 4px;border:0;}"
-        "</style>"
-    )
-    js = (
-        "<script>"
-        "const P=" + js_dados + ";const D=P.D,C=P.C;"
-        "try{document.body.style.fontFamily=getComputedStyle(window.parent.document.body).fontFamily;}catch(e){}"
-        "const cards=document.getElementById('cards');"
-        "function fit(){try{const h=document.getElementById('wrap').offsetHeight+6;"
-        "window.frameElement.style.height=h+'px';window.frameElement.height=h;}catch(e){}}"
-        "C.forEach(function(c){"
-        " const el=document.createElement('div');el.className='pc-card';cards.appendChild(el);"
-        " if(!c.key){el.innerHTML=D[c.id];return;}"
-        " const cab=document.createElement('div'),sel=document.createElement('select'),corpo=document.createElement('div');"
-        " sel.className='pc-sel';"
-        " c.opts.forEach(function(o){const op=document.createElement('option');op.value=o[0];op.textContent=o[1];sel.appendChild(op);});"
-        " let cur=c.def||c.opts[0][0];"
-        " try{const s=localStorage.getItem('pcm_'+c.key);if(s&&c.opts.some(function(o){return o[0]===s;}))cur=s;}catch(e){}"
-        " function draw(){sel.value=cur;cab.innerHTML=D[c.id][cur].cab;corpo.innerHTML=D[c.id][cur].corpo;fit();}"
-        " sel.addEventListener('change',function(){cur=sel.value;try{localStorage.setItem('pcm_'+c.key,cur);}catch(e){}draw();});"
-        " el.appendChild(cab);el.appendChild(sel);el.appendChild(corpo);draw();});"
-        "document.getElementById('foot').innerHTML=D.foot||'';"
-        "fit();window.addEventListener('resize',fit);"
-        "if(window.ResizeObserver){new ResizeObserver(fit).observe(document.getElementById('wrap'));}"
-        "</script>"
-    )
+    css_extra = carregar_css("faixa_macro_iframe")
+    js = carregar_js("faixa_macro", unir_linhas=True).replace("__JS_DADOS__", js_dados)
     return (
         "<!doctype html><html><head><meta charset='utf-8'>"
         + CSS_PAINEL_CARTEIRA + CSS_FAIXA_MACRO + css_extra +
@@ -11909,11 +11459,6 @@ def html_rosca_carteira(valores: dict[str, float]) -> str:
     )
 
 
-def html_secao_recolhivel(chave: str, titulo_html: str, conteudo_html: str) -> str:
-    """Seção que minimiza/maximiza ao clicar no título (sem recarregar a página)."""
-    return f"<details class='cart-sec' data-sec='{chave}' open><summary>{titulo_html}</summary>{conteudo_html}</details>"
-
-
 def html_card_secao_carteira(
     icone_html: str,
     estilo_icone: str,
@@ -12067,169 +11612,7 @@ def html_card_secao_carteira(
 
 
 # Mantém a aba ativa (sessionStorage) e o estado das seções recolhíveis (localStorage)
-JS_MEMORIA_INTERFACE = """
-<script>
-(function() {
-    const pWin = __USE_PARENT__ ? window.parent : window;
-    const pDoc = pWin.document;
-    if (pWin.__memoriaUiAtiva) return;
-    pWin.__memoriaUiAtiva = true;
-
-    function ler(area, chave) {
-        try { return pWin[area].getItem(chave); } catch (e) { return null; }
-    }
-    function gravar(area, chave, valor) {
-        try { pWin[area].setItem(chave, valor); } catch (e) {}
-    }
-    function abasDe(lista) {
-        return Array.from(lista.querySelectorAll('[role="tab"]'));
-    }
-    function chaveDaLista(abas) {
-        const txt = abas.map(function(a) { return a.textContent || ""; }).join("|");
-        if (txt.indexOf("Minha Carteira") !== -1 && txt.indexOf("Comparar Ativos") !== -1) return "b3_aba_principal";
-        if (abas.length && abas.every(function(a) { return (a.textContent || "").trim().indexOf("📊 ") === 0; })) return "b3_aba_comparar";
-        return null;
-    }
-
-    function restaurarAbas() {
-        pDoc.querySelectorAll('[role="tablist"]').forEach(function(lista) {
-            const abas = abasDe(lista);
-            const chave = chaveDaLista(abas);
-            if (!chave) return;
-            const salvo = ler("sessionStorage", chave);
-            if (salvo === null) return;
-            const alvo = abas[Number(salvo)];
-            if (alvo && alvo.getAttribute("aria-selected") !== "true") alvo.click();
-        });
-    }
-
-    function encontrarScroller(el) {
-        let cur = el ? el.parentElement : null;
-        while (cur && cur !== pDoc.documentElement) {
-            const cs = pWin.getComputedStyle(cur);
-            if ((cs.overflowY === "auto" || cs.overflowY === "scroll") && cur.scrollHeight > cur.clientHeight + 2) {
-                return cur;
-            }
-            cur = cur.parentElement;
-        }
-        return pDoc.querySelector('[data-testid="stMain"], section.main') || pDoc.scrollingElement || pDoc.documentElement;
-    }
-
-    // Mantém a barra de abas principal fixa no topo ao rolar a página
-    function fixarAbasPrincipais() {
-        if (!pDoc.getElementById("b3-abas-fixas-css")) {
-            const css = pDoc.createElement("style");
-            css.id = "b3-abas-fixas-css";
-            css.textContent =
-                '[data-testid="stTabs"]:not([role="tabpanel"] *) [data-b3-fixa="1"],' +
-                '[data-b3-fixa="1"]{position:sticky!important;top:var(--b3-topo,0px)!important;z-index:998!important;' +
-                'background:var(--b3-bg,#0e1117)!important;background-color:var(--b3-bg,#0e1117)!important;' +
-                'padding-top:6px!important;padding-bottom:6px!important;}';
-            pDoc.head.appendChild(css);
-        }
-        const hdr = pDoc.querySelector('header[data-testid="stHeader"]');
-        const hdrBottom = hdr ? Math.max(0, hdr.getBoundingClientRect().bottom) : 0;
-        const refEl = pDoc.querySelector('[data-testid="stMain"], [data-testid="stAppViewContainer"]') || pDoc.body;
-        let bg = pWin.getComputedStyle(refEl).backgroundColor;
-        if (!bg || bg === "rgba(0, 0, 0, 0)" || bg === "transparent") bg = pWin.getComputedStyle(pDoc.body).backgroundColor;
-        if (!bg || bg === "rgba(0, 0, 0, 0)" || bg === "transparent") bg = "#0e1117";
-        pDoc.querySelectorAll('[role="tablist"]').forEach(function(lista) {
-            if (chaveDaLista(abasDe(lista)) !== "b3_aba_principal") return;
-            // sobe até o cabeçalho das abas sem entrar em nenhum container que englobe os tabpanels
-            let alvo = lista;
-            while (alvo.parentElement
-                   && !alvo.parentElement.querySelector('[role="tabpanel"]')
-                   && alvo.parentElement.getAttribute("data-baseweb") !== "tabs"
-                   && alvo.parentElement.getAttribute("data-testid") !== "stTabs") {
-                alvo = alvo.parentElement;
-                if (alvo === pDoc.body) { alvo = lista; break; }
-            }
-            const scroller = encontrarScroller(alvo);
-            let anc = alvo.parentElement;
-            while (anc && anc !== scroller && anc !== pDoc.body && anc !== pDoc.documentElement) {
-                anc.style.setProperty("overflow", "visible", "important");
-                anc.style.setProperty("overflow-x", "visible", "important");
-                anc.style.setProperty("overflow-y", "visible", "important");
-                anc = anc.parentElement;
-            }
-            const scrollerTop = (scroller && scroller.getBoundingClientRect) ? Math.max(0, scroller.getBoundingClientRect().top) : 0;
-            const topo = Math.max(0, Math.round(hdrBottom - scrollerTop));
-            alvo.setAttribute("data-b3-fixa", "1");
-            alvo.style.setProperty("--b3-topo", topo + "px");
-            alvo.style.setProperty("--b3-bg", bg);
-            alvo.style.setProperty("position", "sticky", "important");
-            alvo.style.setProperty("top", topo + "px", "important");
-            alvo.style.setProperty("z-index", "998", "important");
-            alvo.style.setProperty("background", bg, "important");
-            alvo.style.setProperty("background-color", bg, "important");
-        });
-    }
-
-    function restaurarSecoes() {
-        pDoc.querySelectorAll("details.cart-sec[data-sec]").forEach(function(d) {
-            const salvo = ler("localStorage", "b3_sec_" + d.dataset.sec);
-            if (salvo === null) return;
-            const abrir = salvo === "1";
-            if (d.open !== abrir) d.open = abrir;
-        });
-    }
-
-    // Só cliques reais do usuário mudam a aba memorizada
-    pDoc.addEventListener("click", function(e) {
-        if (!e.isTrusted || !e.target || !e.target.closest) return;
-        const aba = e.target.closest('[role="tab"]');
-        if (aba) {
-            const lista = aba.closest('[role="tablist"]');
-            if (!lista) return;
-            const abas = abasDe(lista);
-            const chave = chaveDaLista(abas);
-            if (chave) gravar("sessionStorage", chave, String(abas.indexOf(aba)));
-            return;
-        }
-        const resumo = e.target.closest("details.cart-sec > summary");
-        if (resumo) {
-            const d = resumo.parentElement;
-            // neste momento o navegador ainda não alternou o estado
-            gravar("localStorage", "b3_sec_" + d.dataset.sec, d.open ? "0" : "1");
-            return;
-        }
-        const link = e.target.closest('a[href*="ativo="][href*="#raiox"]');
-        if (link) gravar("sessionStorage", "b3_aba_principal", "0");
-    }, true);
-
-    // Navegação das abas pelo teclado
-    pDoc.addEventListener("keyup", function(e) {
-        if (!e.isTrusted || !e.target || !e.target.closest) return;
-        if (["ArrowLeft", "ArrowRight", "Home", "End", "Enter", " "].indexOf(e.key) === -1) return;
-        const lista = e.target.closest('[role="tablist"]');
-        if (!lista) return;
-        setTimeout(function() {
-            const abas = abasDe(lista);
-            const chave = chaveDaLista(abas);
-            const idx = abas.findIndex(function(a) { return a.getAttribute("aria-selected") === "true"; });
-            if (chave && idx >= 0) gravar("sessionStorage", chave, String(idx));
-        }, 0);
-    }, true);
-
-    let agendado = false;
-    function agendar() {
-        if (agendado) return;
-        agendado = true;
-        setTimeout(function() {
-            agendado = false;
-            restaurarAbas();
-            restaurarSecoes();
-            fixarAbasPrincipais();
-        }, 30);
-    }
-    new pWin.MutationObserver(agendar).observe(pDoc.body, {
-        childList: true, subtree: true, attributes: true, attributeFilter: ["aria-selected"]
-    });
-    pWin.addEventListener("resize", agendar);
-    agendar();
-})();
-</script>
-"""
+JS_MEMORIA_INTERFACE = carregar_js("memoria_interface")
 
 
 def render_tela_login(key_prefix: str = "login", compacto: bool = False):
@@ -12520,7 +11903,7 @@ def _rotulo_lancamento(x: dict) -> str:
     try:
         data_txt = pd.to_datetime(data_txt).strftime("%d/%m/%Y")
     except Exception:
-        pass
+        _LOG.debug("_rotulo_lancamento: falha ignorada", exc_info=True)
     try:
         if _eh_renda_fixa(x.get("tipo_ativo", "")):
             acao = "Aplicação" if x.get("tipo", "C") == "C" else "Resgate"
@@ -12926,7 +12309,7 @@ def _obter_credenciais_pluggy() -> tuple[str, str]:
             if u_cfg.get("client_id") and u_cfg.get("client_secret"):
                 return str(u_cfg["client_id"]).strip(), str(u_cfg["client_secret"]).strip()
         except Exception:
-            pass
+            _LOG.debug("_obter_credenciais_pluggy: falha ignorada", exc_info=True)
     cid_ss = str(st.session_state.get("pluggy_client_id", "") or "").strip()
     csec_ss = str(st.session_state.get("pluggy_client_secret", "") or "").strip()
     return cid_ss, csec_ss
@@ -12946,7 +12329,7 @@ def _salvar_credenciais_pluggy(client_id: str, client_secret: str, salvar_nuvem:
             u["pluggy"] = {**pluggy_cur, "client_id": cid, "client_secret": csec}
             salvar_db_gist(db, filename)
         except Exception:
-            pass
+            _LOG.debug("_salvar_credenciais_pluggy: falha ignorada", exc_info=True)
 
 
 def _obter_item_ids_pluggy() -> list[str]:
@@ -12972,7 +12355,7 @@ def _obter_item_ids_pluggy() -> list[str]:
             st.session_state["pluggy_item_ids"] = list(itens)
             st.session_state["_pluggy_items_carregados"] = True
         except Exception:
-            pass
+            _LOG.debug("_obter_item_ids_pluggy: falha ignorada", exc_info=True)
     return itens
 
 
@@ -12993,7 +12376,7 @@ def _salvar_item_ids_pluggy(item_ids: list[str]):
             u["pluggy"] = {**pluggy_cur, "item_ids": limpos}
             salvar_db_gist(db, filename)
         except Exception:
-            pass
+            _LOG.debug("_salvar_item_ids_pluggy: falha ignorada", exc_info=True)
 
 
 def _pluggy_autenticar(client_id: str, client_secret: str) -> tuple[str | None, str | None]:
@@ -13051,7 +12434,7 @@ def _pluggy_listar_items(api_key: str, item_ids: list[str] | None = None) -> tup
                 break
             next_qs = next_val if str(next_val).startswith("?") else f"?after={next_val}"
     except Exception:
-        pass
+        _LOG.debug("_pluggy_listar_items: falha ignorada", exc_info=True)
 
     # 2) Busca individualmente cada Item ID salvo (compatível com Free / Meu Pluggy)
     for it_id in (item_ids or []):
@@ -13409,64 +12792,7 @@ def modal_sincronizar_pluggy(tickers_acoes: list[str]):
     )
 
     st.markdown(
-        "<span class='pluggy-dlg-host' style='display:none;'></span>"
-        "<style>"
-        "div[data-testid='stElementContainer']:has(.pluggy-dlg-host),"
-        "div.element-container:has(.pluggy-dlg-host),"
-        "div[data-testid='stElementContainer']:has(.pluggy-exp-ids-host),"
-        "div.element-container:has(.pluggy-exp-ids-host),"
-        "div[data-testid='stElementContainer']:has(.pluggy-main-btns-host),"
-        "div.element-container:has(.pluggy-main-btns-host),"
-        "div[data-testid='stElementContainer']:has(.pluggy-foot-btns-host),"
-        "div.element-container:has(.pluggy-foot-btns-host){"
-        "display:none!important;margin:0!important;padding:0!important;height:0!important;}"
-        "div[data-testid='stElementContainer']:has(input[aria-label='pluggy_item_bridge_input']),"
-        "div.element-container:has(input[aria-label='pluggy_item_bridge_input']){"
-        "position:fixed!important;left:-9999px!important;top:0!important;width:1px!important;height:1px!important;"
-        "opacity:0!important;pointer-events:none!important;overflow:hidden!important;margin:0!important;padding:0!important;}"
-        "div[data-testid='stDialog'] [role='dialog']:has(.pluggy-dlg-host){"
-        "background:linear-gradient(160deg, rgba(10,18,36,0.98) 0%, rgba(8,12,22,0.99) 100%)!important;"
-        "border:1.5px solid rgba(59,130,246,0.42)!important;border-radius:18px!important;"
-        "box-shadow:0 0 32px rgba(37,99,235,0.22)!important;}"
-        "div[data-testid='stVerticalBlock']:has(> div .pluggy-exp-ids-host) [data-testid='stExpander']{"
-        "border:none!important;background:transparent!important;margin:0!important;}"
-        "div[data-testid='stVerticalBlock']:has(> div .pluggy-exp-ids-host) [data-testid='stExpander'] details{"
-        "border:1px solid rgba(59,130,246,0.36)!important;border-radius:12px!important;"
-        "background:rgba(15,23,42,0.68)!important;}"
-        "div[data-testid='stVerticalBlock']:has(> div .pluggy-exp-ids-host) [data-testid='stExpander'] details > summary{"
-        "padding:11px 16px!important;font-weight:600!important;color:#f1f5f9!important;}"
-        "div[data-testid='stHorizontalBlock']:has(.pluggy-main-btns-host){gap:14px!important;}"
-        "div[data-testid='stHorizontalBlock']:has(.pluggy-main-btns-host) [data-testid='stColumn']:nth-child(1) button{"
-        "position:relative!important;background:linear-gradient(90deg, #0284c7 0%, #2563eb 100%)!important;"
-        "border:1.5px solid #38bdf8!important;border-radius:12px!important;min-height:48px!important;"
-        "font-size:15px!important;font-weight:700!important;color:#ffffff!important;"
-        "box-shadow:0 0 18px rgba(14,165,233,0.48)!important;transition:all 0.15s ease!important;}"
-        "div[data-testid='stHorizontalBlock']:has(.pluggy-main-btns-host) [data-testid='stColumn']:nth-child(1) button:hover{"
-        "filter:brightness(1.1)!important;box-shadow:0 0 22px rgba(14,165,233,0.7)!important;}"
-        "div[data-testid='stHorizontalBlock']:has(.pluggy-main-btns-host) [data-testid='stColumn']:nth-child(1) button::after,"
-        "div[data-testid='stHorizontalBlock']:has(.pluggy-main-btns-host) [data-testid='stColumn']:nth-child(2) button::after{"
-        "content:'›';position:absolute;right:16px;font-size:20px;line-height:1;opacity:0.82;}"
-        "div[data-testid='stHorizontalBlock']:has(.pluggy-main-btns-host) [data-testid='stColumn']:nth-child(2) button{"
-        "position:relative!important;background:linear-gradient(135deg, rgba(16,32,64,0.92) 0%, rgba(8,14,28,0.98) 100%)!important;"
-        "border:1.5px solid rgba(59,130,246,0.72)!important;border-radius:12px!important;min-height:48px!important;"
-        "font-size:15px!important;font-weight:700!important;color:#f8fafc!important;"
-        "box-shadow:0 0 14px rgba(37,99,235,0.28)!important;transition:all 0.15s ease!important;}"
-        "div[data-testid='stHorizontalBlock']:has(.pluggy-main-btns-host) [data-testid='stColumn']:nth-child(2) button:hover{"
-        "border-color:#60a5fa!important;box-shadow:0 0 18px rgba(59,130,246,0.5)!important;color:#ffffff!important;}"
-        "div[data-testid='stHorizontalBlock']:has(.pluggy-foot-btns-host){gap:14px!important;}"
-        "div[data-testid='stHorizontalBlock']:has(.pluggy-foot-btns-host) [data-testid='stColumn']:nth-child(1) button{"
-        "background:rgba(15,23,42,0.85)!important;border:1px solid rgba(148,163,184,0.3)!important;"
-        "border-radius:12px!important;min-height:44px!important;font-weight:600!important;color:#e2e8f0!important;}"
-        "div[data-testid='stHorizontalBlock']:has(.pluggy-foot-btns-host) [data-testid='stColumn']:nth-child(1) button:hover{"
-        "border-color:rgba(148,163,184,0.55)!important;background:rgba(30,41,59,0.9)!important;}"
-        "div[data-testid='stHorizontalBlock']:has(.pluggy-foot-btns-host) [data-testid='stColumn']:nth-child(2) button{"
-        "background:linear-gradient(135deg, rgba(36,16,68,0.85) 0%, rgba(16,10,28,0.98) 100%)!important;"
-        "border:1.5px solid rgba(168,85,247,0.72)!important;border-radius:12px!important;"
-        "min-height:44px!important;font-weight:600!important;color:#f3e8ff!important;"
-        "box-shadow:0 0 14px rgba(147,51,234,0.30)!important;transition:all 0.15s ease!important;}"
-        "div[data-testid='stHorizontalBlock']:has(.pluggy-foot-btns-host) [data-testid='stColumn']:nth-child(2) button:hover{"
-        "border-color:#c084fc!important;box-shadow:0 0 18px rgba(168,85,247,0.5)!important;color:#ffffff!important;}"
-        "</style>",
+        carregar_html("pluggy_dialogo"),
         unsafe_allow_html=True,
     )
 
@@ -13639,221 +12965,7 @@ def modal_sincronizar_pluggy(tickers_acoes: list[str]):
             st.error(f"⚠️ Erro ao gerar token de conexão com a Pluggy: {err_tok}")
         else:
             tok_json = json.dumps(tok_widget)
-            html_widget = """
-            <!DOCTYPE html>
-            <html>
-            <head>
-              <meta charset="utf-8">
-              <meta name="viewport" content="width=device-width, initial-scale=1">
-              <style>
-                html, body {
-                  margin: 0;
-                  padding: 0;
-                  width: 100%;
-                  min-height: 100%;
-                  background: #14161d;
-                  color: #e4e4e7;
-                  font-family: system-ui, -apple-system, sans-serif;
-                }
-                .pc-box {
-                  padding: 16px 18px;
-                  display: flex;
-                  flex-direction: column;
-                  gap: 12px;
-                }
-                .pc-status {
-                  padding: 12px 14px;
-                  border-radius: 10px;
-                  background: rgba(59,130,246,0.12);
-                  border: 1px solid rgba(59,130,246,0.35);
-                  font-size: 13px;
-                  line-height: 1.45;
-                  color: #cbd5e1;
-                }
-                .pc-actions {
-                  display: flex;
-                  flex-wrap: wrap;
-                  gap: 10px;
-                }
-                .pc-btn {
-                  padding: 9px 14px;
-                  border-radius: 8px;
-                  border: 1px solid rgba(59,130,246,0.55);
-                  background: #2563eb;
-                  color: #ffffff;
-                  font-size: 13px;
-                  font-weight: 600;
-                  cursor: pointer;
-                }
-                .pc-btn:hover { background: #1d4ed8; }
-                .pc-btn-sec {
-                  background: rgba(255,255,255,0.06);
-                  border-color: rgba(255,255,255,0.18);
-                  color: #e4e4e7;
-                }
-                .pc-btn-sec:hover { background: rgba(255,255,255,0.12); }
-              </style>
-            </head>
-            <body>
-              <div class="pc-box">
-                <div id="pluggy-status" class="pc-status">
-                  ⏳ Abrindo Pluggy Connect...<br>
-                  <small style="opacity:0.8;">Dica: em conta gratuita, escolha o conector <strong>MeuPluggy</strong> e entre com sua conta do <em>meu.pluggy.ai</em>.</small>
-                </div>
-                <div class="pc-actions">
-                  <button type="button" id="btn-reabrir-pluggy" class="pc-btn">🔄 Abrir Conector Pluggy</button>
-                  <button type="button" id="btn-popup-pluggy" class="pc-btn pc-btn-sec">🪟 Abrir em Nova Aba (alternativo)</button>
-                </div>
-              </div>
-              <script>
-                (function() {
-                  const token = __PLUGGY_TOKEN_JSON__;
-                  const stEl = document.getElementById("pluggy-status");
-
-                  function setStatus(htmlTxt) {
-                    if (stEl) stEl.innerHTML = htmlTxt;
-                  }
-
-                  function sendItemBridge(itemId) {
-                    try {
-                      const pDoc = window.parent && window.parent.document;
-                      if (!pDoc) return false;
-                      const inp = pDoc.querySelector('input[aria-label="pluggy_item_bridge_input"]');
-                      if (!inp) return false;
-                      const setter = Object.getOwnPropertyDescriptor(window.parent.HTMLInputElement.prototype, "value").set;
-                      setter.call(inp, itemId + "|" + Date.now());
-                      inp.dispatchEvent(new Event("input", { bubbles: true }));
-                      inp.dispatchEvent(new Event("change", { bubbles: true }));
-                      setTimeout(function() {
-                        const evInit = { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true };
-                        inp.dispatchEvent(new KeyboardEvent("keydown", evInit));
-                        inp.dispatchEvent(new KeyboardEvent("keyup", evInit));
-                        inp.dispatchEvent(new FocusEvent("blur", { bubbles: true }));
-                      }, 40);
-                      return true;
-                    } catch (e) {
-                      return false;
-                    }
-                  }
-
-                  function ensurePluggyScript(winTarget, docTarget, cb) {
-                    if (winTarget.PluggyConnect) {
-                      cb(null);
-                      return;
-                    }
-                    const urls = [
-                      "https://cdn.pluggy.ai/pluggy-connect/latest/pluggy-connect.js",
-                      "https://cdn.pluggy.ai/pluggy-connect/v2.8.2/pluggy-connect.js"
-                    ];
-                    let idx = 0;
-                    function tryNext() {
-                      if (idx >= urls.length) {
-                        cb(new Error("Não foi possível carregar o script da Pluggy."));
-                        return;
-                      }
-                      const sc = docTarget.createElement("script");
-                      sc.src = urls[idx++];
-                      sc.async = true;
-                      sc.onload = function() {
-                        if (winTarget.PluggyConnect) cb(null);
-                        else tryNext();
-                      };
-                      sc.onerror = tryNext;
-                      docTarget.head.appendChild(sc);
-                    }
-                    tryNext();
-                  }
-
-                  function launchPluggy(useParent) {
-                    let tWin = window;
-                    let tDoc = document;
-                    if (useParent) {
-                      try {
-                        if (window.parent && window.parent.document && window.parent.location && window.parent.location.protocol.indexOf("http") === 0) {
-                          tWin = window.parent;
-                          tDoc = window.parent.document;
-                        }
-                      } catch (e) {}
-                    }
-                    try {
-                      if (!tDoc.getElementById("pluggy-zindex-fix")) {
-                        const css = tDoc.createElement("style");
-                        css.id = "pluggy-zindex-fix";
-                        css.textContent = '[id^="zoid-pluggy-connect"],[class*="zoid-outlet"]{z-index:2147483647!important;}';
-                        tDoc.head.appendChild(css);
-                      }
-                    } catch (e) {}
-
-                    setStatus("⏳ Carregando conector seguro da Pluggy...");
-                    ensurePluggyScript(tWin, tDoc, function(err) {
-                      if (err) {
-                        setStatus("<span style='color:#f87171;'>⚠️ " + err.message + " Use o botão <strong>Abrir em Nova Aba</strong> abaixo.</span>");
-                        return;
-                      }
-                      try {
-                        const pc = new tWin.PluggyConnect({
-                          connectToken: token,
-                          includeSandbox: false,
-                          onOpen: function() {
-                            setStatus("✅ Conector aberto! Conclua a conexão na janela da Pluggy (escolha <strong>MeuPluggy</strong> para conta gratuita).");
-                          },
-                          onSuccess: function(itemData) {
-                            const itemId = (itemData && itemData.item && itemData.item.id)
-                              ? itemData.item.id
-                              : (itemData && itemData.id ? itemData.id : "");
-                            if (itemId) {
-                              const okBridge = sendItemBridge(itemId);
-                              setStatus(
-                                "<span style='color:#4ade80;font-weight:700;'>✓ Banco conectado!</span> Item ID: <code>" + itemId + "</code>" +
-                                (okBridge ? " (salvo automaticamente)" : " — copie este ID e cole em <em>Gerenciar Item IDs</em>.")
-                              );
-                            } else {
-                              setStatus("<span style='color:#4ade80;font-weight:700;'>✓ Conexão concluída! Clique em ⚡ Puxar Investimentos.</span>");
-                            }
-                          },
-                          onError: function(errObj) {
-                            const msg = (errObj && (errObj.message || errObj.code)) ? (errObj.message || errObj.code) : "Erro ao conectar";
-                            const errItemId = errObj && errObj.data && errObj.data.item && errObj.data.item.id ? errObj.data.item.id : "";
-                            if (errItemId) sendItemBridge(errItemId);
-                            setStatus("<span style='color:#f87171;'>⚠️ " + msg + (errItemId ? " (Item ID: <code>" + errItemId + "</code>)" : "") + "</span>");
-                          },
-                          onClose: function() {
-                            if (stEl && stEl.textContent.indexOf("✓") === -1) {
-                              setStatus("Conector fechado. Se já autorizou seu banco, clique em <strong>⚡ Puxar Investimentos</strong>.");
-                            }
-                          }
-                        });
-                        pc.init();
-                      } catch (e) {
-                        setStatus("<span style='color:#f87171;'>⚠️ Erro ao abrir o conector: " + e.message + ". Tente <strong>Abrir em Nova Aba</strong>.</span>");
-                      }
-                    });
-                  }
-
-                  document.getElementById("btn-reabrir-pluggy").addEventListener("click", function() {
-                    launchPluggy(true);
-                  });
-
-                  document.getElementById("btn-popup-pluggy").addEventListener("click", function() {
-                    const popupHtml = "<!DOCTYPE html><html><head><meta charset='utf-8'><title>Pluggy Connect</title>" +
-                      "<script src='https://cdn.pluggy.ai/pluggy-connect/latest/pluggy-connect.js'><\\/script></head>" +
-                      "<body style='background:#111;color:#fff;font-family:sans-serif;padding:20px;text-align:center;'>" +
-                      "<div id='msg'>Abrindo Pluggy Connect...</div>" +
-                      "<script>const pc=new PluggyConnect({connectToken:" + JSON.stringify(token) + ",includeSandbox:false," +
-                      "onSuccess:function(d){const id=(d&&d.item&&d.item.id)||'';document.getElementById('msg').innerHTML='<h3>Conectado!</h3><p>Copie o Item ID abaixo e cole no painel:</p><code style=\"font-size:15px;background:#222;padding:8px 12px;border-radius:6px;\">'+id+'</code>';}," +
-                      "onError:function(e){document.getElementById('msg').textContent='Erro: '+(e&&e.message?e.message:JSON.stringify(e));}" +
-                      "});pc.init();<\\/script></body></html>";
-                    const blob = new Blob([popupHtml], { type: "text/html" });
-                    const url = URL.createObjectURL(blob);
-                    window.open(url, "_blank", "noopener");
-                  });
-
-                  launchPluggy(true);
-                })();
-              </script>
-            </body>
-            </html>
-            """.replace("__PLUGGY_TOKEN_JSON__", tok_json)
+            html_widget = carregar_documento("pluggy_widget").replace("__PLUGGY_TOKEN_JSON__", tok_json)
             components.html(html_widget, height=175)
             if st.button("✖️ Fechar Conector de Bancos", use_container_width=True, key="pluggy_btn_close_conn"):
                 st.session_state["_pluggy_widget_ativo"] = False
@@ -14054,7 +13166,7 @@ try:
         if st.session_state.get("nuvem_carregada_para") != em_sso:
             carregar_dados_usuario_nuvem(em_sso)
 except Exception:
-    pass
+    _LOG.debug("app: falha ignorada", exc_info=True)
 
 usuario_atual = st.session_state.get("usuario_email")
 
@@ -14070,73 +13182,7 @@ except Exception as exc:
 
 slot_topo_abas = st.container()
 st.markdown(
-    "<style>"
-    "html,body,[data-testid='stApp'],[data-testid='stAppViewContainer']{"
-    "overflow:hidden!important;height:100%!important;max-height:100vh!important;max-height:100dvh!important;}"
-    "[data-testid='stMain'],section.main{"
-    "overflow-y:auto!important;overflow-x:hidden!important;height:100%!important;max-height:100%!important;"
-    "min-height:0!important;overflow-anchor:none!important;overscroll-behavior-y:contain;}"
-    "[data-testid='stMainBlockContainer']{"
-    "overflow:visible!important;height:auto!important;max-height:none!important;}"
-    "div[data-testid='stExpander']{margin-bottom:10px;border-radius:8px;}"
-    "div[data-testid='stElementContainer']:has(.rk-filtros-host),"
-    "div.element-container:has(.rk-filtros-host){display:none!important;margin:0!important;padding:0!important;height:0!important;}"
-    "div[data-testid='stHorizontalBlock']:has(.rk-filtros-host){align-items:flex-end!important;}"
-    "div[data-testid='stHorizontalBlock']:has(.rk-filtros-host) [data-testid='stColumn']{margin-bottom:0!important;}"
-    "div[data-testid='stHorizontalBlock']:has(.rk-filtros-host) [data-testid='stCheckbox']{min-height:40px!important;display:flex!important;align-items:center!important;margin-bottom:0!important;padding-bottom:0!important;}"
-    "div[data-testid='stHorizontalBlock']:has(.rk-filtros-host) [data-testid='stCheckbox'] label{min-height:40px!important;display:flex!important;align-items:center!important;margin-bottom:0!important;}"
-    "div[data-testid='stHorizontalBlock']:has(.rk-filtros-host) [data-testid='stMultiSelect'],"
-    "div[data-testid='stHorizontalBlock']:has(.rk-filtros-host) [data-testid='stNumberInput']{margin-bottom:0!important;}"
-    "div[data-testid='stHorizontalBlock']:has(.rk-filtros-host) [data-testid='stMultiSelect'] [data-baseweb='select']>div,"
-    "div[data-testid='stHorizontalBlock']:has(.rk-filtros-host) [data-testid='stNumberInput'] div[data-baseweb='input']{min-height:40px!important;}"
-    "details.rk-asset-card{border:1px solid rgba(148,163,184,0.34);border-radius:14px;padding:14px;margin:8px 0 16px 0;background:rgba(255,255,255,0.018);box-shadow:0 4px 18px rgba(0,0,0,0.24);box-sizing:border-box;width:100%;}"
-    "details.rk-asset-card>summary.rk-asset-summary{list-style:none;cursor:pointer;outline:none;user-select:none;}"
-    "details.rk-asset-card>summary.rk-asset-summary::-webkit-details-marker{display:none;}"
-    "details.rk-asset-card>summary.rk-asset-summary::marker{display:none;content:'';}"
-    "details.rk-asset-card>summary.rk-asset-summary:hover>div{filter:brightness(1.07);}"
-    "details.rk-asset-card .rk-chev{transition:transform 0.18s ease;display:inline-block;}"
-    "details.rk-asset-card:not([open]) .rk-chev{transform:rotate(-90deg);}"
-    "div[data-testid='stElementContainer']:has(.topo-abas-anchor),"
-    "div.element-container:has(.topo-abas-anchor){display:none!important;margin:0!important;padding:0!important;height:0!important;}"
-    "[data-testid='stVerticalBlock']:has(.topo-abas-anchor),"
-    "[data-testid='stLayoutWrapper']:has(.topo-abas-anchor),"
-    "[data-testid='stVerticalBlockBorderWrapper']:has(.topo-abas-anchor),"
-    "div[data-testid='stElementContainer']:has(> [data-testid='stTabs']:not([role='tabpanel'] *)),"
-    "[data-testid='stTabs']:not([role='tabpanel'] *),"
-    "[data-testid='stTabs']:not([role='tabpanel'] *) > [data-baseweb='tabs']{"
-    "overflow:visible!important;}"
-    "[data-testid='stTabs']:not([role='tabpanel'] *) [role='tablist']:not([role='tabpanel'] *){"
-    "gap:10px!important;padding:6px 4px 10px 4px!important;border-bottom:none!important;"
-    "box-shadow:none!important;overflow:visible!important;flex-wrap:wrap!important;align-items:center!important;}"
-    "[data-testid='stTabs']:not([role='tabpanel'] *) [data-baseweb='tab-border']:not([role='tabpanel'] *),"
-    "[data-testid='stTabs']:not([role='tabpanel'] *) [data-baseweb='tab-highlight']:not([role='tabpanel'] *){"
-    "display:none!important;height:0!important;opacity:0!important;}"
-    "[data-testid='stTabs']:not([role='tabpanel'] *) [role='tablist']:not([role='tabpanel'] *) [role='tab']{"
-    "background:linear-gradient(180deg, rgba(255,255,255,0.03) 0%, rgba(255,255,255,0.01) 100%)!important;"
-    "background-color:#101218!important;border:1px solid rgba(255,255,255,0.16)!important;"
-    "border-radius:11px!important;padding:10px 18px!important;height:auto!important;min-height:44px!important;"
-    "color:#f8fafc!important;box-shadow:none!important;outline:none!important;transition:all 0.16s ease!important;}"
-    "[data-testid='stTabs']:not([role='tabpanel'] *) [role='tablist']:not([role='tabpanel'] *) [role='tab']:hover{"
-    "background:linear-gradient(180deg, rgba(255,255,255,0.07) 0%, rgba(255,255,255,0.025) 100%)!important;"
-    "border-color:rgba(148,163,184,0.42)!important;color:#ffffff!important;}"
-    "[data-testid='stTabs']:not([role='tabpanel'] *) [role='tablist']:not([role='tabpanel'] *) [role='tab'][aria-selected='true']{"
-    "background:linear-gradient(180deg, rgba(29,78,216,0.28) 0%, rgba(8,16,34,0.96) 100%)!important;"
-    "border:1px solid rgba(59,130,246,0.88)!important;color:#ffffff!important;"
-    "box-shadow:0 0 18px rgba(37,99,235,0.32), inset 0 -3px 0 0 #0ea5e9!important;}"
-    "[data-testid='stTabs']:not([role='tabpanel'] *) [role='tablist']:not([role='tabpanel'] *) [role='tab'] p{"
-    "margin:0!important;font-size:14.5px!important;font-weight:500!important;color:#f8fafc!important;"
-    "display:inline-flex!important;align-items:center!important;gap:8px!important;line-height:1.25!important;}"
-    "[data-testid='stTabs']:not([role='tabpanel'] *) [role='tablist']:not([role='tabpanel'] *) [role='tab'][aria-selected='true'] p{"
-    "font-weight:600!important;color:#ffffff!important;}"
-    "[data-testid='stTabs']:not([role='tabpanel'] *) [role='tablist']:not([role='tabpanel'] *) [role='tab']:nth-child(1) p > span{"
-    "background:rgba(29,78,216,0.28)!important;background-color:rgba(29,78,216,0.28)!important;"
-    "border:1px solid rgba(59,130,246,0.55)!important;color:#eff6ff!important;"
-    "border-radius:7px!important;padding:2px 8px!important;font-size:12px!important;font-weight:600!important;line-height:1.25!important;}"
-    "[data-testid='stTabs']:not([role='tabpanel'] *) [role='tablist']:not([role='tabpanel'] *) [role='tab']:nth-child(3) p > span{"
-    "background:rgba(185,28,28,0.85)!important;background-color:rgba(185,28,28,0.85)!important;"
-    "border:1px solid rgba(248,113,113,0.42)!important;color:#ffffff!important;"
-    "border-radius:7px!important;padding:2px 8px!important;font-size:12px!important;font-weight:600!important;line-height:1.25!important;}"
-    "</style>",
+    carregar_css("abas_topo"),
     unsafe_allow_html=True,
 )
 
@@ -14145,74 +13191,7 @@ tickers_b3 = sorted([a["ticker"] for a in todos_ativos])
 # --- BARRA LATERAL ---
 with st.sidebar:
     st.markdown(
-        "<style>"
-        "section[data-testid='stSidebar'][aria-expanded='true']{min-width:296px!important;}"
-        "section[data-testid='stSidebar'],section[data-testid='stSidebar']>div:first-child,"
-        "section[data-testid='stSidebar'] [data-testid='stSidebarContent']{"
-        "background:#111113!important;border-right:1px solid rgba(255,255,255,0.07)!important;color:#e4e4e7!important;}"
-        "section[data-testid='stSidebar'] [data-testid='stSidebarHeader']{"
-        "padding:0.45rem 0.75rem 0.05rem 0.75rem!important;min-height:0!important;height:auto!important;margin-bottom:0!important;}"
-        "section[data-testid='stSidebar'] [data-testid='stSidebarUserContent']{"
-        "padding:0.15rem 0.6rem 1.25rem 0.6rem!important;}"
-        "section[data-testid='stSidebar'] [data-testid='stVerticalBlock']{"
-        "gap:0.55rem!important;}"
-        "section[data-testid='stSidebar'] [data-stale='true']{display:none!important;}"
-        "section[data-testid='stSidebar'] [data-testid='stVerticalBlockBorderWrapper']{"
-        "background:#18181b!important;border:1px solid rgba(255,255,255,0.09)!important;"
-        "border-radius:12px!important;padding:11px 12px!important;box-shadow:0 2px 10px rgba(0,0,0,0.22)!important;}"
-        "section[data-testid='stSidebar'] [data-testid='stButton'] button[kind='primary']{"
-        "background:#27272a!important;border:1px solid rgba(255,255,255,0.15)!important;color:#f4f4f5!important;"
-        "border-radius:10px!important;font-weight:600!important;min-height:38px!important;"
-        "box-shadow:0 1px 4px rgba(0,0,0,0.28)!important;transition:all 0.15s ease!important;}"
-        "section[data-testid='stSidebar'] [data-testid='stButton'] button[kind='primary']:hover{"
-        "background:#323238!important;border-color:rgba(255,255,255,0.28)!important;color:#ffffff!important;}"
-        "section[data-testid='stSidebar'] [data-testid='stButton'] button[kind='secondary']{"
-        "background:rgba(255,255,255,0.03)!important;border:1px solid rgba(255,255,255,0.10)!important;color:#d4d4d8!important;"
-        "border-radius:10px!important;font-weight:500!important;min-height:36px!important;transition:all 0.15s ease!important;}"
-        "section[data-testid='stSidebar'] [data-testid='stButton'] button[kind='secondary']:hover{"
-        "background:#242429!important;border-color:rgba(255,255,255,0.22)!important;color:#ffffff!important;}"
-        "section[data-testid='stSidebar'] div[data-baseweb='select']>div,"
-        "section[data-testid='stSidebar'] div[data-baseweb='input']>div{"
-        "background-color:#111114!important;border:1px solid rgba(255,255,255,0.11)!important;"
-        "border-radius:8px!important;color:#e4e4e7!important;}"
-        "section[data-testid='stSidebar'] div[data-baseweb='select']>div:hover,"
-        "section[data-testid='stSidebar'] div[data-baseweb='input']>div:hover{"
-        "border-color:rgba(255,255,255,0.22)!important;}"
-        "section[data-testid='stSidebar'] div[data-baseweb='select']>div:focus-within,"
-        "section[data-testid='stSidebar'] div[data-baseweb='input']>div:focus-within{"
-        "border-color:rgba(255,255,255,0.34)!important;box-shadow:none!important;}"
-        "section[data-testid='stSidebar'] [data-baseweb='tag'],"
-        "section[data-testid='stSidebar'] [data-testid='stMultiSelect'] [data-baseweb='tag'],"
-        "section[data-testid='stSidebar'] div[data-baseweb='select'] [data-baseweb='tag']{"
-        "background:#27272a!important;background-color:#27272a!important;"
-        "border:1px solid rgba(255,255,255,0.16)!important;"
-        "color:#f4f4f5!important;border-radius:6px!important;}"
-        "section[data-testid='stSidebar'] [data-baseweb='tag'] span{"
-        "color:#f4f4f5!important;}"
-        "section[data-testid='stSidebar'] [data-baseweb='tag'] svg{"
-        "color:#a1a1aa!important;fill:#a1a1aa!important;}"
-        "section[data-testid='stSidebar'] [data-baseweb='tag'] svg:hover{"
-        "color:#ffffff!important;fill:#ffffff!important;}"
-        "section[data-testid='stSidebar'] label p{"
-        "color:#a1a1aa!important;font-size:12.5px!important;font-weight:500!important;}"
-        ".sb-sec-label{font-size:10px;font-weight:700;letter-spacing:0.09em;text-transform:uppercase;"
-        "color:#71717a;margin-bottom:6px;}"
-        ".sb-card-head{display:flex;align-items:center;gap:8px;margin-bottom:4px;}"
-        ".sb-card-title{font-size:14.5px;font-weight:700;color:#f4f4f5;line-height:1.2;}"
-        ".sb-card-sub{font-size:12px;color:#a1a1aa;line-height:1.38;margin-bottom:8px;}"
-        "</style>"
-        "<div style='display:flex;align-items:center;gap:10px;"
-        "padding:0 2px 10px 2px;margin-bottom:4px;border-bottom:1px solid rgba(255,255,255,0.07);'>"
-        "<div style='width:34px;height:34px;border-radius:10px;background:#27272a;"
-        "border:1px solid rgba(255,255,255,0.14);display:flex;align-items:center;justify-content:center;flex-shrink:0;'>"
-        "<svg width='18' height='18' viewBox='0 0 24 24' fill='none' stroke='#f4f4f5' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'>"
-        "<path d='M3 3v18h18'/><path d='m19 9-5 5-4-4-3 3'/></svg>"
-        "</div>"
-        "<div>"
-        "<div style='font-size:15px;font-weight:700;color:#f4f4f5;letter-spacing:0.02em;line-height:1.15;'>PAINEL B3</div>"
-        "<div style='font-size:11.5px;color:#71717a;line-height:1.2;margin-top:1px;'>Valuation &amp; Análise</div>"
-        "</div>"
-        "</div>",
+        carregar_html("sidebar"),
         unsafe_allow_html=True,
     )
 
@@ -14409,15 +13388,15 @@ with st.sidebar:
         try:
             _carregar_todos_ativos_b3_cached.clear()
         except Exception:
-            pass
+            _LOG.debug("app: falha ignorada", exc_info=True)
         try:
             buscar_ret_ibov_30d.clear()
         except Exception:
-            pass
+            _LOG.debug("app: falha ignorada", exc_info=True)
         try:
             buscar_dados_ibov_google.clear()
         except Exception:
-            pass
+            _LOG.debug("app: falha ignorada", exc_info=True)
         tks_atu_filt = list(st.session_state.get("_tab1_exibir_tickers") or [])
         if tks_atu_filt:
             for c_mem in (_CACHE_YF, _CACHE_YF_LEVE, _CACHE_I10, _CACHE_FUND_DET, _CACHE_DIVS_AT, _CACHE_DIVS_CART):
@@ -14471,69 +13450,12 @@ with st.sidebar:
         )
 
         st.markdown(
-            "<style>"
-            "div[data-testid='stElementContainer']:has(input[aria-label='favs_paste_bridge_input']),"
-            "div.element-container:has(input[aria-label='favs_paste_bridge_input']),"
-            "div[data-testid='stElementContainer']:has(iframe[height='0']),"
-            "div.element-container:has(iframe[height='0']){"
-            "position:fixed!important;left:-9999px!important;top:0!important;"
-            "width:1px!important;height:1px!important;opacity:0!important;"
-            "pointer-events:none!important;overflow:hidden!important;margin:0!important;padding:0!important;}"
-            "</style>",
+            carregar_css("sidebar_busca"),
             unsafe_allow_html=True,
         )
 
         _usa_st_html_fav = hasattr(st, "html") and "unsafe_allow_javascript" in inspect.signature(st.html).parameters
-        _js_favs_paste = """
-        <script>
-        (function() {
-            const pWin = __USE_PARENT__ ? window.parent : window;
-            const pDoc = pWin.document;
-
-            if (pWin.__favsPasteHandlerAttached) return;
-            pWin.__favsPasteHandlerAttached = true;
-
-            pDoc.addEventListener("paste", function(e) {
-                const ms = e.target && e.target.closest ? e.target.closest('div[data-testid="stMultiSelect"]') : null;
-                if (!ms) return;
-                const lbl = ms.querySelector('[data-testid="stWidgetLabel"], label');
-                const lblTxt = lbl ? (lbl.innerText || lbl.textContent || "") : "";
-                if (lblTxt.indexOf("Selecione suas favoritas") === -1) return;
-
-                const cd = e.clipboardData || pWin.clipboardData;
-                const pasted = cd ? (cd.getData("text") || "") : "";
-                if (!pasted) return;
-
-                const tokens = pasted.toUpperCase().replace(/\\.SA\\b/g, "").split(/[\\s,;|\\t\\r\\n/\\\\]+/).filter(Boolean);
-                const multiOuSep = tokens.length >= 2 || (tokens.length === 1 && /[,;\\r\\n]|\\.SA\\b/i.test(pasted));
-                if (!multiOuSep) return;
-
-                e.preventDefault();
-                e.stopPropagation();
-
-                if (e.target && e.target.blur) {
-                    try { e.target.blur(); } catch (err) {}
-                }
-
-                const inp = pDoc.querySelector('input[aria-label="favs_paste_bridge_input"]');
-                if (!inp) return;
-                const payload = pasted.replace(/[\\r\\n\\t]+/g, " ").trim() + "|" + Date.now();
-                const setter = Object.getOwnPropertyDescriptor(pWin.HTMLInputElement.prototype, "value").set;
-                try { inp.focus({ preventScroll: true }); } catch (err) {}
-                setter.call(inp, payload);
-                inp.dispatchEvent(new Event("input", { bubbles: true }));
-                inp.dispatchEvent(new Event("change", { bubbles: true }));
-                setTimeout(function() {
-                    const evInit = { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true };
-                    inp.dispatchEvent(new KeyboardEvent("keydown", evInit));
-                    inp.dispatchEvent(new KeyboardEvent("keypress", evInit));
-                    inp.dispatchEvent(new KeyboardEvent("keyup", evInit));
-                    inp.dispatchEvent(new FocusEvent("blur", { bubbles: true }));
-                }, 50);
-            }, true);
-        })();
-        </script>
-        """.replace("__USE_PARENT__", "false" if _usa_st_html_fav else "true")
+        _js_favs_paste = carregar_js("favoritos_colar").replace("__USE_PARENT__", "false" if _usa_st_html_fav else "true")
 
         if _usa_st_html_fav:
             st.html(_js_favs_paste, unsafe_allow_javascript=True)
@@ -14560,7 +13482,7 @@ mapa_setores_ativos: dict[str, str] = {}
 try:
     mapa_setores_ativos.update(carregar_mapa_todos_setores())
 except Exception:
-    pass
+    _LOG.debug("app: falha ignorada", exc_info=True)
 
 completar_setores_por_empresa(mapa_setores_ativos, [a["ticker"] for a in todos_ativos])
 
@@ -15152,101 +14074,9 @@ if "tab1_max_linhas" not in st.session_state:
     except Exception:
         st.session_state["tab1_max_linhas"] = 50
 
-_CSS_PAINEL_ANALISE = (
-    "<style>"
-    "div[data-testid='stVerticalBlockBorderWrapper']:has(.painel-analise-host){"
-    "padding:10px 14px!important;}"
-    "div[data-testid='stVerticalBlock']:has(> div .painel-analise-host),"
-    "div[data-testid='stVerticalBlock']:has(> div > div .painel-analise-host){"
-    "gap:8px!important;}"
-    "div[data-testid='stElementContainer']:has(.painel-analise-host),"
-    "div[data-testid='stElementContainer']:has(.painel-modo-host),"
-    "div[data-testid='stElementContainer']:has(.painel-link-host){"
-    "display:none!important;margin:0!important;padding:0!important;height:0!important;}"
-    "div[data-testid='stHorizontalBlock']:has(.painel-modo-host) button{"
-    "border-radius:8px!important;min-height:36px!important;padding:4px 10px!important;font-size:13.5px!important;transition:all 0.15s ease!important;}"
-    "div[data-testid='stHorizontalBlock']:has(.painel-modo-host) button[kind='primary']{"
-    "background:rgba(16,185,129,0.16)!important;border:1px solid rgba(16,185,129,0.62)!important;"
-    "color:#34d399!important;font-weight:600!important;box-shadow:none!important;}"
-    "div[data-testid='stHorizontalBlock']:has(.painel-modo-host) button[kind='primary']:hover{"
-    "background:rgba(16,185,129,0.24)!important;border-color:rgba(16,185,129,0.82)!important;}"
-    "div[data-testid='stHorizontalBlock']:has(.painel-modo-host) button[kind='secondary']{"
-    "background:rgba(128,128,129,0.12)!important;border:1px solid rgba(128,128,129,0.25)!important;"
-    "color:inherit!important;font-weight:500!important;}"
-    "div[data-testid='stHorizontalBlock']:has(.painel-modo-host) button[kind='secondary']:hover{"
-    "background:rgba(128,128,129,0.20)!important;border-color:rgba(128,128,129,0.42)!important;}"
-    "div[data-testid='stColumn']:has(.painel-link-host){display:flex;justify-content:flex-end;align-items:center;}"
-    "div[data-testid='stColumn']:has(.painel-link-host) button{"
-    "background:transparent!important;border:none!important;box-shadow:none!important;"
-    "color:#60a5fa!important;padding:0px 4px!important;min-height:0!important;width:auto!important;font-size:13px!important;font-weight:500!important;}"
-    "div[data-testid='stColumn']:has(.painel-link-host) button:hover{"
-    "color:#93c5fd!important;text-decoration:underline!important;background:transparent!important;}"
-    "</style>"
-)
+_CSS_PAINEL_ANALISE = carregar_css("painel_analise")
 
-_CSS_TABELA_RAIOX = (
-    "<style>"
-    "div[data-testid='stElementContainer']:has(input[aria-label='raiox_bridge_input']),"
-    "div.element-container:has(input[aria-label='raiox_bridge_input']),"
-    "div[data-testid='stElementContainer']:has(input[aria-label='comp_bridge_input']),"
-    "div.element-container:has(input[aria-label='comp_bridge_input']),"
-    "div[data-testid='stElementContainer']:has(input[aria-label='rank_bridge_input']),"
-    "div.element-container:has(input[aria-label='rank_bridge_input']),"
-    "div[data-testid='stElementContainer']:has(input[aria-label='cart_raiox_bridge_input']),"
-    "div.element-container:has(input[aria-label='cart_raiox_bridge_input']),"
-    "div[data-testid='stElementContainer']:has(input[aria-label='cart_comp_bridge_input']),"
-    "div.element-container:has(input[aria-label='cart_comp_bridge_input']),"
-    "div[data-testid='stElementContainer']:has(input[aria-label='cart_rank_bridge_input']),"
-    "div.element-container:has(input[aria-label='cart_rank_bridge_input']),"
-    "div[data-testid='stElementContainer']:has(iframe[height='0']),"
-    "div.element-container:has(iframe[height='0']){"
-    "position:fixed!important;left:-9999px!important;top:0!important;"
-    "width:1px!important;height:1px!important;opacity:0!important;"
-    "pointer-events:none!important;overflow:hidden!important;margin:0!important;padding:0!important;}"
-    "div[data-testid='stElementContainer']:has(.raiox-table-host),"
-    "div.element-container:has(.raiox-table-host),"
-    "div[data-testid='stElementContainer']:has(.raiox-current-marker),"
-    "div.element-container:has(.raiox-current-marker){"
-    "display:none!important;margin:0!important;padding:0!important;height:0!important;}"
-    "div[data-testid='stVerticalBlock']:has(> div .raiox-table-host),"
-    "div[data-testid='stVerticalBlock']:has(> div > div .raiox-table-host){gap:0!important;}"
-    ".val-table-wrap{width:100%;overflow-x:auto;overflow-y:hidden;margin:0;padding:0;}"
-    ".val-table-wrap-top{margin-top:12px;}"
-    ".val-table-wrap-top:last-child,.val-table-wrap-bot{margin-bottom:12px;}"
-    ".val-table{width:100%;border-collapse:collapse;font-size:13px;line-height:1.4;margin:0;}"
-    ".val-table th{position:relative;user-select:none;background-color:rgba(128,128,128,0.18);text-align:left;padding:8px 8px;border-bottom:2px solid rgba(128,128,128,0.35);border-right:1px solid rgba(128,128,128,0.22);font-weight:600;font-size:12px;overflow:hidden;text-overflow:ellipsis;}"
-    ".val-table td{padding:8px 8px;border-bottom:1px solid rgba(128,128,128,0.22);border-right:1px solid rgba(128,128,128,0.12);vertical-align:middle;overflow-wrap:break-word;}"
-    ".val-table tbody tr.raiox-row{cursor:pointer;}"
-    ".val-table tr:hover td{background-color:rgba(128,128,128,0.08);}"
-    ".val-table tr.raiox-active-row td{background-color:rgba(59,130,246,0.14)!important;border-bottom-color:rgba(59,130,246,0.45)!important;}"
-    ".val-table th.col-sticky-0,.val-table td.col-sticky-0,.val-table th.col-sticky-1,.val-table td.col-sticky-1{"
-    "position:sticky!important;background-clip:padding-box!important;}"
-    ".val-table th.col-sticky-0,.val-table th.col-sticky-1{"
-    "z-index:25!important;background-color:var(--val-sticky-bg,var(--background-color,#0e1117))!important;"
-    "background-image:linear-gradient(rgba(128,128,128,0.18),rgba(128,128,128,0.18))!important;}"
-    ".val-table td.col-sticky-0,.val-table td.col-sticky-1{"
-    "z-index:15!important;background-color:var(--val-sticky-bg,var(--background-color,#0e1117))!important;}"
-    ".val-table tr:hover td.col-sticky-0,.val-table tr:hover td.col-sticky-1{"
-    "background-color:var(--val-sticky-bg,var(--background-color,#0e1117))!important;"
-    "background-image:linear-gradient(rgba(128,128,128,0.08),rgba(128,128,128,0.08))!important;}"
-    ".val-table tr.raiox-active-row td.col-sticky-0,.val-table tr.raiox-active-row td.col-sticky-1{"
-    "background-color:var(--val-sticky-bg,var(--background-color,#0e1117))!important;"
-    "background-image:linear-gradient(rgba(59,130,246,0.14),rgba(59,130,246,0.14))!important;}"
-    ".val-table th.col-sticky-1,.val-table td.col-sticky-1{"
-    "box-shadow:3px 0 8px rgba(0,0,0,0.32)!important;}"
-    ".col-resizer{position:absolute;top:0;right:0;width:8px;height:100%;cursor:col-resize;z-index:10;}"
-    ".col-resizer:hover,.col-resizer.resizing{background:rgba(96,165,250,0.55);}"
-    ".comp-chk-btn{position:relative;display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;min-width:18px;min-height:18px;border-radius:4px!important;border:1.5px solid rgba(148,163,184,0.75);background:transparent;cursor:pointer;user-select:none;outline:none!important;transition:background-color 0.12s ease,border-color 0.12s ease;}"
-    ".comp-chk-btn:hover{border-color:#60a5fa;}"
-    ".comp-chk-btn.checked{background:#3b82f6!important;border-color:#3b82f6!important;}"
-    ".comp-chk-btn.checked::after{content:'';display:block;width:5px;height:9px;border:solid #ffffff;border-width:0 2.2px 2.2px 0;transform:rotate(45deg);margin-bottom:2px;}"
-    ".rank-action-btn{display:inline-flex;align-items:center;gap:4px;padding:3px 9px;border-radius:6px;font-size:11px;font-weight:700;line-height:1.2;cursor:pointer;white-space:nowrap;flex-shrink:0;border:1px solid rgba(59,130,246,0.55);background:rgba(59,130,246,0.18);color:#93c5fd;transition:all 0.15s ease;}"
-    ".rank-action-btn:hover{background:rgba(59,130,246,0.32);border-color:#60a5fa;color:#ffffff;}"
-    ".rank-action-btn.active{border-color:rgba(34,197,94,0.55);background:rgba(34,197,94,0.18);color:#4ade80;}"
-    ".rank-action-btn.active:hover{background:rgba(34,197,94,0.28);border-color:#4ade80;color:#ffffff;}"
-    ".rank-action-btn:disabled{opacity:0.75;cursor:wait;}"
-    "</style>"
-)
+_CSS_TABELA_RAIOX = carregar_css("tabela_raiox")
 
 def _executar_rankear(atualizar_noticias: bool, exibir_tks: list[str] | None = None, mesclar: bool = False):
     if exibir_tks is None:
@@ -15286,11 +14116,11 @@ def _executar_rankear(atualizar_noticias: bool, exibir_tks: list[str] | None = N
         try:
             _carregar_todos_ativos_b3_cached.clear()
         except Exception:
-            pass
+            _LOG.debug("_executar_rankear: falha ignorada", exc_info=True)
         try:
             buscar_ret_ibov_30d.clear()
         except Exception:
-            pass
+            _LOG.debug("_executar_rankear: falha ignorada", exc_info=True)
         gc.collect()
 
     if mesclar:
@@ -15603,1051 +14433,7 @@ def render_tabela_e_raiox(
 
 def _emitir_js_tabela_raiox():
     _usa_st_html = hasattr(st, "html") and "unsafe_allow_javascript" in inspect.signature(st.html).parameters
-    _js_tabela = """
-    <script>
-    (function() {
-        const pWin = __USE_PARENT__ ? window.parent : window;
-        const pDoc = pWin.document;
-        const STORAGE_KEY = "painel_b3_val_col_widths_v5";
-
-        function applyStickyBgVars() {
-            const refEl = pDoc.querySelector('[data-testid="stAppViewContainer"]') || pDoc.body;
-            if (!refEl) return;
-            const bg = pWin.getComputedStyle(refEl).backgroundColor;
-            if (bg && bg !== "rgba(0, 0, 0, 0)" && bg !== "transparent") {
-                pDoc.documentElement.style.setProperty("--val-sticky-bg", bg);
-            }
-        }
-
-        function syncStickyCols(tbl, col0W) {
-            if (!tbl) return;
-            const w0 = Math.max(36, Math.round(col0W || 42));
-            tbl.querySelectorAll(".col-sticky-0").forEach(function(el) { el.style.left = "0px"; });
-            tbl.querySelectorAll(".col-sticky-1").forEach(function(el) { el.style.left = w0 + "px"; });
-        }
-
-        function sendBridgeInput(ariaLabel, payload) {
-            const inp = pDoc.querySelector('input[aria-label="' + ariaLabel + '"]');
-            if (!inp) return;
-            const setter = Object.getOwnPropertyDescriptor(pWin.HTMLInputElement.prototype, "value").set;
-            try { inp.focus({ preventScroll: true }); } catch (e) {}
-            setter.call(inp, payload);
-            inp.dispatchEvent(new Event("input", { bubbles: true }));
-            inp.dispatchEvent(new Event("change", { bubbles: true }));
-            setTimeout(function() {
-                const evInit = {
-                    key: "Enter",
-                    code: "Enter",
-                    keyCode: 13,
-                    which: 13,
-                    bubbles: true,
-                    cancelable: true
-                };
-                inp.dispatchEvent(new KeyboardEvent("keydown", evInit));
-                inp.dispatchEvent(new KeyboardEvent("keypress", evInit));
-                inp.dispatchEvent(new KeyboardEvent("keyup", evInit));
-                inp.dispatchEvent(new FocusEvent("blur", { bubbles: true }));
-            }, 50);
-        }
-
-        pWin.__raioxSyncBridge = function(ticker, scope) {
-            const sc = scope || "tab1";
-            const host = pDoc.querySelector('.raiox-table-host[data-vt-scope="' + sc + '"]');
-            const scopeRoot = host ? host.closest('[data-testid="stVerticalBlock"]') : null;
-            const marker = scopeRoot ? scopeRoot.querySelector(".raiox-current-marker") : pDoc.querySelector(".raiox-current-marker");
-            const pref = "raiox-current-" + sc + "-";
-            const atual = (marker && marker.id && marker.id.startsWith(pref))
-                ? marker.id.replace(pref, "").trim().toUpperCase()
-                : "";
-            const vaiFechar = (atual === ticker);
-            pWin.__raioxPendingScroll = vaiFechar ? null : { scope: sc, ticker: ticker };
-            if (!vaiFechar) {
-                setTimeout(function() {
-                    if (pWin.__raioxPendingScroll && pWin.__raioxPendingScroll.scope === sc && pWin.__raioxPendingScroll.ticker === ticker) {
-                        pWin.__raioxPendingScroll = null;
-                    }
-                }, 3000);
-            }
-            const inputLbl = (sc === "cart") ? "cart_raiox_bridge_input" : "raiox_bridge_input";
-            sendBridgeInput(inputLbl, ticker + "|" + Date.now());
-        };
-
-        pWin.__compSyncBridge = function(ticker, scope) {
-            const inputLbl = (scope === "cart") ? "cart_comp_bridge_input" : "comp_bridge_input";
-            sendBridgeInput(inputLbl, ticker + "|" + Date.now());
-        };
-
-        pWin.__rankSyncBridge = function(scope) {
-            const inputLbl = (scope === "cart") ? "cart_rank_bridge_input" : "rank_bridge_input";
-            sendBridgeInput(inputLbl, "RANKEAR|" + Date.now());
-        };
-
-        // Lixeira, edição e troca de banco nas tabelas da carteira
-        if (!pWin.__cartDelListener) {
-            pWin.__cartDelListener = true;
-            pDoc.addEventListener("click", function(ev) {
-                const alvo = ev.target && ev.target.closest ? ev.target.closest(".cart-del-btn") : null;
-                if (!alvo) return;
-                ev.preventDefault();
-                ev.stopPropagation();
-                const tk = alvo.getAttribute("data-tk") || "";
-                const idx = alvo.getAttribute("data-idx") || "";
-                if (tk) sendBridgeInput("cart_del_bridge_input", tk + "|" + idx + "|" + Date.now());
-            }, true);
-        }
-        if (!pWin.__cartEditListener) {
-            pWin.__cartEditListener = true;
-            pDoc.addEventListener("click", function(ev) {
-                const alvo = ev.target && ev.target.closest ? ev.target.closest(".cart-edit-btn") : null;
-                if (!alvo) return;
-                ev.preventDefault();
-                ev.stopPropagation();
-                const tk = alvo.getAttribute("data-tk") || "";
-                const idx = alvo.getAttribute("data-idx") || "";
-                if (tk || idx !== "") sendBridgeInput("cart_edit_bridge_input", tk + "|" + idx + "|" + Date.now());
-            }, true);
-        }
-        if (!pWin.__rfBankListener) {
-            pWin.__rfBankListener = true;
-            pDoc.addEventListener("change", function(ev) {
-                const sel = ev.target && ev.target.closest ? ev.target.closest(".rf-bank-select") : null;
-                if (!sel) return;
-                const idx = sel.getAttribute("data-lanc-idx") || "";
-                const val = sel.value || "";
-                if (idx !== "") sendBridgeInput("cart_rf_bank_bridge_input", idx + "|" + val + "|" + Date.now());
-            }, true);
-        }
-        if (!pWin.__cartRaioxListener) {
-            pWin.__cartRaioxListener = true;
-            pDoc.addEventListener("click", function(ev) {
-                if (ev.target && ev.target.closest && ev.target.closest("a, button, input, select, textarea, .col-resizer, .cart-edit-btn, .cart-del-btn")) return;
-                const row = ev.target && ev.target.closest ? ev.target.closest("table.cart-table tbody tr[data-cart-raiox-ticker]") : null;
-                if (!row) return;
-                const selTxt = pWin.getSelection ? pWin.getSelection().toString() : "";
-                if (selTxt && selTxt.length > 0) return;
-                ev.preventDefault();
-                ev.stopPropagation();
-                const tk = (row.getAttribute("data-cart-raiox-ticker") || "").trim().toUpperCase();
-                if (!tk) return;
-                const cardEl = row.closest("details.cart-sec-card") || row.closest('[data-testid="stVerticalBlock"]');
-                const ordTks = cardEl
-                    ? Array.from(cardEl.querySelectorAll("tbody tr[data-cart-raiox-ticker]"))
-                        .map(function(r) { return (r.getAttribute("data-cart-raiox-ticker") || "").trim().toUpperCase(); })
-                        .filter(Boolean)
-                    : [];
-                const anc = pDoc.getElementById("cart-raiox-anchor");
-                const atual = anc ? (anc.getAttribute("data-ticker") || "").trim().toUpperCase() : "";
-                const vaiFechar = (atual === tk);
-                pWin.__cartRaioxPendingScroll = vaiFechar ? null : tk;
-                if (!vaiFechar) {
-                    setTimeout(function() {
-                        if (pWin.__cartRaioxPendingScroll === tk) {
-                            pWin.__cartRaioxPendingScroll = null;
-                        }
-                    }, 3000);
-                }
-                sendBridgeInput("cart_raiox_bridge_input", tk + "|" + ordTks.join(",") + "|" + Date.now());
-            }, true);
-        }
-
-        function calcAutoFitColWidth(topTbl, botTbl, colIdx) {
-            const wrap = pDoc.createElement("div");
-            wrap.style.cssText = "position:fixed;left:-99999px;top:0;visibility:hidden;pointer-events:none;width:max-content;";
-            const tmp = pDoc.createElement("table");
-            tmp.className = "val-table";
-            tmp.style.tableLayout = "auto";
-            tmp.style.width = "auto";
-            tmp.style.minWidth = "0";
-
-            const thead = pDoc.createElement("thead");
-            const trH = pDoc.createElement("tr");
-            const origTh = topTbl.querySelectorAll("thead tr th")[colIdx];
-            if (origTh) {
-                const clTh = origTh.cloneNode(true);
-                clTh.style.width = "";
-                clTh.style.left = "";
-                const rz = clTh.querySelector(".col-resizer");
-                if (rz) rz.remove();
-                trH.appendChild(clTh);
-            }
-            thead.appendChild(trH);
-            tmp.appendChild(thead);
-
-            const tbody = pDoc.createElement("tbody");
-            [topTbl, botTbl].forEach(function(srcTbl) {
-                if (!srcTbl) return;
-                srcTbl.querySelectorAll("tbody tr").forEach(function(srcTr) {
-                    const origTd = srcTr.children[colIdx];
-                    if (!origTd) return;
-                    const trC = pDoc.createElement("tr");
-                    const clTd = origTd.cloneNode(true);
-                    clTd.style.width = "";
-                    clTd.style.left = "";
-                    trC.appendChild(clTd);
-                    tbody.appendChild(trC);
-                });
-            });
-            tmp.appendChild(tbody);
-            wrap.appendChild(tmp);
-            pDoc.body.appendChild(wrap);
-            const measured = Math.ceil(tmp.getBoundingClientRect().width);
-            wrap.remove();
-            const minW = colIdx === 0 ? 42 : 54;
-            return Math.max(minW, measured + 2);
-        }
-
-        function applyColgroupToTable(tbl, widthsArr, totW) {
-            if (!tbl) return;
-            let cg = tbl.querySelector("colgroup");
-            if (!cg) {
-                cg = pDoc.createElement("colgroup");
-                tbl.insertBefore(cg, tbl.firstChild);
-            }
-            cg.innerHTML = "";
-            widthsArr.forEach(function(w) {
-                const col = pDoc.createElement("col");
-                col.style.width = w + "px";
-                cg.appendChild(col);
-            });
-            tbl.style.tableLayout = "fixed";
-            tbl.style.width = totW + "px";
-            tbl.style.minWidth = totW + "px";
-            if (widthsArr.length >= 2) {
-                syncStickyCols(tbl, widthsArr[0]);
-            }
-        }
-
-        function syncWrapScroll(scopeRoot) {
-            if (!scopeRoot) return;
-            const wrapTop = scopeRoot.querySelector(".val-table-wrap-top");
-            const wrapBot = scopeRoot.querySelector(".val-table-wrap-bot");
-            if (!wrapTop || !wrapBot) return;
-            if (!wrapTop.dataset.scrollSync) {
-                wrapTop.dataset.scrollSync = "1";
-                wrapTop.addEventListener("scroll", function() {
-                    if (wrapBot && wrapBot.scrollLeft !== wrapTop.scrollLeft) {
-                        wrapBot.scrollLeft = wrapTop.scrollLeft;
-                    }
-                });
-            }
-            if (!wrapBot.dataset.scrollSync) {
-                wrapBot.dataset.scrollSync = "1";
-                wrapBot.addEventListener("scroll", function() {
-                    if (wrapTop && wrapTop.scrollLeft !== wrapBot.scrollLeft) {
-                        wrapTop.scrollLeft = wrapBot.scrollLeft;
-                    }
-                });
-            }
-        }
-
-        function initScopeTable(scopeRoot) {
-            if (!scopeRoot) return;
-            const topTable = scopeRoot.querySelector("table.val-table-top") || scopeRoot.querySelector("table.val-table");
-            if (!topTable || topTable.offsetParent === null) return;
-            const rectTop = topTable.getBoundingClientRect();
-            if (!rectTop || rectTop.width === 0 || rectTop.height === 0) return;
-            const botTable = scopeRoot.querySelector("table.val-table-bot");
-            const ths = Array.from(topTable.querySelectorAll("thead tr th"));
-            if (!ths.length) return;
-
-            syncWrapScroll(scopeRoot);
-
-            if (topTable.dataset.resizeReady === "5" && (!botTable || botTable.dataset.resizeReady === "5")) return;
-
-            let widths = [];
-            let totalW = 0;
-
-            if (topTable.dataset.resizeReady === "5") {
-                const colsTop = Array.from(topTable.querySelectorAll("colgroup col"));
-                widths = colsTop.map(function(c, i) {
-                    return Math.max(40, Math.round(parseFloat(c.style.width) || ths[i].getBoundingClientRect().width));
-                });
-                totalW = widths.reduce(function(a, b) { return a + b; }, 0);
-                if (botTable && botTable.dataset.resizeReady !== "5") {
-                    applyColgroupToTable(botTable, widths, totalW);
-                    botTable.dataset.resizeReady = "5";
-                }
-                return;
-            }
-
-            let saved = {};
-            try {
-                saved = JSON.parse(pWin.localStorage.getItem(STORAGE_KEY) || "{}") || {};
-            } catch (err) {
-                saved = {};
-            }
-            const hasSaved = Object.keys(saved).length === ths.length;
-
-            if (hasSaved) {
-                widths = ths.map((_, i) => Math.max(40, Number(saved[i]) || 90));
-            } else {
-                topTable.style.tableLayout = "auto";
-                widths = ths.map((th, i) => Math.max(i === 0 ? 42 : (i === 1 ? 280 : 54), Math.round(th.getBoundingClientRect().width)));
-            }
-
-            totalW = widths.reduce((a, b) => a + b, 0);
-            applyColgroupToTable(topTable, widths, totalW);
-            widths.forEach((w, idx) => { ths[idx].style.width = w + "px"; });
-
-            if (botTable) {
-                applyColgroupToTable(botTable, widths, totalW);
-                botTable.dataset.resizeReady = "5";
-            }
-
-            ths.forEach((th, idx) => {
-                if (th.querySelector(".col-resizer")) return;
-                const resizer = pDoc.createElement("div");
-                resizer.className = "col-resizer";
-                resizer.title = "Arraste para redimensionar (duplo clique para ajustar esta coluna)";
-
-                resizer.addEventListener("dblclick", function(ev) {
-                    ev.preventDefault();
-                    ev.stopPropagation();
-                    const bTbl = scopeRoot.querySelector("table.val-table-bot");
-                    const cgCols = Array.from(topTable.querySelectorAll("colgroup col"));
-                    const widthsNow = ths.map(function(t, i) {
-                        return Math.max(40, Math.round((cgCols[i] ? parseFloat(cgCols[i].style.width) : 0) || t.getBoundingClientRect().width));
-                    });
-                    const fitW = calcAutoFitColWidth(topTable, bTbl, idx);
-                    widthsNow[idx] = fitW;
-                    const newTotal = widthsNow.reduce(function(a, b) { return a + b; }, 0);
-                    applyColgroupToTable(topTable, widthsNow, newTotal);
-                    widthsNow.forEach(function(w, i) { ths[i].style.width = w + "px"; });
-                    if (bTbl) {
-                        applyColgroupToTable(bTbl, widthsNow, newTotal);
-                        bTbl.dataset.resizeReady = "5";
-                    }
-                    if (idx === 0) {
-                        syncStickyCols(topTable, fitW);
-                        if (bTbl) syncStickyCols(bTbl, fitW);
-                    }
-                    const obj = {};
-                    widthsNow.forEach(function(w, i) { obj[i] = w; });
-                    try {
-                        pWin.localStorage.setItem(STORAGE_KEY, JSON.stringify(obj));
-                    } catch (e) {}
-                });
-
-                resizer.addEventListener("mousedown", function(ev) {
-                    ev.preventDefault();
-                    ev.stopPropagation();
-                    const startX = ev.clientX;
-                    const cgCols = Array.from(topTable.querySelectorAll("colgroup col"));
-                    const startW = cgCols[idx] ? parseFloat(cgCols[idx].style.width) : th.getBoundingClientRect().width;
-                    const startTotalW = cgCols.reduce(function(acc, c) {
-                        return acc + (parseFloat(c.style.width) || 80);
-                    }, 0);
-                    resizer.classList.add("resizing");
-                    pDoc.body.style.cursor = "col-resize";
-
-                    function onMove(mv) {
-                        const delta = mv.clientX - startX;
-                        const newW = Math.max(40, Math.round(startW + delta));
-                        const diff = newW - startW;
-                        const newTotal = Math.max(200, Math.round(startTotalW + diff));
-                        if (cgCols[idx]) cgCols[idx].style.width = newW + "px";
-                        th.style.width = newW + "px";
-                        topTable.style.width = newTotal + "px";
-                        topTable.style.minWidth = newTotal + "px";
-
-                        const bTbl = scopeRoot.querySelector("table.val-table-bot");
-                        if (bTbl) {
-                            const bCols = Array.from(bTbl.querySelectorAll("colgroup col"));
-                            if (bCols[idx]) bCols[idx].style.width = newW + "px";
-                            bTbl.style.width = newTotal + "px";
-                            bTbl.style.minWidth = newTotal + "px";
-                        }
-                        if (idx === 0) {
-                            syncStickyCols(topTable, newW);
-                            if (bTbl) syncStickyCols(bTbl, newW);
-                        }
-                    }
-
-                    function onUp() {
-                        resizer.classList.remove("resizing");
-                        pDoc.body.style.cursor = "";
-                        pDoc.removeEventListener("mousemove", onMove);
-                        pDoc.removeEventListener("mouseup", onUp);
-                        const obj = {};
-                        const colsNow = Array.from(topTable.querySelectorAll("colgroup col"));
-                        colsNow.forEach(function(c, i) {
-                            obj[i] = Math.max(40, Math.round(parseFloat(c.style.width) || ths[i].getBoundingClientRect().width));
-                        });
-                        try {
-                            pWin.localStorage.setItem(STORAGE_KEY, JSON.stringify(obj));
-                        } catch (e) {}
-                    }
-
-                    pDoc.addEventListener("mousemove", onMove);
-                    pDoc.addEventListener("mouseup", onUp);
-                });
-
-                th.appendChild(resizer);
-            });
-
-            topTable.dataset.resizeReady = "5";
-        }
-
-        function findCartSplitPair(tbl) {
-            if (!tbl || !tbl.classList.contains("cart-table-top")) return null;
-            const splitRoot = tbl.closest('[data-testid="stVerticalBlock"]');
-            return splitRoot ? splitRoot.querySelector("table.cart-table-bot") : null;
-        }
-
-        function syncCartSplitScroll(tbl, botTbl) {
-            if (!tbl || !botTbl) return;
-            const wrapTop = tbl.closest(".cart-wrap-top");
-            const wrapBot = botTbl.closest(".cart-wrap-bot");
-            if (!wrapTop || !wrapBot) return;
-            if (!wrapTop.dataset.scrollSync) {
-                wrapTop.dataset.scrollSync = "1";
-                wrapTop.addEventListener("scroll", function() {
-                    if (wrapBot && wrapBot.scrollLeft !== wrapTop.scrollLeft) {
-                        wrapBot.scrollLeft = wrapTop.scrollLeft;
-                    }
-                });
-            }
-            if (!wrapBot.dataset.scrollSync) {
-                wrapBot.dataset.scrollSync = "1";
-                wrapBot.addEventListener("scroll", function() {
-                    if (wrapTop && wrapTop.scrollLeft !== wrapBot.scrollLeft) {
-                        wrapTop.scrollLeft = wrapBot.scrollLeft;
-                    }
-                });
-            }
-        }
-
-        function calcAutoFitCartColWidth(tbl, colIdx, botTbl) {
-            const wrap = pDoc.createElement("div");
-            wrap.style.cssText = "position:fixed;left:-99999px;top:0;visibility:hidden;pointer-events:none;width:max-content;";
-            const tmp = pDoc.createElement("table");
-            tmp.className = "cart-table";
-            tmp.style.tableLayout = "auto";
-            tmp.style.width = "auto";
-            tmp.style.minWidth = "0";
-
-            const thead = pDoc.createElement("thead");
-            const trH = pDoc.createElement("tr");
-            const origTh = tbl.querySelectorAll("thead tr th")[colIdx];
-            if (origTh) {
-                const clTh = origTh.cloneNode(true);
-                clTh.style.width = "";
-                const rz = clTh.querySelector(".col-resizer");
-                if (rz) rz.remove();
-                trH.appendChild(clTh);
-            }
-            thead.appendChild(trH);
-            tmp.appendChild(thead);
-
-            const tbody = pDoc.createElement("tbody");
-            [tbl, botTbl].forEach(function(srcTbl) {
-                if (!srcTbl) return;
-                srcTbl.querySelectorAll("tbody tr").forEach(function(srcTr) {
-                    if (srcTr.classList.contains("cart-empty-filter-row")) return;
-                    const origTd = srcTr.children[colIdx];
-                    if (!origTd) return;
-                    const trC = pDoc.createElement("tr");
-                    const clTd = origTd.cloneNode(true);
-                    clTd.style.width = "";
-                    trC.appendChild(clTd);
-                    tbody.appendChild(trC);
-                });
-            });
-            tmp.appendChild(tbody);
-            wrap.appendChild(tmp);
-            pDoc.body.appendChild(wrap);
-            const measured = Math.ceil(tmp.getBoundingClientRect().width);
-            wrap.remove();
-            return Math.max(60, measured + 2);
-        }
-
-        function initCartTable(tbl) {
-            if (!tbl || tbl.offsetParent === null) return;
-            const rect = tbl.getBoundingClientRect();
-            if (!rect || rect.width === 0 || rect.height === 0) return;
-            const ths = Array.from(tbl.querySelectorAll("thead tr th"));
-            if (!ths.length) return;
-            const botTbl = findCartSplitPair(tbl);
-            syncCartSplitScroll(tbl, botTbl);
-            if (tbl.dataset.resizeReady === "2") {
-                if (botTbl && botTbl.dataset.resizeReady !== "2") {
-                    const colsT = Array.from(tbl.querySelectorAll("colgroup col"));
-                    const wT = colsT.map(function(c, i) {
-                        return Math.max(54, Math.round(parseFloat(c.style.width) || ths[i].getBoundingClientRect().width));
-                    });
-                    const totT = wT.reduce(function(a, b) { return a + b; }, 0);
-                    applyColgroupToTable(botTbl, wT, totT);
-                    botTbl.dataset.resizeReady = "2";
-                }
-                return;
-            }
-
-            const storageKey = tbl.getAttribute("data-cart-resize-key") || "painel_b3_cart_col_widths_v1";
-            let saved = {};
-            try {
-                saved = JSON.parse(pWin.localStorage.getItem(storageKey) || "{}") || {};
-            } catch (err) {
-                saved = {};
-            }
-            const hasSaved = Object.keys(saved).length === ths.length;
-
-            let widths = [];
-            if (hasSaved) {
-                widths = ths.map((_, i) => Math.max(54, Number(saved[i]) || 90));
-            } else {
-                tbl.style.tableLayout = "auto";
-                widths = ths.map((th, i) => Math.max(i === 0 ? 230 : 70, Math.round(th.getBoundingClientRect().width)));
-            }
-
-            const totalW = widths.reduce((a, b) => a + b, 0);
-            applyColgroupToTable(tbl, widths, totalW);
-            widths.forEach((w, idx) => { ths[idx].style.width = w + "px"; });
-            if (botTbl) {
-                applyColgroupToTable(botTbl, widths, totalW);
-                botTbl.dataset.resizeReady = "2";
-            }
-
-            ths.forEach((th, idx) => {
-                if (th.querySelector(".col-resizer")) return;
-                const resizer = pDoc.createElement("div");
-                resizer.className = "col-resizer";
-                resizer.title = "Arraste para redimensionar (duplo clique para ajustar esta coluna)";
-
-                resizer.addEventListener("dblclick", function(ev) {
-                    ev.preventDefault();
-                    ev.stopPropagation();
-                    const bTbl = findCartSplitPair(tbl);
-                    const cgCols = Array.from(tbl.querySelectorAll("colgroup col"));
-                    const widthsNow = ths.map(function(t, i) {
-                        return Math.max(54, Math.round((cgCols[i] ? parseFloat(cgCols[i].style.width) : 0) || t.getBoundingClientRect().width));
-                    });
-                    widthsNow[idx] = calcAutoFitCartColWidth(tbl, idx, bTbl);
-                    const newTotal = widthsNow.reduce(function(a, b) { return a + b; }, 0);
-                    applyColgroupToTable(tbl, widthsNow, newTotal);
-                    widthsNow.forEach(function(w, i) { ths[i].style.width = w + "px"; });
-                    if (bTbl) {
-                        applyColgroupToTable(bTbl, widthsNow, newTotal);
-                        bTbl.dataset.resizeReady = "2";
-                    }
-                    const obj = {};
-                    widthsNow.forEach(function(w, i) { obj[i] = w; });
-                    try {
-                        pWin.localStorage.setItem(storageKey, JSON.stringify(obj));
-                    } catch (e) {}
-                });
-
-                resizer.addEventListener("mousedown", function(ev) {
-                    ev.preventDefault();
-                    ev.stopPropagation();
-                    const startX = ev.clientX;
-                    const cgCols = Array.from(tbl.querySelectorAll("colgroup col"));
-                    const startW = cgCols[idx] ? parseFloat(cgCols[idx].style.width) : th.getBoundingClientRect().width;
-                    const startTotalW = cgCols.reduce(function(acc, c) {
-                        return acc + (parseFloat(c.style.width) || 80);
-                    }, 0);
-                    resizer.classList.add("resizing");
-                    pDoc.body.style.cursor = "col-resize";
-
-                    function onMove(mv) {
-                        const delta = mv.clientX - startX;
-                        const newW = Math.max(54, Math.round(startW + delta));
-                        const diff = newW - startW;
-                        const newTotal = Math.max(200, Math.round(startTotalW + diff));
-                        if (cgCols[idx]) cgCols[idx].style.width = newW + "px";
-                        th.style.width = newW + "px";
-                        tbl.style.width = newTotal + "px";
-                        tbl.style.minWidth = newTotal + "px";
-                        const bTbl = findCartSplitPair(tbl);
-                        if (bTbl) {
-                            const bCols = Array.from(bTbl.querySelectorAll("colgroup col"));
-                            if (bCols[idx]) bCols[idx].style.width = newW + "px";
-                            bTbl.style.width = newTotal + "px";
-                            bTbl.style.minWidth = newTotal + "px";
-                        }
-                    }
-
-                    function onUp() {
-                        resizer.classList.remove("resizing");
-                        pDoc.body.style.cursor = "";
-                        pDoc.removeEventListener("mousemove", onMove);
-                        pDoc.removeEventListener("mouseup", onUp);
-                        const obj = {};
-                        const colsNow = Array.from(tbl.querySelectorAll("colgroup col"));
-                        colsNow.forEach(function(c, i) {
-                            obj[i] = Math.max(54, Math.round(parseFloat(c.style.width) || ths[i].getBoundingClientRect().width));
-                        });
-                        try {
-                            pWin.localStorage.setItem(storageKey, JSON.stringify(obj));
-                        } catch (e) {}
-                    }
-
-                    pDoc.addEventListener("mousemove", onMove);
-                    pDoc.addEventListener("mouseup", onUp);
-                });
-
-                th.appendChild(resizer);
-            });
-
-            tbl.dataset.resizeReady = "2";
-        }
-
-        function normCartTxt(s) {
-            return String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
-        }
-
-        function fmtBrlCart(v) {
-            return Number(v || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-        }
-
-        function updateCartDirBtn(dirBtn, sortSel) {
-            if (!dirBtn || !sortSel) return;
-            const dir = dirBtn.getAttribute("data-dir") || "desc";
-            const opt = sortSel.options[sortSel.selectedIndex];
-            const tp = (opt && opt.getAttribute("data-type")) || "num";
-            if (tp === "str") {
-                dirBtn.textContent = dir === "asc" ? "↑ A → Z" : "↓ Z → A";
-            } else {
-                dirBtn.textContent = dir === "asc" ? "↑ Menor → Maior" : "↓ Maior → Menor";
-            }
-        }
-
-        function applyCartToolbar(tb) {
-            if (!tb || !tb.parentElement) return;
-            const tbl = tb.parentElement.querySelector("table.cart-table");
-            if (!tbl) return;
-            const tbody = tbl.querySelector("tbody");
-            if (!tbody) return;
-            const botTbl = findCartSplitPair(tbl);
-            const botTbody = botTbl ? botTbl.querySelector("tbody") : null;
-            const botWrap = botTbl ? botTbl.closest(".cart-wrap-bot") : null;
-
-            const qInp = tb.querySelector('input[data-role="q"]');
-            const filterSels = Array.from(tb.querySelectorAll("select.cart-tb-select-filter"));
-            const sortSel = tb.querySelector('select[data-role="sort"]');
-            const dirBtn = tb.querySelector('button[data-role="dir"]');
-            const resetBtn = tb.querySelector('button[data-role="reset"]');
-            const cntEl = tb.querySelector('[data-role="count"]');
-
-            const qVal = normCartTxt(qInp ? qInp.value : "");
-            const rows = Array.from(tbody.querySelectorAll("tr:not(.cart-empty-filter-row)"));
-            if (botTbody) {
-                Array.from(botTbody.querySelectorAll("tr:not(.cart-empty-filter-row)")).forEach(function(tr) {
-                    rows.push(tr);
-                });
-            }
-            const emptyRow = tbody.querySelector("tr.cart-empty-filter-row");
-
-            let visCount = 0;
-            let sumLiq = 0;
-            let hasFilter = !!qVal;
-
-            rows.forEach(function(tr) {
-                let ok = true;
-                if (qVal) {
-                    const txt = normCartTxt(tr.getAttribute("data-f-q") || "");
-                    if (txt.indexOf(qVal) === -1) ok = false;
-                }
-                if (ok) {
-                    for (let i = 0; i < filterSels.length; i++) {
-                        const sel = filterSels[i];
-                        const val = sel.value;
-                        if (!val) continue;
-                        hasFilter = true;
-                        const attr = sel.getAttribute("data-filter-attr") || "";
-                        if (attr === "situacao") {
-                            if (val === "lucro" && tr.getAttribute("data-f-lucro") !== "pos") { ok = false; break; }
-                            if (val === "prej" && tr.getAttribute("data-f-lucro") !== "neg") { ok = false; break; }
-                            if (val === "pvp1" && tr.getAttribute("data-f-pvp1") !== "1") { ok = false; break; }
-                            if (val === "bazin" && tr.getAttribute("data-f-bazin") !== "1") { ok = false; break; }
-                            if (val === "graham" && tr.getAttribute("data-f-graham") !== "1") { ok = false; break; }
-                        } else if (attr === "idx_trib") {
-                            if (val === "__ISENTO__" && tr.getAttribute("data-f-isento") !== "1") { ok = false; break; }
-                            if (val === "__TRIBUTADO__" && tr.getAttribute("data-f-isento") !== "0") { ok = false; break; }
-                            if (val !== "__ISENTO__" && val !== "__TRIBUTADO__" && tr.getAttribute("data-f-idx") !== val) { ok = false; break; }
-                        } else {
-                            if ((tr.getAttribute("data-f-" + attr) || "") !== val) { ok = false; break; }
-                        }
-                    }
-                }
-                tr.classList.toggle("cart-row-hidden", !ok);
-                if (ok) {
-                    visCount++;
-                    const liqV = Number(tr.getAttribute("data-f-liq"));
-                    if (Number.isFinite(liqV)) sumLiq += liqV;
-                }
-            });
-
-            if (sortSel && dirBtn) {
-                const sortKey = sortSel.value;
-                const opt = sortSel.options[sortSel.selectedIndex];
-                const sortType = (opt && opt.getAttribute("data-type")) || "num";
-                const dir = dirBtn.getAttribute("data-dir") || "desc";
-                rows.sort(function(a, b) {
-                    const ra = a.getAttribute("data-s-" + sortKey);
-                    const rb = b.getAttribute("data-s-" + sortKey);
-                    const ia = Number(a.getAttribute("data-orig-idx") || 0);
-                    const ib = Number(b.getAttribute("data-orig-idx") || 0);
-                    if (sortType === "str") {
-                        const sa = (ra || "").trim();
-                        const sb = (rb || "").trim();
-                        if ((sa === "") !== (sb === "")) return sa === "" ? 1 : -1;
-                        if (sa === "" && sb === "") return ia - ib;
-                        const cmp = sa.localeCompare(sb, "pt-BR", { sensitivity: "base" });
-                        if (cmp !== 0) return dir === "asc" ? cmp : -cmp;
-                        return ia - ib;
-                    }
-                    const aOk = ra !== null && ra !== "" && Number.isFinite(Number(ra));
-                    const bOk = rb !== null && rb !== "" && Number.isFinite(Number(rb));
-                    if (aOk !== bOk) return aOk ? -1 : 1;
-                    if (!aOk && !bOk) return ia - ib;
-                    const diff = Number(ra) - Number(rb);
-                    if (Math.abs(diff) > 1e-12) return dir === "asc" ? diff : -diff;
-                    return ia - ib;
-                });
-
-                if (botTbody) {
-                    const anc = pDoc.getElementById("cart-raiox-anchor");
-                    const activeTk = anc ? (anc.getAttribute("data-ticker") || "").trim().toUpperCase() : "";
-                    const splitPos = activeTk
-                        ? rows.findIndex(function(tr) {
-                            return (tr.getAttribute("data-cart-raiox-ticker") || "").trim().toUpperCase() === activeTk
-                                && !tr.classList.contains("cart-row-hidden");
-                        })
-                        : -1;
-                    if (splitPos !== -1) {
-                        rows.slice(0, splitPos + 1).forEach(function(tr) { tbody.appendChild(tr); });
-                        const botRows = rows.slice(splitPos + 1);
-                        botRows.forEach(function(tr) { botTbody.appendChild(tr); });
-                        const botHasVis = botRows.some(function(tr) { return !tr.classList.contains("cart-row-hidden"); });
-                        if (botWrap) botWrap.style.display = botHasVis ? "" : "none";
-                    } else {
-                        rows.forEach(function(tr) { tbody.appendChild(tr); });
-                        if (botWrap) botWrap.style.display = "none";
-                    }
-                } else {
-                    rows.forEach(function(tr) { tbody.appendChild(tr); });
-                }
-                if (emptyRow) tbody.appendChild(emptyRow);
-                updateCartDirBtn(dirBtn, sortSel);
-            }
-
-            if (emptyRow) {
-                emptyRow.style.display = visCount === 0 ? "" : "none";
-            }
-
-            if (resetBtn) {
-                const defSort = tb.getAttribute("data-def-sort") || "";
-                const defDir = tb.getAttribute("data-def-dir") || "desc";
-                const curSort = sortSel ? sortSel.value : defSort;
-                const curDir = dirBtn ? (dirBtn.getAttribute("data-dir") || defDir) : defDir;
-                const changed = hasFilter || (curSort !== defSort) || (curDir !== defDir);
-                resetBtn.style.display = changed ? "inline-flex" : "none";
-            }
-
-            if (cntEl) {
-                const tot = rows.length;
-                if (hasFilter) {
-                    cntEl.textContent = "Exibindo " + visCount + " de " + tot + " · Líq.: R$ " + fmtBrlCart(sumLiq);
-                } else {
-                    cntEl.textContent = tot + (tot === 1 ? " item" : " itens");
-                }
-            }
-        }
-
-        function saveCartToolbarState(tb) {
-            const tbId = tb.getAttribute("data-cart-tb");
-            if (!tbId) return;
-            const qInp = tb.querySelector('input[data-role="q"]');
-            const filterSels = Array.from(tb.querySelectorAll("select.cart-tb-select-filter"));
-            const sortSel = tb.querySelector('select[data-role="sort"]');
-            const dirBtn = tb.querySelector('button[data-role="dir"]');
-            const filtersObj = {};
-            filterSels.forEach(function(sel) {
-                const a = sel.getAttribute("data-filter-attr");
-                if (a) filtersObj[a] = sel.value;
-            });
-            const payload = {
-                q: qInp ? qInp.value : "",
-                filters: filtersObj,
-                sort: sortSel ? sortSel.value : "",
-                dir: dirBtn ? (dirBtn.getAttribute("data-dir") || "desc") : "desc"
-            };
-            try {
-                pWin.localStorage.setItem("painel_b3_cart_tb_v1_" + tbId, JSON.stringify(payload));
-            } catch (e) {}
-        }
-
-        function initCartToolbar(tb) {
-            if (!tb || tb.offsetParent === null) return;
-            const topTbl = tb.parentElement ? tb.parentElement.querySelector("table.cart-table") : null;
-            const hasBot = !!(topTbl && findCartSplitPair(topTbl));
-            if (tb.dataset.tbReady === "1") {
-                if (hasBot && tb.dataset.tbSplitSynced !== "1") {
-                    tb.dataset.tbSplitSynced = "1";
-                    applyCartToolbar(tb);
-                }
-                return;
-            }
-            tb.dataset.tbReady = "1";
-            if (hasBot) tb.dataset.tbSplitSynced = "1";
-
-            const tbId = tb.getAttribute("data-cart-tb") || "";
-            const qInp = tb.querySelector('input[data-role="q"]');
-            const filterSels = Array.from(tb.querySelectorAll("select.cart-tb-select-filter"));
-            const sortSel = tb.querySelector('select[data-role="sort"]');
-            const dirBtn = tb.querySelector('button[data-role="dir"]');
-            const resetBtn = tb.querySelector('button[data-role="reset"]');
-
-            let saved = null;
-            if (tbId) {
-                try {
-                    saved = JSON.parse(pWin.localStorage.getItem("painel_b3_cart_tb_v1_" + tbId) || "null");
-                } catch (e) {
-                    saved = null;
-                }
-            }
-            if (saved && typeof saved === "object") {
-                if (qInp && typeof saved.q === "string") qInp.value = saved.q;
-                if (saved.filters && typeof saved.filters === "object") {
-                    filterSels.forEach(function(sel) {
-                        const a = sel.getAttribute("data-filter-attr");
-                        const sv = a ? saved.filters[a] : "";
-                        if (sv && Array.from(sel.options).some(function(o) { return o.value === sv; })) {
-                            sel.value = sv;
-                        }
-                    });
-                }
-                if (sortSel && saved.sort && Array.from(sortSel.options).some(function(o) { return o.value === saved.sort; })) {
-                    sortSel.value = saved.sort;
-                }
-                if (dirBtn && (saved.dir === "asc" || saved.dir === "desc")) {
-                    dirBtn.setAttribute("data-dir", saved.dir);
-                }
-            }
-
-            if (qInp) {
-                qInp.addEventListener("input", function() {
-                    saveCartToolbarState(tb);
-                    applyCartToolbar(tb);
-                });
-            }
-            filterSels.forEach(function(sel) {
-                sel.addEventListener("change", function() {
-                    saveCartToolbarState(tb);
-                    applyCartToolbar(tb);
-                });
-            });
-            if (sortSel) {
-                sortSel.addEventListener("change", function() {
-                    if (dirBtn) {
-                        const opt = sortSel.options[sortSel.selectedIndex];
-                        const defD = (opt && opt.getAttribute("data-def-dir")) || "desc";
-                        dirBtn.setAttribute("data-dir", defD);
-                    }
-                    saveCartToolbarState(tb);
-                    applyCartToolbar(tb);
-                });
-            }
-            if (dirBtn) {
-                dirBtn.addEventListener("click", function() {
-                    const cur = dirBtn.getAttribute("data-dir") || "desc";
-                    dirBtn.setAttribute("data-dir", cur === "desc" ? "asc" : "desc");
-                    saveCartToolbarState(tb);
-                    applyCartToolbar(tb);
-                });
-            }
-            if (resetBtn) {
-                resetBtn.addEventListener("click", function() {
-                    if (qInp) qInp.value = "";
-                    filterSels.forEach(function(sel) { sel.value = ""; });
-                    if (sortSel) sortSel.value = tb.getAttribute("data-def-sort") || sortSel.options[0].value;
-                    if (dirBtn) dirBtn.setAttribute("data-dir", tb.getAttribute("data-def-dir") || "desc");
-                    saveCartToolbarState(tb);
-                    applyCartToolbar(tb);
-                });
-            }
-
-            applyCartToolbar(tb);
-        }
-
-        pWin.__initValTableResize = function() {
-            applyStickyBgVars();
-            pDoc.querySelectorAll(".raiox-table-host").forEach(function(host) {
-                const scopeRoot = host.closest('[data-testid="stVerticalBlock"]');
-                if (scopeRoot) initScopeTable(scopeRoot);
-            });
-            pDoc.querySelectorAll(".cart-toolbar[data-cart-tb]").forEach(function(tb) {
-                initCartToolbar(tb);
-            });
-            pDoc.querySelectorAll("table.cart-table[data-cart-resize-key]").forEach(function(ctbl) {
-                initCartTable(ctbl);
-            });
-        };
-
-        pWin.__initValTableResize();
-
-        pWin.__valTableMutImpl = function() {
-            if (pWin.__valTableResizeTimer) {
-                clearTimeout(pWin.__valTableResizeTimer);
-            }
-            pWin.__valTableResizeTimer = setTimeout(function() {
-                pWin.__valTableResizeTimer = null;
-                pWin.requestAnimationFrame(function() {
-                    if (pWin.__initValTableResize) {
-                        pWin.__initValTableResize();
-                    }
-                    if (pWin.__raioxPendingScroll) {
-                        const pend = pWin.__raioxPendingScroll;
-                        const mk = pDoc.getElementById("raiox-current-" + pend.scope + "-" + pend.ticker);
-                        if (mk) {
-                            pWin.__raioxPendingScroll = null;
-                            const sr = mk.closest('[data-testid="stVerticalBlock"]');
-                            const activeRow = sr ? sr.querySelector("tr.raiox-active-row") : pDoc.querySelector("tr.raiox-active-row");
-                            if (activeRow) {
-                                setTimeout(function() {
-                                    activeRow.scrollIntoView({ behavior: "smooth", block: "start" });
-                                }, 80);
-                            }
-                        }
-                    }
-                    if (pWin.__cartRaioxPendingScroll) {
-                        const ancCart = pDoc.getElementById("cart-raiox-anchor");
-                        if (ancCart && (ancCart.getAttribute("data-ticker") || "").trim().toUpperCase() === pWin.__cartRaioxPendingScroll) {
-                            const activeCartRow = pDoc.querySelector("table.cart-table tr.cart-raiox-active");
-                            pWin.__cartRaioxPendingScroll = null;
-                            setTimeout(function() {
-                                (activeCartRow || ancCart).scrollIntoView({ behavior: "smooth", block: "start" });
-                            }, 80);
-                        }
-                    }
-                });
-            }, 60);
-        };
-
-        if (!pWin.__valTableObserverV2) {
-            pWin.__valTableObserverV2 = true;
-            if (pWin.__valTableObserver) {
-                try { pWin.__valTableObserver.disconnect(); } catch (e) {}
-            }
-            pWin.__valTableObserver = new MutationObserver(function() {
-                if (pWin.__valTableMutImpl) {
-                    pWin.__valTableMutImpl();
-                }
-            });
-            pWin.__valTableObserver.observe(pDoc.body, {
-                childList: true,
-                subtree: true,
-                attributes: true,
-                attributeFilter: ["hidden", "aria-selected", "style"]
-            });
-        }
-
-        pDoc.querySelectorAll(".rank-action-btn").forEach(function(b) {
-            b.disabled = false;
-            b.textContent = b.classList.contains("active") ? "✅ Rankeado" : "🏆 Rankear";
-        });
-
-        pWin.__onRankBtnClick = function(rankBtn) {
-            if (!rankBtn) return;
-            rankBtn.disabled = true;
-            setTimeout(function() {
-                if (rankBtn && rankBtn.isConnected) {
-                    rankBtn.disabled = false;
-                    rankBtn.textContent = rankBtn.classList.contains("active") ? "✅ Rankeado" : "🏆 Rankear";
-                }
-            }, 1500);
-            const tbl = rankBtn.closest("table.val-table");
-            const scope = (tbl && tbl.getAttribute("data-vt-scope")) || "tab1";
-            if (pWin.__rankSyncBridge) {
-                pWin.__rankSyncBridge(scope);
-            }
-        };
-
-        pWin.__valTableRankClickImpl = function(e) {
-            const rankBtn = e.target && e.target.closest ? e.target.closest(".rank-action-btn") : null;
-            if (!rankBtn) return;
-            e.preventDefault();
-            e.stopPropagation();
-            if (typeof e.stopImmediatePropagation === "function") {
-                e.stopImmediatePropagation();
-            }
-            if (pWin.__onRankBtnClick) {
-                pWin.__onRankBtnClick(rankBtn);
-            }
-        };
-
-        if (!pWin.__rankActionClickAttached) {
-            pWin.__rankActionClickAttached = true;
-            pWin.addEventListener("click", function(e) {
-                if (pWin.__valTableRankClickImpl) pWin.__valTableRankClickImpl(e);
-            }, true);
-        }
-
-        pWin.__valTableClickImpl = function(e) {
-            const tabBtn = e.target && e.target.closest ? e.target.closest('[role="tab"]') : null;
-            if (tabBtn) {
-                setTimeout(function() { if (pWin.__initValTableResize) pWin.__initValTableResize(); }, 60);
-                setTimeout(function() { if (pWin.__initValTableResize) pWin.__initValTableResize(); }, 220);
-            }
-
-            const chk = e.target && e.target.closest ? e.target.closest(".comp-chk-btn") : null;
-            if (chk) {
-                e.preventDefault();
-                e.stopPropagation();
-                chk.classList.toggle("checked");
-                chk.setAttribute("aria-checked", chk.classList.contains("checked") ? "true" : "false");
-                const tkCmp = (chk.getAttribute("data-comp-ticker") || "").trim().toUpperCase();
-                const tbl = chk.closest("table.val-table");
-                const scope = (tbl && tbl.getAttribute("data-vt-scope")) || "tab1";
-                if (tkCmp && pWin.__compSyncBridge) {
-                    pWin.__compSyncBridge(tkCmp, scope);
-                }
-                return;
-            }
-
-            const tdCell = e.target && e.target.closest ? e.target.closest("table.val-table tbody tr td") : null;
-            if (tdCell && tdCell.cellIndex === 0) {
-                const innerChk = tdCell.querySelector(".comp-chk-btn");
-                if (innerChk) {
-                    e.preventDefault();
-                    e.stopPropagation();
-                    innerChk.classList.toggle("checked");
-                    innerChk.setAttribute("aria-checked", innerChk.classList.contains("checked") ? "true" : "false");
-                    const tkCmp = (innerChk.getAttribute("data-comp-ticker") || "").trim().toUpperCase();
-                    const tbl = innerChk.closest("table.val-table");
-                    const scope = (tbl && tbl.getAttribute("data-vt-scope")) || "tab1";
-                    if (tkCmp && pWin.__compSyncBridge) {
-                        pWin.__compSyncBridge(tkCmp, scope);
-                    }
-                }
-                return;
-            }
-
-            if (e.target && e.target.closest && e.target.closest("a, button, input, select, textarea, .col-resizer, .rank-action-btn, .raiox-blocks-host, .raiox-indent-host")) return;
-            const rowRx = e.target && e.target.closest ? e.target.closest("table.val-table tbody tr[data-raiox-ticker]") : null;
-            if (rowRx) {
-                const selTxt = pWin.getSelection ? pWin.getSelection().toString() : "";
-                if (selTxt && selTxt.length > 0) return;
-                e.preventDefault();
-                e.stopPropagation();
-                const tickerRx = (rowRx.getAttribute("data-raiox-ticker") || "").trim().toUpperCase();
-                const tbl = rowRx.closest("table.val-table");
-                const scope = (tbl && tbl.getAttribute("data-vt-scope")) || "tab1";
-                if (tickerRx && pWin.__raioxSyncBridge) {
-                    pWin.__raioxSyncBridge(tickerRx, scope);
-                }
-            }
-        };
-
-        if (!pWin.__raioxClickHandlerAttached) {
-            pWin.__raioxClickHandlerAttached = true;
-            pDoc.addEventListener("click", function(e) {
-                if (pWin.__valTableClickImpl) pWin.__valTableClickImpl(e);
-            }, true);
-        }
-    })();
-    </script>
-    """.replace("__USE_PARENT__", "false" if _usa_st_html else "true")
+    _js_tabela = carregar_js("tabela_raiox").replace("__USE_PARENT__", "false" if _usa_st_html else "true")
 
     if _usa_st_html:
         st.html(_js_tabela, unsafe_allow_javascript=True)
@@ -17901,28 +15687,7 @@ with tab1:
                     )
 
         if st.session_state.pop("_scroll_to_ranking", False):
-            _js_scroll_rk = """
-            <script>
-            /* scroll-rk-__NONCE__ */
-            (function() {
-                const pWin = __USE_PARENT__ ? window.parent : window;
-                const pDoc = pWin.document;
-                const runScroll = function() {
-                    const det = pDoc.querySelector('[data-testid="stExpander"]:has(.rk-expander-host) details');
-                    if (det && !det.open) {
-                        const sum = det.querySelector('summary');
-                        if (sum) sum.click(); else det.open = true;
-                    }
-                    const anc = pDoc.getElementById("ranking-atratividade-anchor");
-                    if (anc) {
-                        anc.scrollIntoView({ behavior: "instant", block: "start" });
-                    }
-                };
-                setTimeout(function() { pWin.requestAnimationFrame(runScroll); }, 60);
-                setTimeout(runScroll, 220);
-            })();
-            </script>
-            """.replace("__NONCE__", str(time.time_ns())).replace("__USE_PARENT__", "false" if _usa_st_html else "true")
+            _js_scroll_rk = carregar_js("scroll_ranking").replace("__NONCE__", str(time.time_ns())).replace("__USE_PARENT__", "false" if _usa_st_html else "true")
             if _usa_st_html:
                 st.html(_js_scroll_rk, unsafe_allow_javascript=True)
             else:
@@ -18038,23 +15803,7 @@ with tab1:
 
                     mapa_res_nw = {r["ticker"]: r for r in resultados}
                     st.markdown(
-                        "<style>"
-                        "details.nw-asset-card{border:1px solid rgba(59,130,246,0.34);border-radius:12px;background:linear-gradient(145deg,rgba(16,28,54,0.36) 0%,rgba(10,16,28,0.96) 100%);margin:6px 0 12px 0;overflow:hidden;box-shadow:0 4px 16px rgba(0,0,0,0.22);box-sizing:border-box;width:100%;}"
-                        "details.nw-asset-card>summary.nw-asset-summary{list-style:none;cursor:pointer;outline:none;user-select:none;padding:11px 16px;background:linear-gradient(90deg,rgba(30,58,138,0.24) 0%,rgba(15,23,42,0.75) 100%);display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;}"
-                        "details.nw-asset-card[open]>summary.nw-asset-summary{border-bottom:1px solid rgba(59,130,246,0.24);}"
-                        "details.nw-asset-card>summary.nw-asset-summary:hover{background:linear-gradient(90deg,rgba(30,58,138,0.34) 0%,rgba(15,23,42,0.88) 100%);}"
-                        "details.nw-asset-card>summary.nw-asset-summary::-webkit-details-marker{display:none;}"
-                        "details.nw-asset-card>summary.nw-asset-summary::marker{display:none;content:'';}"
-                        "details.nw-asset-card .nw-chev{transition:transform 0.18s ease;display:inline-block;}"
-                        "details.nw-asset-card:not([open]) .nw-chev{transform:rotate(-90deg);}"
-                        ".nw-row{display:grid;grid-template-columns:188px minmax(200px,1fr) 200px 160px 22px;align-items:center;gap:12px;padding:10px 16px;border-bottom:1px solid rgba(255,255,255,0.06);font-size:14.5px;line-height:1.45;transition:background 0.14s ease;}"
-                        ".nw-row:hover{background:rgba(59,130,246,0.08);}"
-                        ".nw-row:last-child{border-bottom:none;}"
-                        ".nw-link{color:#60a5fa!important;font-weight:500;text-decoration:none!important;display:block;}"
-                        ".nw-link:hover{text-decoration:underline!important;color:#93c5fd!important;}"
-                        ".nw-arrow{color:#3b82f6!important;font-size:20px;font-weight:700;text-decoration:none!important;text-align:right;display:block;line-height:1;}"
-                        "@media(max-width:900px){.nw-row{grid-template-columns:1fr;gap:6px;padding:11px 14px;}}"
-                        "</style>",
+                        carregar_css("noticias_cards"),
                         unsafe_allow_html=True,
                     )
                     for t_n in alvo_news:
@@ -19054,113 +16803,7 @@ with tab3:
                 "cdi_aa": cdi_aa,
             })
 
-            css_c = (
-                "<style>"
-                "div[data-testid='stAppViewContainer'] div[role='tabpanel']:has(.cart-sec-card) div[data-testid='stElementContainer']:has([data-testid='stMarkdownContainer']>style:only-child){"
-                "display:none!important;margin:0!important;padding:0!important;height:0!important;}"
-                "div[data-testid='stAppViewContainer'] div[role='tabpanel'] div[data-testid='stVerticalBlock']:has(details.cart-sec-card):not([data-testid='stColumn'] *):not([data-testid='stExpander'] *){"
-                "gap:26px!important;row-gap:26px!important;}"
-                "div[data-testid='stAppViewContainer'] div[role='tabpanel']:has(.cart-sec-card) div[data-testid='stHorizontalBlock']:not([data-testid='stColumn'] *):not([data-testid='stExpander'] *):not(:has(.cart-rx-hdr-host)){"
-                "gap:26px!important;column-gap:26px!important;row-gap:26px!important;margin-bottom:0!important;}"
-                "div[data-testid='stAppViewContainer'] div[role='tabpanel'] div[data-testid='stHorizontalBlock']:has(.cart-rx-hdr-host){"
-                "gap:10px!important;column-gap:10px!important;row-gap:6px!important;flex-wrap:nowrap!important;align-items:center!important;padding:10px 16px 6px 16px!important;}"
-                "div[data-testid='stAppViewContainer'] div[role='tabpanel']:has(.cart-sec-card) div[data-testid='stMarkdownContainer']>div[style*='grid-template-columns']{"
-                "gap:26px!important;column-gap:26px!important;row-gap:26px!important;}"
-                "details.cart-sec-card{border:1px solid rgba(148,163,184,0.26);border-radius:14px;background:rgba(255,255,255,0.02);margin:0;overflow:hidden;box-shadow:0 4px 16px rgba(0,0,0,0.22);box-sizing:border-box;width:100%;}"
-                "details.cart-sec-card>summary.cart-sec-summary{list-style:none;cursor:pointer;outline:none;user-select:none;padding:13px 18px;background:linear-gradient(90deg,rgba(255,255,255,0.04) 0%,rgba(15,23,42,0.50) 100%);display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;transition:background 0.15s ease;}"
-                "details.cart-sec-card>summary.cart-sec-summary:hover{background:linear-gradient(90deg,rgba(255,255,255,0.065) 0%,rgba(30,41,59,0.58) 100%);}"
-                "details.cart-sec-card[open]>summary.cart-sec-summary{border-bottom:1px solid rgba(148,163,184,0.22);}"
-                "details.cart-sec-card>summary.cart-sec-summary::-webkit-details-marker{display:none;}"
-                "details.cart-sec-card>summary.cart-sec-summary::marker{display:none;content:'';}"
-                ".cart-sec-left{display:flex;align-items:center;gap:12px;min-width:0;flex-wrap:wrap;}"
-                ".cart-sec-grip{opacity:0.38;font-size:14px;letter-spacing:-2px;user-select:none;}"
-                ".cart-sec-icon{width:34px;height:34px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;font-size:15px;font-weight:800;flex-shrink:0;}"
-                ".cart-sec-title{font-size:16px;font-weight:700;color:#f8fafc;line-height:1.2;}"
-                ".cart-sec-cmp{display:flex;align-items:center;gap:16px;flex-wrap:wrap;border-left:1px solid rgba(148,163,184,0.22);padding-left:14px;margin-left:4px;}"
-                ".cart-sec-stat-l{display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-width:64px;}"
-                ".cart-sec-right{display:flex;align-items:center;gap:22px;flex-wrap:wrap;margin-left:auto;}"
-                ".cart-sec-stat{display:flex;flex-direction:column;align-items:flex-end;gap:2px;min-width:64px;}"
-                ".cart-sec-stat-lbl{font-size:11px;color:rgba(203,213,225,0.68);line-height:1.15;white-space:nowrap;}"
-                ".cart-sec-stat-val{font-size:14.5px;font-weight:700;color:#f8fafc;line-height:1.2;white-space:nowrap;}"
-                ".cart-sec-pill{display:inline-flex;align-items:center;gap:4px;padding:2px 10px;border-radius:999px;font-size:13px;font-weight:700;line-height:1.3;white-space:nowrap;}"
-                ".cart-sec-chev{width:30px;height:30px;border-radius:50%;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.14);color:#cbd5e1;display:inline-flex;align-items:center;justify-content:center;font-size:14px;transition:transform 0.18s ease,background 0.15s ease;flex-shrink:0;}"
-                "details.cart-sec-card:not([open]) .cart-sec-chev{transform:rotate(180deg);}"
-                ".cart-wrap{width:100%;overflow-x:auto;overflow-y:hidden;margin:0;}"
-                ".cart-table{width:100%;border-collapse:collapse;font-size:13px;line-height:1.4;margin:0;}"
-                ".cart-table th{position:relative;user-select:none;background-color:rgba(128,128,128,0.15);text-align:left;padding:9px 10px;border-bottom:1px solid rgba(148,163,184,0.28);border-right:1px solid rgba(128,128,128,0.22);font-weight:600;font-size:12px;overflow:hidden;text-overflow:ellipsis;}"
-                ".cart-table td{padding:9px 10px;border-bottom:1px solid rgba(128,128,128,0.18);border-right:1px solid rgba(128,128,128,0.12);vertical-align:middle;overflow-wrap:break-word;}"
-                ".cart-table tbody tr:last-child td{border-bottom:none;}"
-                ".cart-table tr:hover td{background-color:rgba(128,128,128,0.08);}"
-                ".col-resizer{position:absolute;top:0;right:0;width:8px;height:100%;cursor:col-resize;z-index:10;}"
-                ".col-resizer:hover,.col-resizer.resizing{background:rgba(96,165,250,0.55);}"
-                ".cart-table .cv{display:inline!important;visibility:visible!important;opacity:1!important;}"
-                ".cart-table th.cart-col-del,.cart-table td.cart-col-del{width:96px;min-width:96px;text-align:center;}"
-                ".cart-act-wrap{display:inline-flex;align-items:center;justify-content:center;gap:6px;}"
-                ".cart-edit-btn{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;border-radius:8px;"
-                "cursor:pointer;user-select:none;font-size:14px;line-height:1;border:1px solid rgba(59,130,246,0.42);"
-                "background:rgba(59,130,246,0.12);transition:background 0.15s ease,border-color 0.15s ease,transform 0.1s ease;}"
-                ".cart-edit-btn:hover{background:rgba(59,130,246,0.30);border-color:#60a5fa;}"
-                ".cart-edit-btn:active{transform:scale(0.94);}"
-                ".cart-del-btn{display:inline-flex;align-items:center;justify-content:center;width:34px;height:34px;border-radius:8px;"
-                "cursor:pointer;user-select:none;font-size:15px;line-height:1;border:1px solid rgba(239,68,68,0.38);"
-                "background:rgba(239,68,68,0.10);transition:background 0.15s ease,border-color 0.15s ease,transform 0.1s ease;}"
-                ".cart-del-btn:hover{background:rgba(239,68,68,0.28);border-color:#ef4444;}"
-                ".cart-del-btn:active{transform:scale(0.94);}"
-                ".rf-bank-row{display:inline-flex;align-items:center;gap:5px;margin-top:4px;}"
-                ".rf-bank-select{background:#151922;color:#e2e8f0;border:1px solid rgba(148,163,184,0.30);"
-                "border-radius:6px;padding:2px 6px;font-size:11.5px;line-height:1.3;cursor:pointer;max-width:170px;outline:none;}"
-                ".rf-bank-select:hover,.rf-bank-select:focus{border-color:#60a5fa;}"
-                "div[data-testid='stElementContainer']:has(input[aria-label='cart_del_bridge_input']),"
-                "div.element-container:has(input[aria-label='cart_del_bridge_input']),"
-                "div[data-testid='stElementContainer']:has(input[aria-label='cart_edit_bridge_input']),"
-                "div.element-container:has(input[aria-label='cart_edit_bridge_input']),"
-                "div[data-testid='stElementContainer']:has(input[aria-label='cart_rf_bank_bridge_input']),"
-                "div.element-container:has(input[aria-label='cart_rf_bank_bridge_input']),"
-                "div[data-testid='stElementContainer']:has(input[aria-label='cart_raiox_bridge_input']),"
-                "div.element-container:has(input[aria-label='cart_raiox_bridge_input']){"
-                "position:fixed!important;left:-9999px!important;top:0!important;width:1px!important;height:1px!important;"
-                "opacity:0!important;pointer-events:none!important;overflow:hidden!important;margin:0!important;padding:0!important;}"
-                "div[data-testid='stElementContainer']:has(.cart-acoes-card-host),"
-                "div.element-container:has(.cart-acoes-card-host),"
-                "div[data-testid='stElementContainer']:has(.cart-rx-hdr-host),"
-                "div.element-container:has(.cart-rx-hdr-host),"
-                "div[data-testid='stElementContainer']:has(#cart-raiox-anchor),"
-                "div.element-container:has(#cart-raiox-anchor){display:none!important;margin:0!important;padding:0!important;height:0!important;}"
-                "div[data-testid='stAppViewContainer'] div[role='tabpanel'] div[data-testid='stVerticalBlock']:has(.cart-acoes-card-host):not(:has(details.cart-sec-card)){"
-                "gap:0!important;row-gap:0!important;border:1px solid rgba(148,163,184,0.26)!important;border-radius:14px!important;"
-                "background:rgba(255,255,255,0.02)!important;box-shadow:0 4px 16px rgba(0,0,0,0.22)!important;overflow:hidden!important;}"
-                "div[data-testid='stAppViewContainer'] div[role='tabpanel'] div[data-testid='stVerticalBlock']:has(.cart-acoes-card-host):not(:has(details.cart-sec-card)) > div[data-testid='stElementContainer'],"
-                "div[data-testid='stAppViewContainer'] div[role='tabpanel'] div[data-testid='stVerticalBlock']:has(.cart-acoes-card-host):not(:has(details.cart-sec-card)) > div.element-container{"
-                "margin:0!important;padding:0!important;}"
-                "div[data-testid='stVerticalBlockBorderWrapper']:has(> div[data-testid='stVerticalBlock'] > div[data-testid='stElementContainer']:only-child details.cart-sec-card){"
-                "border:none!important;padding:0!important;background:transparent!important;box-shadow:none!important;}"
-                "div[data-testid='stMarkdownContainer']:has(> details.cart-sec-card){margin:0!important;padding:0!important;}"
-                "details.cart-sec-card>summary.cart-sec-summary{margin:0!important;}"
-                ".cart-sec-summary.cart-acoes-summary{padding:13px 18px;background:linear-gradient(90deg,rgba(255,255,255,0.04) 0%,rgba(15,23,42,0.50) 100%);"
-                "border-bottom:1px solid rgba(148,163,184,0.22);display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;}"
-                ".cart-table tbody tr.cart-raiox-row{cursor:pointer;}"
-                ".cart-table tbody tr.cart-raiox-active td{background-color:rgba(59,130,246,0.16)!important;border-bottom-color:rgba(59,130,246,0.45)!important;}"
-                ".cart-toolbar{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:10px 14px;"
-                "padding:10px 14px;background:rgba(15,23,42,0.52);border-bottom:1px solid rgba(148,163,184,0.18);}"
-                ".cart-tb-group{display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px 10px;}"
-                ".cart-tb-field{display:flex;flex-direction:column;gap:3px;font-size:11px;color:#94a3b8;font-weight:600;margin:0;}"
-                ".cart-tb-input,.cart-tb-select{background:#111827;color:#f1f5f9;border:1px solid rgba(148,163,184,0.28);"
-                "border-radius:7px;padding:4px 9px;font-size:12.5px;line-height:1.3;height:32px;box-sizing:border-box;outline:none;font-family:inherit;}"
-                ".cart-tb-input{min-width:190px;}"
-                ".cart-tb-select{max-width:210px;cursor:pointer;}"
-                ".cart-tb-input:hover,.cart-tb-input:focus,.cart-tb-select:hover,.cart-tb-select:focus{border-color:#60a5fa;}"
-                ".cart-tb-dir{background:rgba(30,58,138,0.32);color:#93c5fd;border:1px solid rgba(59,130,246,0.44);"
-                "border-radius:7px;padding:0 10px;height:32px;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;"
-                "display:inline-flex;align-items:center;gap:5px;transition:all 0.15s ease;}"
-                ".cart-tb-dir:hover{background:rgba(37,99,235,0.48);color:#ffffff;border-color:#60a5fa;}"
-                ".cart-tb-reset{background:rgba(148,163,184,0.14);color:#cbd5e1;border:1px solid rgba(148,163,184,0.28);"
-                "border-radius:7px;padding:0 10px;height:32px;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap;"
-                "display:none;align-items:center;gap:4px;transition:all 0.15s ease;}"
-                ".cart-tb-reset:hover{background:rgba(148,163,184,0.25);color:#ffffff;}"
-                ".cart-tb-count{font-size:11.5px;color:#94a3b8;white-space:nowrap;align-self:center;padding-left:2px;}"
-                "tr.cart-row-hidden{display:none!important;}"
-                "</style>"
-            )
+            css_c = carregar_css("carteira_tabela")
             st.markdown(css_c, unsafe_allow_html=True)
 
             def _ao_clicar_excluir_cart():
@@ -19223,6 +16866,32 @@ with tab3:
                 key="cart_rf_bank_bridge",
                 label_visibility="collapsed",
                 on_change=_ao_mudar_banco_rf,
+            )
+
+            def _ao_clicar_raiox_cart():
+                raw_crx = st.session_state.get("cart_raiox_bridge", "").strip().upper()
+                st.session_state["cart_raiox_bridge"] = ""
+                if not raw_crx:
+                    return
+                partes_crx = raw_crx.split("|")
+                tk_crx = partes_crx[0].strip()
+                if not tk_crx:
+                    return
+                if len(partes_crx) >= 3 and partes_crx[1].strip():
+                    st.session_state["cart_raiox_order"] = [x.strip() for x in partes_crx[1].split(",") if x.strip()]
+                for _k_co in [k for k in st.session_state.keys() if k.startswith("cart_rx_chart_open_")]:
+                    st.session_state.pop(_k_co, None)
+                if st.session_state.get("cart_raiox_visivel", False) and st.session_state.get("cart_raiox_ativo_sel") == tk_crx:
+                    st.session_state["cart_raiox_visivel"] = False
+                else:
+                    st.session_state["cart_raiox_ativo_sel"] = tk_crx
+                    st.session_state["cart_raiox_visivel"] = True
+
+            st.text_input(
+                "cart_raiox_bridge_input",
+                key="cart_raiox_bridge",
+                label_visibility="collapsed",
+                on_change=_ao_clicar_raiox_cart,
             )
             _req_excluir = st.session_state.pop("_cart_del_req", None)
             _req_editar = st.session_state.pop("_cart_edit_req", None)
@@ -19376,267 +17045,237 @@ with tab3:
             itens_cripto = sorted([r for r in itens_tabela_cart if r.get("classe") == "Criptomoedas"], key=lambda x: x["saldo"], reverse=True)
 
             # ------------------------- AÇÕES -------------------------
-            @st.fragment
-            def _render_cart_acoes_raiox():
-                def _ao_clicar_raiox_cart():
-                    raw_crx = st.session_state.get("cart_raiox_bridge", "").strip().upper()
-                    st.session_state["cart_raiox_bridge"] = ""
-                    if not raw_crx:
-                        return
-                    partes_crx = raw_crx.split("|")
-                    tk_crx = partes_crx[0].strip()
-                    if not tk_crx:
-                        return
-                    if len(partes_crx) >= 3 and partes_crx[1].strip():
-                        st.session_state["cart_raiox_order"] = [x.strip() for x in partes_crx[1].split(",") if x.strip()]
-                    for _k_co in [k for k in st.session_state.keys() if k.startswith("cart_rx_chart_open_")]:
-                        st.session_state.pop(_k_co, None)
-                    if st.session_state.get("cart_raiox_visivel", False) and st.session_state.get("cart_raiox_ativo_sel") == tk_crx:
-                        st.session_state["cart_raiox_visivel"] = False
-                    else:
-                        st.session_state["cart_raiox_ativo_sel"] = tk_crx
-                        st.session_state["cart_raiox_visivel"] = True
-
-                st.text_input(
-                    "cart_raiox_bridge_input",
-                    key="cart_raiox_bridge",
-                    label_visibility="collapsed",
-                    on_change=_ao_clicar_raiox_cart,
+            cart_rx_vis = bool(st.session_state.get("cart_raiox_visivel", False))
+            cart_rx_tk = str(st.session_state.get("cart_raiox_ativo_sel") or "").strip().upper()
+            ord_pref_c = st.session_state.get("cart_raiox_order") or []
+            if cart_rx_vis and ord_pref_c:
+                rank_ord_c = {tk_o: i_o for i_o, tk_o in enumerate(ord_pref_c)}
+                itens_acoes_exib = sorted(
+                    itens_acoes,
+                    key=lambda x: (0, rank_ord_c[x["ticker"]]) if x["ticker"] in rank_ord_c else (1, 0),
                 )
+            else:
+                itens_acoes_exib = itens_acoes
 
-                cart_rx_vis = bool(st.session_state.get("cart_raiox_visivel", False))
-                cart_rx_tk = str(st.session_state.get("cart_raiox_ativo_sel") or "").strip().upper()
-                ord_pref_c = st.session_state.get("cart_raiox_order") or []
-                if cart_rx_vis and ord_pref_c:
-                    rank_ord_c = {tk_o: i_o for i_o, tk_o in enumerate(ord_pref_c)}
-                    itens_acoes_exib = sorted(
-                        itens_acoes,
-                        key=lambda x: (0, rank_ord_c[x["ticker"]]) if x["ticker"] in rank_ord_c else (1, 0),
+            rs_ac = _resumo_secao(itens_acoes)
+            idx_split_c = None
+            if itens_acoes_exib:
+                rows_c = []
+                setores_ac_disp: set[str] = set()
+                fav_set_c = set(st.session_state.get("favoritos", []))
+                for idx_c, r in enumerate(itens_acoes_exib):
+                    cot = r["cotacao"]
+                    pct_cart = (r["saldo"] / total_atual * 100) if total_atual > 0 else 0.0
+                    _i10r = dados_i10.get(r["ticker"]) or {}
+                    _yfr = dados_yf.get(r["ticker"]) or dados_yf_leve.get(r["ticker"]) or {}
+
+                    lpa_v = _first(r.get("lpa"), _i10r.get("lpa_i10"), _yfr.get("lpa_yf"))
+                    vpa_v = _first(r.get("vpa"), _i10r.get("vpa_i10"), _yfr.get("vpa_yf"))
+                    pl_v = _first(r.get("pl"), _i10r.get("pl_i10") if (lpa_v is None or float(lpa_v) > 0) else None)
+                    pvp_v = _first(r.get("pvp"), _i10r.get("pvp_i10") if (vpa_v is None or float(vpa_v) > 0) else None)
+                    roe_v = _first(r.get("roe"), _i10r.get("roe_i10"), _yfr.get("roe_yf"))
+                    dy_v = r.get("dy_12m") if (_ok(r.get("dy_12m")) and float(r.get("dy_12m")) > 0) else _first(_i10r.get("dy_i10"), r.get("dy_12m"))
+                    dpa12_v = r.get("dpa_12m") if (_ok(r.get("dpa_12m")) and float(r.get("dpa_12m")) > 0) else _first(
+                        _yfr.get("dpa_12m_yf"),
+                        (float(cot) * float(dy_v) / 100.0) if (_ok(dy_v) and float(dy_v) > 0 and cot) else None,
+                        r.get("dpa_12m"),
                     )
-                else:
-                    itens_acoes_exib = itens_acoes
 
-                rs_ac = _resumo_secao(itens_acoes)
-                idx_split_c = None
-                if itens_acoes_exib:
-                    rows_c = []
-                    setores_ac_disp: set[str] = set()
-                    fav_set_c = set(st.session_state.get("favoritos", []))
-                    for idx_c, r in enumerate(itens_acoes_exib):
-                        cot = r["cotacao"]
-                        pct_cart = (r["saldo"] / total_atual * 100) if total_atual > 0 else 0.0
-                        _i10r = dados_i10.get(r["ticker"]) or {}
-                        _yfr = dados_yf.get(r["ticker"]) or dados_yf_leve.get(r["ticker"]) or {}
+                    if _ok(pvp_v):
+                        cor_pvp = "#22c55e" if float(pvp_v) < 1 else "#ef4444"
+                        pvp_html = f"<span class='cv' style='color:{cor_pvp}; font-weight:600;'>{fmt_num(float(pvp_v))} {'🟢' if float(pvp_v) < 1 else '🔴'}</span>"
+                    else:
+                        pvp_html = "<span class='cv'>—</span>"
 
-                        lpa_v = _first(r.get("lpa"), _i10r.get("lpa_i10"), _yfr.get("lpa_yf"))
-                        vpa_v = _first(r.get("vpa"), _i10r.get("vpa_i10"), _yfr.get("vpa_yf"))
-                        pl_v = _first(r.get("pl"), _i10r.get("pl_i10") if (lpa_v is None or float(lpa_v) > 0) else None)
-                        pvp_v = _first(r.get("pvp"), _i10r.get("pvp_i10") if (vpa_v is None or float(vpa_v) > 0) else None)
-                        roe_v = _first(r.get("roe"), _i10r.get("roe_i10"), _yfr.get("roe_yf"))
-                        dy_v = r.get("dy_12m") if (_ok(r.get("dy_12m")) and float(r.get("dy_12m")) > 0) else _first(_i10r.get("dy_i10"), r.get("dy_12m"))
-                        dpa12_v = r.get("dpa_12m") if (_ok(r.get("dpa_12m")) and float(r.get("dpa_12m")) > 0) else _first(
-                            _yfr.get("dpa_12m_yf"),
-                            (float(cot) * float(dy_v) / 100.0) if (_ok(dy_v) and float(dy_v) > 0 and cot) else None,
-                            r.get("dpa_12m"),
-                        )
+                    sufixo_6a = "*" if 0 < r.get("anos_hist", 0) < 6 else ""
+                    nome_esc_c = html.escape(r["nome"])
+                    setor_exib_c = r.get("setor_nome") or SETOR_CURTO.get(r["setor_t"], r["setor_t"])
+                    if setor_exib_c:
+                        setores_ac_disp.add(setor_exib_c)
+                    setor_badge_c = f"<br><small style='opacity:0.72;'>{html.escape(setor_exib_c)}</small>" if setor_exib_c else ""
+                    estrela_c = " ⭐" if r["ticker"] in fav_set_c else ""
+                    logo_c = html_logo_ativo(r["ticker"], r.get("logo_i10", ""), size=36, radius=7)
 
-                        if _ok(pvp_v):
-                            cor_pvp = "#22c55e" if float(pvp_v) < 1 else "#ef4444"
-                            pvp_html = f"<span class='cv' style='color:{cor_pvp}; font-weight:600;'>{fmt_num(float(pvp_v))} {'🟢' if float(pvp_v) < 1 else '🔴'}</span>"
-                        else:
-                            pvp_html = "<span class='cv'>—</span>"
+                    ir_badge_c = f" <small style='opacity:0.74;'>(IR est. -R$ {fmt_num(r['ir_calc'])})</small>" if float(r.get("ir_calc") or 0.0) > 0.005 else ""
+                    ms_med_v = calc_ms(r.get("pt_med"), cot)
+                    ms_proj_v = calc_ms(r.get("pt_proj"), cot)
+                    ms_bazin_v = calc_ms(r.get("pt_bazin"), cot)
+                    ms_graham_v = calc_ms(r.get("graham"), cot)
+                    f_lucro_c = "pos" if r["ganho_liq"] > 0.004 else ("neg" if r["ganho_liq"] < -0.004 else "zero")
+                    f_pvp1_c = "1" if (_ok(pvp_v) and float(pvp_v) < 1.0) else "0"
+                    f_bazin_c = "1" if (ms_bazin_v is not None and ms_bazin_v > 0.0) else "0"
+                    f_graham_c = "1" if (ms_graham_v is not None and ms_graham_v > 0.0) else "0"
+                    q_busca_c = _norm_txt(f"{r['ticker']} {r['nome']} {setor_exib_c}")
 
-                        sufixo_6a = "*" if 0 < r.get("anos_hist", 0) < 6 else ""
-                        nome_esc_c = html.escape(r["nome"])
-                        setor_exib_c = r.get("setor_nome") or SETOR_CURTO.get(r["setor_t"], r["setor_t"])
-                        if setor_exib_c:
-                            setores_ac_disp.add(setor_exib_c)
-                        setor_badge_c = f"<br><small style='opacity:0.72;'>{html.escape(setor_exib_c)}</small>" if setor_exib_c else ""
-                        estrela_c = " ⭐" if r["ticker"] in fav_set_c else ""
-                        logo_c = html_logo_ativo(r["ticker"], r.get("logo_i10", ""), size=36, radius=7)
-
-                        ir_badge_c = f" <small style='opacity:0.74;'>(IR est. -R$ {fmt_num(r['ir_calc'])})</small>" if float(r.get("ir_calc") or 0.0) > 0.005 else ""
-                        ms_med_v = calc_ms(r.get("pt_med"), cot)
-                        ms_proj_v = calc_ms(r.get("pt_proj"), cot)
-                        ms_bazin_v = calc_ms(r.get("pt_bazin"), cot)
-                        ms_graham_v = calc_ms(r.get("graham"), cot)
-                        f_lucro_c = "pos" if r["ganho_liq"] > 0.004 else ("neg" if r["ganho_liq"] < -0.004 else "zero")
-                        f_pvp1_c = "1" if (_ok(pvp_v) and float(pvp_v) < 1.0) else "0"
-                        f_bazin_c = "1" if (ms_bazin_v is not None and ms_bazin_v > 0.0) else "0"
-                        f_graham_c = "1" if (ms_graham_v is not None and ms_graham_v > 0.0) else "0"
-                        q_busca_c = _norm_txt(f"{r['ticker']} {r['nome']} {setor_exib_c}")
-
-                        attrs_c = (
-                            f"data-orig-idx='{idx_c}' "
-                            f"data-f-q='{html.escape(q_busca_c, quote=True)}' "
-                            f"data-f-setor='{html.escape(setor_exib_c, quote=True)}' "
-                            f"data-f-lucro='{f_lucro_c}' data-f-pvp1='{f_pvp1_c}' data-f-bazin='{f_bazin_c}' data-f-graham='{f_graham_c}' "
-                            f"data-f-liq='{_s_num(r['saldo_liq'])}' "
-                            f"data-s-saldo='{_s_num(r['saldo_liq'])}' data-s-saldo_bruto='{_s_num(r['saldo_bruto'])}' "
-                            f"data-s-inv='{_s_num(r['inv'])}' data-s-ganho_liq='{_s_num(r['ganho_liq'])}' "
-                            f"data-s-var_liq_pct='{_s_num(r['var_liq_pct'])}' data-s-ganho_bruto='{_s_num(r['ganho_bruto'])}' "
-                            f"data-s-var_bruto_pct='{_s_num(r['var_bruto_pct'])}' data-s-rent_liq_pct='{_s_num(r['rent_liq_pct'])}' "
-                            f"data-s-rent_bruto_pct='{_s_num(r['rent_bruto_pct'])}' data-s-peso='{_s_num(pct_cart)}' "
-                            f"data-s-cotacao='{_s_num(cot)}' data-s-pm='{_s_num(r['pm'])}' data-s-qtd='{_s_num(r['qtd'])}' "
-                            f"data-s-pl='{_s_num(pl_v)}' data-s-pvp='{_s_num(pvp_v)}' data-s-roe='{_s_num(roe_v)}' data-s-dy='{_s_num(dy_v)}' "
-                            f"data-s-lpa='{_s_num(lpa_v)}' data-s-vpa='{_s_num(vpa_v)}' "
-                            f"data-s-dpa12='{_s_num(dpa12_v)}' data-s-dpa6='{_s_num(r.get('dpa_med_6a'))}' data-s-dpap='{_s_num(r.get('dpa_proj'))}' "
-                            f"data-s-ms_med='{_s_num(ms_med_v)}' data-s-ms_proj='{_s_num(ms_proj_v)}' "
-                            f"data-s-ms_bazin='{_s_num(ms_bazin_v)}' data-s-ms_graham='{_s_num(ms_graham_v)}' "
-                            f"data-s-ticker='{html.escape(r['ticker'], quote=True)}' data-s-setor='{html.escape(setor_exib_c, quote=True)}'"
-                        )
-
-                        eh_rx_c = cart_rx_vis and (r["ticker"] == cart_rx_tk)
-                        if eh_rx_c:
-                            idx_split_c = idx_c
-                        cls_rx_c = "cart-raiox-row cart-raiox-active" if eh_rx_c else "cart-raiox-row"
-                        rows_c.append(
-                            f"<tr class='{cls_rx_c}' data-cart-raiox-ticker='{html.escape(r['ticker'], quote=True)}' {attrs_c}>"
-                            f"<td><div style='display:flex; align-items:center; gap:10px;'>{logo_c}<div style='min-width:0;'><span style='color:#60a5fa; font-weight:700;'>{html.escape(r['ticker'])}</span>{estrela_c}<br><small style='opacity:0.88;'>{nome_esc_c}</small>{setor_badge_c}</div></div></td>"
-                            f"<td>Qtd: <strong>{_fmt_qtd_cart(r['qtd'])}</strong><br>PM: {_html_pm(r['pm'], cot)}<br>Atual: <strong>R$ {fmt_num(cot)}</strong></td>"
-                            f"<td>Investido: <strong>R$ {fmt_num(r['inv'])}</strong>"
-                            f"<br>Bruto: <strong>R$ {fmt_num(r['saldo_bruto'])}</strong>"
-                            f"<br>Líquido: <strong>R$ {fmt_num(r['saldo_liq'])}</strong>{ir_badge_c}"
-                            f"<br>Dif. bruta: <span style='color:{_cor_sinal_cart(r['ganho_bruto'])}; font-weight:600;'>{_brl_dif_cart(r['ganho_bruto'])}</span> ({_fmt_pct_sinal_cart(r['var_bruto_pct'], 2)})"
-                            f"<br>Dif. líq.: <span style='color:{_cor_sinal_cart(r['ganho_liq'])}; font-weight:600;'>{_brl_dif_cart(r['ganho_liq'])}</span> ({_fmt_pct_sinal_cart(r['var_liq_pct'], 2)})"
-                            f"<br><small>Peso: {fmt_num(pct_cart, 1)}% | Rent. bruta: {_fmt_pct_sinal_cart(r['rent_bruto_pct'], 2)} | Rent. líq.: {_fmt_pct_sinal_cart(r['rent_liq_pct'], 2)}</small></td>"
-                            f"<td>P/L: {_cel_num(pl_v, colorir=False)}<br>P/VP: {pvp_html}<br>ROE: {_cel_num(roe_v, 1, sufixo='%', colorir=False)} | DY: {_cel_num(dy_v, 2, sufixo='%', colorir=False)}</td>"
-                            f"<td>LPA: {_cel_num(lpa_v, 2, 'R$ ', colorir=False)} | VPA: {_cel_num(vpa_v, 2, 'R$ ', colorir=False)}<br>12m: {_cel_num(dpa12_v, 2, 'R$ ', colorir=False)} | 6a: {_cel_num(r.get('dpa_med_6a'), 2, 'R$ ', colorir=False)}<br>Proj: {_cel_num(r.get('dpa_proj'), 2, 'R$ ', colorir=False)}</td>"
-                            f"<td>{html_preco_ms(r['pt_med'], cot, sufixo_6a)}</td>"
-                            f"<td>{html_preco_ms(r['pt_proj'], cot)}</td>"
-                            f"<td>{html_preco_ms(r['pt_bazin'], cot)}</td>"
-                            f"<td>{html_preco_ms(r['graham'], cot)}</td>"
-                            f"{_td_excluir(r['ticker'])}"
-                            "</tr>"
-                        )
-                    hdr_inv_vs = "Investido vs Bruto e Líquido"
-                    thead_ac_html = (
-                        "<thead><tr>"
-                        "<th>Ativo / Setor</th><th>Posição<br><small>(Qtd | PM | Atual)</small></th>"
-                        f"<th>{hdr_inv_vs}<br><small>(Dif. R$/% | Peso | Rent.)</small></th>"
-                        "<th>Indicadores<br><small>(P/L | P/VP | ROE | DY)</small></th>"
-                        "<th>Dados Base<br><small>(LPA | VPA | DPAs)</small></th>"
-                        "<th>PT Médio (6a) & MS</th><th>PT Projetivo & MS</th>"
-                        "<th>PT Bazin (12m) & MS</th><th>Graham & MS</th>"
-                        "<th class='cart-col-del'>Editar / Excluir</th>"
-                        "</tr></thead>"
+                    attrs_c = (
+                        f"data-orig-idx='{idx_c}' "
+                        f"data-f-q='{html.escape(q_busca_c, quote=True)}' "
+                        f"data-f-setor='{html.escape(setor_exib_c, quote=True)}' "
+                        f"data-f-lucro='{f_lucro_c}' data-f-pvp1='{f_pvp1_c}' data-f-bazin='{f_bazin_c}' data-f-graham='{f_graham_c}' "
+                        f"data-f-liq='{_s_num(r['saldo_liq'])}' "
+                        f"data-s-saldo='{_s_num(r['saldo_liq'])}' data-s-saldo_bruto='{_s_num(r['saldo_bruto'])}' "
+                        f"data-s-inv='{_s_num(r['inv'])}' data-s-ganho_liq='{_s_num(r['ganho_liq'])}' "
+                        f"data-s-var_liq_pct='{_s_num(r['var_liq_pct'])}' data-s-ganho_bruto='{_s_num(r['ganho_bruto'])}' "
+                        f"data-s-var_bruto_pct='{_s_num(r['var_bruto_pct'])}' data-s-rent_liq_pct='{_s_num(r['rent_liq_pct'])}' "
+                        f"data-s-rent_bruto_pct='{_s_num(r['rent_bruto_pct'])}' data-s-peso='{_s_num(pct_cart)}' "
+                        f"data-s-cotacao='{_s_num(cot)}' data-s-pm='{_s_num(r['pm'])}' data-s-qtd='{_s_num(r['qtd'])}' "
+                        f"data-s-pl='{_s_num(pl_v)}' data-s-pvp='{_s_num(pvp_v)}' data-s-roe='{_s_num(roe_v)}' data-s-dy='{_s_num(dy_v)}' "
+                        f"data-s-lpa='{_s_num(lpa_v)}' data-s-vpa='{_s_num(vpa_v)}' "
+                        f"data-s-dpa12='{_s_num(dpa12_v)}' data-s-dpa6='{_s_num(r.get('dpa_med_6a'))}' data-s-dpap='{_s_num(r.get('dpa_proj'))}' "
+                        f"data-s-ms_med='{_s_num(ms_med_v)}' data-s-ms_proj='{_s_num(ms_proj_v)}' "
+                        f"data-s-ms_bazin='{_s_num(ms_bazin_v)}' data-s-ms_graham='{_s_num(ms_graham_v)}' "
+                        f"data-s-ticker='{html.escape(r['ticker'], quote=True)}' data-s-setor='{html.escape(setor_exib_c, quote=True)}'"
                     )
-                    empty_ac_html = "<tr class='cart-empty-filter-row' style='display:none;'><td colspan='10' style='text-align:center;padding:18px;color:#94a3b8;'>Nenhuma ação encontrada para o filtro selecionado.</td></tr>"
-                    tb_acoes = _html_toolbar_cart(
-                        "acoes",
-                        "Código, empresa ou setor...",
-                        [
-                            ("Setor", "setor", [("", "Todos os setores")] + [(s_o, s_o) for s_o in sorted(setores_ac_disp, key=_norm_txt)]),
-                            ("Situação", "situacao", [
-                                ("", "Todas"),
-                                ("lucro", "Em lucro (Dif. líq. > 0)"),
-                                ("prej", "Em prejuízo (Dif. líq. < 0)"),
-                                ("pvp1", "P/VP < 1,0"),
-                                ("bazin", "Abaixo do Teto Bazin"),
-                                ("graham", "Abaixo do Preço Graham"),
-                            ]),
-                        ],
-                        [
-                            ("saldo", "Valor líquido (R$)", "num", "desc"),
-                            ("saldo_bruto", "Valor bruto (R$)", "num", "desc"),
-                            ("inv", "Valor investido (R$)", "num", "desc"),
-                            ("ganho_liq", "Diferença líquida (R$)", "num", "desc"),
-                            ("var_liq_pct", "Diferença líquida (%)", "num", "desc"),
-                            ("ganho_bruto", "Diferença bruta (R$)", "num", "desc"),
-                            ("var_bruto_pct", "Diferença bruta (%)", "num", "desc"),
-                            ("rent_liq_pct", "Rentabilidade líquida (%)", "num", "desc"),
-                            ("rent_bruto_pct", "Rentabilidade bruta (%)", "num", "desc"),
-                            ("peso", "Peso na carteira (%)", "num", "desc"),
-                            ("pl", "P/L", "num", "asc"),
-                            ("pvp", "P/VP", "num", "asc"),
-                            ("roe", "ROE (%)", "num", "desc"),
-                            ("dy", "Dividend Yield (%)", "num", "desc"),
-                            ("ms_bazin", "Margem Bazin 12m (%)", "num", "desc"),
-                            ("ms_graham", "Margem Graham (%)", "num", "desc"),
-                            ("ms_med", "Margem PT Médio 6a (%)", "num", "desc"),
-                            ("ms_proj", "Margem PT Projetivo (%)", "num", "desc"),
-                            ("cotacao", "Cotação atual (R$)", "num", "desc"),
-                            ("pm", "Preço Médio (R$)", "num", "desc"),
-                            ("qtd", "Quantidade", "num", "desc"),
-                            ("lpa", "LPA (R$)", "num", "desc"),
-                            ("vpa", "VPA (R$)", "num", "desc"),
-                            ("dpa12", "DPA 12m (R$)", "num", "desc"),
-                            ("dpa6", "DPA Médio 6a (R$)", "num", "desc"),
-                            ("dpap", "DPA Projetivo (R$)", "num", "desc"),
-                            ("ticker", "Ativo (A-Z)", "str", "asc"),
-                            ("setor", "Setor (A-Z)", "str", "asc"),
-                        ],
-                        def_sort="saldo",
-                        def_dir="desc",
-                    )
-                else:
-                    thead_ac_html = ""
-                    empty_ac_html = ""
-                    tb_acoes = ""
-                    corpo_rv_html = _aviso_vazio("Nenhuma ação na carteira. Use <b>➕ Adicionar Lançamento</b> e escolha <b>Ações</b>.")
 
-                if idx_split_c is not None:
-                    _card_ac_full = html_card_secao_carteira(
-                        "S", "background:rgba(245,158,11,0.14); border:1.5px solid rgba(245,158,11,0.55); color:#fbbf24;",
-                        "Ações", "Ativos", rs_ac["n"], "Valor total", rs_ac["saldo"], rs_ac["var"], rs_ac["rent"], rs_ac["pct"], "",
-                        investido=rs_ac["inv"], modo_liquido=descontar_ir_cart, bl=rs_ac["bl"],
+                    eh_rx_c = cart_rx_vis and (r["ticker"] == cart_rx_tk)
+                    if eh_rx_c:
+                        idx_split_c = idx_c
+                    cls_rx_c = "cart-raiox-row cart-raiox-active" if eh_rx_c else "cart-raiox-row"
+                    rows_c.append(
+                        f"<tr class='{cls_rx_c}' data-cart-raiox-ticker='{html.escape(r['ticker'], quote=True)}' {attrs_c}>"
+                        f"<td><div style='display:flex; align-items:center; gap:10px;'>{logo_c}<div style='min-width:0;'><span style='color:#60a5fa; font-weight:700;'>{html.escape(r['ticker'])}</span>{estrela_c}<br><small style='opacity:0.88;'>{nome_esc_c}</small>{setor_badge_c}</div></div></td>"
+                        f"<td>Qtd: <strong>{_fmt_qtd_cart(r['qtd'])}</strong><br>PM: {_html_pm(r['pm'], cot)}<br>Atual: <strong>R$ {fmt_num(cot)}</strong></td>"
+                        f"<td>Investido: <strong>R$ {fmt_num(r['inv'])}</strong>"
+                        f"<br>Bruto: <strong>R$ {fmt_num(r['saldo_bruto'])}</strong>"
+                        f"<br>Líquido: <strong>R$ {fmt_num(r['saldo_liq'])}</strong>{ir_badge_c}"
+                        f"<br>Dif. bruta: <span style='color:{_cor_sinal_cart(r['ganho_bruto'])}; font-weight:600;'>{_brl_dif_cart(r['ganho_bruto'])}</span> ({_fmt_pct_sinal_cart(r['var_bruto_pct'], 2)})"
+                        f"<br>Dif. líq.: <span style='color:{_cor_sinal_cart(r['ganho_liq'])}; font-weight:600;'>{_brl_dif_cart(r['ganho_liq'])}</span> ({_fmt_pct_sinal_cart(r['var_liq_pct'], 2)})"
+                        f"<br><small>Peso: {fmt_num(pct_cart, 1)}% | Rent. bruta: {_fmt_pct_sinal_cart(r['rent_bruto_pct'], 2)} | Rent. líq.: {_fmt_pct_sinal_cart(r['rent_liq_pct'], 2)}</small></td>"
+                        f"<td>P/L: {_cel_num(pl_v, colorir=False)}<br>P/VP: {pvp_html}<br>ROE: {_cel_num(roe_v, 1, sufixo='%', colorir=False)} | DY: {_cel_num(dy_v, 2, sufixo='%', colorir=False)}</td>"
+                        f"<td>LPA: {_cel_num(lpa_v, 2, 'R$ ', colorir=False)} | VPA: {_cel_num(vpa_v, 2, 'R$ ', colorir=False)}<br>12m: {_cel_num(dpa12_v, 2, 'R$ ', colorir=False)} | 6a: {_cel_num(r.get('dpa_med_6a'), 2, 'R$ ', colorir=False)}<br>Proj: {_cel_num(r.get('dpa_proj'), 2, 'R$ ', colorir=False)}</td>"
+                        f"<td>{html_preco_ms(r['pt_med'], cot, sufixo_6a)}</td>"
+                        f"<td>{html_preco_ms(r['pt_proj'], cot)}</td>"
+                        f"<td>{html_preco_ms(r['pt_bazin'], cot)}</td>"
+                        f"<td>{html_preco_ms(r['graham'], cot)}</td>"
+                        f"{_td_excluir(r['ticker'])}"
+                        "</tr>"
                     )
-                    _hdr_ac_split = re.sub(
-                        r"^<details\b[^>]*><summary class='cart-sec-summary'[^>]*>(.*?)</summary></details>$",
-                        r"<div class='cart-sec-summary cart-acoes-summary'>\1</div>",
-                        _card_ac_full,
-                        flags=re.DOTALL,
-                    )
-                    item_rx_c = itens_acoes_exib[idx_split_c]
-                    _pos_rk_m = next((r.get("pos_ranking") for r in resultados if r["ticker"] == cart_rx_tk and r.get("pos_ranking")), None)
-                    if _pos_rk_m and not item_rx_c.get("pos_ranking"):
-                        item_rx_c = {**item_rx_c, "pos_ranking": _pos_rk_m}
-                    _rows_top_c = ''.join(rows_c[:idx_split_c + 1])
-                    _rows_bot_c = ''.join(rows_c[idx_split_c + 1:])
-                    _bot_disp_css = "" if _rows_bot_c else " style='display:none;'"
+                hdr_inv_vs = "Investido vs Bruto e Líquido"
+                thead_ac_html = (
+                    "<thead><tr>"
+                    "<th>Ativo / Setor</th><th>Posição<br><small>(Qtd | PM | Atual)</small></th>"
+                    f"<th>{hdr_inv_vs}<br><small>(Dif. R$/% | Peso | Rent.)</small></th>"
+                    "<th>Indicadores<br><small>(P/L | P/VP | ROE | DY)</small></th>"
+                    "<th>Dados Base<br><small>(LPA | VPA | DPAs)</small></th>"
+                    "<th>PT Médio (6a) & MS</th><th>PT Projetivo & MS</th>"
+                    "<th>PT Bazin (12m) & MS</th><th>Graham & MS</th>"
+                    "<th class='cart-col-del'>Editar / Excluir</th>"
+                    "</tr></thead>"
+                )
+                empty_ac_html = "<tr class='cart-empty-filter-row' style='display:none;'><td colspan='10' style='text-align:center;padding:18px;color:#94a3b8;'>Nenhuma ação encontrada para o filtro selecionado.</td></tr>"
+                tb_acoes = _html_toolbar_cart(
+                    "acoes",
+                    "Código, empresa ou setor...",
+                    [
+                        ("Setor", "setor", [("", "Todos os setores")] + [(s_o, s_o) for s_o in sorted(setores_ac_disp, key=_norm_txt)]),
+                        ("Situação", "situacao", [
+                            ("", "Todas"),
+                            ("lucro", "Em lucro (Dif. líq. > 0)"),
+                            ("prej", "Em prejuízo (Dif. líq. < 0)"),
+                            ("pvp1", "P/VP < 1,0"),
+                            ("bazin", "Abaixo do Teto Bazin"),
+                            ("graham", "Abaixo do Preço Graham"),
+                        ]),
+                    ],
+                    [
+                        ("saldo", "Valor líquido (R$)", "num", "desc"),
+                        ("saldo_bruto", "Valor bruto (R$)", "num", "desc"),
+                        ("inv", "Valor investido (R$)", "num", "desc"),
+                        ("ganho_liq", "Diferença líquida (R$)", "num", "desc"),
+                        ("var_liq_pct", "Diferença líquida (%)", "num", "desc"),
+                        ("ganho_bruto", "Diferença bruta (R$)", "num", "desc"),
+                        ("var_bruto_pct", "Diferença bruta (%)", "num", "desc"),
+                        ("rent_liq_pct", "Rentabilidade líquida (%)", "num", "desc"),
+                        ("rent_bruto_pct", "Rentabilidade bruta (%)", "num", "desc"),
+                        ("peso", "Peso na carteira (%)", "num", "desc"),
+                        ("pl", "P/L", "num", "asc"),
+                        ("pvp", "P/VP", "num", "asc"),
+                        ("roe", "ROE (%)", "num", "desc"),
+                        ("dy", "Dividend Yield (%)", "num", "desc"),
+                        ("ms_bazin", "Margem Bazin 12m (%)", "num", "desc"),
+                        ("ms_graham", "Margem Graham (%)", "num", "desc"),
+                        ("ms_med", "Margem PT Médio 6a (%)", "num", "desc"),
+                        ("ms_proj", "Margem PT Projetivo (%)", "num", "desc"),
+                        ("cotacao", "Cotação atual (R$)", "num", "desc"),
+                        ("pm", "Preço Médio (R$)", "num", "desc"),
+                        ("qtd", "Quantidade", "num", "desc"),
+                        ("lpa", "LPA (R$)", "num", "desc"),
+                        ("vpa", "VPA (R$)", "num", "desc"),
+                        ("dpa12", "DPA 12m (R$)", "num", "desc"),
+                        ("dpa6", "DPA Médio 6a (R$)", "num", "desc"),
+                        ("dpap", "DPA Projetivo (R$)", "num", "desc"),
+                        ("ticker", "Ativo (A-Z)", "str", "asc"),
+                        ("setor", "Setor (A-Z)", "str", "asc"),
+                    ],
+                    def_sort="saldo",
+                    def_dir="desc",
+                )
+            else:
+                thead_ac_html = ""
+                empty_ac_html = ""
+                tb_acoes = ""
+                corpo_rv_html = _aviso_vazio("Nenhuma ação na carteira. Use <b>➕ Adicionar Lançamento</b> e escolha <b>Ações</b>.")
 
-                    with st.container():
-                        st.markdown("<span class='cart-acoes-card-host' style='display:none;'></span>", unsafe_allow_html=True)
-                        st.markdown(
-                            f"{_hdr_ac_split}{tb_acoes}"
-                            f"<div class='cart-wrap cart-wrap-top'><table class='cart-table cart-table-top' data-cart-resize-key='painel_b3_cart_rv_col_widths_v2'>{thead_ac_html}<tbody>{_rows_top_c}{empty_ac_html}</tbody></table></div>",
-                            unsafe_allow_html=True,
-                        )
-                        with st.container():
-                            st.markdown(
-                                f"<div id='cart-raiox-anchor' data-ticker='{html.escape(cart_rx_tk, quote=True)}'></div>"
-                                "<span class='raiox-indent-host' style='display:none;'></span>",
-                                unsafe_allow_html=True,
-                            )
-                            render_grafico_e_tabela_ativo(
-                                cart_rx_tk,
-                                item_rx_c.get("nome", cart_rx_tk),
-                                base_ativo=item_rx_c,
-                                key_prefix="cart_rx",
-                                modo_score_chave="score_geral",
-                                mostrar_cabecalho=False,
-                                expandir_padrao=False,
-                            )
-                        st.markdown(
-                            f"<div class='cart-wrap cart-wrap-bot'{_bot_disp_css}><table class='cart-table cart-table-bot' data-cart-resize-key='painel_b3_cart_rv_col_widths_v2'><tbody>{_rows_bot_c}</tbody></table></div>",
-                            unsafe_allow_html=True,
-                        )
-                else:
-                    if itens_acoes_exib:
-                        corpo_rv_html = (
-                            f"{tb_acoes}"
-                            f"<div class='cart-wrap'><table class='cart-table' data-cart-resize-key='painel_b3_cart_rv_col_widths_v2'>{thead_ac_html}<tbody>{''.join(rows_c)}{empty_ac_html}</tbody></table></div>"
-                        )
+            if idx_split_c is not None:
+                _card_ac_full = html_card_secao_carteira(
+                    "S", "background:rgba(245,158,11,0.14); border:1.5px solid rgba(245,158,11,0.55); color:#fbbf24;",
+                    "Ações", "Ativos", rs_ac["n"], "Valor total", rs_ac["saldo"], rs_ac["var"], rs_ac["rent"], rs_ac["pct"], "",
+                    investido=rs_ac["inv"], modo_liquido=descontar_ir_cart, bl=rs_ac["bl"],
+                )
+                _hdr_ac_split = re.sub(
+                    r"^<details\b[^>]*><summary class='cart-sec-summary'[^>]*>(.*?)</summary></details>$",
+                    r"<div class='cart-sec-summary cart-acoes-summary'>\1</div>",
+                    _card_ac_full,
+                    flags=re.DOTALL,
+                )
+                item_rx_c = itens_acoes_exib[idx_split_c]
+                _pos_rk_m = next((r.get("pos_ranking") for r in resultados if r["ticker"] == cart_rx_tk and r.get("pos_ranking")), None)
+                if _pos_rk_m and not item_rx_c.get("pos_ranking"):
+                    item_rx_c = {**item_rx_c, "pos_ranking": _pos_rk_m}
+                _rows_top_c = ''.join(rows_c[:idx_split_c + 1])
+                _rows_bot_c = ''.join(rows_c[idx_split_c + 1:])
+                _bot_disp_css = "" if _rows_bot_c else " style='display:none;'"
+
+                with st.container():
+                    st.markdown("<span class='cart-acoes-card-host' style='display:none;'></span>", unsafe_allow_html=True)
                     st.markdown(
-                        html_card_secao_carteira(
-                            "S", "background:rgba(245,158,11,0.14); border:1.5px solid rgba(245,158,11,0.55); color:#fbbf24;",
-                            "Ações", "Ativos", rs_ac["n"], "Valor total", rs_ac["saldo"], rs_ac["var"], rs_ac["rent"], rs_ac["pct"], corpo_rv_html,
-                            investido=rs_ac["inv"], modo_liquido=descontar_ir_cart, bl=rs_ac["bl"],
-                        ),
+                        f"{_hdr_ac_split}{tb_acoes}"
+                        f"<div class='cart-wrap cart-wrap-top'><table class='cart-table cart-table-top' data-cart-resize-key='painel_b3_cart_rv_col_widths_v2'>{thead_ac_html}<tbody>{_rows_top_c}{empty_ac_html}</tbody></table></div>",
                         unsafe_allow_html=True,
                     )
-
-            _render_cart_acoes_raiox()
+                    with st.container():
+                        st.markdown(
+                            f"<div id='cart-raiox-anchor' data-ticker='{html.escape(cart_rx_tk, quote=True)}'></div>"
+                            "<span class='raiox-indent-host' style='display:none;'></span>",
+                            unsafe_allow_html=True,
+                        )
+                        render_grafico_e_tabela_ativo(
+                            cart_rx_tk,
+                            item_rx_c.get("nome", cart_rx_tk),
+                            base_ativo=item_rx_c,
+                            key_prefix="cart_rx",
+                            modo_score_chave="score_geral",
+                            mostrar_cabecalho=False,
+                            expandir_padrao=False,
+                        )
+                    st.markdown(
+                        f"<div class='cart-wrap cart-wrap-bot'{_bot_disp_css}><table class='cart-table cart-table-bot' data-cart-resize-key='painel_b3_cart_rv_col_widths_v2'><tbody>{_rows_bot_c}</tbody></table></div>",
+                        unsafe_allow_html=True,
+                    )
+            else:
+                if itens_acoes_exib:
+                    corpo_rv_html = (
+                        f"{tb_acoes}"
+                        f"<div class='cart-wrap'><table class='cart-table' data-cart-resize-key='painel_b3_cart_rv_col_widths_v2'>{thead_ac_html}<tbody>{''.join(rows_c)}{empty_ac_html}</tbody></table></div>"
+                    )
+                st.markdown(
+                    html_card_secao_carteira(
+                        "S", "background:rgba(245,158,11,0.14); border:1.5px solid rgba(245,158,11,0.55); color:#fbbf24;",
+                        "Ações", "Ativos", rs_ac["n"], "Valor total", rs_ac["saldo"], rs_ac["var"], rs_ac["rent"], rs_ac["pct"], corpo_rv_html,
+                        investido=rs_ac["inv"], modo_liquido=descontar_ir_cart, bl=rs_ac["bl"],
+                    ),
+                    unsafe_allow_html=True,
+                )
 
             # --------------- FIIs, ETFs e BDRs / CRIPTOMOEDAS (tabela leve) ---------------
             _BADGE_CLASSE = {
@@ -19951,85 +17590,7 @@ with tab3:
 
             with st.expander("🧭 Assistente de Aporte Inteligente — Sugestão de Onde Aportar este Mês", expanded=False):
                 st.markdown(
-                    "<span class='ap-ctrl-anchor' style='display:none;'></span>"
-                    "<style>"
-                    "div[data-testid='stElementContainer']:has(.ap-ctrl-anchor),"
-                    "div.element-container:has(.ap-ctrl-anchor),"
-                    "div[data-testid='stExpander']:has(.ap-ctrl-anchor) div[data-testid='stElementContainer']:has(> div[data-testid='stMarkdownContainer'] > style),"
-                    "div[data-testid='stExpander']:has(.ap-ctrl-anchor) div.element-container:has(style:only-child){"
-                    "display:none!important;margin:0!important;padding:0!important;height:0!important;}"
-                    "div[data-testid='stExpander']:has(.ap-ctrl-anchor) div[data-testid='stExpanderDetails']{"
-                    "padding:16px 16px 22px 16px!important;}"
-                    "div[data-testid='stExpander']:has(.ap-ctrl-anchor) div[data-testid='stExpanderDetails'] > div[data-testid='stVerticalBlock']{"
-                    "gap:16px!important;row-gap:16px!important;margin:0!important;padding:0!important;}"
-                    "div[data-testid='stExpander']:has(.ap-ctrl-anchor) div[data-testid='stExpanderDetails'] > div[data-testid='stVerticalBlock'] > div[data-testid='stElementContainer'],"
-                    "div[data-testid='stExpander']:has(.ap-ctrl-anchor) div[data-testid='stExpanderDetails'] > div[data-testid='stVerticalBlock'] > div[data-testid='stHorizontalBlock']{"
-                    "margin-top:0!important;margin-bottom:0!important;}"
-                    "div[data-testid='stExpander']:has(.ap-ctrl-anchor) div[data-testid='stMarkdownContainer']{"
-                    "margin-bottom:0!important;}"
-                    "div[data-testid='stHorizontalBlock']:has(.ap-ctrl-card){align-items:stretch!important;}"
-                    "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card){"
-                    "background:linear-gradient(155deg, rgba(22,36,68,0.48) 0%, rgba(10,14,24,0.96) 100%)!important;"
-                    "border:1px solid rgba(59,130,246,0.28)!important;border-radius:13px!important;"
-                    "padding:12px 16px!important;min-height:96px!important;height:100%!important;"
-                    "box-shadow:0 4px 16px rgba(0,0,0,0.26)!important;}"
-                    "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) [data-testid='stVerticalBlock']{gap:6px!important;}"
-                    "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) [data-testid='stNumberInput'] label p{"
-                    "color:#f1f5f9!important;font-size:13.5px!important;font-weight:600!important;}"
-                    "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) div[data-baseweb='input']{"
-                    "background:rgba(9,15,28,0.88)!important;border:1px solid rgba(59,130,246,0.32)!important;"
-                    "border-radius:9px!important;color:#f8fafc!important;}"
-                    "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) div[data-baseweb='input'] input{"
-                    "color:#f8fafc!important;font-weight:600!important;font-size:14.5px!important;}"
-                    "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) button[data-testid='stNumberInputStepDown'],"
-                    "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) button[data-testid='stNumberInputStepUp']{"
-                    "background:rgba(30,58,138,0.32)!important;color:#93c5fd!important;border-left:1px solid rgba(59,130,246,0.22)!important;}"
-                    "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) button[data-testid='stNumberInputStepDown']:hover,"
-                    "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) button[data-testid='stNumberInputStepUp']:hover{"
-                    "background:rgba(37,99,235,0.45)!important;color:#ffffff!important;}"
-                    "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) div[role='radiogroup']{"
-                    "display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:10px!important;padding-top:8px!important;width:100%!important;}"
-                    "@media(max-width:760px){div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) div[role='radiogroup']{grid-template-columns:1fr!important;}}"
-                    "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) div[role='radiogroup'] > label{"
-                    "background:rgba(15,23,42,0.72)!important;border:1px solid rgba(148,163,184,0.22)!important;border-radius:11px!important;"
-                    "padding:10px 14px!important;margin:0!important;min-height:46px!important;width:100%!important;box-sizing:border-box!important;"
-                    "display:flex!important;align-items:center!important;gap:9px!important;cursor:pointer!important;transition:all 0.16s ease!important;}"
-                    "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) div[role='radiogroup'] > label:hover{"
-                    "background:rgba(22,38,72,0.68)!important;border-color:rgba(59,130,246,0.55)!important;}"
-                    "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) div[role='radiogroup'] > label:has(input:checked){"
-                    "background:linear-gradient(135deg, rgba(29,78,216,0.28) 0%, rgba(12,24,52,0.92) 100%)!important;"
-                    "border:1.5px solid #2563eb!important;box-shadow:0 0 14px rgba(37,99,235,0.38)!important;}"
-                    "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) div[role='radiogroup'] > label p{"
-                    "color:#e2e8f0!important;font-size:13px!important;font-weight:500!important;display:inline-flex!important;align-items:center!important;gap:9px!important;margin:0!important;line-height:1.25!important;}"
-                    "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) div[role='radiogroup'] > label:has(input:checked) p{"
-                    "color:#ffffff!important;font-weight:600!important;}"
-                    "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) div[role='radiogroup'] > label p::before{"
-                    "content:'';display:inline-block;width:17px;height:17px;flex-shrink:0;background-repeat:no-repeat;background-position:center;background-size:contain;opacity:0.92;}"
-                    "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) div[role='radiogroup'] > label:nth-of-type(1) p::before{"
-                    "background-image:url('data:image/svg+xml;utf8,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%2217%22 height=%2217%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23e2e8f0%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22><rect x=%222%22 y=%227%22 width=%2220%22 height=%2214%22 rx=%222%22/><path d=%22M16 7V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v2%22/><path d=%22M2 13h20%22/></svg>');}"
-                    "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) div[role='radiogroup'] > label:nth-of-type(2) p::before{"
-                    "background-image:url('data:image/svg+xml;utf8,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%2217%22 height=%2217%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23e2e8f0%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22><polygon points=%2212 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2%22/></svg>');}"
-                    "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) div[role='radiogroup'] > label:nth-of-type(3) p::before{"
-                    "background-image:url('data:image/svg+xml;utf8,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%2217%22 height=%2217%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23e2e8f0%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22><path d=%22M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z%22/><path d=%22m9 12 2 2 4-4%22/></svg>');}"
-                    "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) div[role='radiogroup'] > label:nth-of-type(4) p::before{"
-                    "background-image:url('data:image/svg+xml;utf8,<svg xmlns=%22http://www.w3.org/2000/svg%22 width=%2217%22 height=%2217%22 viewBox=%220 0 24 24%22 fill=%22none%22 stroke=%22%23e2e8f0%22 stroke-width=%222%22 stroke-linecap=%22round%22 stroke-linejoin=%22round%22><line x1=%224%22 y1=%226%22 x2=%2220%22 y2=%226%22/><line x1=%224%22 y1=%2212%22 x2=%2220%22 y2=%2212%22/><line x1=%224%22 y1=%2218%22 x2=%2220%22 y2=%2218%22/><circle cx=%229%22 cy=%226%22 r=%222%22 fill=%22%230f172a%22/><circle cx=%2215%22 cy=%2212%22 r=%222%22 fill=%22%230f172a%22/><circle cx=%229%22 cy=%2218%22 r=%222%22 fill=%22%230f172a%22/></svg>');}"
-                    "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) div[role='radiogroup'] label > div:first-child{"
-                    "border-color:rgba(148,163,184,0.55)!important;background:transparent!important;flex-shrink:0!important;}"
-                    "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) div[role='radiogroup'] label:has(input:checked) > div:first-child{"
-                    "border-color:#2563eb!important;background:#2563eb!important;box-shadow:0 0 10px rgba(37,99,235,0.65)!important;}"
-                    "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) div[role='radiogroup'] label:has(input:checked) > div:first-child > div{"
-                    "background-color:#ffffff!important;}"
-                    "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) [data-testid='stMultiSelect'] label p{"
-                    "color:#f1f5f9!important;font-size:13.5px!important;font-weight:600!important;}"
-                    "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) [data-testid='stMultiSelect'] div[data-baseweb='select']>div{"
-                    "background:rgba(9,15,28,0.88)!important;border:1px solid rgba(59,130,246,0.34)!important;border-radius:9px!important;color:#f8fafc!important;}"
-                    "div[data-testid='stVerticalBlockBorderWrapper']:has(.ap-ctrl-card) [data-baseweb='tag']{"
-                    "background:rgba(37,99,235,0.28)!important;border:1px solid rgba(96,165,250,0.55)!important;color:#f8fafc!important;border-radius:7px!important;}"
-                    "div[data-testid='stElementContainer']:has(input[aria-label='ap_manual_paste_bridge_input']),"
-                    "div.element-container:has(input[aria-label='ap_manual_paste_bridge_input']){"
-                    "position:fixed!important;left:-9999px!important;top:0!important;width:1px!important;height:1px!important;"
-                    "opacity:0!important;pointer-events:none!important;overflow:hidden!important;margin:0!important;padding:0!important;}"
-                    "</style>",
+                    carregar_html("aporte_controles"),
                     unsafe_allow_html=True,
                 )
                 op_origem_ap = [
@@ -20241,64 +17802,7 @@ with tab3:
                                 st.button("🧹 Limpar lista", key="btn_limpar_ap_manual", use_container_width=True, on_click=_limpar_ap_manual)
 
                     _usa_st_html_apm = hasattr(st, "html") and "unsafe_allow_javascript" in inspect.signature(st.html).parameters
-                    _js_ap_manual_paste = """
-                    <script>
-                    (function() {
-                        const pWin = __USE_PARENT__ ? window.parent : window;
-                        const pDoc = pWin.document;
-                        if (pWin.__apManualPasteHandlerAttached) return;
-                        pWin.__apManualPasteHandlerAttached = true;
-
-                        pDoc.addEventListener("paste", function(e) {
-                            const ms = e.target && e.target.closest ? e.target.closest('div[data-testid="stMultiSelect"]') : null;
-                            if (!ms) return;
-                            const wrap = ms.closest('[data-testid="stVerticalBlockBorderWrapper"]');
-                            const ehManualAp = !!(wrap && wrap.querySelector('.ap-manual-ms-host'));
-                            if (!ehManualAp) {
-                                const lbl = ms.querySelector('[data-testid="stWidgetLabel"], label');
-                                const lblTxt = lbl ? (lbl.innerText || lbl.textContent || "") : "";
-                                const inpMs = ms.querySelector('input');
-                                const ariaMs = inpMs ? (inpMs.getAttribute("aria-label") || "") : "";
-                                if (lblTxt.indexOf("Selecione as ações em que deseja investir") === -1 && ariaMs.indexOf("Selecione as ações em que deseja investir") === -1) return;
-                            }
-
-                            const cd = e.clipboardData || pWin.clipboardData;
-                            const pasted = cd ? (cd.getData("text") || "") : "";
-                            if (!pasted) return;
-
-                            const upperClean = pasted.toUpperCase().replace(/\\.SA\\b/g, "");
-                            const tokens = upperClean.split(/[\\s,;|\\t\\r\\n/\\\\\\-]+/).filter(Boolean);
-                            const tickerMatches = upperClean.match(/[A-Z]{4}\\d{1,2}/g) || [];
-                            const multiOuSep = tokens.length >= 2 || tickerMatches.length >= 2 || (tokens.length === 1 && /[,;\\r\\n\\-]|\\.SA\\b/i.test(pasted)) || (tickerMatches.length === 1 && upperClean.trim().length > 6);
-                            if (!multiOuSep) return;
-
-                            e.preventDefault();
-                            e.stopPropagation();
-                            if (typeof e.stopImmediatePropagation === "function") e.stopImmediatePropagation();
-
-                            if (e.target && e.target.blur) {
-                                try { e.target.blur(); } catch (err) {}
-                            }
-
-                            const inp = pDoc.querySelector('input[aria-label="ap_manual_paste_bridge_input"]');
-                            if (!inp) return;
-                            const payload = pasted.replace(/[\\r\\n\\t]+/g, " ").trim() + "|" + Date.now();
-                            const setter = Object.getOwnPropertyDescriptor(pWin.HTMLInputElement.prototype, "value").set;
-                            try { inp.focus({ preventScroll: true }); } catch (err) {}
-                            setter.call(inp, payload);
-                            inp.dispatchEvent(new Event("input", { bubbles: true }));
-                            inp.dispatchEvent(new Event("change", { bubbles: true }));
-                            setTimeout(function() {
-                                const evInit = { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true };
-                                inp.dispatchEvent(new KeyboardEvent("keydown", evInit));
-                                inp.dispatchEvent(new KeyboardEvent("keypress", evInit));
-                                inp.dispatchEvent(new KeyboardEvent("keyup", evInit));
-                                inp.dispatchEvent(new FocusEvent("blur", { bubbles: true }));
-                            }, 50);
-                        }, true);
-                    })();
-                    </script>
-                    """.replace("__USE_PARENT__", "false" if _usa_st_html_apm else "true")
+                    _js_ap_manual_paste = carregar_js("aporte_manual_colar").replace("__USE_PARENT__", "false" if _usa_st_html_apm else "true")
                     if _usa_st_html_apm:
                         st.html(_js_ap_manual_paste, unsafe_allow_javascript=True)
                     else:
@@ -20797,775 +18301,18 @@ _payload_cart_js = (
     .replace("\u2028", "\\u2028")
     .replace("\u2029", "\\u2029")
 )
-_html_bolinhas_ia = f"""
-<!DOCTYPE html>
-<html>
-<body style="margin:0;padding:0;background:transparent;overflow:hidden;font-family:system-ui,-apple-system,sans-serif;">
-<div style="display:flex; flex-direction:column; align-items:center; justify-content:center; gap:4px; margin-top:2px;">
-  <div style="display:flex; align-items:center; justify-content:center; gap:14px;">
-    <button id="btn-copiar-ia-b3" type="button"
-      title="Copiar análise completa dos {_qtd_itens_ia_ranking} ativos (como foi feito o rankeamento das ações)"
-      style="width:36px; height:36px; border-radius:50%; border:1.5px solid rgba(255,255,255,0.18);
-             background:#27272a;
-             color:#f4f4f5; font-size:16px; cursor:pointer; display:inline-flex;
-             align-items:center; justify-content:center; box-shadow:0 2px 8px rgba(0,0,0,0.35);
-             transition:transform 0.12s ease, background 0.15s ease, border-color 0.15s ease;">
-      🤖
-    </button>
-    <button id="btn-copiar-cart-b3" type="button"
-      title="Copiar explicação matemática completa de todas as contas feitas na Minha Carteira (Patrimônio, Lucro, Proventos, Rentabilidade, Evolução e Rosca)"
-      style="width:36px; height:36px; border-radius:50%; border:1.5px solid rgba(59,130,246,0.52);
-             background:#172554;
-             color:#f4f4f5; font-size:16px; cursor:pointer; display:inline-flex;
-             align-items:center; justify-content:center; box-shadow:0 2px 8px rgba(37,99,235,0.35);
-             transition:transform 0.12s ease, background 0.15s ease, border-color 0.15s ease;">
-      🧮
-    </button>
-  </div>
-  <span id="lbl-copiar-ia-b3" style="font-size:11px; color:#4ade80; font-weight:600; min-height:14px; text-align:center;"></span>
-</div>
-<script>
-(function() {{
-  const txtRank = {_payload_ia_js};
-  const txtCart = {_payload_cart_js};
-  const btnRank = document.getElementById("btn-copiar-ia-b3");
-  const btnCart = document.getElementById("btn-copiar-cart-b3");
-  const lbl = document.getElementById("lbl-copiar-ia-b3");
-
-  async function copiarTexto(txt) {{
-    let ok = false;
-    try {{
-      if (navigator && navigator.clipboard && navigator.clipboard.writeText) {{
-        await navigator.clipboard.writeText(txt);
-        ok = true;
-      }}
-    }} catch (e1) {{}}
-    if (!ok) {{
-      try {{
-        const ta = document.createElement("textarea");
-        ta.value = txt;
-        ta.setAttribute("readonly", "");
-        ta.style.position = "fixed";
-        ta.style.left = "-9999px";
-        ta.style.top = "0";
-        document.body.appendChild(ta);
-        ta.focus();
-        ta.select();
-        ta.setSelectionRange(0, txt.length);
-        ok = document.execCommand("copy");
-        document.body.removeChild(ta);
-      }} catch (e2) {{}}
-    }}
-    if (!ok) {{
-      try {{
-        if (window.parent && window.parent.navigator && window.parent.navigator.clipboard && window.parent.navigator.clipboard.writeText) {{
-          await window.parent.navigator.clipboard.writeText(txt);
-          ok = true;
-        }}
-      }} catch (e3) {{}}
-    }}
-    if (!ok) {{
-      try {{
-        const pDoc = window.parent && window.parent.document;
-        if (pDoc) {{
-          const taP = pDoc.createElement("textarea");
-          taP.value = txt;
-          taP.style.position = "fixed";
-          taP.style.left = "-9999px";
-          pDoc.body.appendChild(taP);
-          taP.focus();
-          taP.select();
-          ok = pDoc.execCommand("copy");
-          pDoc.body.removeChild(taP);
-        }}
-      }} catch (e4) {{}}
-    }}
-    return ok;
-  }}
-
-  function bindBtn(btn, txt, origIcon, origBg, origBd, okMsg) {{
-    if (!btn) return;
-    btn.addEventListener("click", async function() {{
-      const ok = await copiarTexto(txt);
-      if (ok) {{
-        btn.textContent = "✓";
-        btn.style.background = "linear-gradient(135deg, #16a34a, #22c55e)";
-        btn.style.borderColor = "#4ade80";
-        if (lbl) {{
-          lbl.style.color = "#4ade80";
-          lbl.textContent = okMsg;
-        }}
-        setTimeout(function() {{
-          btn.textContent = origIcon;
-          btn.style.background = origBg;
-          btn.style.borderColor = origBd;
-          if (lbl) lbl.textContent = "";
-        }}, 2800);
-      }} else if (lbl) {{
-        lbl.style.color = "#f87171";
-        lbl.textContent = "Erro ao copiar";
-      }}
-    }});
-  }}
-
-  bindBtn(btnRank, txtRank, "🤖", "#27272a", "rgba(255,255,255,0.18)", "Ranking copiado ({_qtd_itens_ia_ranking} ativos)!");
-  bindBtn(btnCart, txtCart, "🧮", "#172554", "rgba(59,130,246,0.52)", "Contas da Carteira copiadas!");
-}})();
-</script>
-</body>
-</html>
-"""
+_html_bolinhas_ia = renderizar_documento("bolinhas_ia", {"QTD_ITENS_IA": _qtd_itens_ia_ranking, "PAYLOAD_IA_JS": _payload_ia_js, "PAYLOAD_CART_JS": _payload_cart_js})
 with slot_copiar_ia:
     components.html(_html_bolinhas_ia, height=58)
 
 
 st.markdown(
-    "<style>"
-    ".js-plotly-plot .plotly .modebar{top:-2px!important;right:4px!important;background:transparent!important;}"
-    ".tv-measure-overlay{position:absolute;inset:0;pointer-events:none;z-index:60;overflow:visible;}"
-    ".tv-measure-svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none;}"
-    ".tv-measure-pill-btn{position:absolute;bottom:2px;right:6px;z-index:66;pointer-events:auto;"
-    "padding:2px 8px;border-radius:6px;font-size:10.5px;font-weight:600;cursor:pointer;user-select:none;"
-    "background:rgba(30,41,59,0.78);color:#cbd5e1;border:1px solid rgba(148,163,184,0.35);"
-    "backdrop-filter:blur(4px);transition:all 0.15s ease;}"
-    ".tv-measure-pill-btn:hover{border-color:#60a5fa;color:#ffffff;}"
-    ".tv-measure-pill-btn.armed{background:#2563eb;color:#ffffff;border-color:#60a5fa;}"
-    ".tv-measure-card{position:absolute;pointer-events:auto;padding:7px 11px;border-radius:7px;"
-    "color:#ffffff;font-family:system-ui,-apple-system,sans-serif;font-size:12px;line-height:1.38;"
-    "font-weight:600;box-shadow:0 6px 18px rgba(0,0,0,0.45);white-space:nowrap;z-index:68;user-select:none;}"
-    ".tv-measure-card-head{display:flex;align-items:center;justify-content:space-between;gap:10px;}"
-    ".tv-measure-close{cursor:pointer;font-size:13px;line-height:1;opacity:0.85;padding:0 2px;}"
-    ".tv-measure-close:hover{opacity:1;}"
-    ".tv-measure-tag{position:absolute;pointer-events:none;padding:1px 6px;border-radius:4px;"
-    "font-size:10.5px;font-weight:700;color:#ffffff;white-space:nowrap;box-shadow:0 2px 6px rgba(0,0,0,0.35);z-index:62;}"
-    "</style>",
+    carregar_css("grafico_modebar"),
     unsafe_allow_html=True,
 )
 
 _usa_st_html_m = hasattr(st, "html") and "unsafe_allow_javascript" in inspect.signature(st.html).parameters
-_js_chart_measure = """
-<script>
-(function() {
-    const pWin = __USE_PARENT__ ? window.parent : window;
-    const pDoc = pWin.document;
-    const SVG_NS = "http://www.w3.org/2000/svg";
-
-    function fmtNumBr(v, dec) {
-        if (!Number.isFinite(v)) return "—";
-        return v.toLocaleString("pt-BR", { minimumFractionDigits: dec, maximumFractionDigits: dec });
-    }
-
-    function isCartesianPlot(gd) {
-        if (!gd || !gd._fullLayout) return false;
-        const xa = gd._fullLayout.xaxis;
-        const ya = gd._fullLayout.yaxis;
-        return !!(xa && ya && (typeof xa.c2p === "function" || Array.isArray(xa.range)));
-    }
-
-    function getDragEl(gd) {
-        return gd.querySelector(".nsewdrag") || gd.querySelector("rect.drag") || gd;
-    }
-
-    function axisD2C(ax, d) {
-        if (typeof ax.d2c === "function") return ax.d2c(d);
-        if (ax.type === "log") return Math.log10(Number(d));
-        if (ax.type === "date") return new Date(d).getTime();
-        return Number(d);
-    }
-
-    function axisC2D(ax, c) {
-        if (ax.type === "log") return Math.pow(10, c);
-        if (typeof ax.c2d === "function") return ax.c2d(c);
-        return c;
-    }
-
-    function toPxX(ax, c, width) {
-        if (typeof ax.c2p === "function") return ax.c2p(c);
-        const r0 = axisD2C(ax, ax.range[0]);
-        const r1 = axisD2C(ax, ax.range[1]);
-        const len = ax._length || width || 1;
-        return ((c - r0) / (r1 - r0 || 1)) * len;
-    }
-
-    function toPxY(ax, c, height) {
-        if (typeof ax.c2p === "function") return ax.c2p(c);
-        const r0 = axisD2C(ax, ax.range[0]);
-        const r1 = axisD2C(ax, ax.range[1]);
-        const len = ax._length || height || 1;
-        return len - ((c - r0) / (r1 - r0 || 1)) * len;
-    }
-
-    function toCoordX(ax, px, width) {
-        if (typeof ax.p2c === "function") return ax.p2c(px);
-        const r0 = axisD2C(ax, ax.range[0]);
-        const r1 = axisD2C(ax, ax.range[1]);
-        const len = ax._length || width || 1;
-        return r0 + (px / len) * (r1 - r0);
-    }
-
-    function toCoordY(ax, py, height) {
-        if (typeof ax.p2c === "function") return ax.p2c(py);
-        const r0 = axisD2C(ax, ax.range[0]);
-        const r1 = axisD2C(ax, ax.range[1]);
-        const len = ax._length || height || 1;
-        return r1 - (py / len) * (r1 - r0);
-    }
-
-    function formatXDisplay(ax, pt) {
-        if (pt.rawLabel !== undefined) return String(pt.rawLabel);
-        if (ax.type === "category") {
-            const cats = ax._categories || [];
-            const idx = Math.max(0, Math.min(cats.length - 1, Math.round(pt.cx)));
-            return cats[idx] !== undefined ? String(cats[idx]) : "";
-        }
-        if (ax.type === "date") {
-            const raw = pt.rawX !== undefined ? String(pt.rawX) : String(axisC2D(ax, pt.cx) || "");
-            const m = raw.match(/^(\\d{4})-(\\d{2})-(\\d{2})(?:[T\\s](\\d{2}):(\\d{2}))?/);
-            if (m) {
-                const base = m[3] + "/" + m[2] + "/" + m[1];
-                return (m[4] && m[5] && !(m[4] === "00" && m[5] === "00")) ? (base + " " + m[4] + ":" + m[5]) : base;
-            }
-            return raw;
-        }
-        return fmtNumBr(Number(axisC2D(ax, pt.cx)), 2);
-    }
-
-    function pointFromEvent(gd, e) {
-        const dragEl = getDragEl(gd);
-        const rect = dragEl.getBoundingClientRect();
-        const px = Math.max(0, Math.min(rect.width, e.clientX - rect.left));
-        const py = Math.max(0, Math.min(rect.height, e.clientY - rect.top));
-        const xa = gd._fullLayout.xaxis;
-        const ya = gd._fullLayout.yaxis;
-
-        let bestPt = null;
-        let bestDist = Infinity;
-        const calcArr = gd.calcdata || [];
-        const dataArr = gd.data || [];
-        const visibleCnt = dataArr.filter(function(t) { return t && t.visible !== false && t.visible !== "legendonly" && t.hoverinfo !== "skip"; }).length;
-        const maxDy = visibleCnt <= 1 ? 36 : 22;
-
-        for (let ti = 0; ti < calcArr.length; ti++) {
-            const tr = dataArr[ti];
-            const pts = calcArr[ti];
-            if (!tr || !pts || !pts.length) continue;
-            if (tr.visible === false || tr.visible === "legendonly" || tr.type === "pie" || tr.hoverinfo === "skip") continue;
-            const rawXs = Array.isArray(tr.x) ? tr.x : null;
-            const rawCd = Array.isArray(tr.customdata) ? tr.customdata : null;
-            const rawTxts = Array.isArray(tr.text) ? tr.text : null;
-
-            for (let i = 0; i < pts.length; i++) {
-                const cpt = pts[i];
-                if (!cpt) continue;
-                const ptCx = cpt.x;
-                const ptCy = Number.isFinite(cpt.close) ? cpt.close : (Number.isFinite(cpt.c) ? cpt.c : cpt.y);
-                if (!Number.isFinite(ptCx) || !Number.isFinite(ptCy)) continue;
-
-                const ptPx = toPxX(xa, ptCx, rect.width);
-                const ptPy = toPxY(ya, ptCy, rect.height);
-                const dx = ptPx - px;
-                const dy = ptPy - py;
-                if (Math.abs(dy) <= maxDy && Math.abs(dx) <= 24) {
-                    const dist = Math.hypot(dx, dy);
-                    if (dist < bestDist) {
-                        bestDist = dist;
-                        const valYNum = Number(axisC2D(ya, ptCy));
-                        let rawLabel = undefined;
-                        let rawTs = undefined;
-                        if (rawCd && Array.isArray(rawCd[i]) && typeof rawCd[i][0] === "string") {
-                            rawLabel = rawCd[i][0];
-                            if (rawCd[i].length >= 3 && Number.isFinite(Number(rawCd[i][2]))) {
-                                rawTs = Number(rawCd[i][2]);
-                            }
-                        } else if (rawTxts && typeof rawTxts[i] === "string") {
-                            rawLabel = rawTxts[i];
-                        }
-                        bestPt = {
-                            cx: ptCx,
-                            cy: ptCy,
-                            valY: Number.isFinite(valYNum) ? valYNum : ptCy,
-                            rawX: rawXs ? rawXs[i] : undefined,
-                            rawLabel: rawLabel,
-                            rawTs: rawTs,
-                            idx: i,
-                            traceIdx: ti,
-                            snapped: true
-                        };
-                    }
-                }
-            }
-        }
-
-        if (bestPt) return bestPt;
-
-        const cx = toCoordX(xa, px, rect.width);
-        const cy = toCoordY(ya, py, rect.height);
-        const valY = Number(axisC2D(ya, cy));
-        let fbLabel = undefined;
-        let fbTs = undefined;
-        const tr0 = dataArr[0];
-        if (tr0 && Array.isArray(tr0.customdata) && tr0.customdata.length) {
-            const idxF = Math.max(0, Math.min(tr0.customdata.length - 1, Math.round(cx)));
-            const rowCd = tr0.customdata[idxF];
-            if (Array.isArray(rowCd) && typeof rowCd[0] === "string") {
-                fbLabel = rowCd[0];
-                if (rowCd.length >= 3 && Number.isFinite(Number(rowCd[2]))) fbTs = Number(rowCd[2]);
-            }
-        }
-        return {
-            cx: cx,
-            cy: cy,
-            valY: Number.isFinite(valY) ? valY : cy,
-            rawX: undefined,
-            rawLabel: fbLabel,
-            rawTs: fbTs,
-            idx: null,
-            traceIdx: null,
-            snapped: false
-        };
-    }
-
-    function svgEl(tag, attrs) {
-        const el = pDoc.createElementNS(SVG_NS, tag);
-        if (attrs) {
-            Object.keys(attrs).forEach(function(k) {
-                el.setAttribute(k, String(attrs[k]));
-            });
-        }
-        return el;
-    }
-
-    function updateToolbarBtn(gd) {
-        if (!gd) return;
-        const btn = gd.querySelector(".tv-measure-pill-btn");
-        if (!btn) return;
-        const armed = !!gd.__measureArmed;
-        const active = !!(gd.__measureState && gd.__measureState.state === "measuring");
-        if (armed || active) {
-            btn.classList.add("armed");
-            btn.textContent = "📏 Medindo... (arraste ou clique 2 pts)";
-        } else {
-            btn.classList.remove("armed");
-            btn.textContent = "📏 Medir (Shift+Arrastar)";
-        }
-    }
-
-    function clearMeasure(gd) {
-        if (!gd) return;
-        gd.__measureState = null;
-        gd.__measureArmed = false;
-        const ov = gd.querySelector(".tv-measure-overlay");
-        if (ov) ov.replaceChildren();
-        if (pWin.__activeMeasuringGd === gd) {
-            pWin.__activeMeasuringGd = null;
-        }
-        updateToolbarBtn(gd);
-    }
-
-    function renderMeasure(gd) {
-        if (!gd || !isCartesianPlot(gd)) return;
-        updateToolbarBtn(gd);
-        const stM = gd.__measureState;
-        let ov = gd.querySelector(".tv-measure-overlay");
-        if (!stM || !stM.p1 || !stM.p2) {
-            if (ov) ov.replaceChildren();
-            return;
-        }
-        if (!ov) {
-            if (getComputedStyle(gd).position === "static") {
-                gd.style.position = "relative";
-            }
-            ov = pDoc.createElement("div");
-            ov.className = "tv-measure-overlay";
-            gd.appendChild(ov);
-        }
-
-        const dragEl = getDragEl(gd);
-        const gdRect = gd.getBoundingClientRect();
-        const dragRect = dragEl.getBoundingClientRect();
-        if (!dragRect.width || !dragRect.height) return;
-
-        const offL = dragRect.left - gdRect.left;
-        const offT = dragRect.top - gdRect.top;
-        const xa = gd._fullLayout.xaxis;
-        const ya = gd._fullLayout.yaxis;
-
-        const px1 = Math.max(0, Math.min(dragRect.width, toPxX(xa, stM.p1.cx, dragRect.width)));
-        const py1 = Math.max(0, Math.min(dragRect.height, toPxY(ya, stM.p1.cy, dragRect.height)));
-        const px2 = Math.max(0, Math.min(dragRect.width, toPxX(xa, stM.p2.cx, dragRect.width)));
-        const py2 = Math.max(0, Math.min(dragRect.height, toPxY(ya, stM.p2.cy, dragRect.height)));
-
-        const x1 = offL + px1;
-        const y1 = offT + py1;
-        const x2 = offL + px2;
-        const y2 = offT + py2;
-
-        const rx = Math.min(x1, x2);
-        const ry = Math.min(y1, y2);
-        const rw = Math.max(1, Math.abs(x2 - x1));
-        const rh = Math.max(1, Math.abs(y2 - y1));
-
-        const v1 = stM.p1.valY;
-        const v2 = stM.p2.valY;
-        const diff = v2 - v1;
-        const pref = ya.tickprefix || "";
-        const suf = ya.ticksuffix || "";
-
-        let pct = 0;
-        if (suf === "%") {
-            const base1 = 1 + (v1 / 100);
-            pct = base1 > 0.0001 ? (((1 + (v2 / 100)) / base1) - 1) * 100 : diff;
-        } else {
-            pct = Math.abs(v1) > 1e-9 ? (diff / Math.abs(v1)) * 100 : 0;
-        }
-
-        const ehAlta = diff >= 0;
-        const corMain = ehAlta ? "#16a34a" : "#e11d48";
-        const corStroke = ehAlta ? "rgba(34, 197, 94, 0.90)" : "rgba(244, 63, 94, 0.90)";
-        const corFill = ehAlta ? "rgba(34, 197, 94, 0.18)" : "rgba(244, 63, 94, 0.18)";
-        const sinalD = diff > 0 ? "+" : "";
-        const sinalP = pct > 0 ? "+" : "";
-
-        const v1Fmt = pref + fmtNumBr(v1, 2) + suf;
-        const v2Fmt = pref + fmtNumBr(v2, 2) + suf;
-        const diffFmt = (suf === "%")
-            ? (sinalD + fmtNumBr(diff, 2) + " p.p. (" + sinalP + fmtNumBr(pct, 2) + "%)")
-            : (sinalD + pref + fmtNumBr(diff, 2) + suf + " (" + sinalP + fmtNumBr(pct, 2) + "%)");
-
-        const xLbl1 = formatXDisplay(xa, stM.p1);
-        const xLbl2 = formatXDisplay(xa, stM.p2);
-        let spanTxt = "";
-        const temRawTs = Number.isFinite(stM.p1.rawTs) && Number.isFinite(stM.p2.rawTs);
-        if (xa.type === "date" || temRawTs) {
-            const msDiff = temRawTs ? Math.abs(stM.p2.rawTs - stM.p1.rawTs) : Math.abs(stM.p2.cx - stM.p1.cx);
-            const dias = Math.round(msDiff / 86400000);
-            const hrs = Math.round(msDiff / 3600000);
-            const dur = dias >= 1 ? (dias + "d") : (hrs >= 1 ? (hrs + "h") : (Math.round(msDiff / 60000) + "min"));
-            if (stM.p1.snapped && stM.p2.snapped && stM.p1.traceIdx === stM.p2.traceIdx && stM.p1.idx !== null && stM.p2.idx !== null) {
-                const pts = Math.abs(stM.p2.idx - stM.p1.idx);
-                spanTxt = pts + " pts · " + dur;
-            } else {
-                spanTxt = dur;
-            }
-            if (xLbl1 && xLbl2) spanTxt = xLbl1 + " → " + xLbl2 + " (" + spanTxt + ")";
-        } else if (xLbl1 && xLbl2) {
-            spanTxt = xLbl1 + " → " + xLbl2;
-        }
-
-        const svg = svgEl("svg", { class: "tv-measure-svg" });
-        svg.appendChild(svgEl("rect", {
-            x: rx, y: ry, width: rw, height: rh,
-            fill: corFill, stroke: corStroke, "stroke-width": "1.2", "stroke-dasharray": "4 3"
-        }));
-        svg.appendChild(svgEl("line", {
-            x1: offL, y1: y1, x2: offL + dragRect.width, y2: y1,
-            stroke: "rgba(148,163,184,0.45)", "stroke-width": "1", "stroke-dasharray": "3 3"
-        }));
-        svg.appendChild(svgEl("line", {
-            x1: offL, y1: y2, x2: offL + dragRect.width, y2: y2,
-            stroke: corStroke, "stroke-width": "1", "stroke-dasharray": "3 3"
-        }));
-
-        const midX = rx + rw / 2;
-        const midY = ry + rh / 2;
-        if (rh > 14) {
-            svg.appendChild(svgEl("line", {
-                x1: midX, y1: y1, x2: midX, y2: y2,
-                stroke: corStroke, "stroke-width": "1.6"
-            }));
-            const dirV = y2 >= y1 ? 1 : -1;
-            svg.appendChild(svgEl("polygon", {
-                points: midX + "," + y2 + " " + (midX - 5) + "," + (y2 - 7 * dirV) + " " + (midX + 5) + "," + (y2 - 7 * dirV),
-                fill: corStroke
-            }));
-        }
-        if (rw > 14) {
-            svg.appendChild(svgEl("line", {
-                x1: x1, y1: midY, x2: x2, y2: midY,
-                stroke: corStroke, "stroke-width": "1.6"
-            }));
-            const dirH = x2 >= x1 ? 1 : -1;
-            svg.appendChild(svgEl("polygon", {
-                points: x2 + "," + midY + " " + (x2 - 7 * dirH) + "," + (midY - 5) + " " + (x2 - 7 * dirH) + "," + (midY + 5),
-                fill: corStroke
-            }));
-        }
-
-        svg.appendChild(svgEl("circle", {
-            cx: x1, cy: y1, r: "4.5", fill: "#3b82f6", stroke: "#ffffff", "stroke-width": "1.5"
-        }));
-        svg.appendChild(svgEl("circle", {
-            cx: x2, cy: y2, r: "4.8", fill: corMain, stroke: "#ffffff", "stroke-width": "1.5"
-        }));
-
-        const tagSideX = ya.side === "right" ? (offL + dragRect.width + 4) : Math.max(2, offL - 66);
-        const tag1 = pDoc.createElement("div");
-        tag1.className = "tv-measure-tag";
-        tag1.style.left = tagSideX + "px";
-        tag1.style.top = Math.max(0, y1 - 10) + "px";
-        tag1.style.background = "#2563eb";
-        tag1.textContent = v1Fmt;
-
-        const tag2 = pDoc.createElement("div");
-        tag2.className = "tv-measure-tag";
-        tag2.style.left = tagSideX + "px";
-        tag2.style.top = Math.max(0, y2 - 10) + "px";
-        tag2.style.background = corMain;
-        tag2.textContent = v2Fmt;
-
-        const cardWEst = 240;
-        const cardLeft = Math.max(offL + 4, Math.min(offL + dragRect.width - cardWEst, midX - 110));
-        const abaixo = (ry + rh + 64 <= offT + dragRect.height + 10);
-        const cardTop = abaixo ? (ry + rh + 8) : Math.max(offT + 4, ry - 64);
-
-        const card = pDoc.createElement("div");
-        card.className = "tv-measure-card";
-        card.style.left = cardLeft + "px";
-        card.style.top = cardTop + "px";
-        card.style.background = corMain;
-
-        const head = pDoc.createElement("div");
-        head.className = "tv-measure-card-head";
-        const spanDiff = pDoc.createElement("span");
-        spanDiff.textContent = diffFmt;
-        const closeBtn = pDoc.createElement("span");
-        closeBtn.className = "tv-measure-close";
-        closeBtn.title = "Fechar medição (Esc)";
-        closeBtn.textContent = "✕";
-        head.appendChild(spanDiff);
-        head.appendChild(closeBtn);
-
-        const valsDiv = pDoc.createElement("div");
-        valsDiv.style.fontSize = "11px";
-        valsDiv.style.opacity = "0.95";
-        valsDiv.style.fontWeight = "500";
-        valsDiv.textContent = v1Fmt + " → " + v2Fmt;
-
-        const subDiv = pDoc.createElement("div");
-        subDiv.style.fontSize = "10.5px";
-        subDiv.style.opacity = "0.9";
-        subDiv.textContent = stM.state === "measuring"
-            ? "Solte o arraste ou clique no ponto final"
-            : spanTxt;
-
-        card.appendChild(head);
-        card.appendChild(valsDiv);
-        if (subDiv.textContent) card.appendChild(subDiv);
-
-        ov.replaceChildren(svg, tag1, tag2, card);
-    }
-
-    function attachPlot(gd) {
-        if (!gd || !isCartesianPlot(gd)) return;
-        if (getComputedStyle(gd).position === "static") {
-            gd.style.position = "relative";
-        }
-        if (!gd.querySelector(".tv-measure-pill-btn")) {
-            const btn = pDoc.createElement("div");
-            btn.className = "tv-measure-pill-btn";
-            btn.title = "Ativar régua de variação (%) — ou segure Shift + Botão Esquerdo e arraste no gráfico";
-            btn.textContent = "📏 Medir (Shift+Arrastar)";
-            gd.appendChild(btn);
-        }
-        if (gd.dataset.measureReady === "1") return;
-        gd.dataset.measureReady = "1";
-        if (typeof gd.on === "function") {
-            gd.on("plotly_relayout", function() { renderMeasure(gd); });
-            gd.on("plotly_afterplot", function() {
-                attachPlot(gd);
-                renderMeasure(gd);
-            });
-        }
-    }
-
-    function scanPlots() {
-        pDoc.querySelectorAll(".js-plotly-plot").forEach(attachPlot);
-    }
-
-    scanPlots();
-
-    if (!pWin.__chartMeasureObserver) {
-        let tm = null;
-        pWin.__chartMeasureObserver = new MutationObserver(function() {
-            if (tm) clearTimeout(tm);
-            tm = setTimeout(function() {
-                tm = null;
-                scanPlots();
-            }, 80);
-        });
-        pWin.__chartMeasureObserver.observe(pDoc.body, { childList: true, subtree: true });
-    }
-
-    if (!pWin.__chartMeasureAttachedV2) {
-        pWin.__chartMeasureAttachedV2 = true;
-
-        function blockEvent(e) {
-            e.preventDefault();
-            e.stopPropagation();
-            if (typeof e.stopImmediatePropagation === "function") {
-                e.stopImmediatePropagation();
-            }
-        }
-
-        function onDownEvent(e) {
-            if (e.button !== 0) return;
-
-            const pillBtn = e.target && e.target.closest ? e.target.closest(".tv-measure-pill-btn") : null;
-            if (pillBtn) {
-                blockEvent(e);
-                if (e.type === "pointerdown") {
-                    const gdP = pillBtn.closest(".js-plotly-plot");
-                    if (gdP) {
-                        if (gdP.__measureArmed || (gdP.__measureState && gdP.__measureState.state === "measuring")) {
-                            clearMeasure(gdP);
-                        } else {
-                            clearMeasure(gdP);
-                            gdP.__measureArmed = true;
-                            updateToolbarBtn(gdP);
-                        }
-                    }
-                }
-                return;
-            }
-
-            const closeBtn = e.target && e.target.closest ? e.target.closest(".tv-measure-close") : null;
-            if (closeBtn) {
-                blockEvent(e);
-                if (e.type === "pointerdown") {
-                    clearMeasure(closeBtn.closest(".js-plotly-plot"));
-                }
-                return;
-            }
-
-            const gd = e.target && e.target.closest ? e.target.closest(".js-plotly-plot") : null;
-            if (!gd) return;
-
-            if (e.shiftKey) {
-                blockEvent(e);
-            }
-            if (!isCartesianPlot(gd)) return;
-            attachPlot(gd);
-
-            const dragEl = getDragEl(gd);
-            const rect = dragEl.getBoundingClientRect();
-            const dentro = e.clientX >= rect.left - 6 && e.clientX <= rect.right + 6 && e.clientY >= rect.top - 6 && e.clientY <= rect.bottom + 6;
-            if (!dentro) return;
-
-            if (pWin.__activeMeasuringGd && pWin.__activeMeasuringGd === gd && gd.__measureState && gd.__measureState.state === "measuring") {
-                blockEvent(e);
-                if (e.type === "pointerdown") {
-                    pWin.__suppressPlotClickUntil = Date.now() + 400;
-                    gd.__measureState.p2 = pointFromEvent(gd, e);
-                    gd.__measureState.state = "locked";
-                    pWin.__activeMeasuringGd = null;
-                    renderMeasure(gd);
-                }
-                return;
-            }
-
-            if (e.shiftKey || gd.__measureArmed) {
-                blockEvent(e);
-                if (e.type === "pointerdown") {
-                    gd.__measureArmed = false;
-                    pWin.__suppressPlotClickUntil = Date.now() + 400;
-                    if (pWin.__activeMeasuringGd && pWin.__activeMeasuringGd !== gd) {
-                        clearMeasure(pWin.__activeMeasuringGd);
-                    }
-                    const p1 = pointFromEvent(gd, e);
-                    gd.__measureState = {
-                        state: "measuring",
-                        p1: p1,
-                        p2: p1,
-                        startX: e.clientX,
-                        startY: e.clientY
-                    };
-                    pWin.__activeMeasuringGd = gd;
-                    renderMeasure(gd);
-                }
-                return;
-            }
-
-            if (e.type === "pointerdown" && gd.__measureState && gd.__measureState.state === "locked") {
-                const insideCard = e.target && e.target.closest ? e.target.closest(".tv-measure-card") : null;
-                if (!insideCard) {
-                    gd.__pendingClearStart = { x: e.clientX, y: e.clientY };
-                }
-            }
-        }
-
-        pWin.addEventListener("pointerdown", onDownEvent, true);
-        pWin.addEventListener("mousedown", onDownEvent, true);
-
-        pWin.addEventListener("pointermove", function(e) {
-            const gd = pWin.__activeMeasuringGd;
-            if (!gd || !gd.__measureState || gd.__measureState.state !== "measuring") return;
-            blockEvent(e);
-            gd.__measureState.p2 = pointFromEvent(gd, e);
-            renderMeasure(gd);
-        }, true);
-
-        pWin.addEventListener("mousemove", function(e) {
-            const gd = pWin.__activeMeasuringGd;
-            if (gd && gd.__measureState && gd.__measureState.state === "measuring") {
-                blockEvent(e);
-            }
-        }, true);
-
-        pWin.addEventListener("pointerup", function(e) {
-            if (e.button !== 0) return;
-            const gd = pWin.__activeMeasuringGd;
-            if (gd && gd.__measureState && gd.__measureState.state === "measuring") {
-                const dist = Math.hypot(e.clientX - gd.__measureState.startX, e.clientY - gd.__measureState.startY);
-                if (dist >= 6) {
-                    blockEvent(e);
-                    pWin.__suppressPlotClickUntil = Date.now() + 400;
-                    gd.__measureState.p2 = pointFromEvent(gd, e);
-                    gd.__measureState.state = "locked";
-                    pWin.__activeMeasuringGd = null;
-                    renderMeasure(gd);
-                }
-                return;
-            }
-            pDoc.querySelectorAll(".js-plotly-plot").forEach(function(plotEl) {
-                if (plotEl.__pendingClearStart) {
-                    const infoC = plotEl.__pendingClearStart;
-                    plotEl.__pendingClearStart = null;
-                    if (Math.hypot(e.clientX - infoC.x, e.clientY - infoC.y) < 6) {
-                        clearMeasure(plotEl);
-                    }
-                }
-            });
-        }, true);
-
-        pWin.addEventListener("mouseup", function(e) {
-            if (e.shiftKey || pWin.__activeMeasuringGd) {
-                const gd = e.target && e.target.closest ? e.target.closest(".js-plotly-plot") : null;
-                if (gd || pWin.__activeMeasuringGd) {
-                    blockEvent(e);
-                }
-            }
-        }, true);
-
-        pWin.addEventListener("click", function(e) {
-            if (pWin.__suppressPlotClickUntil && Date.now() < pWin.__suppressPlotClickUntil) {
-                const gd = e.target && e.target.closest ? e.target.closest(".js-plotly-plot") : null;
-                if (gd) {
-                    blockEvent(e);
-                }
-            }
-        }, true);
-
-        pWin.addEventListener("keydown", function(e) {
-            if (e.key === "Escape") {
-                pDoc.querySelectorAll(".js-plotly-plot").forEach(function(gd) {
-                    if (gd.__measureState || gd.__measureArmed) clearMeasure(gd);
-                });
-            }
-        }, true);
-    }
-})();
-</script>
-""".replace("__USE_PARENT__", "false" if _usa_st_html_m else "true")
+_js_chart_measure = carregar_js("medicao_grafico").replace("__USE_PARENT__", "false" if _usa_st_html_m else "true")
 
 if _usa_st_html_m:
     st.html(_js_chart_measure, unsafe_allow_javascript=True)

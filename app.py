@@ -11663,8 +11663,16 @@ def html_grafico_evolucao(
     ganho = ganho_liq if barras_liquido else ganho_bruto
     W, H, ML, MR, MT, MB = 760, 270, 68, 12, 10, 42
     # ganho positivo empilha sobre o aplicado; negativo fica abaixo do zero
+    cor_aj = "#8b5cf6"
+    tem_aj = float(fgts) > 0.0 or float(cartao) > 0.0
+    net_aj = float(fgts) - float(cartao)
     topos = [a + max(g, 0.0) for a, g in zip(aplicado, ganho)]
-    lo, hi, passo = _escala_eixo(min([min(g, 0.0) for g in ganho] or [0.0]), max(topos or [0.0]))
+    bases = [min(g, 0.0) for g in ganho]
+    if tem_aj and topos:
+        # FGTS (+) e fatura do cartão (-) são saldos de hoje: entram só na última barra
+        topos[-1] += max(net_aj, 0.0)
+        bases[-1] += min(net_aj, 0.0)
+    lo, hi, passo = _escala_eixo(min(bases or [0.0]), max(topos or [0.0]))
     y = lambda v: MT + (hi - v) / (hi - lo) * (H - MT - MB)
     partes = [f"<svg class='pc-chart' viewBox='0 0 {W} {H}' role='img' aria-label='Evolução do patrimônio'>"]
     for i in range(int(round((hi - lo) / passo)) + 1):
@@ -11679,7 +11687,6 @@ def html_grafico_evolucao(
     passo_lb = max(1, math.ceil(n / 18))
     tw, th_base = 238, 148
     tooltips = []
-    tem_aj = float(fgts) > 0.0 or float(cartao) > 0.0
     if float(fgts) > 0.0 and float(cartao) > 0.0:
         lbl_aj = "Com FGTS (- Cartão)"
     elif float(fgts) > 0.0:
@@ -11692,11 +11699,19 @@ def html_grafico_evolucao(
         # FGTS e fatura do cartão só existem como saldo atual: o ajuste aparece apenas no último mês
         extra_aj = tem_aj and i == n - 1
         th = th_base + (31 if extra_aj else 0)
-        barras = _barra_svg(x, larg, y(a), y(0), cor_ap, arred_topo=g <= 0)
+        aj_cima = extra_aj and net_aj > 0
+        aj_baixo = extra_aj and net_aj < 0
+        barras = _barra_svg(x, larg, y(a), y(0), cor_ap, arred_topo=(g <= 0 and not aj_cima))
         if g > 0:
-            barras += _barra_svg(x, larg, y(a + g), y(a), cor_gn, arred_topo=True)
+            barras += _barra_svg(x, larg, y(a + g), y(a), cor_gn, arred_topo=not aj_cima)
         elif g < 0:
-            barras += _barra_svg(x, larg, y(0), y(g), cor_gn, arred_base=True)
+            barras += _barra_svg(x, larg, y(0), y(g), cor_gn, arred_base=not aj_baixo)
+        if aj_cima:
+            topo_b = a + max(g, 0.0)
+            barras += _barra_svg(x, larg, y(topo_b + net_aj), y(topo_b), cor_aj, arred_topo=True)
+        elif aj_baixo:
+            base_b = min(g, 0.0)
+            barras += _barra_svg(x, larg, y(base_b), y(base_b + net_aj), cor_aj, arred_base=True)
         partes.append(barras)
         partes.append(f"<line x1='{cx:.1f}' x2='{cx:.1f}' y1='{H - MB}' y2='{H - MB + 4}' stroke='#7d7f86'/>")
         if (n - 1 - i) % passo_lb == 0:
@@ -11714,12 +11729,12 @@ def html_grafico_evolucao(
         ]
         linhas = [
             ("Patrimônio", "#34498f", a + gb, a + gl),
-            ("Valor aplicado", "#22975f", a, a),
-            ("Ganho de Capital", "#17704a", gb, gl),
+            ("Valor aplicado", cor_ap, a, a),
+            ("Ganho de Capital", cor_gn, gb, gl),
         ]
         if extra_aj:
             linhas.append((
-                lbl_aj, "#8b5cf6",
+                lbl_aj, cor_aj,
                 max(0.0, a + gb + float(fgts) - float(cartao)),
                 max(0.0, a + gl + float(fgts) - float(cartao)),
             ))
@@ -11741,7 +11756,9 @@ def html_grafico_evolucao(
     partes.append("</svg>")
     return (
         f"<div class='pc-legenda'><span><i style='background:{cor_ap};'></i>Valor aplicado</span>"
-        f"<span><i style='background:{cor_gn};'></i>Ganho de Capital</span></div>" + "".join(partes)
+        f"<span><i style='background:{cor_gn};'></i>Ganho de Capital</span>"
+        + (f"<span><i style='background:{cor_aj};'></i>{lbl_aj}</span>" if tem_aj else "")
+        + "</div>" + "".join(partes)
     )
 
 

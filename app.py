@@ -15057,7 +15057,7 @@ def montar_item_completo(a: dict) -> dict:
     dy_ref_proj = dy_12m if dy_12m > 0 else dy_fund
     dpa_ref_proj = dpa_12m if dpa_12m > 0 else dpa_confiavel
     if (lpa is not None and float(lpa) <= 0.0) or (roe is not None and float(roe) <= 0.0):
-        dpa_proj = float(dpa_med_6a) if (dpa_med_6a and float(dpa_med_6a) > 0.0) else None
+        dpa_proj = None
     else:
         if (
             lpa is not None and float(lpa) > 0.0 and dpa_ref_proj > float(lpa) * 1.25

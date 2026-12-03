@@ -938,6 +938,11 @@ _NEWS_FRASES = (
     ("rebaixa nota de credito", -2.2), ("eleva rating", 1.8),
     ("resultados fracos", -2.2), ("resultado fraco", -2.2), ("balanco fraco", -2.2),
     ("balancos fracos", -2.2), ("desempenho fraco", -2.0), ("varejo fraco", -1.5),
+    ("exige atencao", -1.4), ("exigem atencao", -1.4), ("revela desafios", -1.4),
+    ("sinaliza cautela", -1.5), ("hora de vender", -2.0), ("perda de negocio", -2.0),
+    ("alerta de grandes bancos", -1.8), ("alertas de grandes bancos", -1.8),
+    ("dinheiro no caixa", 1.2), ("lucro bilionario", 1.8), ("renova recordes", 1.8),
+    ("renova recorde", 1.8), ("novo contrato", 1.0),
 )
 
 
@@ -995,12 +1000,12 @@ def _classificar_sentimento_noticia(titulo: str, fonte: str = "", link: str = ""
             score += pts
             t_work = t_work.replace(frase, " ")
 
-    # 2.1) Evento de provento com verbo no meio da frase ou pagamento em R$ por ação
-    if re.search(r"\b(?:aprova|aprovam|anuncia|anunciam|declara|declaram|distribui|distribuem|paga|pagam|vai pagar|vao pagar|pagara)\b(?:\s+\w+){0,6}?\s+(?:dividendos?|jcp|proventos|juros sobre capital)\b", t_work):
-        score += 1.0
+    # 2.1) Evento de provento com verbo no meio da frase (inclui R$/valores no meio) ou pagamento por ação
+    if re.search(r"\b(?:aprova|aprovam|anuncia|anunciam|declara|declaram|distribui|distribuem|paga|pagam|vai pagar|vao pagar|pagara|pode pagar|podem pagar)\b(?:\s+[\w$.,]+){0,7}?\s+(?:dividendos?|jcp|proventos|juros sobre capital)\b", t_work):
+        score += 1.2
         t_work = re.sub(r"\b(?:dividendos?|jcp|proventos)\b", " ", t_work, count=1)
-    elif re.search(r"\b(?:vai pagar|vao pagar|pagara|paga|pagam|distribui|distribuira)\b(?:\s+\w+){0,5}?\s+(?:r\$\s*)?\d+(?:\s+\d+)?(?:\s*(?:bi|mi|mil))?\s+por acao\b", t_work):
-        score += 1.0
+    elif re.search(r"\b(?:vai pagar|vao pagar|pagara|pode pagar|podem pagar|paga|pagam|distribui|distribuira)\b(?:\s+[\w$.,]+){0,6}?\s+(?:r\$\s*)?\d+(?:\s+\d+)?(?:\s*(?:bi|mi|mil))?\s+por acao\b", t_work):
+        score += 1.2
 
     # 2.2) Prejuízo declarado sem verbo de variação explícito (ignora redução/menor apenas quando modifica o próprio prejuízo)
     if (
@@ -1012,9 +1017,13 @@ def _classificar_sentimento_noticia(titulo: str, fonte: str = "", link: str = ""
 
     prej_encolhendo = bool(re.search(r"\bprejuizo\b(?:\s+\w+){0,5}\s+(?:encolh|diminu|reduz|recu)|\b(?:menor|reduz\w*|encolh\w*)\s+prejuizo\b", t_work))
 
-    # 3) Direção (subiu/caiu) aplicada ao assunto mais próximo (invertido p/ despesa, dívida, prejuízo...)
+    # 3) Direção (subiu/caiu) aplicada ao assunto mais próximo (considera cláusula adversativa se positivo -> ressalva)
+    m_adv = re.search(r"\b(?:mas|porem|contudo|entretanto|todavia)\b", t_work)
+    idx_adv_tok = len(t_work[:m_adv.start()].split()) if m_adv else None
     toks = t_work.split()
     usados: set[int] = set()
+    score_dir_antes = 0.0
+    score_dir_depois = 0.0
     for i, w in enumerate(toks):
         if w not in _NEWS_DIR:
             continue
@@ -1036,9 +1045,22 @@ def _classificar_sentimento_noticia(titulo: str, fonte: str = "", link: str = ""
         if alvo is not None:
             peso, inv = _NEWS_SUBJ[toks[alvo]]
             usados.add(alvo)
+        elif abs(direcao) >= 2.5 and any(0 <= j < len(toks) and toks[j] in ("acao", "acoes", "papel", "papeis") for j in range(max(0, i - 3), min(len(toks), i + 4))):
+            peso, inv, fator_prox = 0.75, False, 1.0
         else:
             peso, inv, fator_prox = 0.25, False, 1.0
-        score += direcao * peso * fator_prox * (-1.0 if inv else 1.0)
+        delta_d = direcao * peso * fator_prox * (-1.0 if inv else 1.0)
+        if idx_adv_tok is not None and i >= idx_adv_tok:
+            score_dir_depois += delta_d
+        else:
+            score_dir_antes += delta_d
+
+    if idx_adv_tok is not None and (score + score_dir_antes) > 0.0 and score_dir_depois < 0.0:
+        score = (score + score_dir_antes) * 0.50 + score_dir_depois * 1.25
+    else:
+        score += score_dir_antes + score_dir_depois
+    if re.search(r"\b(?:mesmo com|apesar d[eoa]s?)\b", t_work) and score > 0.0:
+        score *= 0.45
 
     if abs(score) < 0.05 and re.search(r"\b(?:registra|registrou|teve|apresenta|apresentou|fecha|fechou|tem|reporta|reportou|lucra|lucrou)\s+(?:\w+\s+){0,3}lucro\b", t_work) and not re.search(r"\b(?:abaixo|frustra|decepciona|queda|cai|caiu|recua|recuou|menor|prejuizo)\b", t_work):
         score += 1.0
@@ -7502,7 +7524,7 @@ def gerar_justificativa_detalhada(r: dict, modo: str = "score_geral") -> str:
         if ifr_14 is not None:
             if trava_ifr_mm200:
                 partes.append(
-                    f"IFR em {fmt_num(ifr_14, 1)}, porém com trava de tendência acionada (preço >10% abaixo da MM200), "
+                    f"IFR em {fmt_num(ifr_14, 1)}, porém com trava de tendência acionada (preço distante abaixo da MM50/MM200), "
                     "evitando sinal falso de compra em queda."
                 )
             elif 35.0 <= ifr_14 <= 48.0 and eh_value_trap:
@@ -7695,7 +7717,11 @@ def gerar_relatorio_auditoria_ia_v2(itens: list[dict], ctx: dict) -> str:
         if disp > 5.0:
             out.append(("DISPERSAO>5x", "métodos de preço justo divergem " + _f(disp, 1, "x")))
         refs_roe = [x for x in (r.get("roe_fund"), r.get("roe_i10"), r.get("roe_yf")) if x is not None]
-        if len(refs_roe) >= 2 and (max(refs_roe) - min(refs_roe)) > 8.0:
+        if (
+            len(refs_roe) >= 2 and (max(refs_roe) - min(refs_roe)) > 8.0
+            and r.get("vpa") is not None and _num(r.get("vpa")) > 0.0
+            and r.get("lpa") is not None and _num(r.get("lpa")) > 0.0
+        ):
             out.append((
                 "ROE_FONTES",
                 "ROE Fund=" + _f(r.get("roe_fund"), 1, "%") + " / I10=" + _f(r.get("roe_i10"), 1, "%") + " / Yahoo=" + _f(r.get("roe_yf"), 1, "%"),
@@ -9940,12 +9966,17 @@ def render_grafico_e_tabela_ativo(
 
 
 def calcular_graham(lpa, vpa, roe, eh_ciclica: bool = False) -> float | None:
-    """Graham ajustado pelo ROE (Ke 14%). ROE alto não infla o justo (o VPA já está na raiz);
-    ROE baixo continua penalizando. Cíclicas: teto 1,0 (sem prêmio por lucro de pico)."""
+    """Graham ajustado pelo ROE (Ke 14%). ROE baixo penaliza até 0,40; compounders não cíclicos com ROE > 16% têm prêmio moderado até 1,65."""
     if lpa is None or vpa is None or float(lpa) <= 0 or float(vpa) <= 0:
         return None
-    teto = 1.0 if eh_ciclica else 1.15
-    f = max(0.40, min(teto, float(roe) / 14.0)) if roe is not None else 1.0
+    if roe is None:
+        f = 1.0
+    elif eh_ciclica:
+        f = max(0.40, min(1.0, float(roe) / 14.0))
+    elif float(roe) <= 16.0:
+        f = max(0.40, min(1.15, float(roe) / 14.0))
+    else:
+        f = min(1.65, 1.15 + ((float(roe) - 16.0) / 30.0) * 0.50)
     return math.sqrt(22.5 * float(lpa) * float(vpa) * f)
 
 
@@ -9974,6 +10005,7 @@ def html_preco_ms(preco_calc: float | None, cotacao: float, sufixo: str = "") ->
 
 
 _CONCESSOES_TRANSP_RAIZ = {"ECOR", "RAIL", "MOTV", "CCRO", "STBP", "TPIS", "HBSA"}
+_DISTRIB_COMBUSTIVEIS_RAIZ = {"UGPA", "VBBR", "CSAN"}
 
 
 def mapear_trilha(setor: str, subsetor: str = "", segmento: str = "", ticker: str = "") -> str:
@@ -9985,6 +10017,8 @@ def mapear_trilha(setor: str, subsetor: str = "", segmento: str = "", ticker: st
         return "CONCESSOES_UTILITIES"
     if "transporte" in s:
         return "CONCESSOES_UTILITIES" if tk4 in _CONCESSOES_TRANSP_RAIZ else "GERAL_VAREJO_TECH_IND"
+    if tk4 in _DISTRIB_COMBUSTIVEIS_RAIZ:
+        return "GERAL_VAREJO_TECH_IND"
     if any(c in s for c in ("petroleo", "biocombustiveis", "mineracao", "siderurgia", "metalurgia", "madeira e papel", "papel e celulose", "celulose", "agropecuaria", "commodit")):
         return "COMMODITIES_CICLICAS"
     if any(r in s for r in ("construcao civil", "incorporac", "exploracao de imoveis", "imobiliari")):
@@ -10278,6 +10312,8 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         pts_roic_lp = min(10.0, (roic / 20.0) * 10.0) if (roic and roic > 0) else (min(10.0, (roe / 24.0) * 10.0) if (roe and roe > 0) else 0.0)
         pts_ml_lp = min(8.0, (marg_liq / 18.0) * 8.0) if (marg_liq and marg_liq > 0) else 0.0
         pts_rent_lp = min(30.0, pts_roe_lp + pts_roic_lp + pts_ml_lp)
+    if (not eh_banco_seg) and marg_liq is not None and float(marg_liq) > 60.0:
+        pts_rent_lp = min(pts_rent_lp, 21.0)
 
     # 3.3 Saúde & Solvência (30 pts) pelas 5 Trilhas
     if eh_banco_seg:
@@ -10301,8 +10337,8 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
                 pts_solv = 5.0
             else:
                 pts_solv = 2.0
-        f_roe_b = max(0.45, min(1.0, float(roe) / 18.0)) if roe is not None else 0.75
-        pts_saude_lp = min(30.0, ((pts_prov * 0.70 + pts_solv * 0.85) * f_roe_b) + (pts_cresc * 1.15))
+        f_roe_b = max(0.40, min(1.0, float(roe) / 21.0)) if roe is not None else 0.70
+        pts_saude_lp = min(30.0, ((pts_prov * 0.70 + pts_solv * 0.85) * f_roe_b) + (pts_cresc * 1.0))
     elif eh_utilities:
         if div_liq_efetiva is not None:
             pts_divida = 14.0 if div_liq_efetiva <= 1.8 else (14.0 - ((div_liq_efetiva - 1.8) / 1.7) * 5.0 if div_liq_efetiva <= 3.5 else (max(0.0, 9.0 - ((div_liq_efetiva - 3.5) / 1.0) * 9.0)))
@@ -10367,9 +10403,24 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         armadilha_motivos.append("patrimônio líquido negativo (VPA ≤ 0)")
     if roe is not None and roe <= 0:
         armadilha_motivos.append(f"destruição de capital (ROE {fmt_num(roe, 1)}%)")
-    if div_liq_para_trava is not None and div_liq_para_trava > 4.5 and trilha in ("CONCESSOES_UTILITIES", "GERAL_VAREJO_TECH_IND", "COMMODITIES_CICLICAS"):
-        if not (eh_transmissora and div_liq_fco is not None and div_liq_fco <= 4.5):
-            armadilha_motivos.append(f"alavancagem perigosa (Dív.Líq/EBITDA {fmt_num(div_liq_para_trava)}x > 4,5x)")
+    eh_ifrs16_saudavel = bool(
+        trilha == "GERAL_VAREJO_TECH_IND"
+        and div_liq_para_trava is not None
+        and 4.5 < div_liq_para_trava <= 7.0
+        and roe is not None and float(roe) >= 10.0
+        and (marg_liq is None or float(marg_liq) >= 4.0)
+        and (liq_corr is None or float(liq_corr) >= 1.0)
+        and div_brut_patrim is not None and float(div_brut_patrim) <= 2.2
+    )
+    alav_ebitda_critica = bool(
+        div_liq_para_trava is not None
+        and div_liq_para_trava > 4.5
+        and trilha in ("CONCESSOES_UTILITIES", "GERAL_VAREJO_TECH_IND", "COMMODITIES_CICLICAS")
+        and not (eh_transmissora and div_liq_fco is not None and div_liq_fco <= 4.5)
+        and not eh_ifrs16_saudavel
+    )
+    if alav_ebitda_critica:
+        armadilha_motivos.append(f"alavancagem perigosa (Dív.Líq/EBITDA {fmt_num(div_liq_para_trava)}x > 4,5x)")
     if eh_real_estate and div_liq_para_trava is not None and ((div_liq_para_trava > 6.5 and (roe is None or roe < 8.0)) or div_liq_para_trava > 15.0):
         armadilha_motivos.append(f"alavancagem perigosa (Dív.Líq/EBITDA {fmt_num(div_liq_para_trava)}x)")
     if alav_dpl_critica:
@@ -10399,7 +10450,7 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
 
     # === 5) SCORE CURTO PRAZO (0 a 100): IFR(45) + Médias(20) + Vol(15) + News(15) + IBOV(5) ===
     if mm20 is None and mm50 is None and mm200 is None:
-        pts_medias = 10.0
+        pts_medias = 2.0 if (dist_max_52s_pct is not None and dist_max_52s_pct < -50.0) else 8.0
     else:
         if dist_mm200_pct is None:
             pts_mm200 = 2.5
@@ -10438,7 +10489,7 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
                 trava_ifr_mm200 = True
         pts_ifr = pts_ifr * (45.0 / 30.0)
     else:
-        pts_ifr = 22.5
+        pts_ifr = 6.0 if (dist_max_52s_pct is not None and dist_max_52s_pct < -50.0) else 18.0
 
     tits_news_txt = " ".join(_norm_txt(str(nt.get("titulo") or "")) for nt in (d.get("noticias_itens") or [])[:10])
     tem_follow_on_news = bool(re.search(r"follow-on|oferta (?:publica|subsequente)|block trade", tits_news_txt))
@@ -10528,7 +10579,7 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         veredito = "🔴 Crítico (Destruição de Capital)"
     elif roe is not None and roe <= 0:
         veredito = "🔴 Crítico (Destruição de Capital)"
-    elif div_liq_para_trava is not None and div_liq_para_trava > 4.5 and trilha in ("CONCESSOES_UTILITIES", "GERAL_VAREJO_TECH_IND", "COMMODITIES_CICLICAS") and not (eh_transmissora and div_liq_fco is not None and div_liq_fco <= 4.5):
+    elif alav_ebitda_critica:
         veredito = "🔴 Crítico (Alavancagem Perigosa)"
     elif eh_real_estate and div_liq_para_trava is not None and ((div_liq_para_trava > 6.5 and (roe is None or roe < 8.0)) or div_liq_para_trava > 15.0):
         veredito = "🔴 Crítico (Alavancagem Perigosa)"
@@ -10563,7 +10614,7 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         and news_score > -1.5
         and not news_resumo.startswith("🔴")
         and n_metodos == 3
-        and dispersao <= 5.0
+        and dispersao <= 4.0
         and roe is not None and roe >= 10.0
         and preco_teto_modelo is not None and cot <= float(preco_teto_modelo)
     ):
@@ -10580,11 +10631,22 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
     else:
         veredito = "🟡 Regular (Aguardar Melhor Ponto)"
 
-    # O score que ordena o ranking não pode contradizer o selo. Compressão (não corte) preserva a ordem entre os ativos.
-    for prefixo, teto_selo in (("🔴 Crítico", 45.0), ("🟣 Esticado", 64.0), ("🟡 Regular (Acima", 66.0), ("🟠 Indeciso", 71.0)):
-        if veredito.startswith(prefixo):
-            score_geral = _teto_suave(score_geral, teto_selo)
-            break
+    # O score que ordena o ranking não pode contradizer o selo. Compressão contínua sem degraus rígidos.
+    if veredito.startswith("🔴 Crítico"):
+        score_geral = _teto_suave(score_geral, 45.0)
+    elif veredito.startswith("🟣 Esticado"):
+        score_geral = _teto_suave(score_geral, 64.0)
+    elif veredito.startswith("🟡 Regular (Acima"):
+        ms_ref_sp = ms_bruta if ms_bruta is not None else -20.0
+        teto_sp = _interp(ms_ref_sp, ((-30.0, 64.0), (-15.0, 72.0)))
+        if roe is not None and float(roe) >= 20.0 and score_lp >= 75.0:
+            teto_sp += 2.5
+        score_geral = _teto_suave(score_geral, teto_sp, faixa=8.0, topo_in=92.0)
+    elif veredito.startswith("🟠 Indeciso"):
+        score_geral = _teto_suave(score_geral, 71.0, faixa=8.0, topo_in=88.0)
+    elif veredito.startswith("🔵 Bom") and ms_bruta is not None and ms_bruta < -5.0:
+        teto_bom_neg = _interp(ms_bruta, ((-15.0, 74.0), (-5.0, 82.0)))
+        score_geral = _teto_suave(score_geral, teto_bom_neg, faixa=8.0, topo_in=92.0)
     score_geral = round(score_geral, 1)
 
     # === 7) MOTIVOS EXPLICATIVOS ===
@@ -15079,10 +15141,6 @@ def montar_item_completo(a: dict) -> dict:
     pt_proj = (dpa_proj / yield_bazin_din) if (dpa_proj and dpa_proj > 0) else None
     pt_bazin = (dpa_base / yield_bazin_din) if dpa_base > 0 else None
 
-    # Graham Modernizado (Ajustado pelo ROE, Ke = 14%)
-    _trilha_g = mapear_trilha(mapa_setores_ativos.get(t, "") or mapa_fin_seg.get(t, ""), ticker=t)
-    graham = calcular_graham(lpa, vpa, roe, _trilha_g == "COMMODITIES_CICLICAS")
-
     setor_oficial_t = mapa_setores_ativos.get(t, "") or mapa_fin_seg.get(t, "")
     setor_exib_t = SETOR_CURTO.get(setor_oficial_t, setor_oficial_t)
     trilha_t = mapear_trilha(setor_oficial_t, ticker=t)
@@ -15124,6 +15182,15 @@ def montar_item_completo(a: dict) -> dict:
     ev_eb_val = a_merged.get("ev_ebitda")
     div_liq_mkt_ratio = yf_info.get("div_liq_mktcap_ratio")
 
+    # Lucro inflado por ganho não recorrente (Marg.Líq > 80% fora de bancos) é atenuado no cálculo de Graham e Múltiplo Justo
+    ml_val_chk = a_merged.get("marg_liq")
+    lpa_val = (
+        float(lpa) * min(1.0, 60.0 / float(ml_val_chk))
+        if (lpa is not None and float(lpa) > 0.0 and not eh_banco_seg and ml_val_chk is not None and float(ml_val_chk) > 80.0)
+        else lpa
+    )
+    graham = calcular_graham(lpa_val, vpa, roe, eh_ciclica)
+
     # Método C: Múltiplo Justo Operacional Setorial
     pt_mult_justo = None
     if eh_banco_seg:
@@ -15154,12 +15221,12 @@ def montar_item_completo(a: dict) -> dict:
                         pt_mult_justo = float(pt_ev_calc)
             elif div_liq_ebitda is None:
                 pt_mult_justo = cot * (mult_alvo / float(ev_eb_val))
-        if pt_mult_justo is None and lpa is not None and float(lpa) > 0:
+        if pt_mult_justo is None and lpa_val is not None and float(lpa_val) > 0:
             f_roe_uc = max(0.50, min(1.0, float(roe) / 14.0)) if roe is not None else 1.0
             pl_alvo_uc = (10.0 if eh_utilities else 7.0) * f_roe_uc
-            pt_mult_justo = float(lpa) * pl_alvo_uc
+            pt_mult_justo = float(lpa_val) * pl_alvo_uc
     else:
-        if lpa is not None and float(lpa) > 0:
+        if lpa_val is not None and float(lpa_val) > 0:
             if cresc_lucro_5a is not None:
                 cresc_peg = float(cresc_lucro_5a)
             elif a_merged.get("cresc_rec_5a") is not None:
@@ -15174,7 +15241,7 @@ def montar_item_completo(a: dict) -> dict:
             else:
                 teto_pl_justo = 14.0
             pl_justo_peg = max(5.0, min(teto_pl_justo, (8.0 + (0.5 * cresc_peg)) * f_roe_pl))
-            pt_mult_justo = float(lpa) * pl_justo_peg
+            pt_mult_justo = float(lpa_val) * pl_justo_peg
 
     ret_30d_a = yf_info.get("ret_30d_pct")
     forca_rel_ibov_30d = (

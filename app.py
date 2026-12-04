@@ -9335,15 +9335,23 @@ def render_grafico_e_tabela_ativo(
 
             css_h = (
                 "<style>"
-                ".hist-wrap{width:100%;overflow-x:auto;overflow-y:hidden;margin:0 0 10px 0;}"
+                ".hist-box{width:100%;margin:0 0 10px 0;}"
+                ".hist-mini-bar{display:flex;justify-content:flex-end;align-items:center;margin:0 0 4px 0;}"
+                ".hist-fit-btn{background:rgba(148,163,184,0.12);color:#e2e8f0;border:1px solid rgba(148,163,184,0.32);"
+                "border-radius:6px;padding:3px 9px;height:26px;font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap;"
+                "display:inline-flex;align-items:center;gap:4px;transition:all 0.15s ease;}"
+                ".hist-fit-btn:hover{background:rgba(59,130,246,0.22);color:#ffffff;border-color:#60a5fa;}"
+                ".hist-wrap{width:100%;overflow-x:auto;overflow-y:hidden;margin:0;}"
                 ".hist-table{width:100%;border-collapse:collapse;font-size:13px;text-align:center;}"
-                ".hist-table th{background-color:rgba(128,128,128,0.18);padding:10px 8px;border-bottom:2px solid rgba(128,128,128,0.35);font-weight:600;white-space:nowrap;}"
-                ".hist-table td{padding:9px 8px;border-bottom:1px solid rgba(128,128,128,0.2);white-space:nowrap;}"
+                ".hist-table th{position:relative;user-select:none;background-color:rgba(128,128,128,0.18);padding:10px 8px;border-bottom:2px solid rgba(128,128,128,0.35);border-right:1px solid rgba(128,128,128,0.20);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}"
+                ".hist-table td{padding:9px 8px;border-bottom:1px solid rgba(128,128,128,0.2);border-right:1px solid rgba(128,128,128,0.10);white-space:nowrap;}"
                 ".hist-table tr:hover td{background-color:rgba(128,128,128,0.08);}"
                 "</style>"
             )
             html_h = (
-                f"{css_h}{hdr_hf_html}<div class='hist-wrap'><table class='hist-table'><thead><tr>"
+                f"{css_h}{hdr_hf_html}<div class='hist-box'>"
+                "<div class='hist-mini-bar'><button type='button' class='hist-fit-btn' title='Ajustar automaticamente todas as colunas ao conteúdo (equivalente ao duplo clique em cada coluna)'>↔️ Ajustar colunas</button></div>"
+                "<div class='hist-wrap'><table class='hist-table'><thead><tr>"
                 "<th title='Ano do exercício fiscal, ÚLT. 12M (acumulado 12 meses), MÉDIA histórica e ATUAL'>Ano</th>"
                 "<th title='Preço sobre Lucro: quantos anos o lucro do período levaria para pagar o valor de mercado'>P/L</th>"
                 "<th title='Preço sobre Valor Patrimonial: valor de mercado dividido pelo patrimônio líquido'>P/VP</th>"
@@ -9356,7 +9364,7 @@ def render_grafico_e_tabela_ativo(
                 "<th title='Lucro Líquido atribuído aos controladores no período'>Lucro Líq.</th>"
                 "<th title='Lucro Bruto: receita líquida menos o custo dos bens ou serviços vendidos'>Lucro Br.</th>"
                 "<th title='Receita Líquida: faturamento total descontando impostos sobre vendas e devoluções'>Receita Líq.</th>"
-                f"</tr></thead><tbody>{''.join(rows_h)}</tbody></table></div>"
+                f"</tr></thead><tbody>{''.join(rows_h)}</tbody></table></div></div>"
             )
             st.markdown(html_h, unsafe_allow_html=True)
             if fonte_anual == "CVM":
@@ -13982,7 +13990,9 @@ def modal_sincronizar_pluggy(tickers_acoes: list[str]):
                 it_id_low = it_id_cur.lower()
                 status_cor = "#22c55e" if banco_status in ("UPDATED", "COMPLETED") else ("#ef4444" if "ERROR" in banco_status else "#f59e0b")
                 apelido_cur = apelidos_salvos.get(it_id_low, "")
-                nome_badge = f"{apelido_cur} ({banco_nm})" if apelido_cur else banco_nm
+                alias_ss = st.session_state.get(f"pluggy_alias_in_{it_id_low}")
+                apelido_exib = str(alias_ss).strip() if alias_ss is not None else apelido_cur
+                nome_badge = f"{apelido_exib} ({banco_nm})" if apelido_exib else banco_nm
 
                 c_bk_info, c_bk_inp = st.columns([1.45, 1.55], vertical_alignment="center")
                 with c_bk_info:
@@ -14011,8 +14021,7 @@ def modal_sincronizar_pluggy(tickers_acoes: list[str]):
             if salvar_nomes_clk:
                 _salvar_apelidos_items_pluggy(novos_apelidos)
                 apelidos_salvos = novos_apelidos
-                st.success("Nomes dos bancos salvos!")
-                st.rerun()
+                st.success("✅ Nomes dos bancos salvos!")
             elif novos_apelidos != apelidos_salvos:
                 _salvar_apelidos_items_pluggy(novos_apelidos)
                 apelidos_salvos = novos_apelidos
@@ -15731,8 +15740,11 @@ _CSS_TABELA_RAIOX = (
     "display:none!important;margin:0!important;padding:0!important;height:0!important;}"
     "div[data-testid='stVerticalBlock']:has(> div .raiox-table-host),"
     "div[data-testid='stVerticalBlock']:has(> div > div .raiox-table-host){gap:0!important;}"
+    ".val-table-mini-bar{display:flex;justify-content:flex-end;align-items:center;margin:10px 0 4px 0;}"
+    ".val-fit-btn{background:rgba(148,163,184,0.12);color:#e2e8f0;border:1px solid rgba(148,163,184,0.32);border-radius:6px;padding:3px 9px;height:26px;font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;gap:4px;transition:all 0.15s ease;}"
+    ".val-fit-btn:hover{background:rgba(59,130,246,0.22);color:#ffffff;border-color:#60a5fa;}"
     ".val-table-wrap{width:100%;overflow-x:auto;overflow-y:hidden;margin:0;padding:0;}"
-    ".val-table-wrap-top{margin-top:12px;}"
+    ".val-table-wrap-top{margin-top:0;}"
     ".val-table-wrap-top:last-child,.val-table-wrap-bot{margin-bottom:12px;}"
     ".val-table{width:100%;border-collapse:collapse;font-size:13px;line-height:1.4;margin:0;}"
     ".val-table th{position:relative;user-select:none;background-color:rgba(128,128,128,0.18);text-align:left;padding:8px 8px;border-bottom:2px solid rgba(128,128,128,0.35);border-right:1px solid rgba(128,128,128,0.22);font-weight:600;font-size:12px;overflow:hidden;text-overflow:ellipsis;}"
@@ -16081,11 +16093,16 @@ def render_tabela_e_raiox(
         "</tr></thead>"
     )
 
+    fit_bar_val = (
+        "<div class='val-table-mini-bar'>"
+        f"<button type='button' class='val-fit-btn' data-vt-scope='{scope}' title='Ajustar automaticamente todas as colunas ao conteúdo (equivalente ao duplo clique em cada coluna)'>↔️ Ajustar colunas</button>"
+        "</div>"
+    )
     with st.container():
         st.markdown(f"<span class='raiox-table-host' data-vt-scope='{scope}' style='display:none;'></span>", unsafe_allow_html=True)
         if idx_split is None:
             st.markdown(
-                f"<div class='val-table-wrap val-table-wrap-top'><table class='val-table val-table-top' data-vt-scope='{scope}'>{thead_html}<tbody>{''.join(linhas_html)}</tbody></table></div>",
+                f"{fit_bar_val}<div class='val-table-wrap val-table-wrap-top'><table class='val-table val-table-top' data-vt-scope='{scope}'>{thead_html}<tbody>{''.join(linhas_html)}</tbody></table></div>",
                 unsafe_allow_html=True,
             )
             st.markdown(
@@ -16094,7 +16111,7 @@ def render_tabela_e_raiox(
             )
         else:
             st.markdown(
-                f"<div class='val-table-wrap val-table-wrap-top'><table class='val-table val-table-top' data-vt-scope='{scope}'>{thead_html}<tbody>{''.join(linhas_html[:idx_split + 1])}</tbody></table></div>",
+                f"{fit_bar_val}<div class='val-table-wrap val-table-wrap-top'><table class='val-table val-table-top' data-vt-scope='{scope}'>{thead_html}<tbody>{''.join(linhas_html[:idx_split + 1])}</tbody></table></div>",
                 unsafe_allow_html=True,
             )
             _rx_ctx = st.container(key=f"{rx_box_prefix}{ativo_escolhido}") if "key" in inspect.signature(st.container).parameters else st.container()
@@ -16505,6 +16522,38 @@ def _emitir_js_tabela_raiox():
                 th.appendChild(resizer);
             });
 
+            const valFitBtn = scopeRoot.querySelector(".val-fit-btn");
+            if (valFitBtn && !valFitBtn.dataset.fitReady) {
+                valFitBtn.dataset.fitReady = "1";
+                valFitBtn.addEventListener("click", function() {
+                    const bTbl = scopeRoot.querySelector("table.val-table-bot");
+                    const widthsFit = ths.map(function(_, idx) {
+                        return calcAutoFitColWidth(topTable, bTbl, idx);
+                    });
+                    const newTotal = widthsFit.reduce(function(a, b) { return a + b; }, 0);
+                    applyColgroupToTable(topTable, widthsFit, newTotal);
+                    widthsFit.forEach(function(w, i) { ths[i].style.width = w + "px"; });
+                    if (bTbl) {
+                        applyColgroupToTable(bTbl, widthsFit, newTotal);
+                        bTbl.dataset.resizeReady = "5";
+                    }
+                    if (widthsFit.length >= 2) {
+                        syncStickyCols(topTable, widthsFit[0]);
+                        if (bTbl) syncStickyCols(bTbl, widthsFit[0]);
+                    }
+                    const obj = {};
+                    widthsFit.forEach(function(w, i) { obj[i] = w; });
+                    try {
+                        pWin.localStorage.setItem(STORAGE_KEY, JSON.stringify(obj));
+                    } catch (e) {}
+                    const origTxt = valFitBtn.textContent;
+                    valFitBtn.textContent = "✓ Ajustado";
+                    setTimeout(function() {
+                        if (valFitBtn.isConnected) valFitBtn.textContent = origTxt;
+                    }, 1200);
+                });
+            }
+
             topTable.dataset.resizeReady = "5";
         }
 
@@ -16709,6 +16758,171 @@ def _emitir_js_tabela_raiox():
             });
 
             tbl.dataset.resizeReady = "2";
+        }
+
+        function calcAutoFitHistColWidth(tbl, colIdx) {
+            const wrap = pDoc.createElement("div");
+            wrap.style.cssText = "position:fixed;left:-99999px;top:0;visibility:hidden;pointer-events:none;width:max-content;";
+            const tmp = pDoc.createElement("table");
+            tmp.className = "hist-table";
+            tmp.style.tableLayout = "auto";
+            tmp.style.width = "auto";
+            tmp.style.minWidth = "0";
+
+            const thead = pDoc.createElement("thead");
+            const trH = pDoc.createElement("tr");
+            const origTh = tbl.querySelectorAll("thead tr th")[colIdx];
+            if (origTh) {
+                const clTh = origTh.cloneNode(true);
+                clTh.style.width = "";
+                const rz = clTh.querySelector(".col-resizer");
+                if (rz) rz.remove();
+                trH.appendChild(clTh);
+            }
+            thead.appendChild(trH);
+            tmp.appendChild(thead);
+
+            const tbody = pDoc.createElement("tbody");
+            tbl.querySelectorAll("tbody tr").forEach(function(srcTr) {
+                const origTd = srcTr.children[colIdx];
+                if (!origTd) return;
+                const trC = pDoc.createElement("tr");
+                const clTd = origTd.cloneNode(true);
+                clTd.style.width = "";
+                trC.appendChild(clTd);
+                tbody.appendChild(trC);
+            });
+            tmp.appendChild(tbody);
+            wrap.appendChild(tmp);
+            pDoc.body.appendChild(wrap);
+            const measured = Math.ceil(tmp.getBoundingClientRect().width);
+            wrap.remove();
+            return Math.max(48, measured + 2);
+        }
+
+        function initHistTable(tbl) {
+            if (!tbl || tbl.offsetParent === null) return;
+            const rect = tbl.getBoundingClientRect();
+            if (!rect || rect.width === 0 || rect.height === 0) return;
+            const ths = Array.from(tbl.querySelectorAll("thead tr th"));
+            if (!ths.length) return;
+            if (tbl.dataset.resizeReady === "1") return;
+
+            const storageKey = "painel_b3_hist_col_widths_v1";
+            let saved = {};
+            try {
+                saved = JSON.parse(pWin.localStorage.getItem(storageKey) || "{}") || {};
+            } catch (err) {
+                saved = {};
+            }
+            const hasSaved = Object.keys(saved).length === ths.length;
+
+            let widths = [];
+            if (hasSaved) {
+                widths = ths.map(function(_, i) { return Math.max(48, Number(saved[i]) || 70); });
+            } else {
+                tbl.style.tableLayout = "auto";
+                widths = ths.map(function(th) { return Math.max(48, Math.round(th.getBoundingClientRect().width)); });
+            }
+
+            const totalW = widths.reduce(function(a, b) { return a + b; }, 0);
+            applyColgroupToTable(tbl, widths, totalW);
+            widths.forEach(function(w, idx) { ths[idx].style.width = w + "px"; });
+
+            ths.forEach(function(th, idx) {
+                if (th.querySelector(".col-resizer")) return;
+                const resizer = pDoc.createElement("div");
+                resizer.className = "col-resizer";
+                resizer.title = "Arraste para redimensionar (duplo clique para ajustar esta coluna)";
+
+                resizer.addEventListener("dblclick", function(ev) {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    const cgCols = Array.from(tbl.querySelectorAll("colgroup col"));
+                    const widthsNow = ths.map(function(t, i) {
+                        return Math.max(48, Math.round((cgCols[i] ? parseFloat(cgCols[i].style.width) : 0) || t.getBoundingClientRect().width));
+                    });
+                    widthsNow[idx] = calcAutoFitHistColWidth(tbl, idx);
+                    const newTotal = widthsNow.reduce(function(a, b) { return a + b; }, 0);
+                    applyColgroupToTable(tbl, widthsNow, newTotal);
+                    widthsNow.forEach(function(w, i) { ths[i].style.width = w + "px"; });
+                    const obj = {};
+                    widthsNow.forEach(function(w, i) { obj[i] = w; });
+                    try {
+                        pWin.localStorage.setItem(storageKey, JSON.stringify(obj));
+                    } catch (e) {}
+                });
+
+                resizer.addEventListener("mousedown", function(ev) {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    const startX = ev.clientX;
+                    const cgCols = Array.from(tbl.querySelectorAll("colgroup col"));
+                    const startW = cgCols[idx] ? parseFloat(cgCols[idx].style.width) : th.getBoundingClientRect().width;
+                    const startTotalW = cgCols.reduce(function(acc, c) {
+                        return acc + (parseFloat(c.style.width) || 70);
+                    }, 0);
+                    resizer.classList.add("resizing");
+                    pDoc.body.style.cursor = "col-resize";
+
+                    function onMove(mv) {
+                        const delta = mv.clientX - startX;
+                        const newW = Math.max(48, Math.round(startW + delta));
+                        const diff = newW - startW;
+                        const newTotal = Math.max(200, Math.round(startTotalW + diff));
+                        if (cgCols[idx]) cgCols[idx].style.width = newW + "px";
+                        th.style.width = newW + "px";
+                        tbl.style.width = newTotal + "px";
+                        tbl.style.minWidth = newTotal + "px";
+                    }
+
+                    function onUp() {
+                        resizer.classList.remove("resizing");
+                        pDoc.body.style.cursor = "";
+                        pDoc.removeEventListener("mousemove", onMove);
+                        pDoc.removeEventListener("mouseup", onUp);
+                        const obj = {};
+                        const colsNow = Array.from(tbl.querySelectorAll("colgroup col"));
+                        colsNow.forEach(function(c, i) {
+                            obj[i] = Math.max(48, Math.round(parseFloat(c.style.width) || ths[i].getBoundingClientRect().width));
+                        });
+                        try {
+                            pWin.localStorage.setItem(storageKey, JSON.stringify(obj));
+                        } catch (e) {}
+                    }
+
+                    pDoc.addEventListener("mousemove", onMove);
+                    pDoc.addEventListener("mouseup", onUp);
+                });
+
+                th.appendChild(resizer);
+            });
+
+            const histBox = tbl.closest(".hist-box");
+            const histFitBtn = histBox ? histBox.querySelector(".hist-fit-btn") : null;
+            if (histFitBtn && !histFitBtn.dataset.fitReady) {
+                histFitBtn.dataset.fitReady = "1";
+                histFitBtn.addEventListener("click", function() {
+                    const widthsFit = ths.map(function(_, idx) {
+                        return calcAutoFitHistColWidth(tbl, idx);
+                    });
+                    const totalFit = widthsFit.reduce(function(a, b) { return a + b; }, 0);
+                    applyColgroupToTable(tbl, widthsFit, totalFit);
+                    widthsFit.forEach(function(w, i) { ths[i].style.width = w + "px"; });
+                    const obj = {};
+                    widthsFit.forEach(function(w, i) { obj[i] = w; });
+                    try {
+                        pWin.localStorage.setItem(storageKey, JSON.stringify(obj));
+                    } catch (e) {}
+                    const origTxt = histFitBtn.textContent;
+                    histFitBtn.textContent = "✓ Ajustado";
+                    setTimeout(function() {
+                        if (histFitBtn.isConnected) histFitBtn.textContent = origTxt;
+                    }, 1200);
+                });
+            }
+
+            tbl.dataset.resizeReady = "1";
         }
 
         function normCartTxt(s) {
@@ -17133,6 +17347,9 @@ def _emitir_js_tabela_raiox():
             pDoc.querySelectorAll("table.cart-table[data-cart-resize-key]").forEach(function(ctbl) {
                 initCartTable(ctbl);
             });
+            pDoc.querySelectorAll("table.hist-table").forEach(function(htbl) {
+                initHistTable(htbl);
+            });
         };
 
         pWin.__initValTableResize();
@@ -17189,7 +17406,7 @@ def _emitir_js_tabela_raiox():
                 childList: true,
                 subtree: true,
                 attributes: true,
-                attributeFilter: ["hidden", "aria-selected", "style"]
+                attributeFilter: ["hidden", "aria-selected", "style", "open"]
             });
         }
 

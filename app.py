@@ -5823,6 +5823,170 @@ def _calc_cdb_di_capital_mensal(meta_mensal: float, taxa_di_aa_pct: float, aliq_
     return meta_mensal / taxa_1m_liq
 
 
+@st.cache_data(ttl=86400, show_spinner=False, max_entries=32)
+def _feriados_b3_ano(ano: int) -> set[date]:
+    a = ano % 19
+    b = ano // 100
+    c = ano % 100
+    d = b // 4
+    e = b % 4
+    f = (b + 8) // 25
+    g = (b - f + 1) // 3
+    h = (19 * a + b - d - g + 15) % 30
+    i = c // 4
+    k = c % 4
+    l = (32 + 2 * e + 2 * i - h - k) % 7
+    m = (a + 11 * h + 22 * l) // 451
+    mes = (h + l - 7 * m + 114) // 31
+    dia = ((h + l - 7 * m + 114) % 31) + 1
+    pascoa = date(ano, mes, dia)
+    return {
+        date(ano, 1, 1),
+        date(ano, 4, 21),
+        date(ano, 5, 1),
+        date(ano, 9, 7),
+        date(ano, 10, 12),
+        date(ano, 11, 2),
+        date(ano, 11, 15),
+        date(ano, 11, 20),
+        date(ano, 12, 25),
+        pascoa - timedelta(days=48),
+        pascoa - timedelta(days=47),
+        pascoa - timedelta(days=2),
+        pascoa + timedelta(days=60),
+    }
+
+
+def _eh_dia_util_b3(d: date) -> bool:
+    if d.weekday() >= 5:
+        return False
+    return d not in _feriados_b3_ano(d.year)
+
+
+def _simular_cdb_curva(
+    nome: str,
+    pct_cdi: float,
+    dt_ini: date,
+    dt_venc: date,
+    dt_horizonte: date,
+    valor_inicial: float,
+    cdi_aa_pct: float,
+    liquidez_diaria: bool,
+    reinvestir: bool,
+) -> dict:
+    """Simula a curva diária bruta e líquida de um CDB com suporte a vencimentos e reinvestimento cíclico."""
+    dur_ciclo_dias = max(1, (dt_venc - dt_ini).days)
+    dt_fim_sim = max(dt_horizonte, dt_ini + timedelta(days=1))
+    cdi_du = (1.0 + max(0.0, float(cdi_aa_pct)) / 100.0) ** (1.0 / 252.0) - 1.0
+    fator_du = 1.0 + cdi_du * (max(0.0, float(pct_cdi)) / 100.0)
+
+    cap_ciclo_liq = float(valor_inicial)
+    fator_ciclo_atual = 1.0
+    fator_bruto_puro = 1.0
+    inicio_ciclo = dt_ini
+    fim_ciclo = dt_ini + timedelta(days=dur_ciclo_dias)
+
+    impostos_pagos = 0.0
+    ciclos_concluidos = 0
+    encerrado = False
+    saldo_parado_liq = cap_ciclo_liq
+    saldo_parado_bru = cap_ciclo_liq
+
+    datas: list[date] = [dt_ini]
+    vals_liq: list[float] = [float(valor_inicial)]
+    vals_bru: list[float] = [float(valor_inicial)]
+    status_pts: list[str] = ["Aplicação inicial"]
+    vencimentos: list[tuple[date, float, float, float]] = []
+
+    imp_cur = 0.0
+    aliq_ir_cur = 22.5
+    aliq_iof_cur = 0.0
+
+    total_dias = (dt_fim_sim - dt_ini).days
+    for step in range(1, total_dias + 1):
+        d_cur = dt_ini + timedelta(days=step)
+        if not encerrado:
+            if _eh_dia_util_b3(d_cur):
+                fator_ciclo_atual *= fator_du
+                fator_bruto_puro *= fator_du
+            dias_no_ciclo = (d_cur - inicio_ciclo).days
+            val_bruto_ciclo = cap_ciclo_liq * fator_ciclo_atual
+            ganho_ciclo = max(0.0, val_bruto_ciclo - cap_ciclo_liq)
+            iof_c, ir_c, aliq_iof_c, aliq_ir_c, imp_c = _calc_impostos_renda_fixa(ganho_ciclo, dias_no_ciclo)
+            val_liq_cur = val_bruto_ciclo - imp_c
+            val_bru_puro_cur = float(valor_inicial) * fator_bruto_puro
+            imp_cur = imp_c
+            aliq_ir_cur = aliq_ir_c
+            aliq_iof_cur = aliq_iof_c
+
+            if d_cur == fim_ciclo:
+                ciclos_concluidos += 1
+                impostos_pagos += imp_c
+                vencimentos.append((d_cur, val_liq_cur, val_bru_puro_cur, imp_c))
+                if reinvestir:
+                    status_pts.append(f"Vencimento #{ciclos_concluidos} (IR {fmt_num(aliq_ir_c, 1)}% retido) → Reinvestido")
+                    cap_ciclo_liq = val_liq_cur
+                    fator_ciclo_atual = 1.0
+                    inicio_ciclo = d_cur
+                    fim_ciclo = d_cur + timedelta(days=dur_ciclo_dias)
+                    imp_cur = 0.0
+                else:
+                    status_pts.append(f"Vencimento (IR {fmt_num(aliq_ir_c, 1)}% retido) → Encerrado")
+                    encerrado = True
+                    saldo_parado_liq = val_liq_cur
+                    saldo_parado_bru = val_bru_puro_cur
+                    imp_cur = 0.0
+            else:
+                if liquidez_diaria:
+                    iof_txt = f" + IOF {fmt_num(aliq_iof_c, 0)}%" if aliq_iof_c > 0 else ""
+                    status_pts.append(f"Liquidez diária (IR {fmt_num(aliq_ir_c, 1)}%{iof_txt})")
+                else:
+                    status_pts.append(f"Travado até {fim_ciclo.strftime('%d/%m/%Y')}")
+        else:
+            val_liq_cur = saldo_parado_liq
+            val_bru_puro_cur = saldo_parado_bru
+            status_pts.append("Vencido (parado sem reinvestir)")
+
+        datas.append(d_cur)
+        vals_liq.append(val_liq_cur)
+        vals_bru.append(val_bru_puro_cur)
+
+    impostos_totais = impostos_pagos + (0.0 if encerrado else imp_cur)
+    val_final_liq = vals_liq[-1]
+    val_final_bru = vals_bru[-1]
+    travado_no_horizonte = (not liquidez_diaria) and (not encerrado) and (dt_fim_sim > inicio_ciclo)
+    anos_tot = max(1, total_dias) / 365.0
+    taxa_efetiva_liq_aa = (((val_final_liq / float(valor_inicial)) ** (1.0 / anos_tot)) - 1.0) * 100.0 if valor_inicial > 0 else 0.0
+
+    return {
+        "nome": nome,
+        "pct_cdi": float(pct_cdi),
+        "valor_inicial": float(valor_inicial),
+        "dur_ciclo_dias": dur_ciclo_dias,
+        "liquidez_diaria": liquidez_diaria,
+        "reinvestir": reinvestir,
+        "dt_venc_1": dt_venc,
+        "proximo_venc": fim_ciclo,
+        "datas": datas,
+        "vals_liq": vals_liq,
+        "vals_bru": vals_bru,
+        "status_pts": status_pts,
+        "vencimentos": vencimentos,
+        "ciclos_concluidos": ciclos_concluidos,
+        "impostos_totais": impostos_totais,
+        "valor_final_liq": val_final_liq,
+        "valor_final_bru": val_final_bru,
+        "ganho_liq": val_final_liq - float(valor_inicial),
+        "ganho_bru": val_final_bru - float(valor_inicial),
+        "rent_liq_pct": ((val_final_liq / float(valor_inicial)) - 1.0) * 100.0 if valor_inicial > 0 else 0.0,
+        "rent_bru_pct": ((val_final_bru / float(valor_inicial)) - 1.0) * 100.0 if valor_inicial > 0 else 0.0,
+        "taxa_efetiva_liq_aa": taxa_efetiva_liq_aa,
+        "travado_no_horizonte": travado_no_horizonte,
+        "aliq_ir_ciclo": aliq_ir_cur,
+        "aliq_iof_ciclo": aliq_iof_cur,
+    }
+
+
 def _idx_para_brt_naive(idx) -> pd.DatetimeIndex:
     dt_idx = pd.to_datetime(idx)
     if dt_idx.tz is not None:
@@ -21872,6 +22036,418 @@ with tab3:
                 _frag_assistente_aporte()
 
             _emitir_js_tabela_raiox()
+
+        @st.fragment
+        def _frag_comparador_cdb():
+            hoje_cdb = datetime.now(BRT).date()
+            _, cdi_bcb_ref = buscar_historico_cdi_bcb()
+            cdi_default = round(float(cdi_bcb_ref), 2) if (cdi_bcb_ref and cdi_bcb_ref > 0) else 14.65
+
+            if "cdb_cmp_lista" not in st.session_state or not st.session_state["cdb_cmp_lista"]:
+                st.session_state["cdb_cmp_lista"] = [
+                    {
+                        "id": 1,
+                        "nome": "CDB 1 (1 mês)",
+                        "pct_cdi": 110.0,
+                        "vencimento": hoje_cdb + timedelta(days=30),
+                        "liquidez": "A qualquer momento (Liquidez diária)",
+                        "reinvestir": True,
+                        "valor": 1000.0,
+                    },
+                    {
+                        "id": 2,
+                        "nome": "CDB 2 (1 ano)",
+                        "pct_cdi": 105.0,
+                        "vencimento": hoje_cdb + timedelta(days=365),
+                        "liquidez": "Somente no vencimento",
+                        "reinvestir": False,
+                        "valor": 1000.0,
+                    },
+                ]
+                st.session_state["cdb_cmp_next_id"] = 3
+
+            with st.container(border=True):
+                c_g1, c_g2, c_g3, c_g4 = st.columns([1.05, 0.95, 1.25, 1.15], vertical_alignment="bottom")
+                with c_g1:
+                    val_padrao_cdb = st.number_input(
+                        "💵 Valor padrão (R$):",
+                        min_value=10.0,
+                        value=1000.0,
+                        step=100.0,
+                        format="%.2f",
+                        key="cdb_cmp_val_padrao",
+                    )
+                with c_g2:
+                    cdi_ref_cdb = st.number_input(
+                        "📈 Taxa CDI (% a.a.):",
+                        min_value=0.1,
+                        max_value=50.0,
+                        value=cdi_default,
+                        step=0.10,
+                        format="%.2f",
+                        key="cdb_cmp_cdi_aa",
+                        help="Puxado automaticamente do Banco Central (BCB). Você pode ajustar para simular cenários.",
+                    )
+                with c_g3:
+                    opcs_hor_cdb = [
+                        "Maior vencimento dos CDBs",
+                        "1 mês",
+                        "3 meses",
+                        "6 meses",
+                        "1 ano",
+                        "2 anos",
+                        "3 anos",
+                        "5 anos",
+                        "Data personalizada",
+                    ]
+                    hor_sel_cdb = st.selectbox(
+                        "⏳ Tempo da comparação:",
+                        options=opcs_hor_cdb,
+                        index=0,
+                        key="cdb_cmp_horizonte",
+                    )
+                with c_g4:
+                    usar_val_padrao = st.checkbox(
+                        "Usar valor padrão para todos",
+                        value=True,
+                        key="cdb_cmp_usar_padrao",
+                        help="Desmarque para informar um valor inicial diferente em cada CDB.",
+                    )
+
+                dt_ini_cdb = hoje_cdb
+                if hor_sel_cdb == "Data personalizada":
+                    dt_hor_cdb = st.date_input(
+                        "📅 Data final da simulação:",
+                        value=hoje_cdb + timedelta(days=365),
+                        min_value=hoje_cdb + timedelta(days=1),
+                        format="DD/MM/YYYY",
+                        key="cdb_cmp_dt_custom",
+                    )
+                else:
+                    mapa_dias_hor = {
+                        "1 mês": 30,
+                        "3 meses": 90,
+                        "6 meses": 180,
+                        "1 ano": 365,
+                        "2 anos": 730,
+                        "3 anos": 1095,
+                        "5 anos": 1825,
+                    }
+                    if hor_sel_cdb in mapa_dias_hor:
+                        dt_hor_cdb = hoje_cdb + timedelta(days=mapa_dias_hor[hor_sel_cdb])
+                    else:
+                        max_v_cdb = max(
+                            (
+                                st.session_state.get(f"cdb_cmp_venc_{c_it['id']}", c_it["vencimento"])
+                                for c_it in st.session_state["cdb_cmp_lista"]
+                            ),
+                            default=hoje_cdb + timedelta(days=365),
+                        )
+                        dt_hor_cdb = max(max_v_cdb, hoje_cdb + timedelta(days=1))
+
+            lista_cdbs_cfg = st.session_state["cdb_cmp_lista"]
+            remover_cid = None
+
+            for idx_c, item_c in enumerate(lista_cdbs_cfg):
+                cid = item_c["id"]
+                with st.container(border=True):
+                    if usar_val_padrao:
+                        c_n, c_tx, c_vc, c_lq, c_rv, c_rm = st.columns([1.3, 0.85, 1.05, 1.55, 1.15, 0.38], vertical_alignment="bottom")
+                    else:
+                        c_n, c_tx, c_vl, c_vc, c_lq, c_rv, c_rm = st.columns([1.15, 0.8, 0.95, 1.0, 1.45, 1.05, 0.38], vertical_alignment="bottom")
+
+                    with c_n:
+                        nome_c = st.text_input(
+                            "Nome do CDB:",
+                            value=item_c["nome"],
+                            key=f"cdb_cmp_nome_{cid}",
+                        ).strip() or f"CDB {idx_c + 1}"
+                        item_c["nome"] = nome_c
+                    with c_tx:
+                        pct_c = st.number_input(
+                            "% do CDI:",
+                            min_value=1.0,
+                            max_value=500.0,
+                            value=float(item_c["pct_cdi"]),
+                            step=1.0,
+                            format="%.1f",
+                            key=f"cdb_cmp_pct_{cid}",
+                        )
+                        item_c["pct_cdi"] = float(pct_c)
+                    if not usar_val_padrao:
+                        with c_vl:
+                            val_c = st.number_input(
+                                "Valor (R$):",
+                                min_value=10.0,
+                                value=float(item_c.get("valor", val_padrao_cdb)),
+                                step=100.0,
+                                format="%.2f",
+                                key=f"cdb_cmp_val_{cid}",
+                            )
+                            item_c["valor"] = float(val_c)
+                    else:
+                        val_c = float(val_padrao_cdb)
+                    with c_vc:
+                        venc_def = item_c["vencimento"]
+                        if venc_def <= dt_ini_cdb:
+                            venc_def = dt_ini_cdb + timedelta(days=30)
+                        venc_c = st.date_input(
+                            "Vencimento:",
+                            value=venc_def,
+                            min_value=dt_ini_cdb + timedelta(days=1),
+                            format="DD/MM/YYYY",
+                            key=f"cdb_cmp_venc_{cid}",
+                        )
+                        item_c["vencimento"] = venc_c
+                    with c_lq:
+                        opcs_liq_c = ["A qualquer momento (Liquidez diária)", "Somente no vencimento"]
+                        idx_lq = 0 if item_c.get("liquidez", "").startswith("A qualquer") else 1
+                        liq_c = st.selectbox(
+                            "Resgate / Liquidez:",
+                            options=opcs_liq_c,
+                            index=idx_lq,
+                            key=f"cdb_cmp_liq_{cid}",
+                        )
+                        item_c["liquidez"] = liq_c
+                    with c_rv:
+                        reinv_c = st.toggle(
+                            "Reinvestir ao vencer",
+                            value=bool(item_c.get("reinvestir", True)),
+                            key=f"cdb_cmp_reinv_{cid}",
+                            help="Se ativado, ao vencer o CDB o valor líquido (já descontado o IR do ciclo) é reaplicado em um novo ciclo igual.",
+                        )
+                        item_c["reinvestir"] = bool(reinv_c)
+                    with c_rm:
+                        if st.button("🗑️", key=f"cdb_cmp_del_{cid}", disabled=len(lista_cdbs_cfg) <= 1, help="Remover este CDB", use_container_width=True):
+                            remover_cid = cid
+
+                    dur_d = max(1, (venc_c - dt_ini_cdb).days)
+                    _, _, al_iof_d, al_ir_d, _ = _calc_impostos_renda_fixa(100.0, dur_d)
+                    iof_nota = f" + IOF {fmt_num(al_iof_d, 0)}%" if al_iof_d > 0 else ""
+                    st.caption(
+                        f"📌 Ciclo de **{dur_d} dias corridos** · IR no vencimento: **{fmt_num(al_ir_d, 1)}%**{iof_nota} · "
+                        + (
+                            "Valor inicial: **R$ " + fmt_num(val_c) + "** · "
+                            if usar_val_padrao
+                            else ""
+                        )
+                        + ("Reinvestindo líquido a cada vencimento" if reinv_c else "Sem reinvestimento (encerra no vencimento)")
+                    )
+
+            if remover_cid is not None:
+                st.session_state["cdb_cmp_lista"] = [x for x in lista_cdbs_cfg if x["id"] != remover_cid]
+                st.rerun()
+
+            c_add_cdb, c_vis_cdb, c_met_cdb = st.columns([1.0, 1.35, 1.25], vertical_alignment="bottom")
+            with c_add_cdb:
+                if st.button("➕ Adicionar CDB", key="cdb_cmp_btn_add", disabled=len(lista_cdbs_cfg) >= 6, use_container_width=True):
+                    nid = int(st.session_state.get("cdb_cmp_next_id", len(lista_cdbs_cfg) + 1))
+                    st.session_state["cdb_cmp_next_id"] = nid + 1
+                    st.session_state["cdb_cmp_lista"].append({
+                        "id": nid,
+                        "nome": f"CDB {nid}",
+                        "pct_cdi": 100.0,
+                        "vencimento": hoje_cdb + timedelta(days=180),
+                        "liquidez": "A qualquer momento (Liquidez diária)",
+                        "reinvestir": True,
+                        "valor": float(val_padrao_cdb),
+                    })
+                    st.rerun()
+            with c_vis_cdb:
+                opcs_vis_g = ["Líquido", "Bruto", "Bruto e Líquido"]
+                if hasattr(st, "segmented_control"):
+                    vis_cdb = st.segmented_control(
+                        "Exibir no gráfico:",
+                        options=opcs_vis_g,
+                        default="Líquido",
+                        key="cdb_cmp_vis_graf",
+                        width="stretch",
+                    ) or "Líquido"
+                else:
+                    vis_cdb = st.radio("Exibir no gráfico:", options=opcs_vis_g, index=0, horizontal=True, key="cdb_cmp_vis_graf")
+            with c_met_cdb:
+                met_cdb = st.selectbox(
+                    "Métrica do gráfico:",
+                    options=["Valor Total (R$)", "Rendimento / Lucro (R$)", "Rentabilidade (%)"],
+                    index=0,
+                    key="cdb_cmp_metrica",
+                )
+
+            resultados_cdb = [
+                _simular_cdb_curva(
+                    nome=it["nome"],
+                    pct_cdi=it["pct_cdi"],
+                    dt_ini=dt_ini_cdb,
+                    dt_venc=it["vencimento"],
+                    dt_horizonte=dt_hor_cdb,
+                    valor_inicial=float(val_padrao_cdb) if usar_val_padrao else float(it.get("valor", val_padrao_cdb)),
+                    cdi_aa_pct=float(cdi_ref_cdb),
+                    liquidez_diaria=it["liquidez"].startswith("A qualquer"),
+                    reinvestir=bool(it["reinvestir"]),
+                )
+                for it in st.session_state["cdb_cmp_lista"]
+            ]
+
+            cores_cdb = ["#3b82f6", "#22c55e", "#f59e0b", "#a855f7", "#ec4899", "#14b8a6"]
+            fig_cdb = go.Figure()
+
+            def _serie_metrica(sim_d: dict, bruto: bool) -> list[float]:
+                vals_base = sim_d["vals_bru"] if bruto else sim_d["vals_liq"]
+                v0 = sim_d["valor_inicial"]
+                if met_cdb == "Valor Total (R$)":
+                    return vals_base
+                if met_cdb == "Rendimento / Lucro (R$)":
+                    return [v - v0 for v in vals_base]
+                return [((v / v0) - 1.0) * 100.0 if v0 > 0 else 0.0 for v in vals_base]
+
+            eh_pct_met = (met_cdb == "Rentabilidade (%)")
+            suf_hv = "%" if eh_pct_met else ""
+            pref_hv = "" if eh_pct_met else "R$ "
+
+            for idx_s, sim_r in enumerate(resultados_cdb):
+                cor_s = cores_cdb[idx_s % len(cores_cdb)]
+                datas_dt = [pd.Timestamp(d) for d in sim_r["datas"]]
+                if vis_cdb in ("Bruto", "Bruto e Líquido"):
+                    y_bru = _serie_metrica(sim_r, True)
+                    lbl_b = f"{sim_r['nome']} (Bruto: {pref_hv}{fmt_num(y_bru[-1], 2)}{suf_hv})"
+                    fig_cdb.add_trace(
+                        go.Scatter(
+                            x=datas_dt,
+                            y=y_bru,
+                            mode="lines",
+                            name=lbl_b,
+                            line=dict(color=cor_s, width=2.2, dash="dot" if vis_cdb == "Bruto e Líquido" else "solid"),
+                            customdata=[[st_p] for st_p in sim_r["status_pts"]],
+                            hovertemplate=f"<b>{html.escape(sim_r['nome'])} (Bruto)</b><br>{pref_hv}%{{y:,.2f}}{suf_hv}<br><span style='opacity:0.8'>%{{customdata[0]}}</span><extra></extra>",
+                        )
+                    )
+                if vis_cdb in ("Líquido", "Bruto e Líquido"):
+                    y_liq = _serie_metrica(sim_r, False)
+                    lbl_l = f"{sim_r['nome']} (Líquido: {pref_hv}{fmt_num(y_liq[-1], 2)}{suf_hv})"
+                    fig_cdb.add_trace(
+                        go.Scatter(
+                            x=datas_dt,
+                            y=y_liq,
+                            mode="lines",
+                            name=lbl_l,
+                            line=dict(color=cor_s, width=2.6),
+                            customdata=[[st_p] for st_p in sim_r["status_pts"]],
+                            hovertemplate=f"<b>{html.escape(sim_r['nome'])} (Líquido)</b><br>{pref_hv}%{{y:,.2f}}{suf_hv}<br><span style='opacity:0.8'>%{{customdata[0]}}</span><extra></extra>",
+                        )
+                    )
+                    if sim_r["vencimentos"]:
+                        xs_v = [pd.Timestamp(v[0]) for v in sim_r["vencimentos"]]
+                        v0_s = sim_r["valor_inicial"]
+                        if met_cdb == "Valor Total (R$)":
+                            ys_v = [v[1] for v in sim_r["vencimentos"]]
+                        elif met_cdb == "Rendimento / Lucro (R$)":
+                            ys_v = [v[1] - v0_s for v in sim_r["vencimentos"]]
+                        else:
+                            ys_v = [((v[1] / v0_s) - 1.0) * 100.0 if v0_s > 0 else 0.0 for v in sim_r["vencimentos"]]
+                        txts_v = [f"Vencimento #{i_v + 1}: R$ {fmt_num(v[1])} (IR/IOF ciclo: R$ {fmt_num(v[3])})" for i_v, v in enumerate(sim_r["vencimentos"])]
+                        fig_cdb.add_trace(
+                            go.Scatter(
+                                x=xs_v,
+                                y=ys_v,
+                                mode="markers",
+                                name=f"Venc. {sim_r['nome']}",
+                                showlegend=False,
+                                marker=dict(color=cor_s, size=7, symbol="diamond", line=dict(color="#ffffff", width=1)),
+                                text=txts_v,
+                                hovertemplate="%{text}<extra></extra>",
+                            )
+                        )
+
+            fig_cdb.update_layout(
+                height=370,
+                margin=dict(l=16, r=24, t=42, b=28),
+                paper_bgcolor="rgba(0,0,0,0)",
+                plot_bgcolor="rgba(0,0,0,0)",
+                separators=",.",
+                hovermode="x unified",
+                dragmode="pan",
+                legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
+                xaxis=dict(
+                    showgrid=True,
+                    gridcolor="rgba(148,163,184,0.12)",
+                    tickformat="%d/%m/%Y",
+                    showspikes=True,
+                    spikemode="across",
+                    spikesnap="cursor",
+                    spikethickness=1,
+                    spikecolor="rgba(148,163,184,0.55)",
+                    spikedash="dash",
+                ),
+                yaxis=dict(
+                    side="left",
+                    showgrid=True,
+                    gridcolor="rgba(148,163,184,0.16)",
+                    tickprefix="" if eh_pct_met else "R$ ",
+                    ticksuffix="%" if eh_pct_met else "",
+                    tickformat=",.2f",
+                    showspikes=True,
+                    spikemode="across",
+                    spikesnap="cursor",
+                    spikethickness=1,
+                    spikecolor="rgba(148,163,184,0.55)",
+                    spikedash="dash",
+                ),
+            )
+            st.plotly_chart(
+                fig_cdb,
+                use_container_width=True,
+                config={"scrollZoom": True, "displaylogo": False, "modeBarButtonsToRemove": ["zoom2d", "zoomIn2d", "zoomOut2d", "lasso2d", "select2d"]},
+                key="cdb_cmp_plotly",
+            )
+            dias_hor_tot = (dt_hor_cdb - dt_ini_cdb).days
+            st.caption(
+                f"📅 Período simulado: **{dt_ini_cdb.strftime('%d/%m/%Y')}** até **{dt_hor_cdb.strftime('%d/%m/%Y')}** "
+                f"(**{dias_hor_tot} dias corridos**) · CDI considerado: **{fmt_num(cdi_ref_cdb, 2)}% a.a.** (base 252 dias úteis B3) · "
+                "Losangos (◆) marcam os vencimentos."
+            )
+
+            if len(resultados_cdb) >= 2:
+                chave_rank = "ganho_bru" if vis_cdb == "Bruto" else "ganho_liq"
+                chave_rent = "rent_bru_pct" if vis_cdb == "Bruto" else "rent_liq_pct"
+                ord_cdb = sorted(resultados_cdb, key=lambda x: (x[chave_rent], x[chave_rank]), reverse=True)
+                vencedor, segundo = ord_cdb[0], ord_cdb[1]
+                diff_rs = vencedor[chave_rank] - segundo[chave_rank]
+                diff_pp = vencedor[chave_rent] - segundo[chave_rent]
+                lbl_modo_v = "bruto" if vis_cdb == "Bruto" else "líquido"
+                if abs(diff_pp) < 0.005 and abs(diff_rs) < 0.01:
+                    st.info(f"⚖️ **Empate técnico ({lbl_modo_v}):** os melhores CDBs terminaram praticamente empatados no período.")
+                else:
+                    st.success(
+                        f"🏆 **Melhor opção ({lbl_modo_v}):** **{vencedor['nome']}** ({fmt_num(vencedor['pct_cdi'], 1)}% CDI) "
+                        f"com **{fmt_num(vencedor[chave_rent], 2)}%** de retorno "
+                        f"(**+{fmt_num(diff_pp, 2)} p.p.** e **R$ {fmt_num(diff_rs)}** de ganho a mais sobre **{segundo['nome']}**)."
+                    )
+
+            rows_cdb_tbl = []
+            for sim_r in sorted(resultados_cdb, key=lambda x: x["rent_liq_pct"], reverse=True):
+                if sim_r["travado_no_horizonte"]:
+                    sit_txt = f"🔒 Travado (vence {sim_r['proximo_venc'].strftime('%d/%m/%Y')})"
+                elif not sim_r["reinvestir"] and sim_r["ciclos_concluidos"] >= 1 and dt_hor_cdb > sim_r["dt_venc_1"]:
+                    sit_txt = f"⏹️ Venceu em {sim_r['dt_venc_1'].strftime('%d/%m/%Y')}"
+                else:
+                    sit_txt = f"✅ {sim_r['ciclos_concluidos']} ciclo(s) concluído(s)" if sim_r["ciclos_concluidos"] > 0 else "⏳ Ciclo em andamento"
+                rows_cdb_tbl.append({
+                    "CDB": sim_r["nome"],
+                    "Taxa": f"{fmt_num(sim_r['pct_cdi'], 1)}% CDI",
+                    "Aplicado": f"R$ {fmt_num(sim_r['valor_inicial'])}",
+                    "Ciclo": f"{sim_r['dur_ciclo_dias']}d ({'Diária' if sim_r['liquidez_diaria'] else 'Venc.'})",
+                    "Reinveste?": "Sim" if sim_r["reinvestir"] else "Não",
+                    "Valor Bruto": f"R$ {fmt_num(sim_r['valor_final_bru'])}",
+                    "IOF + IR": f"R$ {fmt_num(sim_r['impostos_totais'])}",
+                    "Valor Líquido": f"R$ {fmt_num(sim_r['valor_final_liq'])}",
+                    "Ganho Líq.": f"+R$ {fmt_num(sim_r['ganho_liq'])} ({sim_r['rent_liq_pct']:+.2f}%)",
+                    "Taxa Líq. a.a.": f"{fmt_num(sim_r['taxa_efetiva_liq_aa'], 2)}% a.a.",
+                    "Situação no Horizonte": sit_txt,
+                })
+            st.dataframe(pd.DataFrame(rows_cdb_tbl), use_container_width=True, hide_index=True)
+
+        with st.expander("🏦 Comparador de CDB — Simule Taxas, Vencimentos, Liquidez e Reinvestimento", expanded=False):
+            _frag_comparador_cdb()
 
 
 _payload_ia_js = (

@@ -22348,17 +22348,34 @@ with tab3:
                     vencedor_idx = vals_rank_graf.index(v_max_g)
                     perdedor_idx = len(vals_rank_graf) - 1 - vals_rank_graf[::-1].index(v_min_g)
 
-            def _montar_customdata_cdb(idx_cur: int, sim_cur: dict, y_cur: list[float], eh_bruto: bool) -> list[list[str]]:
-                if ref_sim is None:
-                    return [[st_p, ""] for st_p in sim_cur["status_pts"]]
-                if idx_cur == ref_idx:
-                    return [[st_p, "<br><span style='color:#60a5fa'>🎯 CDB de Referência</span>"] for st_p in sim_cur["status_pts"]]
-                y_ref = _serie_metrica(ref_sim, eh_bruto)
+            def _montar_customdata_cdb(idx_cur: int, sim_cur: dict, y_cur: list[float], eh_bruto: bool, cor_cur: str) -> list[list[str]]:
+                venc_por_data = {
+                    v_dt: (i_v + 1, v_liq, v_bru, v_imp)
+                    for i_v, (v_dt, v_liq, v_bru, v_imp) in enumerate(sim_cur["vencimentos"])
+                }
+                y_ref = _serie_metrica(ref_sim, eh_bruto) if (ref_sim is not None and idx_cur != ref_idx) else None
                 vals_rs_cur = sim_cur["vals_bru"] if eh_bruto else sim_cur["vals_liq"]
-                vals_rs_ref = ref_sim["vals_bru"] if eh_bruto else ref_sim["vals_liq"]
+                vals_rs_ref = (ref_sim["vals_bru"] if eh_bruto else ref_sim["vals_liq"]) if (ref_sim is not None and idx_cur != ref_idx) else None
+
                 out_cd = []
                 for p_i, st_p in enumerate(sim_cur["status_pts"]):
-                    if eh_pct_met:
+                    d_pt = sim_cur["datas"][p_i]
+                    if d_pt in venc_por_data:
+                        n_v, v_liq_v, v_bru_v, v_imp_v = venc_por_data[d_pt]
+                        val_v_ex = v_bru_v if eh_bruto else v_liq_v
+                        acao_v = "Reinvestido" if sim_cur["reinvestir"] else "Encerrado"
+                        st_exib = (
+                            f"<span style='color:{cor_cur}'>◆</span> "
+                            f"Vencimento #{n_v}: R$ {fmt_num(val_v_ex)} (IR/IOF ciclo: R$ {fmt_num(v_imp_v)}) · {acao_v}"
+                        )
+                    else:
+                        st_exib = f"<span style='opacity:0.82'>{st_p}</span>"
+
+                    if ref_sim is None:
+                        diff_line = ""
+                    elif idx_cur == ref_idx:
+                        diff_line = "<br><span style='color:#60a5fa'>🎯 CDB de Referência</span>"
+                    elif eh_pct_met:
                         d_pp = y_cur[p_i] - y_ref[p_i]
                         d_rs = vals_rs_cur[p_i] - vals_rs_ref[p_i]
                         cor_df = "#4ade80" if d_pp >= 0 else "#f87171"
@@ -22374,7 +22391,7 @@ with tab3:
                         s_p = "+" if d_pct >= 0 else ""
                         pct_txt = f" ({s_p}{fmt_num(d_pct, 2)}%)" if base_r > 1e-9 else ""
                         diff_line = f"<br><span style='color:{cor_df}'>vs. {ref_nome_esc}: {s_v}R$ {fmt_num(abs(d_val))}{pct_txt}</span>"
-                    out_cd.append([st_p, diff_line])
+                    out_cd.append([st_exib, diff_line])
                 return out_cd
 
             for idx_s, sim_r in enumerate(resultados_cdb):
@@ -22385,7 +22402,7 @@ with tab3:
                 if vis_cdb in ("Bruto", "Bruto e Líquido"):
                     y_bru = _serie_metrica(sim_r, True)
                     lbl_b = f"{sim_r['nome']} (Bruto: {pref_hv}{fmt_num(y_bru[-1], 2)}{suf_hv})"
-                    cd_b = _montar_customdata_cdb(idx_s, sim_r, y_bru, True)
+                    cd_b = _montar_customdata_cdb(idx_s, sim_r, y_bru, True, cor_s)
                     fig_cdb.add_trace(
                         go.Scatter(
                             x=datas_dt,
@@ -22394,13 +22411,13 @@ with tab3:
                             name=lbl_b,
                             line=dict(color=cor_s, width=2.2, dash="dot" if vis_cdb == "Bruto e Líquido" else "solid"),
                             customdata=cd_b,
-                            hovertemplate=f"<b><span style='color:{cor_tit_h}'>{nome_esc_h} (Bruto)</span></b><br>{pref_hv}%{{y:,.2f}}{suf_hv}<br><span style='opacity:0.8'>%{{customdata[0]}}</span>%{{customdata[1]}}<br>&nbsp;<extra></extra>",
+                            hovertemplate=f"<b><span style='color:{cor_tit_h}'>{nome_esc_h} (Bruto)</span></b><br>{pref_hv}%{{y:,.2f}}{suf_hv}<br>%{{customdata[0]}}%{{customdata[1]}}<br>&nbsp;<extra></extra>",
                         )
                     )
                 if vis_cdb in ("Líquido", "Bruto e Líquido"):
                     y_liq = _serie_metrica(sim_r, False)
                     lbl_l = f"{sim_r['nome']} (Líquido: {pref_hv}{fmt_num(y_liq[-1], 2)}{suf_hv})"
-                    cd_l = _montar_customdata_cdb(idx_s, sim_r, y_liq, False)
+                    cd_l = _montar_customdata_cdb(idx_s, sim_r, y_liq, False, cor_s)
                     fig_cdb.add_trace(
                         go.Scatter(
                             x=datas_dt,
@@ -22409,7 +22426,7 @@ with tab3:
                             name=lbl_l,
                             line=dict(color=cor_s, width=2.6),
                             customdata=cd_l,
-                            hovertemplate=f"<b><span style='color:{cor_tit_h}'>{nome_esc_h} (Líquido)</span></b><br>{pref_hv}%{{y:,.2f}}{suf_hv}<br><span style='opacity:0.8'>%{{customdata[0]}}</span>%{{customdata[1]}}<br>&nbsp;<extra></extra>",
+                            hovertemplate=f"<b><span style='color:{cor_tit_h}'>{nome_esc_h} (Líquido)</span></b><br>{pref_hv}%{{y:,.2f}}{suf_hv}<br>%{{customdata[0]}}%{{customdata[1]}}<br>&nbsp;<extra></extra>",
                         )
                     )
                     if sim_r["vencimentos"]:
@@ -22421,7 +22438,6 @@ with tab3:
                             ys_v = [v[1] - v0_s for v in sim_r["vencimentos"]]
                         else:
                             ys_v = [((v[1] / v0_s) - 1.0) * 100.0 if v0_s > 0 else 0.0 for v in sim_r["vencimentos"]]
-                        txts_v = [f"Vencimento #{i_v + 1}: R$ {fmt_num(v[1])} (IR/IOF ciclo: R$ {fmt_num(v[3])})" for i_v, v in enumerate(sim_r["vencimentos"])]
                         fig_cdb.add_trace(
                             go.Scatter(
                                 x=xs_v,
@@ -22430,8 +22446,7 @@ with tab3:
                                 name=f"Venc. {sim_r['nome']}",
                                 showlegend=False,
                                 marker=dict(color=cor_s, size=7, symbol="diamond", line=dict(color="#ffffff", width=1)),
-                                text=txts_v,
-                                hovertemplate="%{text}<br>&nbsp;<extra></extra>",
+                                hoverinfo="skip",
                             )
                         )
 
@@ -23140,9 +23155,73 @@ _js_chart_measure = """
             btn.textContent = "📏 Medir (Shift+Arrastar)";
             gd.appendChild(btn);
         }
+        function shiftSvgIconY(el, dyScreen) {
+            if (!el || Math.abs(dyScreen) < 0.8) return;
+            const ctm = el.parentElement && el.parentElement.getScreenCTM ? el.parentElement.getScreenCTM() : null;
+            const scaleY = (ctm && ctm.d) ? Math.abs(ctm.d) : 1;
+            const dy = dyScreen / (scaleY || 1);
+            const tr = el.getAttribute("transform") || "";
+            const m = tr.match(/translate\(\s*([^,\s)]+)[\s,]+([^)]+)\s*\)/);
+            if (m) {
+                const tx = parseFloat(m[1]) || 0;
+                const ty = parseFloat(m[2]) || 0;
+                el.setAttribute("transform", tr.replace(m[0], "translate(" + tx + "," + (ty + dy).toFixed(2) + ")"));
+            } else {
+                el.setAttribute("transform", ("translate(0," + dy.toFixed(2) + ") " + tr).trim());
+            }
+        }
+
+        function alignUnifiedHoverIcons(plotEl) {
+            if (!plotEl || !plotEl._fullLayout || plotEl._fullLayout.hovermode !== "x unified") return;
+            const hl = plotEl.querySelector(".hoverlayer");
+            if (!hl) return;
+            const texts = Array.from(hl.querySelectorAll("text"));
+            if (!texts.length) return;
+            const iconCands = Array.from(hl.querySelectorAll("g")).filter(function(g) {
+                if (g.classList.contains("hovertext") || g.querySelector("text")) return false;
+                const p = g.parentElement;
+                if (p && !p.classList.contains("hovertext") && !p.classList.contains("hoverlayer") && !p.querySelector("text")) return false;
+                const r = g.getBoundingClientRect();
+                return r.width > 0 && r.height > 0 && r.width <= 48 && r.height <= 32;
+            });
+            if (!iconCands.length) return;
+            texts.forEach(function(txtEl) {
+                const rFull = txtEl.getBoundingClientRect();
+                const firstTspan = txtEl.querySelector("tspan") || txtEl;
+                const rFirst = firstTspan.getBoundingClientRect();
+                if (!rFirst.height || !rFull.height) return;
+                const targetY = rFirst.top + rFirst.height / 2;
+                let bestIcon = null;
+                let bestDist = Infinity;
+                iconCands.forEach(function(ic) {
+                    const rIc = ic.getBoundingClientRect();
+                    const icCy = rIc.top + rIc.height / 2;
+                    if (rIc.right <= rFull.left + 8 && icCy >= rFull.top - 8 && icCy <= rFull.bottom + 8) {
+                        const dist = Math.abs(rFull.left - rIc.right) + Math.abs(icCy - targetY) * 0.1;
+                        if (dist < bestDist) {
+                            bestDist = dist;
+                            bestIcon = { el: ic, cy: icCy };
+                        }
+                    }
+                });
+                if (bestIcon) {
+                    shiftSvgIconY(bestIcon.el, targetY - bestIcon.cy);
+                }
+            });
+        }
+
+        const hlNode = gd.querySelector(".hoverlayer");
+        if (hlNode && !hlNode.dataset.hoverAlignObs) {
+            hlNode.dataset.hoverAlignObs = "1";
+            new MutationObserver(function() {
+                alignUnifiedHoverIcons(gd);
+            }).observe(hlNode, { childList: true, subtree: true });
+        }
+
         if (gd.dataset.measureReady === "1") return;
         gd.dataset.measureReady = "1";
         if (typeof gd.on === "function") {
+            gd.on("plotly_hover", function() { alignUnifiedHoverIcons(gd); });
             gd.on("plotly_relayout", function() { renderMeasure(gd); });
             gd.on("plotly_afterplot", function() {
                 attachPlot(gd);

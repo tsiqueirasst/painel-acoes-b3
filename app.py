@@ -745,6 +745,49 @@ def verificar_senha(senha: str, salt_hex: str, hash_salvo: str) -> bool:
     return hmac.compare_digest(novo_hash, hash_salvo)
 
 
+def _serializar_cdb_cmp_lista(lista: list[dict]) -> list[dict]:
+    out = []
+    for it in (lista or []):
+        v = it.get("vencimento")
+        if isinstance(v, (date, datetime)):
+            v_str = v.strftime("%Y-%m-%d")
+        else:
+            v_str = str(v or "")[:10]
+        out.append({
+            "id": int(it.get("id") or 1),
+            "nome": str(it.get("nome") or "CDB"),
+            "pct_cdi": float(it.get("pct_cdi") or 100.0),
+            "vencimento": v_str,
+            "liquidez": str(it.get("liquidez") or "A qualquer momento (Liquidez diária)"),
+            "reinvestir": bool(it.get("reinvestir", True)),
+            "valor": float(it.get("valor") or 1000.0),
+        })
+    return out
+
+
+def _desserializar_cdb_cmp_lista(raw_lista: list[dict]) -> list[dict]:
+    hoje_d = datetime.now(BRT).date()
+    out = []
+    for idx, it in enumerate(raw_lista or [], start=1):
+        if not isinstance(it, dict):
+            continue
+        v_raw = str(it.get("vencimento") or "").strip()[:10]
+        try:
+            v_dt = date.fromisoformat(v_raw) if v_raw else (hoje_d + timedelta(days=30))
+        except ValueError:
+            v_dt = hoje_d + timedelta(days=30)
+        out.append({
+            "id": int(it.get("id") or idx),
+            "nome": str(it.get("nome") or f"CDB {idx}"),
+            "pct_cdi": float(it.get("pct_cdi") or 100.0),
+            "vencimento": v_dt,
+            "liquidez": str(it.get("liquidez") or "A qualquer momento (Liquidez diária)"),
+            "reinvestir": bool(it.get("reinvestir", True)),
+            "valor": float(it.get("valor") or 1000.0),
+        })
+    return out
+
+
 def carregar_dados_usuario_nuvem(email: str):
     if not gist_configurado() or not email:
         return
@@ -762,9 +805,31 @@ def carregar_dados_usuario_nuvem(email: str):
         st.session_state["cart_valor_cartao"] = float(u.get("valor_cartao", 0.0) or 0.0)
         st.session_state["input_fgts_manual"] = st.session_state["cart_valor_fgts"]
         st.session_state["input_cc_manual"] = st.session_state["cart_valor_cartao"]
+        for k_old in [k for k in st.session_state.keys() if k.startswith("cdb_cmp_")]:
+            st.session_state.pop(k_old, None)
+        cdb_salvos = _desserializar_cdb_cmp_lista(u.get("cdb_comparador") or [])
+        if cdb_salvos:
+            st.session_state["cdb_cmp_lista"] = cdb_salvos
+            st.session_state["cdb_cmp_next_id"] = max((it["id"] for it in cdb_salvos), default=0) + 1
+        cdb_cfg = u.get("cdb_comparador_cfg")
+        if isinstance(cdb_cfg, dict):
+            if cdb_cfg.get("val_padrao") is not None:
+                st.session_state["cdb_cmp_val_padrao"] = float(cdb_cfg["val_padrao"])
+                st.session_state["_cdb_cmp_last_padrao"] = float(cdb_cfg["val_padrao"])
+            if cdb_cfg.get("horizonte"):
+                st.session_state["cdb_cmp_horizonte"] = str(cdb_cfg["horizonte"])
+            if cdb_cfg.get("per_graf"):
+                st.session_state["cdb_cmp_per_graf"] = str(cdb_cfg["per_graf"])
+            if cdb_cfg.get("vis_graf"):
+                st.session_state["cdb_cmp_vis_graf"] = str(cdb_cfg["vis_graf"])
+            if cdb_cfg.get("metrica"):
+                st.session_state["cdb_cmp_metrica"] = str(cdb_cfg["metrica"])
+            if cdb_cfg.get("ref_id"):
+                st.session_state["cdb_cmp_ref_id"] = str(cdb_cfg["ref_id"])
         st.session_state["nuvem_carregada_para"] = email.lower()
     except Exception:
         st.warning("Não foi possível carregar dados da nuvem. Confira seu GITHUB_TOKEN e GIST_ID nos Secrets.")
+
 
 def salvar_dados_usuario_nuvem():
     email = st.session_state.get("usuario_email")
@@ -779,6 +844,16 @@ def salvar_dados_usuario_nuvem():
         u["proventos_open_finance"] = st.session_state.get("proventos_open_finance", [])
         u["valor_fgts"] = float(st.session_state.get("cart_valor_fgts", 0.0) or 0.0)
         u["valor_cartao"] = float(st.session_state.get("cart_valor_cartao", 0.0) or 0.0)
+        if "cdb_cmp_lista" in st.session_state:
+            u["cdb_comparador"] = _serializar_cdb_cmp_lista(st.session_state["cdb_cmp_lista"])
+            u["cdb_comparador_cfg"] = {
+                "val_padrao": float(st.session_state.get("cdb_cmp_val_padrao", 1000.0) or 1000.0),
+                "horizonte": str(st.session_state.get("cdb_cmp_horizonte", "Maior vencimento dos CDBs")),
+                "per_graf": str(st.session_state.get("cdb_cmp_per_graf", "Todo o período")),
+                "vis_graf": str(st.session_state.get("cdb_cmp_vis_graf", "Líquido")),
+                "metrica": str(st.session_state.get("cdb_cmp_metrica", "Valor Total (R$)")),
+                "ref_id": str(st.session_state.get("cdb_cmp_ref_id", "__NONE__")),
+            }
         db["usuarios"][em] = u
         salvar_db_gist(db, filename)
     except Exception:
@@ -14923,6 +14998,8 @@ with st.sidebar:
                 metodo = st.session_state.get("metodo_auth")
                 for k in ("usuario_email", "metodo_auth", "nuvem_carregada_para"):
                     st.session_state.pop(k, None)
+                for k_cdb in [k for k in st.session_state.keys() if k.startswith("cdb_cmp_")]:
+                    st.session_state.pop(k_cdb, None)
                 st.session_state["favoritos"] = []
                 st.session_state["ms_favs"] = []
                 st.session_state["lancamentos"] = []
@@ -22253,7 +22330,7 @@ with tab3:
                 st.session_state["cdb_cmp_lista"] = [x for x in lista_cdbs_cfg if x["id"] != remover_cid]
                 st.rerun()
 
-            c_add_qty, c_add_cdb, c_ref_cdb, c_per_graf = st.columns([0.55, 0.90, 1.25, 1.15], vertical_alignment="bottom")
+            c_add_qty, c_add_cdb, c_save_cdb, c_ref_cdb, c_per_graf = st.columns([0.48, 0.82, 0.78, 1.12, 1.05], vertical_alignment="bottom")
             with c_add_qty:
                 qtd_add_cdb = int(st.number_input(
                     "Qtd. a adicionar:",
@@ -22281,6 +22358,19 @@ with tab3:
                         nid += 1
                     st.session_state["cdb_cmp_next_id"] = nid
                     st.rerun()
+            with c_save_cdb:
+                if st.button(
+                    "💾 Salvar CDBs",
+                    key="cdb_cmp_btn_save",
+                    type="primary",
+                    use_container_width=True,
+                    help="Salva os CDBs cadastrados e configurações na sua conta para não sumirem ao atualizar a página.",
+                ):
+                    if gist_configurado() and st.session_state.get("usuario_email"):
+                        salvar_dados_usuario_nuvem()
+                        st.session_state["_cdb_cmp_save_msg"] = f"✅ {len(st.session_state['cdb_cmp_lista'])} CDB(s) salvos na nuvem! Eles continuarão carregados ao atualizar a página."
+                    else:
+                        st.session_state["_cdb_cmp_save_msg"] = "⚠️ Configure GITHUB_TOKEN e GIST_ID nos Secrets para salvar na nuvem entre atualizações da página."
             with c_ref_cdb:
                 opcs_ref_cdb = [("__NONE__", "Nenhum")] + [(str(it["id"]), it["nome"]) for it in st.session_state["cdb_cmp_lista"]]
                 mapa_ref_ids = {k_r: v_r for k_r, v_r in opcs_ref_cdb}
@@ -22315,6 +22405,13 @@ with tab3:
                     key="cdb_cmp_per_graf",
                     help="Filtra quanto tempo aparece no gráfico (ex.: simular 5 anos no total e visualizar só 1, 2 ou 3 anos no gráfico).",
                 )
+
+            save_msg_cdb = st.session_state.pop("_cdb_cmp_save_msg", None)
+            if save_msg_cdb:
+                if save_msg_cdb.startswith("✅"):
+                    st.success(save_msg_cdb)
+                else:
+                    st.warning(save_msg_cdb)
 
             dt_graf_ini = dt_ini_cdb
             dt_graf_fim = dt_hor_cdb
@@ -22356,7 +22453,7 @@ with tab3:
                 if dias_g:
                     dt_graf_fim = min(dt_hor_cdb, dt_ini_cdb + timedelta(days=dias_g))
 
-            c_vis_cdb, c_met_cdb = st.columns([1.25, 1.05], vertical_alignment="bottom")
+            c_vis_cdb, c_met_cdb, c_show_all, c_hide_all = st.columns([1.20, 1.00, 0.58, 0.58], vertical_alignment="bottom")
             with c_vis_cdb:
                 opcs_vis_g = ["Líquido", "Bruto", "Bruto e Líquido"]
                 if hasattr(st, "segmented_control"):
@@ -22376,6 +22473,20 @@ with tab3:
                     index=0,
                     key="cdb_cmp_metrica",
                 )
+            with c_show_all:
+                if st.button("👁️ Exibir todas", key="cdb_cmp_btn_show_all", use_container_width=True, help="Mostrar todas as linhas e pontos de vencimento no gráfico"):
+                    st.session_state["cdb_cmp_vis_cmd"] = "show_all"
+                    st.session_state["cdb_cmp_vis_cmd_id"] = int(st.session_state.get("cdb_cmp_vis_cmd_id", 0)) + 1
+                    st.rerun()
+            with c_hide_all:
+                if st.button("🙈 Ocultar todas", key="cdb_cmp_btn_hide_all", use_container_width=True, help="Retirar todas as linhas e pontos de vencimento do gráfico"):
+                    st.session_state["cdb_cmp_vis_cmd"] = "hide_all"
+                    st.session_state["cdb_cmp_vis_cmd_id"] = int(st.session_state.get("cdb_cmp_vis_cmd_id", 0)) + 1
+                    st.rerun()
+
+            vis_cmd_cdb = st.session_state.get("cdb_cmp_vis_cmd", "none")
+            vis_cmd_id_cdb = int(st.session_state.get("cdb_cmp_vis_cmd_id", 0))
+            vis_padrao_tr = "legendonly" if vis_cmd_cdb == "hide_all" else True
 
             resultados_cdb = [
                 _simular_cdb_curva(
@@ -22512,6 +22623,7 @@ with tab3:
 
             for idx_s in ordem_plot:
                 sim_r = resultados_cdb[idx_s]
+                cid_tr = st.session_state["cdb_cmp_lista"][idx_s]["id"]
                 cor_s = cores_cdb[idx_s % len(cores_cdb)]
                 datas_dt = [pd.Timestamp(d) for d in sim_r["datas"][i_g_ini : i_g_fim + 1]]
                 cor_tit_h = "#4ade80" if idx_s == vencedor_idx else ("#f87171" if idx_s == perdedor_idx else "#f8fafc")
@@ -22527,6 +22639,9 @@ with tab3:
                             y=y_bru,
                             mode="lines",
                             name=lbl_b,
+                            meta=f"cdb_{cid_tr}_bru",
+                            legendgroup=f"cdb_{cid_tr}_bru",
+                            visible=vis_padrao_tr,
                             line=dict(color=cor_s, width=2.2, dash="dot" if vis_cdb == "Bruto e Líquido" else "solid"),
                             customdata=cd_b,
                             hovertemplate=f"<b><span style='color:{cor_tit_h}'>{nome_esc_h} (Bruto)</span></b><br>{pref_hv}%{{y:,.2f}}{suf_hv}<br>%{{customdata[0]}}%{{customdata[1]}}<extra></extra>",
@@ -22543,6 +22658,9 @@ with tab3:
                             y=y_liq,
                             mode="lines",
                             name=lbl_l,
+                            meta=f"cdb_{cid_tr}_liq",
+                            legendgroup=f"cdb_{cid_tr}_liq",
+                            visible=vis_padrao_tr,
                             line=dict(color=cor_s, width=2.6),
                             customdata=cd_l,
                             hovertemplate=f"<b><span style='color:{cor_tit_h}'>{nome_esc_h} (Líquido)</span></b><br>{pref_hv}%{{y:,.2f}}{suf_hv}<br>%{{customdata[0]}}%{{customdata[1]}}<extra></extra>",
@@ -22564,7 +22682,10 @@ with tab3:
                                 y=ys_v,
                                 mode="markers",
                                 name=f"Venc. {sim_r['nome']}",
+                                meta=f"cdb_{cid_tr}_liq_v",
+                                legendgroup=f"cdb_{cid_tr}_liq",
                                 showlegend=False,
+                                visible=vis_padrao_tr,
                                 marker=dict(color=cor_s, size=7, symbol="diamond", line=dict(color="#ffffff", width=1)),
                                 hoverinfo="skip",
                             )
@@ -22580,7 +22701,8 @@ with tab3:
                 separators=",.",
                 hovermode="x unified",
                 dragmode="pan",
-                legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0, traceorder="normal"),
+                meta=dict(cdb_cmp=True, vis_cmd=vis_cmd_cdb, vis_cmd_id=vis_cmd_id_cdb),
+                legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0, traceorder="normal", groupclick="togglegroup"),
                 xaxis=dict(
                     showgrid=True,
                     gridcolor="rgba(148,163,184,0.12)",
@@ -23661,7 +23783,117 @@ _js_chart_measure = """
             });
         }
 
+        const CDB_HIDDEN_KEY = "painel_b3_cdb_hidden_v1";
+        const CDB_CMD_KEY = "painel_b3_cdb_cmd_id_v1";
+
+        function getCdbLayoutMeta(plotEl) {
+            const m = (plotEl && plotEl._fullLayout && plotEl._fullLayout.meta) || (plotEl && plotEl.layout && plotEl.layout.meta);
+            return (m && typeof m === "object" && m.cdb_cmp) ? m : null;
+        }
+
+        function readCdbHiddenSet() {
+            try {
+                const arr = JSON.parse(pWin.localStorage.getItem(CDB_HIDDEN_KEY) || "[]");
+                return new Set(Array.isArray(arr) ? arr.map(String) : []);
+            } catch (e) {
+                return new Set();
+            }
+        }
+
+        function writeCdbHiddenSet(setObj) {
+            try {
+                pWin.localStorage.setItem(CDB_HIDDEN_KEY, JSON.stringify(Array.from(setObj)));
+            } catch (e) {}
+        }
+
+        function saveCdbHiddenFromData(plotEl) {
+            if (!getCdbLayoutMeta(plotEl) || !Array.isArray(plotEl.data) || plotEl.__syncingCdbVis) return;
+            const hiddenSet = new Set();
+            plotEl.data.forEach(function(tr) {
+                if (tr && tr.visible === "legendonly" && typeof tr.meta === "string" && tr.meta) {
+                    hiddenSet.add(tr.meta);
+                }
+            });
+            writeCdbHiddenSet(hiddenSet);
+        }
+
+        function toggleLegendTraceEl(trEl) {
+            if (!trEl) return;
+            const rect = trEl.getBoundingClientRect();
+            const cx = rect.left + rect.width / 2;
+            const cy = rect.top + rect.height / 2;
+            const opts = { bubbles: true, cancelable: true, clientX: cx, clientY: cy, button: 0 };
+            trEl.dispatchEvent(new MouseEvent("mousedown", opts));
+            trEl.dispatchEvent(new MouseEvent("mouseup", opts));
+            trEl.dispatchEvent(new MouseEvent("click", opts));
+        }
+
+        function syncCdbLegendVisibility(plotEl) {
+            const lm = getCdbLayoutMeta(plotEl);
+            if (!lm || !Array.isArray(plotEl.data) || plotEl.__syncingCdbVis) return;
+
+            const cmdId = String(lm.vis_cmd_id || 0);
+            const cmdType = String(lm.vis_cmd || "none");
+            let storedCmdId = null;
+            try { storedCmdId = pWin.localStorage.getItem(CDB_CMD_KEY); } catch (e) {}
+
+            if (cmdType !== "none" && storedCmdId !== cmdId) {
+                const nextHidden = new Set();
+                if (cmdType === "hide_all") {
+                    plotEl.data.forEach(function(tr) {
+                        if (tr && typeof tr.meta === "string" && tr.meta) nextHidden.add(tr.meta);
+                    });
+                }
+                writeCdbHiddenSet(nextHidden);
+                try { pWin.localStorage.setItem(CDB_CMD_KEY, cmdId); } catch (e) {}
+            }
+
+            const hiddenSet = readCdbHiddenSet();
+            const hideIdxs = [];
+            const showIdxs = [];
+            plotEl.data.forEach(function(tr, idx) {
+                if (!tr || typeof tr.meta !== "string" || !tr.meta) return;
+                const shouldHide = hiddenSet.has(tr.meta);
+                const isHidden = (tr.visible === "legendonly");
+                if (shouldHide && !isHidden) hideIdxs.push(idx);
+                else if (!shouldHide && isHidden) showIdxs.push(idx);
+            });
+            if (!hideIdxs.length && !showIdxs.length) return;
+
+            if (pWin.Plotly && typeof pWin.Plotly.restyle === "function") {
+                plotEl.__syncingCdbVis = true;
+                const jobs = [];
+                if (hideIdxs.length) jobs.push(pWin.Plotly.restyle(plotEl, { visible: "legendonly" }, hideIdxs));
+                if (showIdxs.length) jobs.push(pWin.Plotly.restyle(plotEl, { visible: true }, showIdxs));
+                Promise.all(jobs).catch(function() {}).finally(function() {
+                    plotEl.__syncingCdbVis = false;
+                });
+                return;
+            }
+
+            const trEls = Array.from(plotEl.querySelectorAll("g.infolayer g.legend g.traces"));
+            if (!trEls.length) return;
+            plotEl.__syncingCdbVis = true;
+            try {
+                trEls.forEach(function(trEl) {
+                    const d = trEl.__data__;
+                    const tr = (Array.isArray(d) && d[0] && d[0].trace) ? d[0].trace : (d && d.trace ? d.trace : null);
+                    if (!tr || typeof tr.meta !== "string" || !tr.meta) return;
+                    const shouldHide = hiddenSet.has(tr.meta);
+                    const isHidden = (tr.visible === "legendonly");
+                    if (shouldHide !== isHidden) {
+                        toggleLegendTraceEl(trEl);
+                    }
+                });
+            } finally {
+                setTimeout(function() {
+                    plotEl.__syncingCdbVis = false;
+                }, 40);
+            }
+        }
+
         ensureHoverObserver(gd);
+        syncCdbLegendVisibility(gd);
 
         if (!gd.dataset.hoverMoveBound) {
             gd.dataset.hoverMoveBound = "1";
@@ -23686,9 +23918,19 @@ _js_chart_measure = """
                     alignUnifiedHoverIcons(gd);
                 });
             });
+            gd.on("plotly_legendclick", function() {
+                setTimeout(function() { saveCdbHiddenFromData(gd); }, 25);
+            });
+            gd.on("plotly_legenddoubleclick", function() {
+                setTimeout(function() { saveCdbHiddenFromData(gd); }, 25);
+            });
+            gd.on("plotly_restyle", function() {
+                saveCdbHiddenFromData(gd);
+            });
             gd.on("plotly_relayout", function() { renderMeasure(gd); });
             gd.on("plotly_afterplot", function() {
                 attachPlot(gd);
+                syncCdbLegendVisibility(gd);
                 renderMeasure(gd);
             });
         }

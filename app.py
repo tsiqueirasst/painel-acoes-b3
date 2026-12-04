@@ -22253,7 +22253,7 @@ with tab3:
                 st.session_state["cdb_cmp_lista"] = [x for x in lista_cdbs_cfg if x["id"] != remover_cid]
                 st.rerun()
 
-            c_add_cdb, c_vis_cdb, c_met_cdb = st.columns([1.0, 1.35, 1.25], vertical_alignment="bottom")
+            c_add_cdb, c_ref_cdb, c_vis_cdb, c_met_cdb = st.columns([0.85, 1.15, 1.25, 1.1], vertical_alignment="bottom")
             with c_add_cdb:
                 if st.button("➕ Adicionar CDB", key="cdb_cmp_btn_add", disabled=len(lista_cdbs_cfg) >= 6, use_container_width=True):
                     nid = int(st.session_state.get("cdb_cmp_next_id", len(lista_cdbs_cfg) + 1))
@@ -22268,6 +22268,19 @@ with tab3:
                         "valor": float(val_padrao_cdb),
                     })
                     st.rerun()
+            with c_ref_cdb:
+                opcs_ref_cdb = [("__NONE__", "Nenhum")] + [(str(it["id"]), it["nome"]) for it in st.session_state["cdb_cmp_lista"]]
+                mapa_ref_ids = {k_r: v_r for k_r, v_r in opcs_ref_cdb}
+                chaves_ref = [k_r for k_r, _ in opcs_ref_cdb]
+                if st.session_state.get("cdb_cmp_ref_id") not in mapa_ref_ids:
+                    st.session_state["cdb_cmp_ref_id"] = "__NONE__"
+                ref_id_sel = st.selectbox(
+                    "🎯 CDB de referência:",
+                    options=chaves_ref,
+                    format_func=lambda k_r: mapa_ref_ids.get(k_r, "Nenhum"),
+                    key="cdb_cmp_ref_id",
+                    help="Selecione um CDB como referência para comparar a diferença em R$ e % dos demais.",
+                )
             with c_vis_cdb:
                 opcs_vis_g = ["Líquido", "Bruto", "Bruto e Líquido"]
                 if hasattr(st, "segmented_control"):
@@ -22319,12 +22332,60 @@ with tab3:
             suf_hv = "%" if eh_pct_met else ""
             pref_hv = "" if eh_pct_met else "R$ "
 
+            ref_idx = next(
+                (i_r for i_r, it_r in enumerate(st.session_state["cdb_cmp_lista"]) if str(it_r["id"]) == ref_id_sel),
+                None,
+            )
+            ref_sim = resultados_cdb[ref_idx] if ref_idx is not None else None
+            ref_nome_esc = html.escape(ref_sim["nome"]) if ref_sim is not None else ""
+
+            vencedor_idx = None
+            perdedor_idx = None
+            if len(resultados_cdb) >= 2:
+                vals_rank_graf = [_serie_metrica(sr, vis_cdb == "Bruto")[-1] for sr in resultados_cdb]
+                v_max_g, v_min_g = max(vals_rank_graf), min(vals_rank_graf)
+                if abs(v_max_g - v_min_g) > 1e-6:
+                    vencedor_idx = vals_rank_graf.index(v_max_g)
+                    perdedor_idx = len(vals_rank_graf) - 1 - vals_rank_graf[::-1].index(v_min_g)
+
+            def _montar_customdata_cdb(idx_cur: int, sim_cur: dict, y_cur: list[float], eh_bruto: bool) -> list[list[str]]:
+                if ref_sim is None:
+                    return [[st_p, ""] for st_p in sim_cur["status_pts"]]
+                if idx_cur == ref_idx:
+                    return [[st_p, "<br><span style='color:#60a5fa'>🎯 CDB de Referência</span>"] for st_p in sim_cur["status_pts"]]
+                y_ref = _serie_metrica(ref_sim, eh_bruto)
+                vals_rs_cur = sim_cur["vals_bru"] if eh_bruto else sim_cur["vals_liq"]
+                vals_rs_ref = ref_sim["vals_bru"] if eh_bruto else ref_sim["vals_liq"]
+                out_cd = []
+                for p_i, st_p in enumerate(sim_cur["status_pts"]):
+                    if eh_pct_met:
+                        d_pp = y_cur[p_i] - y_ref[p_i]
+                        d_rs = vals_rs_cur[p_i] - vals_rs_ref[p_i]
+                        cor_df = "#4ade80" if d_pp >= 0 else "#f87171"
+                        s_rs = "+" if d_rs >= 0 else "-"
+                        s_pp = "+" if d_pp >= 0 else ""
+                        diff_line = f"<br><span style='color:{cor_df}'>vs. {ref_nome_esc}: {s_rs}R$ {fmt_num(abs(d_rs))} ({s_pp}{fmt_num(d_pp, 2)} p.p.)</span>"
+                    else:
+                        d_val = y_cur[p_i] - y_ref[p_i]
+                        base_r = abs(y_ref[p_i])
+                        d_pct = (d_val / base_r * 100.0) if base_r > 1e-9 else 0.0
+                        cor_df = "#4ade80" if d_val >= 0 else "#f87171"
+                        s_v = "+" if d_val >= 0 else "-"
+                        s_p = "+" if d_pct >= 0 else ""
+                        pct_txt = f" ({s_p}{fmt_num(d_pct, 2)}%)" if base_r > 1e-9 else ""
+                        diff_line = f"<br><span style='color:{cor_df}'>vs. {ref_nome_esc}: {s_v}R$ {fmt_num(abs(d_val))}{pct_txt}</span>"
+                    out_cd.append([st_p, diff_line])
+                return out_cd
+
             for idx_s, sim_r in enumerate(resultados_cdb):
                 cor_s = cores_cdb[idx_s % len(cores_cdb)]
                 datas_dt = [pd.Timestamp(d) for d in sim_r["datas"]]
+                cor_tit_h = "#4ade80" if idx_s == vencedor_idx else ("#f87171" if idx_s == perdedor_idx else "#f8fafc")
+                nome_esc_h = html.escape(sim_r["nome"])
                 if vis_cdb in ("Bruto", "Bruto e Líquido"):
                     y_bru = _serie_metrica(sim_r, True)
                     lbl_b = f"{sim_r['nome']} (Bruto: {pref_hv}{fmt_num(y_bru[-1], 2)}{suf_hv})"
+                    cd_b = _montar_customdata_cdb(idx_s, sim_r, y_bru, True)
                     fig_cdb.add_trace(
                         go.Scatter(
                             x=datas_dt,
@@ -22332,13 +22393,14 @@ with tab3:
                             mode="lines",
                             name=lbl_b,
                             line=dict(color=cor_s, width=2.2, dash="dot" if vis_cdb == "Bruto e Líquido" else "solid"),
-                            customdata=[[st_p] for st_p in sim_r["status_pts"]],
-                            hovertemplate=f"<b>{html.escape(sim_r['nome'])} (Bruto)</b><br>{pref_hv}%{{y:,.2f}}{suf_hv}<br><span style='opacity:0.8'>%{{customdata[0]}}</span><extra></extra>",
+                            customdata=cd_b,
+                            hovertemplate=f"<b><span style='color:{cor_tit_h}'>{nome_esc_h} (Bruto)</span></b><br>{pref_hv}%{{y:,.2f}}{suf_hv}<br><span style='opacity:0.8'>%{{customdata[0]}}</span>%{{customdata[1]}}<br>&nbsp;<extra></extra>",
                         )
                     )
                 if vis_cdb in ("Líquido", "Bruto e Líquido"):
                     y_liq = _serie_metrica(sim_r, False)
                     lbl_l = f"{sim_r['nome']} (Líquido: {pref_hv}{fmt_num(y_liq[-1], 2)}{suf_hv})"
+                    cd_l = _montar_customdata_cdb(idx_s, sim_r, y_liq, False)
                     fig_cdb.add_trace(
                         go.Scatter(
                             x=datas_dt,
@@ -22346,8 +22408,8 @@ with tab3:
                             mode="lines",
                             name=lbl_l,
                             line=dict(color=cor_s, width=2.6),
-                            customdata=[[st_p] for st_p in sim_r["status_pts"]],
-                            hovertemplate=f"<b>{html.escape(sim_r['nome'])} (Líquido)</b><br>{pref_hv}%{{y:,.2f}}{suf_hv}<br><span style='opacity:0.8'>%{{customdata[0]}}</span><extra></extra>",
+                            customdata=cd_l,
+                            hovertemplate=f"<b><span style='color:{cor_tit_h}'>{nome_esc_h} (Líquido)</span></b><br>{pref_hv}%{{y:,.2f}}{suf_hv}<br><span style='opacity:0.8'>%{{customdata[0]}}</span>%{{customdata[1]}}<br>&nbsp;<extra></extra>",
                         )
                     )
                     if sim_r["vencimentos"]:
@@ -22369,7 +22431,7 @@ with tab3:
                                 showlegend=False,
                                 marker=dict(color=cor_s, size=7, symbol="diamond", line=dict(color="#ffffff", width=1)),
                                 text=txts_v,
-                                hovertemplate="%{text}<extra></extra>",
+                                hovertemplate="%{text}<br>&nbsp;<extra></extra>",
                             )
                         )
 
@@ -22438,7 +22500,27 @@ with tab3:
                         f"(**+{fmt_num(diff_pp, 2)} p.p.** e **R$ {fmt_num(diff_rs)}** de ganho a mais sobre **{segundo['nome']}**)."
                     )
 
+            if ref_sim is not None and len(resultados_cdb) >= 2:
+                eh_ref_bru = (vis_cdb == "Bruto")
+                ch_val_ref = "valor_final_bru" if eh_ref_bru else "valor_final_liq"
+                ch_rent_ref = "rent_bru_pct" if eh_ref_bru else "rent_liq_pct"
+                partes_ref = []
+                for sr in resultados_cdb:
+                    if sr is ref_sim:
+                        continue
+                    dv_rs = sr[ch_val_ref] - ref_sim[ch_val_ref]
+                    dv_pct = ((sr[ch_val_ref] / ref_sim[ch_val_ref]) - 1.0) * 100.0 if ref_sim[ch_val_ref] > 0 else 0.0
+                    dv_pp = sr[ch_rent_ref] - ref_sim[ch_rent_ref]
+                    s_rs_r = "+" if dv_rs >= 0 else "-"
+                    partes_ref.append(f"**{sr['nome']}**: {s_rs_r}R$ {fmt_num(abs(dv_rs))} ({dv_pct:+.2f}% | {dv_pp:+.2f} p.p.)")
+                if partes_ref:
+                    lbl_m_ref = "bruto" if eh_ref_bru else "líquido"
+                    st.info(f"🎯 **Comparação vs. {ref_sim['nome']} ({lbl_m_ref}):** " + " · ".join(partes_ref))
+
             rows_cdb_tbl = []
+            eh_tbl_bru = (vis_cdb == "Bruto")
+            ch_val_tbl = "valor_final_bru" if eh_tbl_bru else "valor_final_liq"
+            ch_rent_tbl = "rent_bru_pct" if eh_tbl_bru else "rent_liq_pct"
             for sim_r in sorted(resultados_cdb, key=lambda x: x["rent_liq_pct"], reverse=True):
                 if sim_r["travado_no_horizonte"]:
                     sit_txt = f"🔒 Travado (vence {sim_r['proximo_venc'].strftime('%d/%m/%Y')})"
@@ -22446,7 +22528,7 @@ with tab3:
                     sit_txt = f"⏹️ Venceu em {sim_r['dt_venc_1'].strftime('%d/%m/%Y')}"
                 else:
                     sit_txt = f"✅ {sim_r['ciclos_concluidos']} ciclo(s) concluído(s)" if sim_r["ciclos_concluidos"] > 0 else "⏳ Ciclo em andamento"
-                rows_cdb_tbl.append({
+                row_d = {
                     "CDB": sim_r["nome"],
                     "Taxa": f"{fmt_num(sim_r['pct_cdi'], 1)}% CDI",
                     "Aplicado": f"R$ {fmt_num(sim_r['valor_inicial'])}",
@@ -22457,8 +22539,19 @@ with tab3:
                     "Valor Líquido": f"R$ {fmt_num(sim_r['valor_final_liq'])}",
                     "Ganho Líq.": f"+R$ {fmt_num(sim_r['ganho_liq'])} ({sim_r['rent_liq_pct']:+.2f}%)",
                     "Taxa Líq. a.a.": f"{fmt_num(sim_r['taxa_efetiva_liq_aa'], 2)}% a.a.",
-                    "Situação no Horizonte": sit_txt,
-                })
+                }
+                if ref_sim is not None:
+                    if sim_r is ref_sim:
+                        dif_ref_txt = "🎯 Referência"
+                    else:
+                        d_rs_t = sim_r[ch_val_tbl] - ref_sim[ch_val_tbl]
+                        d_pct_t = ((sim_r[ch_val_tbl] / ref_sim[ch_val_tbl]) - 1.0) * 100.0 if ref_sim[ch_val_tbl] > 0 else 0.0
+                        d_pp_t = sim_r[ch_rent_tbl] - ref_sim[ch_rent_tbl]
+                        s_t = "+" if d_rs_t >= 0 else "-"
+                        dif_ref_txt = f"{s_t}R$ {fmt_num(abs(d_rs_t))} ({d_pct_t:+.2f}% | {d_pp_t:+.2f} p.p.)"
+                    row_d[f"Dif. vs {ref_sim['nome']}"] = dif_ref_txt
+                row_d["Situação no Horizonte"] = sit_txt
+                rows_cdb_tbl.append(row_d)
             st.dataframe(pd.DataFrame(rows_cdb_tbl), use_container_width=True, hide_index=True)
 
         with st.expander("🏦 Comparador de CDB — Simule Taxas, Vencimentos, Liquidez e Reinvestimento", expanded=False):

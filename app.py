@@ -13334,6 +13334,15 @@ def _obter_item_ids_pluggy() -> list[str]:
                 u_low = str(uid).strip().lower()
                 if _UUID_PLUGGY_RE.fullmatch(u_low) and u_low not in itens:
                     itens.append(u_low)
+            lbls_db = u_cfg.get("item_labels") or {}
+            if isinstance(lbls_db, dict):
+                cur_lbls = dict(st.session_state.get("pluggy_item_labels") or {})
+                for k_l, v_l in lbls_db.items():
+                    k_low = str(k_l or "").strip().lower()
+                    v_str = str(v_l or "").strip()
+                    if _UUID_PLUGGY_RE.fullmatch(k_low) and v_str and k_low not in cur_lbls:
+                        cur_lbls[k_low] = v_str
+                st.session_state["pluggy_item_labels"] = cur_lbls
             st.session_state["pluggy_item_ids"] = list(itens)
             st.session_state["_pluggy_items_carregados"] = True
         except Exception:
@@ -13356,6 +13365,39 @@ def _salvar_item_ids_pluggy(item_ids: list[str]):
             u = db.setdefault("usuarios", {}).setdefault(em, {})
             pluggy_cur = u.get("pluggy") if isinstance(u.get("pluggy"), dict) else {}
             u["pluggy"] = {**pluggy_cur, "item_ids": limpos}
+            salvar_db_gist(db, filename)
+        except Exception:
+            pass
+
+
+def _obter_apelidos_items_pluggy() -> dict[str, str]:
+    _obter_item_ids_pluggy()
+    raw = st.session_state.get("pluggy_item_labels") or {}
+    out: dict[str, str] = {}
+    if isinstance(raw, dict):
+        for k, v in raw.items():
+            k_low = str(k or "").strip().lower()
+            v_str = str(v or "").strip()
+            if _UUID_PLUGGY_RE.fullmatch(k_low) and v_str:
+                out[k_low] = v_str
+    return out
+
+
+def _salvar_apelidos_items_pluggy(apelidos: dict[str, str]):
+    limpos: dict[str, str] = {}
+    for k, v in (apelidos or {}).items():
+        k_low = str(k or "").strip().lower()
+        v_str = str(v or "").strip()
+        if _UUID_PLUGGY_RE.fullmatch(k_low) and v_str:
+            limpos[k_low] = v_str
+    st.session_state["pluggy_item_labels"] = limpos
+    em = st.session_state.get("usuario_email", "").lower()
+    if em and gist_configurado():
+        try:
+            db, filename = ler_db_gist()
+            u = db.setdefault("usuarios", {}).setdefault(em, {})
+            pluggy_cur = u.get("pluggy") if isinstance(u.get("pluggy"), dict) else {}
+            u["pluggy"] = {**pluggy_cur, "item_labels": limpos}
             salvar_db_gist(db, filename)
         except Exception:
             pass
@@ -13501,8 +13543,10 @@ def _pluggy_listar_investimentos(
                 js = resp.json()
                 lote = js.get("results") or []
                 for inv in lote:
-                    if isinstance(inv, dict) and nomes_map.get(it_low):
-                        inv["_item_connector_name"] = nomes_map[it_low]
+                    if isinstance(inv, dict):
+                        inv["_item_id"] = it_low
+                        if nomes_map.get(it_low):
+                            inv["_item_connector_name"] = nomes_map[it_low]
                 todos.extend(lote)
                 total_pages = int(js.get("totalPages") or 1)
                 if page >= total_pages or not lote:
@@ -13547,7 +13591,11 @@ def _pluggy_buscar_faturas_cartao(api_key: str, item_ids: list[str]) -> tuple[fl
     return total_faturas, detalhes
 
 
-def _converter_investimentos_pluggy(investimentos: list[dict], set_acoes: set[str]) -> tuple[list[dict], list[dict]]:
+def _converter_investimentos_pluggy(
+    investimentos: list[dict],
+    set_acoes: set[str],
+    apelidos_por_item: dict[str, str] | None = None,
+) -> tuple[list[dict], list[dict]]:
     hoje_iso = datetime.now(BRT).strftime("%Y-%m-%d")
     convertidos: list[dict] = []
     proventos_of: list[dict] = []
@@ -13586,14 +13634,17 @@ def _converter_investimentos_pluggy(investimentos: list[dict], set_acoes: set[st
         if status_s == "TOTAL_WITHDRAWAL" or (balance <= 0.0 and amount_v <= 0.0):
             continue
 
+        it_id_inv = str(inv.get("_item_id") or "").strip().lower()
+        apelido_usr = str((apelidos_por_item or {}).get(it_id_inv) or "").strip()
         inst_dict = inv.get("institution") if isinstance(inv.get("institution"), dict) else {}
-        inst_nome = str(
+        inst_api = str(
             inst_dict.get("name")
             or inv.get("institutionName")
             or inv.get("_item_connector_name")
             or inv.get("issuer")
             or ""
         ).strip()
+        inst_nome = apelido_usr or inst_api
 
         if eh_rf_pluggy:
             txt_all = f"{name_raw} {code_raw} {subtype_s}".lower()
@@ -13905,31 +13956,66 @@ def modal_sincronizar_pluggy(tickers_acoes: list[str]):
         _salvar_item_ids_pluggy(todos_item_ids)
         item_ids_salvos = todos_item_ids
 
+    apelidos_salvos = _obter_apelidos_items_pluggy()
     if items_pluggy:
-        cards_bancos = []
-        for it in items_pluggy:
-            conn = it.get("connector") or {}
-            banco_nm = conn.get("name") or "Instituição"
-            banco_status = str(it.get("status") or "").upper()
-            it_id_cur = str(it.get("id") or "")
-            status_cor = "#22c55e" if banco_status in ("UPDATED", "COMPLETED") else ("#ef4444" if "ERROR" in banco_status else "#f59e0b")
-            cards_bancos.append(
-                f"<span style='display:inline-flex; align-items:center; gap:8px; padding:6px 14px; border-radius:999px; "
-                f"background:rgba(255,255,255,0.05); border:1px solid rgba(148,163,184,0.22); font-size:12.5px;' title='Item ID: {html.escape(it_id_cur)}'>"
-                f"<span style='width:8px; height:8px; border-radius:50%; background:{status_cor}; box-shadow:0 0 6px {status_cor};'></span>"
-                f"<strong style='color:#f8fafc;'>{html.escape(banco_nm)}</strong> <span style='opacity:0.85;'>({html.escape(banco_status)})</span>"
-                f"<span style='opacity:0.45;'>-</span><code style='font-size:11.5px; background:transparent; padding:0; color:#cbd5e1;'>{html.escape(it_id_cur[:8])}…</code>"
-                f"</span>"
-            )
-        st.markdown(
-            "<div style='background:rgba(12,20,38,0.78); border:1px solid rgba(59,130,246,0.32); border-radius:14px; padding:13px 16px; margin-bottom:10px;'>"
-            "<div style='font-size:13.5px; font-weight:700; color:#f1f5f9; margin-bottom:10px; display:flex; align-items:center; gap:8px;'>"
-            "<span>🏛️</span><span>Bancos e Corretoras Conectados</span>"
-            "</div>"
-            f"<div style='display:flex; flex-wrap:wrap; gap:10px;'>{''.join(cards_bancos)}</div>"
-            "</div>",
-            unsafe_allow_html=True,
-        )
+        with st.container(border=True):
+            c_bk_tit, c_bk_btn = st.columns([3.0, 1.2], vertical_alignment="center")
+            with c_bk_tit:
+                st.markdown(
+                    "<div style='font-size:13.5px; font-weight:700; color:#f1f5f9; display:flex; align-items:center; gap:8px;'>"
+                    "<span>🏛️</span><span>Bancos e Corretoras Conectados</span>"
+                    "</div>"
+                    "<div style='font-size:11.5px; opacity:0.74; margin-top:2px;'>"
+                    "Informe o nome do banco de cada conexão (ex.: Nubank, PicPay, Banco BV) para já puxar os títulos identificados."
+                    "</div>",
+                    unsafe_allow_html=True,
+                )
+            with c_bk_btn:
+                salvar_nomes_clk = st.button("💾 Salvar Nomes", use_container_width=True, key="pluggy_btn_save_aliases")
+
+            novos_apelidos = dict(apelidos_salvos)
+            for it in items_pluggy:
+                conn = it.get("connector") or {}
+                banco_nm = str(conn.get("name") or "Instituição")
+                banco_status = str(it.get("status") or "").upper()
+                it_id_cur = str(it.get("id") or "")
+                it_id_low = it_id_cur.lower()
+                status_cor = "#22c55e" if banco_status in ("UPDATED", "COMPLETED") else ("#ef4444" if "ERROR" in banco_status else "#f59e0b")
+                apelido_cur = apelidos_salvos.get(it_id_low, "")
+                nome_badge = f"{apelido_cur} ({banco_nm})" if apelido_cur else banco_nm
+
+                c_bk_info, c_bk_inp = st.columns([1.45, 1.55], vertical_alignment="center")
+                with c_bk_info:
+                    st.markdown(
+                        f"<span style='display:inline-flex; align-items:center; gap:8px; padding:6px 13px; border-radius:999px; "
+                        f"background:rgba(255,255,255,0.05); border:1px solid rgba(148,163,184,0.22); font-size:12.5px;' title='Item ID: {html.escape(it_id_cur)}'>"
+                        f"<span style='width:8px; height:8px; border-radius:50%; background:{status_cor}; box-shadow:0 0 6px {status_cor}; flex-shrink:0;'></span>"
+                        f"<strong style='color:#f8fafc;'>{html.escape(nome_badge)}</strong> <span style='opacity:0.85;'>({html.escape(banco_status)})</span>"
+                        f"<span style='opacity:0.45;'>-</span><code style='font-size:11.5px; background:transparent; padding:0; color:#cbd5e1;'>{html.escape(it_id_cur[:8])}…</code>"
+                        f"</span>",
+                        unsafe_allow_html=True,
+                    )
+                with c_bk_inp:
+                    val_ap = st.text_input(
+                        f"Nome do banco ({it_id_cur[:8]})",
+                        value=apelido_cur,
+                        placeholder="Nome do banco (ex: Nubank, PicPay, Banco BV)...",
+                        key=f"pluggy_alias_in_{it_id_low}",
+                        label_visibility="collapsed",
+                    ).strip()
+                    if val_ap:
+                        novos_apelidos[it_id_low] = val_ap
+                    else:
+                        novos_apelidos.pop(it_id_low, None)
+
+            if salvar_nomes_clk:
+                _salvar_apelidos_items_pluggy(novos_apelidos)
+                apelidos_salvos = novos_apelidos
+                st.success("Nomes dos bancos salvos!")
+                st.rerun()
+            elif novos_apelidos != apelidos_salvos:
+                _salvar_apelidos_items_pluggy(novos_apelidos)
+                apelidos_salvos = novos_apelidos
     else:
         st.info(
             "Nenhuma conexão vinculada ainda. No plano gratuito (Meu Pluggy), conecte pelo botão abaixo escolhendo **MeuPluggy** "
@@ -14015,7 +14101,7 @@ def modal_sincronizar_pluggy(tickers_acoes: list[str]):
                   margin: 0;
                   padding: 0;
                   width: 100%;
-                  min-height: 100%;
+                  min-height: 640px;
                   background: #14161d;
                   color: #e4e4e7;
                   font-family: system-ui, -apple-system, sans-serif;
@@ -14251,7 +14337,7 @@ def modal_sincronizar_pluggy(tickers_acoes: list[str]):
                   }
 
                   document.getElementById("btn-reabrir-pluggy").addEventListener("click", function() {
-                    launchPluggy(true);
+                    launchPluggy(false);
                   });
 
                   document.getElementById("btn-popup-pluggy").addEventListener("click", function() {
@@ -14263,13 +14349,13 @@ def modal_sincronizar_pluggy(tickers_acoes: list[str]):
                     }
                   });
 
-                  launchPluggy(true);
+                  launchPluggy(false);
                 })();
               </script>
             </body>
             </html>
             """.replace("__PLUGGY_TOKEN_JSON__", tok_json)
-            components.html(html_widget, height=175)
+            components.html(html_widget, height=660)
             if st.button("✖️ Fechar Conector de Bancos", use_container_width=True, key="pluggy_btn_close_conn"):
                 st.session_state["_pluggy_widget_ativo"] = False
                 st.rerun()
@@ -14289,6 +14375,9 @@ def modal_sincronizar_pluggy(tickers_acoes: list[str]):
                     for it in items_pluggy
                     if it.get("id")
                 }
+                for uid_ap, lbl_ap in apelidos_salvos.items():
+                    if lbl_ap:
+                        nomes_por_item[uid_ap] = lbl_ap
                 raw_invs, errs_inv = _pluggy_listar_investimentos(api_key, todos_item_ids, nomes_por_item)
                 st.session_state["_pluggy_preview_investimentos"] = raw_invs
                 st.session_state["_pluggy_preview_erros"] = errs_inv
@@ -14306,7 +14395,11 @@ def modal_sincronizar_pluggy(tickers_acoes: list[str]):
             )
         else:
             set_acoes_b3 = set(tickers_acoes)
-            novos_itens_raw, novos_proventos_raw = _converter_investimentos_pluggy(raw_invs, set_acoes_b3)
+            novos_itens_raw, novos_proventos_raw = _converter_investimentos_pluggy(
+                raw_invs,
+                set_acoes_b3,
+                apelidos_por_item=apelidos_salvos,
+            )
             if filtro_of_sel.startswith("🏦"):
                 novos_itens = [x for x in novos_itens_raw if _eh_renda_fixa(x.get("tipo_ativo", ""))]
                 novos_proventos_of = []

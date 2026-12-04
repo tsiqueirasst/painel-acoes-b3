@@ -23819,18 +23819,22 @@ _js_chart_measure = """
 
         function toggleLegendTraceEl(trEl) {
             if (!trEl) return;
-            const rect = trEl.getBoundingClientRect();
+            const target = trEl.querySelector("rect.legendtoggle") || trEl;
+            const rect = target.getBoundingClientRect();
             const cx = rect.left + rect.width / 2;
             const cy = rect.top + rect.height / 2;
             const opts = { bubbles: true, cancelable: true, clientX: cx, clientY: cy, button: 0 };
-            trEl.dispatchEvent(new MouseEvent("mousedown", opts));
-            trEl.dispatchEvent(new MouseEvent("mouseup", opts));
-            trEl.dispatchEvent(new MouseEvent("click", opts));
+            target.dispatchEvent(new MouseEvent("mousedown", opts));
+            target.dispatchEvent(new MouseEvent("mouseup", opts));
+            target.dispatchEvent(new MouseEvent("click", opts));
         }
 
         function syncCdbLegendVisibility(plotEl) {
             const lm = getCdbLayoutMeta(plotEl);
-            if (!lm || !Array.isArray(plotEl.data) || plotEl.__syncingCdbVis) return;
+            if (!lm || !Array.isArray(plotEl.data) || !plotEl.data.length || plotEl.__syncingCdbVis) return;
+            if (plotEl.__userLegendClickUntil && Date.now() < plotEl.__userLegendClickUntil) return;
+            if (plotEl.data[0].__cdbSynced) return;
+            plotEl.data[0].__cdbSynced = true;
 
             const cmdId = String(lm.vis_cmd_id || 0);
             const cmdType = String(lm.vis_cmd || "none");
@@ -23888,7 +23892,7 @@ _js_chart_measure = """
             } finally {
                 setTimeout(function() {
                     plotEl.__syncingCdbVis = false;
-                }, 40);
+                }, 80);
             }
         }
 
@@ -23919,10 +23923,12 @@ _js_chart_measure = """
                 });
             });
             gd.on("plotly_legendclick", function() {
-                setTimeout(function() { saveCdbHiddenFromData(gd); }, 25);
+                gd.__userLegendClickUntil = Date.now() + 450;
+                setTimeout(function() { saveCdbHiddenFromData(gd); }, 30);
             });
             gd.on("plotly_legenddoubleclick", function() {
-                setTimeout(function() { saveCdbHiddenFromData(gd); }, 25);
+                gd.__userLegendClickUntil = Date.now() + 450;
+                setTimeout(function() { saveCdbHiddenFromData(gd); }, 30);
             });
             gd.on("plotly_restyle", function() {
                 saveCdbHiddenFromData(gd);
@@ -23930,7 +23936,6 @@ _js_chart_measure = """
             gd.on("plotly_relayout", function() { renderMeasure(gd); });
             gd.on("plotly_afterplot", function() {
                 attachPlot(gd);
-                syncCdbLegendVisibility(gd);
                 renderMeasure(gd);
             });
         }

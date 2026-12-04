@@ -22253,20 +22253,33 @@ with tab3:
                 st.session_state["cdb_cmp_lista"] = [x for x in lista_cdbs_cfg if x["id"] != remover_cid]
                 st.rerun()
 
-            c_add_cdb, c_ref_cdb, c_vis_cdb, c_met_cdb = st.columns([0.85, 1.15, 1.25, 1.1], vertical_alignment="bottom")
+            c_add_qty, c_add_cdb, c_ref_cdb, c_per_graf = st.columns([0.55, 0.90, 1.25, 1.15], vertical_alignment="bottom")
+            with c_add_qty:
+                qtd_add_cdb = int(st.number_input(
+                    "Qtd. a adicionar:",
+                    min_value=1,
+                    max_value=20,
+                    value=1,
+                    step=1,
+                    key="cdb_cmp_qtd_add",
+                    help="Informe quantos CDBs deseja adicionar de uma vez ao clicar em Adicionar CDB.",
+                ))
             with c_add_cdb:
-                if st.button("➕ Adicionar CDB", key="cdb_cmp_btn_add", disabled=len(lista_cdbs_cfg) >= 6, use_container_width=True):
+                if st.button("➕ Adicionar CDB", key="cdb_cmp_btn_add", disabled=len(lista_cdbs_cfg) >= 20, use_container_width=True):
                     nid = int(st.session_state.get("cdb_cmp_next_id", len(lista_cdbs_cfg) + 1))
-                    st.session_state["cdb_cmp_next_id"] = nid + 1
-                    st.session_state["cdb_cmp_lista"].append({
-                        "id": nid,
-                        "nome": f"CDB {nid}",
-                        "pct_cdi": 100.0,
-                        "vencimento": hoje_cdb + timedelta(days=180),
-                        "liquidez": "A qualquer momento (Liquidez diária)",
-                        "reinvestir": True,
-                        "valor": float(val_padrao_cdb),
-                    })
+                    qtd_add_real = min(qtd_add_cdb, max(0, 20 - len(lista_cdbs_cfg)))
+                    for _ in range(qtd_add_real):
+                        st.session_state["cdb_cmp_lista"].append({
+                            "id": nid,
+                            "nome": f"CDB {nid}",
+                            "pct_cdi": 100.0,
+                            "vencimento": hoje_cdb + timedelta(days=180),
+                            "liquidez": "A qualquer momento (Liquidez diária)",
+                            "reinvestir": True,
+                            "valor": float(val_padrao_cdb),
+                        })
+                        nid += 1
+                    st.session_state["cdb_cmp_next_id"] = nid
                     st.rerun()
             with c_ref_cdb:
                 opcs_ref_cdb = [("__NONE__", "Nenhum")] + [(str(it["id"]), it["nome"]) for it in st.session_state["cdb_cmp_lista"]]
@@ -22281,6 +22294,69 @@ with tab3:
                     key="cdb_cmp_ref_id",
                     help="Selecione um CDB como referência para comparar a diferença em R$ e % dos demais.",
                 )
+            with c_per_graf:
+                opcs_per_graf = [
+                    "Todo o período",
+                    "1 mês",
+                    "3 meses",
+                    "6 meses",
+                    "1 ano",
+                    "2 anos",
+                    "3 anos",
+                    "4 anos",
+                    "5 anos",
+                    "10 anos",
+                    "Personalizado",
+                ]
+                per_graf_sel = st.selectbox(
+                    "📅 Tempo no gráfico:",
+                    options=opcs_per_graf,
+                    index=0,
+                    key="cdb_cmp_per_graf",
+                    help="Filtra quanto tempo aparece no gráfico (ex.: simular 5 anos no total e visualizar só 1, 2 ou 3 anos no gráfico).",
+                )
+
+            dt_graf_ini = dt_ini_cdb
+            dt_graf_fim = dt_hor_cdb
+            if per_graf_sel == "Personalizado":
+                c_pg1, c_pg2 = st.columns(2)
+                with c_pg1:
+                    dt_graf_ini = st.date_input(
+                        "📅 Gráfico de:",
+                        value=dt_ini_cdb,
+                        min_value=dt_ini_cdb,
+                        max_value=dt_hor_cdb,
+                        format="DD/MM/YYYY",
+                        key="cdb_cmp_graf_de",
+                    )
+                with c_pg2:
+                    dt_graf_fim = st.date_input(
+                        "📅 Gráfico até:",
+                        value=dt_hor_cdb,
+                        min_value=dt_graf_ini,
+                        max_value=dt_hor_cdb,
+                        format="DD/MM/YYYY",
+                        key="cdb_cmp_graf_ate",
+                    )
+                if dt_graf_fim <= dt_graf_ini:
+                    dt_graf_fim = min(dt_hor_cdb, dt_graf_ini + timedelta(days=1))
+            elif per_graf_sel != "Todo o período":
+                mapa_dias_graf = {
+                    "1 mês": 30,
+                    "3 meses": 90,
+                    "6 meses": 180,
+                    "1 ano": 365,
+                    "2 anos": 730,
+                    "3 anos": 1095,
+                    "4 anos": 1460,
+                    "5 anos": 1825,
+                    "10 anos": 3650,
+                }
+                dias_g = mapa_dias_graf.get(per_graf_sel)
+                if dias_g:
+                    dt_graf_fim = min(dt_hor_cdb, dt_ini_cdb + timedelta(days=dias_g))
+
+            c_vis_cdb, c_met_cdb = st.columns([1.25, 1.05], vertical_alignment="bottom")
             with c_vis_cdb:
                 opcs_vis_g = ["Líquido", "Bruto", "Bruto e Líquido"]
                 if hasattr(st, "segmented_control"):
@@ -22316,7 +22392,12 @@ with tab3:
                 for it in st.session_state["cdb_cmp_lista"]
             ]
 
-            cores_cdb = ["#3b82f6", "#22c55e", "#f59e0b", "#a855f7", "#ec4899", "#14b8a6"]
+            cores_cdb = [
+                "#3b82f6", "#22c55e", "#f59e0b", "#a855f7", "#ec4899", "#14b8a6",
+                "#ef4444", "#06b6d4", "#84cc16", "#f97316", "#6366f1", "#eab308",
+                "#10b981", "#d946ef", "#0ea5e9", "#f43f5e", "#8b5cf6", "#34d399",
+                "#fbbf24", "#fb7185",
+            ]
             fig_cdb = go.Figure()
 
             def _serie_metrica(sim_d: dict, bruto: bool) -> list[float]:
@@ -22327,6 +22408,12 @@ with tab3:
                 if met_cdb == "Rendimento / Lucro (R$)":
                     return [v - v0 for v in vals_base]
                 return [((v / v0) - 1.0) * 100.0 if v0 > 0 else 0.0 for v in vals_base]
+
+            datas_all_cdb = resultados_cdb[0]["datas"] if resultados_cdb else [dt_ini_cdb]
+            idxs_graf_cdb = [i_d for i_d, d_d in enumerate(datas_all_cdb) if dt_graf_ini <= d_d <= dt_graf_fim]
+            if not idxs_graf_cdb:
+                idxs_graf_cdb = [0, len(datas_all_cdb) - 1] if len(datas_all_cdb) >= 2 else [0]
+            i_g_ini, i_g_fim = idxs_graf_cdb[0], idxs_graf_cdb[-1]
 
             eh_pct_met = (met_cdb == "Rentabilidade (%)")
             suf_hv = "%" if eh_pct_met else ""
@@ -22339,10 +22426,11 @@ with tab3:
             ref_sim = resultados_cdb[ref_idx] if ref_idx is not None else None
             ref_nome_esc = html.escape(ref_sim["nome"]) if ref_sim is not None else ""
 
+            vals_rank_graf = [_serie_metrica(sr, vis_cdb == "Bruto")[i_g_fim] for sr in resultados_cdb]
+            ordem_plot = sorted(range(len(resultados_cdb)), key=lambda i: vals_rank_graf[i], reverse=True)
             vencedor_idx = None
             perdedor_idx = None
             if len(resultados_cdb) >= 2:
-                vals_rank_graf = [_serie_metrica(sr, vis_cdb == "Bruto")[-1] for sr in resultados_cdb]
                 v_max_g, v_min_g = max(vals_rank_graf), min(vals_rank_graf)
                 if abs(v_max_g - v_min_g) > 1e-6:
                     vencedor_idx = vals_rank_graf.index(v_max_g)
@@ -22422,15 +22510,17 @@ with tab3:
                     out_cd.append([st_exib, diff_line])
                 return out_cd
 
-            for idx_s, sim_r in enumerate(resultados_cdb):
+            for idx_s in ordem_plot:
+                sim_r = resultados_cdb[idx_s]
                 cor_s = cores_cdb[idx_s % len(cores_cdb)]
-                datas_dt = [pd.Timestamp(d) for d in sim_r["datas"]]
+                datas_dt = [pd.Timestamp(d) for d in sim_r["datas"][i_g_ini : i_g_fim + 1]]
                 cor_tit_h = "#4ade80" if idx_s == vencedor_idx else ("#f87171" if idx_s == perdedor_idx else "#f8fafc")
                 nome_esc_h = html.escape(sim_r["nome"])
                 if vis_cdb in ("Bruto", "Bruto e Líquido"):
-                    y_bru = _serie_metrica(sim_r, True)
+                    y_bru_full = _serie_metrica(sim_r, True)
+                    y_bru = y_bru_full[i_g_ini : i_g_fim + 1]
                     lbl_b = f"{sim_r['nome']} (Bruto: {pref_hv}{fmt_num(y_bru[-1], 2)}{suf_hv})"
-                    cd_b = _montar_customdata_cdb(idx_s, sim_r, y_bru, True, cor_s)
+                    cd_b = _montar_customdata_cdb(idx_s, sim_r, y_bru_full, True, cor_s)[i_g_ini : i_g_fim + 1]
                     fig_cdb.add_trace(
                         go.Scatter(
                             x=datas_dt,
@@ -22439,13 +22529,14 @@ with tab3:
                             name=lbl_b,
                             line=dict(color=cor_s, width=2.2, dash="dot" if vis_cdb == "Bruto e Líquido" else "solid"),
                             customdata=cd_b,
-                            hovertemplate=f"<b><span style='color:{cor_tit_h}'>{nome_esc_h} (Bruto)</span></b><br>{pref_hv}%{{y:,.2f}}{suf_hv}<br>%{{customdata[0]}}%{{customdata[1]}}<br>&nbsp;<extra></extra>",
+                            hovertemplate=f"<b><span style='color:{cor_tit_h}'>{nome_esc_h} (Bruto)</span></b><br>{pref_hv}%{{y:,.2f}}{suf_hv}<br>%{{customdata[0]}}%{{customdata[1]}}<extra></extra>",
                         )
                     )
                 if vis_cdb in ("Líquido", "Bruto e Líquido"):
-                    y_liq = _serie_metrica(sim_r, False)
+                    y_liq_full = _serie_metrica(sim_r, False)
+                    y_liq = y_liq_full[i_g_ini : i_g_fim + 1]
                     lbl_l = f"{sim_r['nome']} (Líquido: {pref_hv}{fmt_num(y_liq[-1], 2)}{suf_hv})"
-                    cd_l = _montar_customdata_cdb(idx_s, sim_r, y_liq, False, cor_s)
+                    cd_l = _montar_customdata_cdb(idx_s, sim_r, y_liq_full, False, cor_s)[i_g_ini : i_g_fim + 1]
                     fig_cdb.add_trace(
                         go.Scatter(
                             x=datas_dt,
@@ -22454,18 +22545,19 @@ with tab3:
                             name=lbl_l,
                             line=dict(color=cor_s, width=2.6),
                             customdata=cd_l,
-                            hovertemplate=f"<b><span style='color:{cor_tit_h}'>{nome_esc_h} (Líquido)</span></b><br>{pref_hv}%{{y:,.2f}}{suf_hv}<br>%{{customdata[0]}}%{{customdata[1]}}<br>&nbsp;<extra></extra>",
+                            hovertemplate=f"<b><span style='color:{cor_tit_h}'>{nome_esc_h} (Líquido)</span></b><br>{pref_hv}%{{y:,.2f}}{suf_hv}<br>%{{customdata[0]}}%{{customdata[1]}}<extra></extra>",
                         )
                     )
-                    if sim_r["vencimentos"]:
-                        xs_v = [pd.Timestamp(v[0]) for v in sim_r["vencimentos"]]
+                    vencs_vis = [v for v in sim_r["vencimentos"] if dt_graf_ini <= v[0] <= dt_graf_fim]
+                    if vencs_vis:
+                        xs_v = [pd.Timestamp(v[0]) for v in vencs_vis]
                         v0_s = sim_r["valor_inicial"]
                         if met_cdb == "Valor Total (R$)":
-                            ys_v = [v[1] for v in sim_r["vencimentos"]]
+                            ys_v = [v[1] for v in vencs_vis]
                         elif met_cdb == "Rendimento / Lucro (R$)":
-                            ys_v = [v[1] - v0_s for v in sim_r["vencimentos"]]
+                            ys_v = [v[1] - v0_s for v in vencs_vis]
                         else:
-                            ys_v = [((v[1] / v0_s) - 1.0) * 100.0 if v0_s > 0 else 0.0 for v in sim_r["vencimentos"]]
+                            ys_v = [((v[1] / v0_s) - 1.0) * 100.0 if v0_s > 0 else 0.0 for v in vencs_vis]
                         fig_cdb.add_trace(
                             go.Scatter(
                                 x=xs_v,
@@ -22478,15 +22570,17 @@ with tab3:
                             )
                         )
 
+            n_traces_graf = len(resultados_cdb) * (2 if vis_cdb == "Bruto e Líquido" else 1)
+            altura_fig_cdb = max(390, min(920, 145 + n_traces_graf * 60))
             fig_cdb.update_layout(
-                height=370,
-                margin=dict(l=16, r=24, t=42, b=28),
+                height=altura_fig_cdb,
+                margin=dict(l=16, r=24, t=48, b=28),
                 paper_bgcolor="rgba(0,0,0,0)",
                 plot_bgcolor="rgba(0,0,0,0)",
                 separators=",.",
                 hovermode="x unified",
                 dragmode="pan",
-                legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
+                legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0, traceorder="normal"),
                 xaxis=dict(
                     showgrid=True,
                     gridcolor="rgba(148,163,184,0.12)",
@@ -22520,9 +22614,15 @@ with tab3:
                 key="cdb_cmp_plotly",
             )
             dias_hor_tot = (dt_hor_cdb - dt_ini_cdb).days
+            dias_graf_vis = max(1, (dt_graf_fim - dt_graf_ini).days)
+            info_janela_graf = (
+                f"📅 Gráfico exibindo: **{dt_graf_ini.strftime('%d/%m/%Y')}** até **{dt_graf_fim.strftime('%d/%m/%Y')}** "
+                f"(**{dias_graf_vis} dias** dentro da simulação até {dt_hor_cdb.strftime('%d/%m/%Y')})"
+                if (dt_graf_ini != dt_ini_cdb or dt_graf_fim != dt_hor_cdb)
+                else f"📅 Período simulado: **{dt_ini_cdb.strftime('%d/%m/%Y')}** até **{dt_hor_cdb.strftime('%d/%m/%Y')}** (**{dias_hor_tot} dias corridos**)"
+            )
             st.caption(
-                f"📅 Período simulado: **{dt_ini_cdb.strftime('%d/%m/%Y')}** até **{dt_hor_cdb.strftime('%d/%m/%Y')}** "
-                f"(**{dias_hor_tot} dias corridos**) · CDI considerado: **{fmt_num(cdi_ref_cdb, 2)}% a.a.** (base 252 dias úteis B3) · "
+                f"{info_janela_graf} · CDI considerado: **{fmt_num(cdi_ref_cdb, 2)}% a.a.** (base 252 dias úteis B3) · "
                 "Losangos (◆) marcam os vencimentos."
             )
 
@@ -23299,6 +23399,98 @@ _js_chart_measure = """
             shiftSvgIconY(iconEl, targetScrY - icCy);
         }
 
+        function getTraceHoverValue(plotEl, trEl, txtEl) {
+            try {
+                const d = trEl.__data__;
+                const curveIdx = Array.isArray(d) && d[0] && d[0].trace && Number.isFinite(d[0].trace.index)
+                    ? d[0].trace.index
+                    : (d && d.trace && Number.isFinite(d.trace.index) ? d.trace.index : null);
+                if (curveIdx !== null && Array.isArray(plotEl._hoverdata)) {
+                    const hd = plotEl._hoverdata.find(function(h) { return h && h.curveNumber === curveIdx; });
+                    if (hd && Number.isFinite(Number(hd.y))) {
+                        return Number(hd.y);
+                    }
+                }
+            } catch (errHd) {}
+            try {
+                const tspList = Array.from(txtEl.querySelectorAll("tspan.line, tspan"));
+                const linhas = tspList.map(function(t) { return (t.textContent || "").trim(); }).filter(Boolean);
+                const candTxt = linhas.length >= 2 ? linhas[1] : (txtEl.textContent || "");
+                const m = candTxt.match(/([+-]?\s*(?:R\$\s*)?[\d.]+,\d+|[+-]?\s*[\d,]+(?:\.\d+)?%?)/);
+                if (m) {
+                    let s = m[0].replace(/R\$/g, "").replace(/%/g, "").replace(/\s+/g, "");
+                    if (s.indexOf(",") !== -1 && s.indexOf(".") !== -1) {
+                        s = s.replace(/\./g, "").replace(",", ".");
+                    } else if (s.indexOf(",") !== -1) {
+                        s = s.replace(",", ".");
+                    }
+                    const v = parseFloat(s);
+                    if (Number.isFinite(v)) return v;
+                }
+            } catch (errTxt) {}
+            return null;
+        }
+
+        function reorderUnifiedTracesByValue(plotEl, traceGroups) {
+            if (!traceGroups || traceGroups.length < 2) return;
+            const items = [];
+            traceGroups.forEach(function(trEl, idx) {
+                const txtEl = trEl.querySelector("text.legendtext") || trEl.querySelector("text");
+                if (!txtEl) return;
+                const trStr = trEl.getAttribute("transform") || "";
+                const mTr = trStr.match(/translate\(\s*([^,\s)]+)(?:[\s,]+([^)]+))?\s*\)/);
+                const tx = mTr ? (parseFloat(mTr[1]) || 0) : 0;
+                const ty = (mTr && mTr[2] !== undefined) ? (parseFloat(mTr[2]) || 0) : 0;
+                let txtBbY = 0;
+                let txtBbH = 0;
+                try {
+                    const bb = txtEl.getBBox();
+                    if (bb && Number.isFinite(bb.y) && Number.isFinite(bb.height) && bb.height > 0) {
+                        txtBbY = bb.y;
+                        txtBbH = bb.height;
+                    }
+                } catch (errBb) {}
+                if (txtBbH <= 0) return;
+                items.push({
+                    trEl: trEl,
+                    tx: tx,
+                    ty: ty,
+                    txtBbY: txtBbY,
+                    txtBbH: txtBbH,
+                    topInLegend: ty + txtBbY,
+                    valNum: getTraceHoverValue(plotEl, trEl, txtEl),
+                    origIdx: idx
+                });
+            });
+            if (items.length < 2 || !items.some(function(it) { return it.valNum !== null; })) return;
+
+            const byPos = items.slice().sort(function(a, b) {
+                return a.topInLegend - b.topInLegend || a.origIdx - b.origIdx;
+            });
+            byPos.forEach(function(it, posI) { it.posOrder = posI; });
+            const firstTop = byPos[0].topInLegend;
+            const lastTop = byPos[byPos.length - 1].topInLegend;
+            const sumHExceptLast = byPos.slice(0, -1).reduce(function(acc, it) { return acc + it.txtBbH; }, 0);
+            const gap = Math.max(4, Math.min(24, (lastTop - firstTop - sumHExceptLast) / (byPos.length - 1)));
+
+            const byVal = items.slice().sort(function(a, b) {
+                const av = a.valNum !== null ? a.valNum : -Infinity;
+                const bv = b.valNum !== null ? b.valNum : -Infinity;
+                if (bv !== av) return bv - av;
+                return a.posOrder - b.posOrder;
+            });
+
+            let curTop = firstTop;
+            byVal.forEach(function(it) {
+                const newTy = curTop - it.txtBbY;
+                const desiredTr = "translate(" + it.tx + "," + newTy.toFixed(2) + ")";
+                if ((it.trEl.getAttribute("transform") || "") !== desiredTr) {
+                    it.trEl.setAttribute("transform", desiredTr);
+                }
+                curTop += it.txtBbH + gap;
+            });
+        }
+
         function alignUnifiedHoverIcons(plotEl) {
             if (!plotEl || !plotEl._fullLayout || plotEl._fullLayout.hovermode !== "x unified") return;
             const layers = Array.from(plotEl.querySelectorAll(".hoverlayer"));
@@ -23310,6 +23502,7 @@ _js_chart_measure = """
                     const itemBlocks = [];
 
                     if (traceGroups.length) {
+                        reorderUnifiedTracesByValue(plotEl, traceGroups);
                         traceGroups.forEach(function(trEl) {
                             const txtEl = trEl.querySelector("text.legendtext") || trEl.querySelector("text");
                             if (!txtEl) return;
@@ -23351,22 +23544,47 @@ _js_chart_measure = """
                         }
                     }
 
+                    let bgEl = hl.querySelector("g.legend > rect.bg, rect.bg");
+                    if (!bgEl) {
+                        let bestBgArea = 0;
+                        Array.from(hl.querySelectorAll("path, rect")).forEach(function(cand) {
+                            const rB = cand.getBoundingClientRect();
+                            const area = rB.width * rB.height;
+                            if (rB.width > 80 && rB.height > 40 && area > bestBgArea) {
+                                bestBgArea = area;
+                                bgEl = cand;
+                            }
+                        });
+                    }
+
+                    const legendGroup = bgEl ? bgEl.closest("g.legend") : hl.querySelector("g.legend");
+                    const svgOwnerClamp = plotEl.querySelector("svg.main-svg") || hl.ownerSVGElement;
+                    if (legendGroup && bgEl && svgOwnerClamp) {
+                        const svgRect = svgOwnerClamp.getBoundingClientRect();
+                        const bgRect = bgEl.getBoundingClientRect();
+                        if (svgRect.height > 20 && bgRect.height > 10) {
+                            let dyClamp = 0;
+                            const padEdge = 6;
+                            if (bgRect.height >= svgRect.height - padEdge * 2) {
+                                dyClamp = (svgRect.top + padEdge) - bgRect.top;
+                            } else if (bgRect.top < svgRect.top + padEdge) {
+                                dyClamp = (svgRect.top + padEdge) - bgRect.top;
+                            } else if (bgRect.bottom > svgRect.bottom - padEdge) {
+                                dyClamp = (svgRect.bottom - padEdge) - bgRect.bottom;
+                            }
+                            if (Math.abs(dyClamp) >= 0.8) {
+                                shiftSvgIconY(legendGroup, dyClamp);
+                                itemBlocks.forEach(function(blk) {
+                                    blk.rect = blk.el.getBoundingClientRect();
+                                });
+                            }
+                        }
+                    }
+
                     const seps = [];
                     let sepParent = null;
                     if (itemBlocks.length >= 2) {
                         itemBlocks.sort(function(a, b) { return a.rect.top - b.rect.top; });
-                        let bgEl = hl.querySelector("g.legend > rect.bg, rect.bg");
-                        if (!bgEl) {
-                            let bestBgArea = 0;
-                            Array.from(hl.querySelectorAll("path, rect")).forEach(function(cand) {
-                                const rB = cand.getBoundingClientRect();
-                                const area = rB.width * rB.height;
-                                if (rB.width > 80 && rB.height > 40 && area > bestBgArea) {
-                                    bestBgArea = area;
-                                    bgEl = cand;
-                                }
-                            });
-                        }
                         sepParent = (bgEl && bgEl.parentElement) ? bgEl.parentElement : hl;
                         const svgOwner = sepParent ? sepParent.ownerSVGElement : null;
                         const ctmInv = (bgEl && sepParent && sepParent.getScreenCTM && svgOwner) ? sepParent.getScreenCTM().inverse() : null;
@@ -23375,7 +23593,7 @@ _js_chart_measure = """
                             const x1Scr = rBg.left + 10;
                             const x2Scr = rBg.right - 10;
                             for (let bi = 1; bi < itemBlocks.length; bi++) {
-                                const ySepScr = itemBlocks[bi].rect.top - 9;
+                                const ySepScr = itemBlocks[bi].rect.top - 6;
                                 if (ySepScr > itemBlocks[bi - 1].rect.top + 8 && x2Scr > x1Scr + 10) {
                                     const p1 = svgOwner.createSVGPoint();
                                     p1.x = x1Scr;

@@ -14144,7 +14144,7 @@ def modal_sincronizar_pluggy(tickers_acoes: list[str]):
                       if (!tDoc.getElementById("pluggy-zindex-fix")) {
                         const css = tDoc.createElement("style");
                         css.id = "pluggy-zindex-fix";
-                        css.textContent = '[id^="zoid-pluggy-connect"],[class*="zoid-outlet"]{z-index:2147483647!important;}';
+                        css.textContent = '[id^="zoid-pluggy-connect"],[class*="zoid-outlet"]{z-index:2147483647!important;pointer-events:auto!important;}';
                         tDoc.head.appendChild(css);
                       }
                     } catch (e) {}
@@ -14195,22 +14195,72 @@ def modal_sincronizar_pluggy(tickers_acoes: list[str]):
                     });
                   }
 
+                  window.__pluggySendItem = function(itemId) {
+                    const okBridge = sendItemBridge(itemId);
+                    setStatus(
+                      "<span style='color:#4ade80;font-weight:700;'>✓ Banco conectado!</span> Item ID: <code>" + itemId + "</code>" +
+                      (okBridge ? " (salvo automaticamente)" : " — copie este ID e cole em <em>Gerenciar Item IDs</em>.")
+                    );
+                    return okBridge;
+                  };
+
+                  function buildPopupHtml(tok) {
+                    return [
+                      "<!DOCTYPE html><html><head><meta charset='utf-8'><title>Pluggy Connect</title>",
+                      "<style>body{background:#0f172a;color:#f8fafc;font-family:system-ui,sans-serif;padding:28px;text-align:center;margin:0;}" +
+                      ".box{max-width:520px;margin:24px auto;padding:20px;border-radius:12px;background:#1e293b;border:1px solid rgba(59,130,246,0.4);}" +
+                      "code{display:inline-block;margin:10px 0;font-size:15px;background:#0b1120;color:#4ade80;padding:10px 14px;border-radius:8px;border:1px solid rgba(74,222,128,0.35);word-break:break-all;}" +
+                      "button{margin-top:10px;padding:9px 16px;border-radius:8px;border:0;background:#2563eb;color:#fff;font-weight:600;cursor:pointer;}</style>",
+                      "</head><body><div class='box'><div id='msg'>⏳ Carregando Pluggy Connect...</div></div>",
+                      "<script>",
+                      "(function(){",
+                      "  var tok=" + JSON.stringify(tok) + ";",
+                      "  var msg=document.getElementById('msg');",
+                      "  var urls=['https://cdn.pluggy.ai/pluggy-connect/latest/pluggy-connect.js','https://cdn.pluggy.ai/pluggy-connect/v2.8.2/pluggy-connect.js'];",
+                      "  var idx=0;",
+                      "  function start(){",
+                      "    if(!window.PluggyConnect){",
+                      "      if(idx>=urls.length){msg.textContent='Não foi possível carregar o script da Pluggy.';return;}",
+                      "      var s=document.createElement('script');s.src=urls[idx++];s.async=true;",
+                      "      s.onload=start;s.onerror=start;document.head.appendChild(s);return;",
+                      "    }",
+                      "    var pc=new window.PluggyConnect({",
+                      "      connectToken:tok,includeSandbox:false,",
+                      "      onSuccess:function(d){",
+                      "        var id=(d&&d.item&&d.item.id)||(d&&d.id)||'';",
+                      "        var sent=false;",
+                      "        try{if(window.opener&&typeof window.opener.__pluggySendItem==='function'&&id){sent=window.opener.__pluggySendItem(id);}}catch(e){}",
+                      "        msg.innerHTML='';",
+                      "        var h=document.createElement('h3');h.textContent='✅ Banco conectado!';msg.appendChild(h);",
+                      "        var p=document.createElement('p');p.textContent=sent?'Item ID enviado automaticamente ao painel. Você já pode fechar esta aba.':'Copie o Item ID abaixo e cole em Gerenciar Item IDs no painel:';msg.appendChild(p);",
+                      "        if(id){",
+                      "          var c=document.createElement('code');c.textContent=id;msg.appendChild(document.createElement('br'));msg.appendChild(c);",
+                      "          var b=document.createElement('button');b.textContent='📋 Copiar Item ID';",
+                      "          b.onclick=function(){navigator.clipboard&&navigator.clipboard.writeText(id).then(function(){b.textContent='✓ Copiado!';});};",
+                      "          msg.appendChild(document.createElement('br'));msg.appendChild(b);",
+                      "        }",
+                      "      },",
+                      "      onError:function(e){msg.textContent='Erro: '+(e&&(e.message||e.code)?(e.message||e.code):JSON.stringify(e));}",
+                      "    });",
+                      "    pc.init();",
+                      "  }",
+                      "  start();",
+                      "})();",
+                      "<\\/script></body></html>"
+                    ].join("");
+                  }
+
                   document.getElementById("btn-reabrir-pluggy").addEventListener("click", function() {
                     launchPluggy(true);
                   });
 
                   document.getElementById("btn-popup-pluggy").addEventListener("click", function() {
-                    const popupHtml = "<!DOCTYPE html><html><head><meta charset='utf-8'><title>Pluggy Connect</title>" +
-                      "<script src='https://cdn.pluggy.ai/pluggy-connect/latest/pluggy-connect.js'><\\/script></head>" +
-                      "<body style='background:#111;color:#fff;font-family:sans-serif;padding:20px;text-align:center;'>" +
-                      "<div id='msg'>Abrindo Pluggy Connect...</div>" +
-                      "<script>const pc=new PluggyConnect({connectToken:" + JSON.stringify(token) + ",includeSandbox:false," +
-                      "onSuccess:function(d){const id=(d&&d.item&&d.item.id)||'';document.getElementById('msg').innerHTML='<h3>Conectado!</h3><p>Copie o Item ID abaixo e cole no painel:</p><code style=\"font-size:15px;background:#222;padding:8px 12px;border-radius:6px;\">'+id+'</code>';}," +
-                      "onError:function(e){document.getElementById('msg').textContent='Erro: '+(e&&e.message?e.message:JSON.stringify(e));}" +
-                      "});pc.init();<\\/script></body></html>";
-                    const blob = new Blob([popupHtml], { type: "text/html" });
+                    const blob = new Blob([buildPopupHtml(token)], { type: "text/html" });
                     const url = URL.createObjectURL(blob);
-                    window.open(url, "_blank", "noopener");
+                    const win = window.open(url, "_blank");
+                    if (!win) {
+                      setStatus("<span style='color:#fbbf24;'>⚠️ O navegador bloqueou a nova aba (pop-up). Permita pop-ups para este site e tente novamente.</span>");
+                    }
                   });
 
                   launchPluggy(true);

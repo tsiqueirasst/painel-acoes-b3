@@ -22349,17 +22349,26 @@ with tab3:
                     perdedor_idx = len(vals_rank_graf) - 1 - vals_rank_graf[::-1].index(v_min_g)
 
             def _montar_customdata_cdb(idx_cur: int, sim_cur: dict, y_cur: list[float], eh_bruto: bool, cor_cur: str) -> list[list[str]]:
+                vencs_l = sim_cur["vencimentos"]
                 venc_por_data = {
                     v_dt: (i_v + 1, v_liq, v_bru, v_imp)
-                    for i_v, (v_dt, v_liq, v_bru, v_imp) in enumerate(sim_cur["vencimentos"])
+                    for i_v, (v_dt, v_liq, v_bru, v_imp) in enumerate(vencs_l)
                 }
+                dur_c_d = sim_cur["dur_ciclo_dias"]
+                dt_ult_v_base = vencs_l[-1][0] if vencs_l else sim_cur["datas"][0]
+                dt_prox_fora = dt_ult_v_base + timedelta(days=dur_c_d)
                 y_ref = _serie_metrica(ref_sim, eh_bruto) if (ref_sim is not None and idx_cur != ref_idx) else None
                 vals_rs_cur = sim_cur["vals_bru"] if eh_bruto else sim_cur["vals_liq"]
                 vals_rs_ref = (ref_sim["vals_bru"] if eh_bruto else ref_sim["vals_liq"]) if (ref_sim is not None and idx_cur != ref_idx) else None
 
+                v_ptr = 0
+                n_vencs = len(vencs_l)
                 out_cd = []
                 for p_i, st_p in enumerate(sim_cur["status_pts"]):
                     d_pt = sim_cur["datas"][p_i]
+                    while v_ptr < n_vencs and vencs_l[v_ptr][0] <= d_pt:
+                        v_ptr += 1
+
                     if d_pt in venc_por_data:
                         n_v, v_liq_v, v_bru_v, v_imp_v = venc_por_data[d_pt]
                         val_v_ex = v_bru_v if eh_bruto else v_liq_v
@@ -22369,7 +22378,26 @@ with tab3:
                             f"Vencimento #{n_v}: R$ {fmt_num(val_v_ex)} (IR/IOF ciclo: R$ {fmt_num(v_imp_v)}) · {acao_v}"
                         )
                     else:
-                        st_exib = f"<span style='opacity:0.82'>{st_p}</span>"
+                        if not sim_cur["reinvestir"] and n_vencs >= 1 and d_pt > vencs_l[0][0]:
+                            _, v_liq_1, v_bru_1, v_imp_1 = vencs_l[0]
+                            val_v1 = v_bru_1 if eh_bruto else v_liq_1
+                            venc_line = (
+                                f"<br><span style='color:{cor_cur}'>◆</span> "
+                                f"Vencimento ({vencs_l[0][0].strftime('%d/%m/%Y')}): R$ {fmt_num(val_v1)} (IR/IOF: R$ {fmt_num(v_imp_1)})"
+                            )
+                        elif v_ptr < n_vencs:
+                            v_dt_n, v_liq_n, v_bru_n, v_imp_n = vencs_l[v_ptr]
+                            val_vn = v_bru_n if eh_bruto else v_liq_n
+                            venc_line = (
+                                f"<br><span style='color:{cor_cur}'>◆</span> "
+                                f"Próx. venc. #{v_ptr + 1} ({v_dt_n.strftime('%d/%m/%Y')}): R$ {fmt_num(val_vn)} (IR/IOF: R$ {fmt_num(v_imp_n)})"
+                            )
+                        else:
+                            venc_line = (
+                                f"<br><span style='color:{cor_cur}'>◆</span> "
+                                f"Vencimento: {dt_prox_fora.strftime('%d/%m/%Y')}"
+                            )
+                        st_exib = f"<span style='opacity:0.82'>{st_p}</span>{venc_line}"
 
                     if ref_sim is None:
                         diff_line = ""
@@ -23171,19 +23199,38 @@ _js_chart_measure = """
             }
         }
 
+        function findHoverIconRoots(hl) {
+            const prims = Array.from(hl.querySelectorAll("path, line, rect, circle, polygon"));
+            const roots = [];
+            const seen = new Set();
+            prims.forEach(function(pEl) {
+                const r = pEl.getBoundingClientRect();
+                if (!r.width && !r.height) return;
+                if (r.width > 48 || r.height > 32) return;
+                let cur = pEl;
+                while (cur.parentElement && cur.parentElement !== hl) {
+                    const par = cur.parentElement;
+                    if (!par.tagName || par.tagName.toLowerCase() !== "g") break;
+                    if (par.querySelector("text") || par.classList.contains("hovertext")) break;
+                    const rPar = par.getBoundingClientRect();
+                    if (rPar.width > 52 || rPar.height > 36) break;
+                    cur = par;
+                }
+                if (!seen.has(cur)) {
+                    seen.add(cur);
+                    roots.push(cur);
+                }
+            });
+            return roots;
+        }
+
         function alignUnifiedHoverIcons(plotEl) {
             if (!plotEl || !plotEl._fullLayout || plotEl._fullLayout.hovermode !== "x unified") return;
             const hl = plotEl.querySelector(".hoverlayer");
             if (!hl) return;
             const texts = Array.from(hl.querySelectorAll("text"));
             if (!texts.length) return;
-            const iconCands = Array.from(hl.querySelectorAll("g")).filter(function(g) {
-                if (g.classList.contains("hovertext") || g.querySelector("text")) return false;
-                const p = g.parentElement;
-                if (p && !p.classList.contains("hovertext") && !p.classList.contains("hoverlayer") && !p.querySelector("text")) return false;
-                const r = g.getBoundingClientRect();
-                return r.width > 0 && r.height > 0 && r.width <= 48 && r.height <= 32;
-            });
+            const iconCands = findHoverIconRoots(hl);
             if (!iconCands.length) return;
             texts.forEach(function(txtEl) {
                 const rFull = txtEl.getBoundingClientRect();
@@ -23196,7 +23243,7 @@ _js_chart_measure = """
                 iconCands.forEach(function(ic) {
                     const rIc = ic.getBoundingClientRect();
                     const icCy = rIc.top + rIc.height / 2;
-                    if (rIc.right <= rFull.left + 8 && icCy >= rFull.top - 8 && icCy <= rFull.bottom + 8) {
+                    if (rIc.right <= rFull.left + 12 && icCy >= rFull.top - 10 && icCy <= rFull.bottom + 10) {
                         const dist = Math.abs(rFull.left - rIc.right) + Math.abs(icCy - targetY) * 0.1;
                         if (dist < bestDist) {
                             bestDist = dist;
@@ -23210,18 +23257,26 @@ _js_chart_measure = """
             });
         }
 
-        const hlNode = gd.querySelector(".hoverlayer");
-        if (hlNode && !hlNode.dataset.hoverAlignObs) {
-            hlNode.dataset.hoverAlignObs = "1";
-            new MutationObserver(function() {
-                alignUnifiedHoverIcons(gd);
-            }).observe(hlNode, { childList: true, subtree: true });
+        function ensureHoverObserver(plotEl) {
+            const hlNode = plotEl.querySelector(".hoverlayer");
+            if (hlNode && !hlNode.dataset.hoverAlignObs) {
+                hlNode.dataset.hoverAlignObs = "1";
+                new MutationObserver(function() {
+                    alignUnifiedHoverIcons(plotEl);
+                }).observe(hlNode, { childList: true, subtree: true });
+            }
         }
+
+        ensureHoverObserver(gd);
 
         if (gd.dataset.measureReady === "1") return;
         gd.dataset.measureReady = "1";
         if (typeof gd.on === "function") {
-            gd.on("plotly_hover", function() { alignUnifiedHoverIcons(gd); });
+            gd.on("plotly_hover", function() {
+                ensureHoverObserver(gd);
+                alignUnifiedHoverIcons(gd);
+                pWin.requestAnimationFrame(function() { alignUnifiedHoverIcons(gd); });
+            });
             gd.on("plotly_relayout", function() { renderMeasure(gd); });
             gd.on("plotly_afterplot", function() {
                 attachPlot(gd);

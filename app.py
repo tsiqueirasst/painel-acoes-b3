@@ -14303,6 +14303,70 @@ def modal_sincronizar_pluggy(tickers_acoes: list[str]):
                     st.success(f"{len(extraidos)} Item ID(s) salvo(s)!")
                     st.rerun()
 
+    mapa_id_para_lbl_of: dict[str, str] = {}
+    for uid_of in todos_item_ids:
+        it_match = next((it for it in items_pluggy if str(it.get("id") or "").lower() == uid_of), None)
+        banco_orig = str(((it_match or {}).get("connector") or {}).get("name") or "Instituição")
+        ap_of = apelidos_salvos.get(uid_of, "")
+        nome_ex_of = f"{ap_of} ({banco_orig})" if ap_of else banco_orig
+        mapa_id_para_lbl_of[uid_of] = f"🏦 {nome_ex_of} · {uid_of[:8]}…"
+
+    item_ids_alvo = list(todos_item_ids)
+    banco_filtro_lbl = "Todos os bancos"
+    if len(todos_item_ids) > 1:
+        opcs_banco_of = (
+            ["🌐 Todos os bancos e corretoras (de uma vez)"]
+            + [mapa_id_para_lbl_of[u_id] for u_id in todos_item_ids]
+            + ["☑️ Escolher mais de um banco..."]
+        )
+        if st.session_state.get("pluggy_filtro_banco") not in opcs_banco_of:
+            st.session_state["pluggy_filtro_banco"] = opcs_banco_of[0]
+        banco_of_sel = st.selectbox(
+            "🏦 De qual banco ou corretora puxar:",
+            options=opcs_banco_of,
+            key="pluggy_filtro_banco",
+            help="Escolha um banco/corretora específico, selecione vários ou puxe de todos de uma vez.",
+        )
+        lbl_para_id_of = {mapa_id_para_lbl_of[u_id]: u_id for u_id in todos_item_ids}
+        if banco_of_sel == opcs_banco_of[0]:
+            item_ids_alvo = list(todos_item_ids)
+            banco_filtro_lbl = "Todos os bancos"
+        elif banco_of_sel == "☑️ Escolher mais de um banco...":
+            opcs_multi_of = [mapa_id_para_lbl_of[u_id] for u_id in todos_item_ids]
+            if "pluggy_filtro_bancos_multi" in st.session_state:
+                set_m_of = set(opcs_multi_of)
+                st.session_state["pluggy_filtro_bancos_multi"] = [
+                    x for x in st.session_state["pluggy_filtro_bancos_multi"] if x in set_m_of
+                ]
+            bancos_multi_sel = st.multiselect(
+                "Selecione os bancos/corretoras:",
+                options=opcs_multi_of,
+                default=opcs_multi_of,
+                key="pluggy_filtro_bancos_multi",
+                placeholder="Escolha 1 ou mais bancos...",
+            )
+            item_ids_alvo = [lbl_para_id_of[x] for x in bancos_multi_sel if x in lbl_para_id_of]
+            banco_filtro_lbl = ", ".join(x.split(" · ", 1)[0].replace("🏦 ", "") for x in bancos_multi_sel) or "Nenhum"
+        else:
+            uid_escolhido = lbl_para_id_of.get(banco_of_sel)
+            item_ids_alvo = [uid_escolhido] if uid_escolhido else list(todos_item_ids)
+            banco_filtro_lbl = banco_of_sel.split(" · ", 1)[0].replace("🏦 ", "")
+    elif len(todos_item_ids) == 1:
+        banco_filtro_lbl = mapa_id_para_lbl_of[todos_item_ids[0]].split(" · ", 1)[0].replace("🏦 ", "")
+
+    if (
+        not disparar_sync if "disparar_sync" in locals() else False
+    ):
+        pass
+    if (
+        st.session_state.get("_pluggy_preview_item_ids") is not None
+        and st.session_state.get("_pluggy_preview_item_ids") != item_ids_alvo
+    ):
+        st.session_state.pop("_pluggy_preview_investimentos", None)
+        st.session_state.pop("_pluggy_preview_erros", None)
+        st.session_state.pop("_pluggy_preview_item_ids", None)
+        st.session_state.pop("_pluggy_preview_banco_lbl", None)
+
     opcoes_filtro_of = ["🌐 Puxar Tudo", "🏦 Somente CDB (Renda Fixa)", "📈 Somente Ações"]
     if hasattr(st, "segmented_control"):
         filtro_of_sel = st.segmented_control(
@@ -14615,8 +14679,11 @@ def modal_sincronizar_pluggy(tickers_acoes: list[str]):
                 "ou cole o **Item ID** em **Gerenciar Item IDs manualmente** acima."
             )
             return
+        if disparar_sync and not item_ids_alvo:
+            st.warning("Selecione pelo menos um banco ou corretora acima para puxar investimentos.")
+            return
 
-        with st.spinner("Buscando investimentos no Open Finance..."):
+        with st.spinner(f"Buscando investimentos no Open Finance ({banco_filtro_lbl})..."):
             if disparar_sync:
                 nomes_por_item = {
                     str(it.get("id") or "").lower(): str((it.get("connector") or {}).get("name") or "")
@@ -14626,9 +14693,11 @@ def modal_sincronizar_pluggy(tickers_acoes: list[str]):
                 for uid_ap, lbl_ap in apelidos_salvos.items():
                     if lbl_ap:
                         nomes_por_item[uid_ap] = lbl_ap
-                raw_invs, errs_inv = _pluggy_listar_investimentos(api_key, todos_item_ids, nomes_por_item)
+                raw_invs, errs_inv = _pluggy_listar_investimentos(api_key, item_ids_alvo, nomes_por_item)
                 st.session_state["_pluggy_preview_investimentos"] = raw_invs
                 st.session_state["_pluggy_preview_erros"] = errs_inv
+                st.session_state["_pluggy_preview_item_ids"] = list(item_ids_alvo)
+                st.session_state["_pluggy_preview_banco_lbl"] = banco_filtro_lbl
             else:
                 raw_invs = st.session_state.get("_pluggy_preview_investimentos", [])
                 errs_inv = st.session_state.get("_pluggy_preview_erros", [])
@@ -14674,7 +14743,8 @@ def modal_sincronizar_pluggy(tickers_acoes: list[str]):
                 n_rf = sum(1 for x in novos_itens if _eh_renda_fixa(x.get("tipo_ativo", "")))
                 msg_prov_of = f" · 💰 {len(novos_proventos_of)} Provento(s) do histórico" if novos_proventos_of else ""
 
-                st.markdown(f"##### 📋 {len(novos_itens)} Lançamento(s) Encontrado(s) ({filtro_of_sel}) — {n_rv} Renda Variável · {n_rf} Renda Fixa{msg_prov_of}")
+                banco_prev_lbl = st.session_state.get("_pluggy_preview_banco_lbl") or banco_filtro_lbl
+                st.markdown(f"##### 📋 {len(novos_itens)} Lançamento(s) Encontrado(s) ({banco_prev_lbl} · {filtro_of_sel}) — {n_rv} Renda Variável · {n_rf} Renda Fixa{msg_prov_of}")
                 df_prev = pd.DataFrame([
                     {
                         "Data": x["data"],
@@ -14705,6 +14775,8 @@ def modal_sincronizar_pluggy(tickers_acoes: list[str]):
                         "Mesclar tudo com a carteira atual (evitando duplicatas exatas)",
                         "Substituir todos os lançamentos da carteira",
                     ]
+                if len(item_ids_alvo) < len(todos_item_ids):
+                    st.caption("ℹ️ Você selecionou apenas parte dos bancos conectados: prefira **Mesclar** abaixo para preservar os ativos dos outros bancos.")
                 modo_mescla = st.radio(
                     "Como deseja atualizar sua carteira:",
                     op_mescla_of,

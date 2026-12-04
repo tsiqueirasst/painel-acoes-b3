@@ -23226,16 +23226,24 @@ _js_chart_measure = """
 
         function firstLineScreenCenterY(txtEl, rFull) {
             try {
-                if (typeof txtEl.getNumberOfChars === "function" && txtEl.getNumberOfChars() > 0) {
-                    const ext = txtEl.getExtentOfChar(0);
-                    const svgOwner = txtEl.ownerSVGElement;
-                    const ctmT = txtEl.getScreenCTM();
-                    if (svgOwner && ctmT && ext && ext.height > 0) {
-                        const pt = svgOwner.createSVGPoint();
-                        pt.x = ext.x;
-                        pt.y = ext.y + ext.height / 2;
-                        const yScr = pt.matrixTransform(ctmT).y;
-                        if (Number.isFinite(yScr)) return yScr;
+                if (typeof txtEl.getNumberOfChars === "function") {
+                    const nChars = txtEl.getNumberOfChars();
+                    const str = txtEl.textContent || "";
+                    let charIdx = 0;
+                    while (charIdx < nChars && charIdx < str.length && /\s/.test(str[charIdx])) {
+                        charIdx++;
+                    }
+                    if (charIdx < nChars) {
+                        const ext = txtEl.getExtentOfChar(charIdx);
+                        const svgOwner = txtEl.ownerSVGElement;
+                        const ctmT = txtEl.getScreenCTM();
+                        if (svgOwner && ctmT && ext && ext.height > 0) {
+                            const pt = svgOwner.createSVGPoint();
+                            pt.x = ext.x;
+                            pt.y = ext.y + ext.height / 2;
+                            const yScr = pt.matrixTransform(ctmT).y;
+                            if (Number.isFinite(yScr)) return yScr;
+                        }
                     }
                 }
             } catch (errExt) {}
@@ -23245,51 +23253,113 @@ _js_chart_measure = """
 
         function alignUnifiedHoverIcons(plotEl) {
             if (!plotEl || !plotEl._fullLayout || plotEl._fullLayout.hovermode !== "x unified") return;
-            const hl = plotEl.querySelector(".hoverlayer");
-            if (!hl || hl.__aligningHover) return;
-            const texts = Array.from(hl.querySelectorAll("text"));
-            if (!texts.length) return;
-            const iconCands = findHoverIconRoots(hl);
-            if (!iconCands.length) return;
-            hl.__aligningHover = true;
-            try {
-                texts.forEach(function(txtEl) {
-                    const rFull = txtEl.getBoundingClientRect();
-                    if (!rFull.height) return;
-                    const targetY = firstLineScreenCenterY(txtEl, rFull);
-                    let bestIcon = null;
-                    let bestDist = Infinity;
-                    iconCands.forEach(function(ic) {
-                        const rIc = ic.getBoundingClientRect();
-                        const icCy = rIc.top + rIc.height / 2;
-                        if (rIc.right <= rFull.left + 12 && icCy >= rFull.top - 10 && icCy <= rFull.bottom + 10) {
-                            const dist = Math.abs(rFull.left - rIc.right) + Math.abs(icCy - targetY) * 0.1;
-                            if (dist < bestDist) {
-                                bestDist = dist;
-                                bestIcon = { el: ic, cy: icCy };
+            const layers = Array.from(plotEl.querySelectorAll(".hoverlayer"));
+            layers.forEach(function(hl) {
+                if (!hl || hl.__aligningHover) return;
+                const texts = Array.from(hl.querySelectorAll("text"));
+                if (!texts.length) return;
+                const iconCands = findHoverIconRoots(hl);
+                if (!iconCands.length) return;
+                hl.__aligningHover = true;
+                try {
+                    hl.querySelectorAll(".cdb-hover-sep").forEach(function(el) { el.remove(); });
+                    const itemBlocks = [];
+                    texts.forEach(function(txtEl) {
+                        const rFull = txtEl.getBoundingClientRect();
+                        if (!rFull.height) return;
+                        const targetY = firstLineScreenCenterY(txtEl, rFull);
+                        let bestIcon = null;
+                        let bestDist = Infinity;
+                        iconCands.forEach(function(ic) {
+                            const rIc = ic.getBoundingClientRect();
+                            const icCy = rIc.top + rIc.height / 2;
+                            if (rIc.right <= rFull.left + 14 && icCy >= rFull.top - 12 && icCy <= rFull.bottom + 12) {
+                                const dist = Math.abs(rFull.left - rIc.right) + Math.abs(icCy - targetY) * 0.1;
+                                if (dist < bestDist) {
+                                    bestDist = dist;
+                                    bestIcon = { el: ic, cy: icCy };
+                                }
                             }
+                        });
+                        if (bestIcon) {
+                            shiftSvgIconY(bestIcon.el, targetY - bestIcon.cy);
+                            itemBlocks.push({ el: txtEl, rect: rFull });
                         }
                     });
-                    if (bestIcon) {
-                        shiftSvgIconY(bestIcon.el, targetY - bestIcon.cy);
+
+                    if (itemBlocks.length >= 2) {
+                        itemBlocks.sort(function(a, b) { return a.rect.top - b.rect.top; });
+                        let bgEl = null;
+                        let bestBgArea = 0;
+                        Array.from(hl.querySelectorAll("path, rect")).forEach(function(cand) {
+                            const rB = cand.getBoundingClientRect();
+                            const area = rB.width * rB.height;
+                            if (rB.width > 80 && rB.height > 40 && area > bestBgArea) {
+                                bestBgArea = area;
+                                bgEl = cand;
+                            }
+                        });
+                        const sepParent = (bgEl && bgEl.parentElement) ? bgEl.parentElement : hl;
+                        const svgOwner = sepParent.ownerSVGElement;
+                        const ctmInv = (sepParent.getScreenCTM && svgOwner) ? sepParent.getScreenCTM().inverse() : null;
+                        if (bgEl && ctmInv) {
+                            const rBg = bgEl.getBoundingClientRect();
+                            const x1Scr = rBg.left + 10;
+                            const x2Scr = rBg.right - 10;
+                            for (let bi = 1; bi < itemBlocks.length; bi++) {
+                                const ySepScr = itemBlocks[bi].rect.top - 9;
+                                if (ySepScr > itemBlocks[bi - 1].rect.top + 8 && x2Scr > x1Scr + 10) {
+                                    const p1 = svgOwner.createSVGPoint();
+                                    p1.x = x1Scr;
+                                    p1.y = ySepScr;
+                                    const p2 = svgOwner.createSVGPoint();
+                                    p2.x = x2Scr;
+                                    p2.y = ySepScr;
+                                    const l1 = p1.matrixTransform(ctmInv);
+                                    const l2 = p2.matrixTransform(ctmInv);
+                                    const sepLine = pDoc.createElementNS(SVG_NS, "line");
+                                    sepLine.setAttribute("class", "cdb-hover-sep");
+                                    sepLine.setAttribute("x1", l1.x.toFixed(2));
+                                    sepLine.setAttribute("y1", l1.y.toFixed(2));
+                                    sepLine.setAttribute("x2", l2.x.toFixed(2));
+                                    sepLine.setAttribute("y2", l2.y.toFixed(2));
+                                    sepLine.setAttribute("stroke", "rgba(148, 163, 184, 0.35)");
+                                    sepLine.setAttribute("stroke-width", "1");
+                                    sepParent.appendChild(sepLine);
+                                }
+                            }
+                        }
                     }
-                });
-            } finally {
-                hl.__aligningHover = false;
-            }
+                } finally {
+                    hl.__aligningHover = false;
+                }
+            });
         }
 
         function ensureHoverObserver(plotEl) {
-            const hlNode = plotEl.querySelector(".hoverlayer");
-            if (hlNode && !hlNode.dataset.hoverAlignObs) {
-                hlNode.dataset.hoverAlignObs = "1";
-                new MutationObserver(function() {
-                    alignUnifiedHoverIcons(plotEl);
-                }).observe(hlNode, { childList: true, subtree: true, attributes: true, attributeFilter: ["transform"] });
-            }
+            plotEl.querySelectorAll(".hoverlayer").forEach(function(hlNode) {
+                if (hlNode && !hlNode.dataset.hoverAlignObs) {
+                    hlNode.dataset.hoverAlignObs = "1";
+                    new MutationObserver(function() {
+                        alignUnifiedHoverIcons(plotEl);
+                    }).observe(hlNode, { childList: true, subtree: true, attributes: true, attributeFilter: ["transform", "d"] });
+                }
+            });
         }
 
         ensureHoverObserver(gd);
+
+        if (!gd.dataset.hoverMoveBound) {
+            gd.dataset.hoverMoveBound = "1";
+            gd.addEventListener("mousemove", function() {
+                if (gd._fullLayout && gd._fullLayout.hovermode === "x unified") {
+                    pWin.requestAnimationFrame(function() {
+                        ensureHoverObserver(gd);
+                        alignUnifiedHoverIcons(gd);
+                    });
+                }
+            }, { passive: true });
+        }
 
         if (gd.dataset.measureReady === "1") return;
         gd.dataset.measureReady = "1";

@@ -15720,6 +15720,8 @@ _CSS_TABELA_RAIOX = (
     "div.element-container:has(input[aria-label='raiox_bridge_input']),"
     "div[data-testid='stElementContainer']:has(input[aria-label='comp_bridge_input']),"
     "div.element-container:has(input[aria-label='comp_bridge_input']),"
+    "div[data-testid='stElementContainer']:has(input[aria-label='fav_bridge_input']),"
+    "div.element-container:has(input[aria-label='fav_bridge_input']),"
     "div[data-testid='stElementContainer']:has(input[aria-label='rank_bridge_input']),"
     "div.element-container:has(input[aria-label='rank_bridge_input']),"
     "div[data-testid='stElementContainer']:has(input[aria-label='cart_raiox_bridge_input']),"
@@ -15778,6 +15780,15 @@ _CSS_TABELA_RAIOX = (
     ".rank-action-btn.active{border-color:rgba(34,197,94,0.55);background:rgba(34,197,94,0.18);color:#4ade80;}"
     ".rank-action-btn.active:hover{background:rgba(34,197,94,0.28);border-color:#4ade80;color:#ffffff;}"
     ".rank-action-btn:disabled{opacity:0.75;cursor:wait;}"
+    ".ticker-badges-row{display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap;vertical-align:middle;}"
+    ".fav-star-btn{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;padding:0;border:none;background:transparent;cursor:pointer;vertical-align:middle;transition:transform 0.12s ease;}"
+    ".fav-star-btn:hover{transform:scale(1.18);}"
+    ".fav-star-btn svg{width:15px;height:15px;display:block;}"
+    ".fav-star-btn .star-shape{fill:none;stroke:rgba(148,163,184,0.68);stroke-width:1.9;transition:fill 0.14s ease,stroke 0.14s ease;}"
+    ".fav-star-btn:hover .star-shape{stroke:#facc15;}"
+    ".fav-star-btn.is-fav .star-shape{fill:#facc15;stroke:#eab308;}"
+    ".cart-own-badge{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;vertical-align:middle;cursor:help;}"
+    ".cart-own-badge svg{width:15px;height:15px;display:block;}"
     "</style>"
 )
 
@@ -15936,6 +15947,7 @@ def render_tabela_e_raiox(
     ativo_escolhido = st.session_state.get(rx_sel_key, opcoes_rx[0])
 
     fav_set = set(st.session_state["favoritos"])
+    cart_set = set(posicoes_carteira.keys())
     linhas_html = []
     idx_split = None
     for i_row, r in enumerate(exibir_rows):
@@ -15959,7 +15971,25 @@ def render_tabela_e_raiox(
         nome_esc = html.escape(r["nome"])
         setor_exib_r = r.get("setor_nome") or SETOR_CURTO.get(r.get("setor_t", ""), r.get("setor_t", ""))
         setor_badge = f"<br><small style='opacity:0.72;'>{html.escape(setor_exib_r)}</small>" if setor_exib_r else ""
-        estrela = " ⭐" if r["ticker"] in fav_set else ""
+        eh_fav_r = r["ticker"] in fav_set
+        fav_cls = "fav-star-btn is-fav" if eh_fav_r else "fav-star-btn"
+        fav_tit = "Remover dos favoritos" if eh_fav_r else "Adicionar aos favoritos"
+        estrela = (
+            f"<span class='{fav_cls}' data-fav-ticker='{r['ticker']}' role='button' tabindex='0' "
+            f"aria-pressed='{'true' if eh_fav_r else 'false'}' title='{fav_tit}'>"
+            "<svg viewBox='0 0 24 24' stroke-linecap='round' stroke-linejoin='round'>"
+            "<polygon class='star-shape' points='12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2'/>"
+            "</svg></span>"
+        )
+        cart_badge = (
+            "<span class='cart-own-badge' title='Ativo presente na Minha Carteira'>"
+            "<svg viewBox='0 0 24 24' fill='none' stroke-linecap='round' stroke-linejoin='round'>"
+            "<path d='M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1' fill='rgba(56,189,248,0.22)' stroke='#38bdf8' stroke-width='1.9'/>"
+            "<path d='M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4' stroke='#38bdf8' stroke-width='1.9'/>"
+            "</svg></span>"
+            if r["ticker"] in cart_set
+            else ""
+        )
         chk_cls = "comp-chk-btn checked" if r["ticker"] in comp_ativos else "comp-chk-btn"
         eh_linha_rx = visivel and r["ticker"] == ativo_escolhido
         tr_cls = " class='raiox-row raiox-active-row'" if eh_linha_rx else " class='raiox-row'"
@@ -16041,7 +16071,7 @@ def render_tabela_e_raiox(
             f"<td class='col-sticky-1'>"
             f"<div style='display:flex; align-items:center; gap:10px;'>"
             f"{logo_td}"
-            f"<div style='min-width:0;'><span style='color:#60a5fa; font-weight:700;'>{r['ticker']}</span>{estrela}<br><small style='opacity:0.88;'>{nome_esc}</small>{setor_badge}</div>"
+            f"<div style='min-width:0;'><span class='ticker-badges-row'><span style='color:#60a5fa; font-weight:700;'>{r['ticker']}</span>{estrela}{cart_badge}</span><br><small style='opacity:0.88;'>{nome_esc}</small>{setor_badge}</div>"
             f"</div>"
             f"</td>"
             f"{rank_cell_html}"
@@ -16212,6 +16242,10 @@ def _emitir_js_tabela_raiox():
         pWin.__compSyncBridge = function(ticker, scope) {
             const inputLbl = (scope === "cart") ? "cart_comp_bridge_input" : "comp_bridge_input";
             sendBridgeInput(inputLbl, ticker + "|" + Date.now());
+        };
+
+        pWin.__favSyncBridge = function(ticker) {
+            sendBridgeInput("fav_bridge_input", ticker + "|" + Date.now());
         };
 
         pWin.__rankSyncBridge = function(scope) {
@@ -17491,7 +17525,21 @@ def _emitir_js_tabela_raiox():
                 return;
             }
 
-            if (e.target && e.target.closest && e.target.closest("a, button, input, select, textarea, .col-resizer, .rank-action-btn, .raiox-blocks-host, .raiox-indent-host")) return;
+            const favBtn = e.target && e.target.closest ? e.target.closest(".fav-star-btn") : null;
+            if (favBtn) {
+                e.preventDefault();
+                e.stopPropagation();
+                const tkFav = (favBtn.getAttribute("data-fav-ticker") || "").trim().toUpperCase();
+                if (tkFav && pWin.__favSyncBridge) {
+                    const vaiFav = !favBtn.classList.contains("is-fav");
+                    favBtn.classList.toggle("is-fav", vaiFav);
+                    favBtn.setAttribute("aria-pressed", vaiFav ? "true" : "false");
+                    pWin.__favSyncBridge(tkFav);
+                }
+                return;
+            }
+
+            if (e.target && e.target.closest && e.target.closest("a, button, input, select, textarea, .col-resizer, .rank-action-btn, .fav-star-btn, .raiox-blocks-host, .raiox-indent-host")) return;
             const rowRx = e.target && e.target.closest ? e.target.closest("table.val-table tbody tr[data-raiox-ticker]") : null;
             if (rowRx) {
                 const selTxt = pWin.getSelection ? pWin.getSelection().toString() : "";
@@ -17994,6 +18042,15 @@ with tab1:
             st.session_state["comp_selecionados"] = sel_c
             st.session_state["ms_comp"] = sel_c
 
+        def _ao_clicar_fav_tabela():
+            raw_fv = st.session_state.get("fav_bridge", "").strip().upper()
+            st.session_state["fav_bridge"] = ""
+            if not raw_fv:
+                return
+            tk_fv = raw_fv.split("|")[0].strip()
+            if tk_fv:
+                toggle_favorito(tk_fv)
+
         def _ao_clicar_rankear_tabela():
             raw_rk = st.session_state.get("rank_bridge", "").strip()
             st.session_state["rank_bridge"] = ""
@@ -18006,6 +18063,12 @@ with tab1:
             key="comp_bridge",
             label_visibility="collapsed",
             on_change=_ao_clicar_comparar_tabela,
+        )
+        st.text_input(
+            "fav_bridge_input",
+            key="fav_bridge",
+            label_visibility="collapsed",
+            on_change=_ao_clicar_fav_tabela,
         )
         st.text_input(
             "rank_bridge_input",

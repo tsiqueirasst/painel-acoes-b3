@@ -22039,6 +22039,16 @@ with tab3:
 
         @st.fragment
         def _frag_comparador_cdb():
+            if not st.session_state.get("cdb_comparador_ativo", False):
+                st.caption("Para manter o site rápido e com baixo uso de memória, o Comparador de CDB só processa os dados quando ativado.")
+                if st.button("🏦 Ativar Comparador de CDB", type="primary", key="btn_ativar_cdb_cmp"):
+                    st.session_state["cdb_comparador_ativo"] = True
+                    st.rerun()
+                return
+            if st.button("⏸️ Pausar Comparador de CDB (economizar memória)", key="btn_desativar_cdb_cmp"):
+                st.session_state["cdb_comparador_ativo"] = False
+                st.rerun()
+
             hoje_cdb = datetime.now(BRT).date()
             _, cdi_bcb_ref = buscar_historico_cdi_bcb()
             cdi_default = round(float(cdi_bcb_ref), 2) if (cdi_bcb_ref and cdi_bcb_ref > 0) else 14.65

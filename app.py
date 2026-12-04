@@ -23190,12 +23190,16 @@ _js_chart_measure = """
             const dy = dyScreen / (scaleY || 1);
             const tr = el.getAttribute("transform") || "";
             const m = tr.match(/translate\(\s*([^,\s)]+)[\s,]+([^)]+)\s*\)/);
+            let nextTr;
             if (m) {
                 const tx = parseFloat(m[1]) || 0;
                 const ty = parseFloat(m[2]) || 0;
-                el.setAttribute("transform", tr.replace(m[0], "translate(" + tx + "," + (ty + dy).toFixed(2) + ")"));
+                nextTr = tr.replace(m[0], "translate(" + tx + "," + (ty + dy).toFixed(2) + ")");
             } else {
-                el.setAttribute("transform", ("translate(0," + dy.toFixed(2) + ") " + tr).trim());
+                nextTr = ("translate(0," + dy.toFixed(2) + ") " + tr).trim();
+            }
+            if (tr !== nextTr) {
+                el.setAttribute("transform", nextTr);
             }
         }
 
@@ -23204,6 +23208,7 @@ _js_chart_measure = """
             const roots = [];
             const seen = new Set();
             prims.forEach(function(pEl) {
+                if (pEl.classList && pEl.classList.contains("cdb-hover-sep")) return;
                 const r = pEl.getBoundingClientRect();
                 if (!r.width && !r.height) return;
                 if (r.width > 48 || r.height > 32) return;
@@ -23247,8 +23252,51 @@ _js_chart_measure = """
                     }
                 }
             } catch (errExt) {}
+            try {
+                const tsp0 = txtEl.querySelector("tspan.line") || txtEl.querySelector("tspan");
+                if (tsp0 && typeof tsp0.getBoundingClientRect === "function") {
+                    const rTsp = tsp0.getBoundingClientRect();
+                    if (rTsp && rTsp.height > 0 && rTsp.height <= Math.max(28, rFull.height * 0.75)) {
+                        return rTsp.top + rTsp.height / 2;
+                    }
+                }
+            } catch (errTsp) {}
             const fs = parseFloat(pWin.getComputedStyle(txtEl).fontSize) || 13;
             return rFull.top + fs * 0.65;
+        }
+
+        function alignTraceIconInGroup(trEl, iconEl, txtEl, rFull, targetScrY) {
+            try {
+                const svgOwner = trEl.ownerSVGElement;
+                const trCtm = trEl.getScreenCTM ? trEl.getScreenCTM() : null;
+                if (svgOwner && trCtm) {
+                    const trInv = trCtm.inverse();
+                    const ptTarget = svgOwner.createSVGPoint();
+                    ptTarget.x = rFull.left;
+                    ptTarget.y = targetScrY;
+                    const targetLocalY = ptTarget.matrixTransform(trInv).y;
+                    let iconLocalCy = 0;
+                    try {
+                        if (typeof iconEl.getBBox === "function") {
+                            const bb = iconEl.getBBox();
+                            if (bb && Number.isFinite(bb.y) && Number.isFinite(bb.height) && (bb.width > 0 || bb.height > 0)) {
+                                iconLocalCy = bb.y + bb.height / 2;
+                            }
+                        }
+                    } catch (errBb) {}
+                    const newTy = targetLocalY - iconLocalCy;
+                    if (Number.isFinite(newTy)) {
+                        const desiredTr = "translate(0," + newTy.toFixed(2) + ")";
+                        if ((iconEl.getAttribute("transform") || "") !== desiredTr) {
+                            iconEl.setAttribute("transform", desiredTr);
+                        }
+                        return;
+                    }
+                }
+            } catch (errCtm) {}
+            const rIc = iconEl.getBoundingClientRect();
+            const icCy = rIc.top + rIc.height / 2;
+            shiftSvgIconY(iconEl, targetScrY - icCy);
         }
 
         function alignUnifiedHoverIcons(plotEl) {
@@ -23256,52 +23304,72 @@ _js_chart_measure = """
             const layers = Array.from(plotEl.querySelectorAll(".hoverlayer"));
             layers.forEach(function(hl) {
                 if (!hl || hl.__aligningHover) return;
-                const texts = Array.from(hl.querySelectorAll("text"));
-                if (!texts.length) return;
-                const iconCands = findHoverIconRoots(hl);
-                if (!iconCands.length) return;
                 hl.__aligningHover = true;
                 try {
-                    hl.querySelectorAll(".cdb-hover-sep").forEach(function(el) { el.remove(); });
+                    const traceGroups = Array.from(hl.querySelectorAll("g.traces"));
                     const itemBlocks = [];
-                    texts.forEach(function(txtEl) {
-                        const rFull = txtEl.getBoundingClientRect();
-                        if (!rFull.height) return;
-                        const targetY = firstLineScreenCenterY(txtEl, rFull);
-                        let bestIcon = null;
-                        let bestDist = Infinity;
-                        iconCands.forEach(function(ic) {
-                            const rIc = ic.getBoundingClientRect();
-                            const icCy = rIc.top + rIc.height / 2;
-                            if (rIc.right <= rFull.left + 14 && icCy >= rFull.top - 12 && icCy <= rFull.bottom + 12) {
-                                const dist = Math.abs(rFull.left - rIc.right) + Math.abs(icCy - targetY) * 0.1;
-                                if (dist < bestDist) {
-                                    bestDist = dist;
-                                    bestIcon = { el: ic, cy: icCy };
-                                }
-                            }
-                        });
-                        if (bestIcon) {
-                            shiftSvgIconY(bestIcon.el, targetY - bestIcon.cy);
-                            itemBlocks.push({ el: txtEl, rect: rFull });
-                        }
-                    });
 
+                    if (traceGroups.length) {
+                        traceGroups.forEach(function(trEl) {
+                            const txtEl = trEl.querySelector("text.legendtext") || trEl.querySelector("text");
+                            if (!txtEl) return;
+                            const rFull = txtEl.getBoundingClientRect();
+                            if (!rFull.height) return;
+                            const iconEl = trEl.querySelector("g.layers") || trEl.querySelector("g.legendlines, g.legendsymbols, g.legendfill");
+                            if (iconEl) {
+                                const targetY = firstLineScreenCenterY(txtEl, rFull);
+                                alignTraceIconInGroup(trEl, iconEl, txtEl, rFull, targetY);
+                            }
+                            itemBlocks.push({ el: txtEl, rect: rFull });
+                        });
+                    } else {
+                        const texts = Array.from(hl.querySelectorAll("text"));
+                        const iconCands = texts.length ? findHoverIconRoots(hl) : [];
+                        if (texts.length && iconCands.length) {
+                            texts.forEach(function(txtEl) {
+                                const rFull = txtEl.getBoundingClientRect();
+                                if (!rFull.height) return;
+                                const targetY = firstLineScreenCenterY(txtEl, rFull);
+                                let bestIcon = null;
+                                let bestDist = Infinity;
+                                iconCands.forEach(function(ic) {
+                                    const rIc = ic.getBoundingClientRect();
+                                    const icCy = rIc.top + rIc.height / 2;
+                                    if (rIc.right <= rFull.left + 14 && icCy >= rFull.top - 12 && icCy <= rFull.bottom + 12) {
+                                        const dist = Math.abs(rFull.left - rIc.right) + Math.abs(icCy - targetY) * 0.1;
+                                        if (dist < bestDist) {
+                                            bestDist = dist;
+                                            bestIcon = { el: ic, cy: icCy };
+                                        }
+                                    }
+                                });
+                                if (bestIcon) {
+                                    shiftSvgIconY(bestIcon.el, targetY - bestIcon.cy);
+                                    itemBlocks.push({ el: txtEl, rect: rFull });
+                                }
+                            });
+                        }
+                    }
+
+                    const seps = [];
+                    let sepParent = null;
                     if (itemBlocks.length >= 2) {
                         itemBlocks.sort(function(a, b) { return a.rect.top - b.rect.top; });
-                        let bgEl = null;
-                        let bestBgArea = 0;
-                        Array.from(hl.querySelectorAll("path, rect")).forEach(function(cand) {
-                            const rB = cand.getBoundingClientRect();
-                            const area = rB.width * rB.height;
-                            if (rB.width > 80 && rB.height > 40 && area > bestBgArea) {
-                                bestBgArea = area;
-                                bgEl = cand;
-                            }
-                        });
-                        const sepParent = (bgEl && bgEl.parentElement) ? bgEl.parentElement : hl;
-                        const svgOwner = sepParent.ownerSVGElement;
-                        const ctmInv = (sepParent.getScreenCTM && svgOwner) ? sepParent.getScreenCTM().inverse() : null;
+                        let bgEl = hl.querySelector("g.legend > rect.bg, rect.bg");
+                        if (!bgEl) {
+                            let bestBgArea = 0;
+                            Array.from(hl.querySelectorAll("path, rect")).forEach(function(cand) {
+                                const rB = cand.getBoundingClientRect();
+                                const area = rB.width * rB.height;
+                                if (rB.width > 80 && rB.height > 40 && area > bestBgArea) {
+                                    bestBgArea = area;
+                                    bgEl = cand;
+                                }
+                            });
+                        }
+                        sepParent = (bgEl && bgEl.parentElement) ? bgEl.parentElement : hl;
+                        const svgOwner = sepParent ? sepParent.ownerSVGElement : null;
+                        const ctmInv = (bgEl && sepParent && sepParent.getScreenCTM && svgOwner) ? sepParent.getScreenCTM().inverse() : null;
                         if (bgEl && ctmInv) {
                             const rBg = bgEl.getBoundingClientRect();
                             const x1Scr = rBg.left + 10;
@@ -23317,20 +23385,40 @@ _js_chart_measure = """
                                     p2.y = ySepScr;
                                     const l1 = p1.matrixTransform(ctmInv);
                                     const l2 = p2.matrixTransform(ctmInv);
-                                    const sepLine = pDoc.createElementNS(SVG_NS, "line");
-                                    sepLine.setAttribute("class", "cdb-hover-sep");
-                                    sepLine.setAttribute("x1", l1.x.toFixed(2));
-                                    sepLine.setAttribute("y1", l1.y.toFixed(2));
-                                    sepLine.setAttribute("x2", l2.x.toFixed(2));
-                                    sepLine.setAttribute("y2", l2.y.toFixed(2));
-                                    sepLine.setAttribute("stroke", "rgba(148, 163, 184, 0.35)");
-                                    sepLine.setAttribute("stroke-width", "1");
-                                    sepParent.appendChild(sepLine);
+                                    seps.push({
+                                        x1: l1.x.toFixed(2),
+                                        y1: l1.y.toFixed(2),
+                                        x2: l2.x.toFixed(2),
+                                        y2: l2.y.toFixed(2)
+                                    });
                                 }
                             }
                         }
                     }
+
+                    const sepSig = seps.map(function(s) { return s.x1 + "," + s.y1 + "," + s.x2 + "," + s.y2; }).join("|");
+                    const existingSeps = hl.querySelectorAll(".cdb-hover-sep");
+                    if (hl.__cdbSepSig !== sepSig || existingSeps.length !== seps.length) {
+                        existingSeps.forEach(function(el) { el.remove(); });
+                        if (sepParent && seps.length) {
+                            seps.forEach(function(s) {
+                                const sepLine = pDoc.createElementNS(SVG_NS, "line");
+                                sepLine.setAttribute("class", "cdb-hover-sep");
+                                sepLine.setAttribute("x1", s.x1);
+                                sepLine.setAttribute("y1", s.y1);
+                                sepLine.setAttribute("x2", s.x2);
+                                sepLine.setAttribute("y2", s.y2);
+                                sepLine.setAttribute("stroke", "rgba(148, 163, 184, 0.35)");
+                                sepLine.setAttribute("stroke-width", "1");
+                                sepParent.appendChild(sepLine);
+                            });
+                        }
+                        hl.__cdbSepSig = sepSig;
+                    }
                 } finally {
+                    if (hl.__hoverAlignObs) {
+                        hl.__hoverAlignObs.takeRecords();
+                    }
                     hl.__aligningHover = false;
                 }
             });
@@ -23338,11 +23426,19 @@ _js_chart_measure = """
 
         function ensureHoverObserver(plotEl) {
             plotEl.querySelectorAll(".hoverlayer").forEach(function(hlNode) {
-                if (hlNode && !hlNode.dataset.hoverAlignObs) {
-                    hlNode.dataset.hoverAlignObs = "1";
-                    new MutationObserver(function() {
-                        alignUnifiedHoverIcons(plotEl);
-                    }).observe(hlNode, { childList: true, subtree: true, attributes: true, attributeFilter: ["transform", "d"] });
+                if (hlNode && !hlNode.__hoverAlignObs) {
+                    const obs = new MutationObserver(function() {
+                        if (!hlNode.__aligningHover) {
+                            alignUnifiedHoverIcons(plotEl);
+                        }
+                    });
+                    obs.observe(hlNode, {
+                        childList: true,
+                        subtree: true,
+                        attributes: true,
+                        attributeFilter: ["transform", "d", "style", "x", "y"]
+                    });
+                    hlNode.__hoverAlignObs = obs;
                 }
             });
         }
@@ -23367,7 +23463,10 @@ _js_chart_measure = """
             gd.on("plotly_hover", function() {
                 ensureHoverObserver(gd);
                 alignUnifiedHoverIcons(gd);
-                pWin.requestAnimationFrame(function() { alignUnifiedHoverIcons(gd); });
+                pWin.requestAnimationFrame(function() {
+                    ensureHoverObserver(gd);
+                    alignUnifiedHoverIcons(gd);
+                });
             });
             gd.on("plotly_relayout", function() { renderMeasure(gd); });
             gd.on("plotly_afterplot", function() {

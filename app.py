@@ -22077,7 +22077,7 @@ with tab3:
                 st.session_state["cdb_cmp_next_id"] = 3
 
             with st.container(border=True):
-                c_g1, c_g2, c_g3, c_g4 = st.columns([1.05, 0.95, 1.25, 1.15], vertical_alignment="bottom")
+                c_g1, c_g2, c_g3, c_g4 = st.columns([1.0, 0.95, 1.25, 1.15], vertical_alignment="bottom")
                 with c_g1:
                     val_padrao_cdb = st.number_input(
                         "💵 Valor padrão (R$):",
@@ -22086,6 +22086,7 @@ with tab3:
                         step=100.0,
                         format="%.2f",
                         key="cdb_cmp_val_padrao",
+                        help="Valor inicial usado ao adicionar novos CDBs ou ao clicar em Aplicar padrão em todos.",
                     )
                 with c_g2:
                     cdi_ref_cdb = st.number_input(
@@ -22117,12 +22118,27 @@ with tab3:
                         key="cdb_cmp_horizonte",
                     )
                 with c_g4:
-                    usar_val_padrao = st.checkbox(
-                        "Usar valor padrão para todos",
-                        value=True,
-                        key="cdb_cmp_usar_padrao",
-                        help="Desmarque para informar um valor inicial diferente em cada CDB.",
+                    aplicar_padrao_todos = st.button(
+                        "🔄 Aplicar padrão em todos",
+                        key="cdb_cmp_btn_apply_all",
+                        use_container_width=True,
+                        help="Define o Valor padrão em todos os CDBs abaixo.",
                     )
+
+                prev_padrao = st.session_state.get("_cdb_cmp_last_padrao")
+                if prev_padrao is None:
+                    st.session_state["_cdb_cmp_last_padrao"] = float(val_padrao_cdb)
+                elif abs(float(val_padrao_cdb) - float(prev_padrao)) > 1e-6:
+                    for it_sync in st.session_state["cdb_cmp_lista"]:
+                        if abs(float(it_sync.get("valor", prev_padrao)) - float(prev_padrao)) <= 1e-6:
+                            it_sync["valor"] = float(val_padrao_cdb)
+                            st.session_state[f"cdb_cmp_val_{it_sync['id']}"] = float(val_padrao_cdb)
+                    st.session_state["_cdb_cmp_last_padrao"] = float(val_padrao_cdb)
+
+                if aplicar_padrao_todos:
+                    for it_sync in st.session_state["cdb_cmp_lista"]:
+                        it_sync["valor"] = float(val_padrao_cdb)
+                        st.session_state[f"cdb_cmp_val_{it_sync['id']}"] = float(val_padrao_cdb)
 
                 dt_ini_cdb = hoje_cdb
                 if hor_sel_cdb == "Data personalizada":
@@ -22161,10 +22177,7 @@ with tab3:
             for idx_c, item_c in enumerate(lista_cdbs_cfg):
                 cid = item_c["id"]
                 with st.container(border=True):
-                    if usar_val_padrao:
-                        c_n, c_tx, c_vc, c_lq, c_rv, c_rm = st.columns([1.3, 0.85, 1.05, 1.55, 1.15, 0.38], vertical_alignment="bottom")
-                    else:
-                        c_n, c_tx, c_vl, c_vc, c_lq, c_rv, c_rm = st.columns([1.15, 0.8, 0.95, 1.0, 1.45, 1.05, 0.38], vertical_alignment="bottom")
+                    c_n, c_tx, c_vl, c_vc, c_lq, c_rv, c_rm = st.columns([1.15, 0.8, 0.95, 1.0, 1.45, 1.05, 0.38], vertical_alignment="bottom")
 
                     with c_n:
                         nome_c = st.text_input(
@@ -22184,19 +22197,16 @@ with tab3:
                             key=f"cdb_cmp_pct_{cid}",
                         )
                         item_c["pct_cdi"] = float(pct_c)
-                    if not usar_val_padrao:
-                        with c_vl:
-                            val_c = st.number_input(
-                                "Valor (R$):",
-                                min_value=10.0,
-                                value=float(item_c.get("valor", val_padrao_cdb)),
-                                step=100.0,
-                                format="%.2f",
-                                key=f"cdb_cmp_val_{cid}",
-                            )
-                            item_c["valor"] = float(val_c)
-                    else:
-                        val_c = float(val_padrao_cdb)
+                    with c_vl:
+                        val_c = st.number_input(
+                            "Valor (R$):",
+                            min_value=10.0,
+                            value=float(item_c.get("valor", val_padrao_cdb)),
+                            step=100.0,
+                            format="%.2f",
+                            key=f"cdb_cmp_val_{cid}",
+                        )
+                        item_c["valor"] = float(val_c)
                     with c_vc:
                         venc_def = item_c["vencimento"]
                         if venc_def <= dt_ini_cdb:
@@ -22236,11 +22246,6 @@ with tab3:
                     iof_nota = f" + IOF {fmt_num(al_iof_d, 0)}%" if al_iof_d > 0 else ""
                     st.caption(
                         f"📌 Ciclo de **{dur_d} dias corridos** · IR no vencimento: **{fmt_num(al_ir_d, 1)}%**{iof_nota} · "
-                        + (
-                            "Valor inicial: **R$ " + fmt_num(val_c) + "** · "
-                            if usar_val_padrao
-                            else ""
-                        )
                         + ("Reinvestindo líquido a cada vencimento" if reinv_c else "Sem reinvestimento (encerra no vencimento)")
                     )
 
@@ -22290,7 +22295,7 @@ with tab3:
                     dt_ini=dt_ini_cdb,
                     dt_venc=it["vencimento"],
                     dt_horizonte=dt_hor_cdb,
-                    valor_inicial=float(val_padrao_cdb) if usar_val_padrao else float(it.get("valor", val_padrao_cdb)),
+                    valor_inicial=float(it.get("valor", val_padrao_cdb)),
                     cdi_aa_pct=float(cdi_ref_cdb),
                     liquidez_diaria=it["liquidez"].startswith("A qualquer"),
                     reinvestir=bool(it["reinvestir"]),

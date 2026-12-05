@@ -21122,19 +21122,14 @@ with tab3:
             g_esq, g_dir = st.columns([1.5, 1])
             with g_esq:
                 with st.container(border=True):
-                    c_tit, c_per, c_tipo, c_val = st.columns([1.4, 1.3, 1.1, 0.9], vertical_alignment="center")
+                    c_tit, c_per, c_tipo, c_val = st.columns([1.5, 1.2, 1.1, 0.9], vertical_alignment="center")
                     with c_tit:
                         st.markdown("<div class='pc-titulo'>Evolução do Patrimônio</div>", unsafe_allow_html=True)
                     with c_per:
-                        opcs_per_ev = ["Últimos 12 Meses", "Últimos 6 Meses", "Ano Atual", "Desde o Início", "Escolher N meses"]
                         periodo_ev = st.selectbox(
-                            "Período:", opcs_per_ev,
+                            "Período:", ["Últimos 12 Meses", "Últimos 6 Meses", "Ano Atual", "Desde o Início"],
                             label_visibility="collapsed", key="cart_ev_periodo",
-                            format_func=lambda o: (
-                                f"📅 {st.session_state.get('cart_ev_n_meses_val', 2)}m para trás"
-                                if o == "Escolher N meses"
-                                else f"📅 {o}"
-                            ),
+                            format_func=lambda o: f"📅 {o}",
                         )
                     with c_tipo:
                         tipo_ev = st.selectbox(
@@ -21147,47 +21142,17 @@ with tab3:
                             label_visibility="collapsed", key=f"cart_ev_valor_{int(bool(descontar_ir_cart))}",
                         )
 
-                    mes_atual = hoje_norm_dt.to_period("M")
-                    if periodo_ev == "Escolher N meses":
-                        c_ne1, c_ne2, c_ne3 = st.columns([1.3, 0.8, 1.9], vertical_alignment="center")
-                        with c_ne1:
-                            st.markdown(
-                                "<span style='font-size:12.5px;font-weight:600;color:#cbd5e1;'>📅 Meses para trás:</span>",
-                                unsafe_allow_html=True,
-                            )
-                        with c_ne2:
-                            n_meses_ev = int(st.number_input(
-                                "Meses para trás:",
-                                min_value=1,
-                                max_value=120,
-                                value=int(st.session_state.get("cart_ev_n_meses_val", 2)),
-                                step=1,
-                                key="cart_ev_n_meses_val",
-                                label_visibility="collapsed",
-                                help="1 = só o mês atual, 2 = atual e anterior, 3 = últimos 3 meses, etc.",
-                            ))
-                        with c_ne3:
-                            txt_range_ev = (
-                                f"Exibindo apenas {mes_atual.strftime('%m/%Y')} (mês atual)"
-                                if n_meses_ev == 1
-                                else f"Exibindo de {(mes_atual - (n_meses_ev - 1)).strftime('%m/%Y')} até {mes_atual.strftime('%m/%Y')} ({n_meses_ev} meses)"
-                            )
-                            st.caption(f"ℹ️ {txt_range_ev}")
-                    else:
-                        n_meses_ev = 12
-
                     lancs_ev = [
                         l for l in st.session_state["lancamentos"]
                         if tipo_ev == "Todos os tipos" or _classe_ativo(l) == tipo_ev
                     ]
+                    mes_atual = hoje_norm_dt.to_period("M")
                     if periodo_ev == "Últimos 12 Meses":
                         mes_ini = mes_atual - 12
                     elif periodo_ev == "Últimos 6 Meses":
                         mes_ini = mes_atual - 6
                     elif periodo_ev == "Ano Atual":
                         mes_ini = pd.Period(year=hoje_norm_dt.year, month=1, freq="M")
-                    elif periodo_ev == "Escolher N meses":
-                        mes_ini = mes_atual - max(0, n_meses_ev - 1)
                     else:
                         datas_ev = [pd.to_datetime(l["data"]) for l in lancs_ev]
                         mes_ini = min(min(datas_ev).to_period("M"), mes_atual) if datas_ev else mes_atual

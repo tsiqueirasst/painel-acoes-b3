@@ -788,6 +788,41 @@ def _desserializar_cdb_cmp_lista(raw_lista: list[dict]) -> list[dict]:
     return out
 
 
+def _normalizar_fgts_historico(raw) -> dict[str, float]:
+    out: dict[str, float] = {}
+    if not isinstance(raw, dict):
+        return out
+    for k, v in raw.items():
+        ks = str(k or "").strip()
+        if not re.fullmatch(r"\d{4}-\d{2}", ks):
+            continue
+        try:
+            fv = float(v)
+            if math.isfinite(fv) and fv >= 0.0:
+                out[ks] = round(fv, 2)
+        except (TypeError, ValueError):
+            pass
+    return dict(sorted(out.items()))
+
+
+def _resolver_fgts_atual(fgts_hist: dict[str, float], mes_atual_ym: str, fallback: float = 0.0) -> float:
+    if mes_atual_ym in fgts_hist:
+        return float(fgts_hist[mes_atual_ym])
+    cands = [k for k in fgts_hist.keys() if k <= mes_atual_ym]
+    if cands:
+        return float(fgts_hist[max(cands)])
+    return max(0.0, float(fallback or 0.0))
+
+
+def _fgts_no_mes(fgts_hist: dict[str, float], mes_ym: str, fgts_atual: float, mes_atual_ym: str) -> float:
+    if mes_ym >= mes_atual_ym:
+        return max(0.0, float(fgts_atual or 0.0))
+    cands = [k for k in fgts_hist.keys() if k <= mes_ym]
+    if cands:
+        return float(fgts_hist[max(cands)])
+    return 0.0
+
+
 def carregar_dados_usuario_nuvem(email: str):
     if not gist_configurado() or not email:
         return
@@ -801,10 +836,18 @@ def carregar_dados_usuario_nuvem(email: str):
         st.session_state["ms_favs"] = favs
         st.session_state["lancamentos"] = lancs
         st.session_state["proventos_open_finance"] = provs_of if isinstance(provs_of, list) else []
-        st.session_state["cart_valor_fgts"] = float(u.get("valor_fgts", 0.0) or 0.0)
+        mes_atual_ym = datetime.now(BRT).strftime("%Y-%m")
+        val_fgts_legado = float(u.get("valor_fgts", 0.0) or 0.0)
+        fgts_hist = _normalizar_fgts_historico(u.get("fgts_historico"))
+        if not fgts_hist and val_fgts_legado > 0.0:
+            fgts_hist[mes_atual_ym] = round(val_fgts_legado, 2)
+        val_fgts_eff = _resolver_fgts_atual(fgts_hist, mes_atual_ym, val_fgts_legado)
+        st.session_state["fgts_historico"] = fgts_hist
+        st.session_state["cart_valor_fgts"] = val_fgts_eff
         st.session_state["cart_valor_cartao"] = float(u.get("valor_cartao", 0.0) or 0.0)
-        st.session_state["input_fgts_manual"] = st.session_state["cart_valor_fgts"]
+        st.session_state["input_fgts_manual"] = val_fgts_eff
         st.session_state["input_cc_manual"] = st.session_state["cart_valor_cartao"]
+        st.session_state["_fgts_ed_nonce"] = int(st.session_state.get("_fgts_ed_nonce", 0)) + 1
         for k_old in [k for k in st.session_state.keys() if k.startswith("cdb_cmp_")]:
             st.session_state.pop(k_old, None)
         cdb_salvos = _desserializar_cdb_cmp_lista(u.get("cdb_comparador") or [])
@@ -843,6 +886,7 @@ def salvar_dados_usuario_nuvem():
         u["lancamentos"] = st.session_state.get("lancamentos", [])
         u["proventos_open_finance"] = st.session_state.get("proventos_open_finance", [])
         u["valor_fgts"] = float(st.session_state.get("cart_valor_fgts", 0.0) or 0.0)
+        u["fgts_historico"] = _normalizar_fgts_historico(st.session_state.get("fgts_historico"))
         u["valor_cartao"] = float(st.session_state.get("cart_valor_cartao", 0.0) or 0.0)
         if "cdb_cmp_lista" in st.session_state:
             u["cdb_comparador"] = _serializar_cdb_cmp_lista(st.session_state["cdb_cmp_lista"])
@@ -13020,6 +13064,8 @@ def html_grafico_evolucao(
     labels: list[str], aplicado: list[float], ganho_bruto: list[float], ganho_liq: list[float],
     barras_liquido: bool = False, fgts: float = 0.0, cartao: float = 0.0,
     prev_inicial: tuple[float, float, float] | None = None,
+    fgts_por_mes: list[float] | None = None,
+    prev_fgts_0: float = 0.0,
 ) -> str:
     """Gráfico no estilo do Investidor 10. As barras seguem Bruto ou Líquido; o balão mostra os dois lado a lado."""
     cor_ap, cor_gn = "#2fc97e", "#98e9c1"
@@ -13027,14 +13073,20 @@ def html_grafico_evolucao(
     W, H, ML, MR, MT, MB = 760, 306, 68, 12, 10, 42
     # ganho positivo empilha sobre o aplicado; negativo fica abaixo do zero
     cor_aj = "#8b5cf6"
-    tem_aj = float(fgts) > 0.0 or float(cartao) > 0.0
-    net_aj = float(fgts) - float(cartao)
-    topos = [a + max(g, 0.0) for a, g in zip(aplicado, ganho)]
-    bases = [min(g, 0.0) for g in ganho]
-    if tem_aj and topos:
-        # FGTS (+) e fatura do cartão (-) são saldos de hoje: entram só na última barra
-        topos[-1] += max(net_aj, 0.0)
-        bases[-1] += min(net_aj, 0.0)
+    n = max(1, len(labels))
+    if fgts_por_mes is not None and len(fgts_por_mes) == len(labels):
+        fgts_bars = [max(0.0, float(v or 0.0)) for v in fgts_por_mes]
+    else:
+        fgts_bars = [max(0.0, float(fgts)) if idx_b == len(labels) - 1 else 0.0 for idx_b in range(len(labels))]
+    has_fgts_any = any(v > 0.0 for v in fgts_bars)
+    tem_aj = has_fgts_any or float(cartao) > 0.0
+    topos = []
+    bases = []
+    for idx_b, (a, g, fg_b) in enumerate(zip(aplicado, ganho, fgts_bars)):
+        ct_b = float(cartao) if idx_b == len(labels) - 1 else 0.0
+        net_b = fg_b - ct_b
+        topos.append(a + max(g, 0.0) + max(net_b, 0.0))
+        bases.append(min(g, 0.0) + min(net_b, 0.0))
     lo, hi, passo = _escala_eixo(min(bases or [0.0]), max(topos or [0.0]))
     y = lambda v: MT + (hi - v) / (hi - lo) * (H - MT - MB)
     partes = [f"<svg class='pc-chart' viewBox='0 0 {W} {H}' role='img' aria-label='Evolução do patrimônio'>"]
@@ -13044,15 +13096,14 @@ def html_grafico_evolucao(
             f"<line x1='{ML}' x2='{W - MR}' y1='{y(v):.1f}' y2='{y(v):.1f}' stroke='{'#7d7f86' if abs(v) < 1e-6 else '#3a3b40'}' stroke-width='1'/>"
             f"<text x='{ML - 10}' y='{y(v) + 3.5:.1f}' text-anchor='end' font-size='10.5' fill='#9ea0a8'>{_rotulo_eixo(v)}</text>"
         )
-    n = max(1, len(labels))
     slot = (W - ML - MR) / n
     larg = min(40.0, slot * 0.72)
     passo_lb = max(1, math.ceil(n / 18))
     tw = 336
     tooltips = []
-    if float(fgts) > 0.0 and float(cartao) > 0.0:
+    if has_fgts_any and float(cartao) > 0.0:
         lbl_aj = "Com FGTS (- Cartão)"
-    elif float(fgts) > 0.0:
+    elif has_fgts_any:
         lbl_aj = "Com FGTS"
     else:
         lbl_aj = "Patrim. (- Cartão)"
@@ -13076,8 +13127,10 @@ def html_grafico_evolucao(
     for i, (lb, a, g, gb, gl) in enumerate(zip(labels, aplicado, ganho, ganho_bruto, ganho_liq)):
         cx = ML + slot * (i + 0.5)
         x = cx - larg / 2
-        # FGTS e fatura do cartão só existem como saldo atual: o ajuste aparece apenas no último mês
-        extra_aj = tem_aj and i == n - 1
+        fgts_i = fgts_bars[i] if i < len(fgts_bars) else 0.0
+        cartao_i = float(cartao) if i == n - 1 else 0.0
+        net_aj = fgts_i - cartao_i
+        extra_aj = (fgts_i > 0.0) or (cartao_i > 0.0)
         aj_cima = extra_aj and net_aj > 0
         aj_baixo = extra_aj and net_aj < 0
         barras = _barra_svg(x, larg, y(a), y(0), cor_ap, arred_topo=(g <= 0 and not aj_cima))
@@ -13100,12 +13153,14 @@ def html_grafico_evolucao(
 
         if i > 0:
             ap_ant, gb_ant, gl_ant = aplicado[i - 1], ganho_bruto[i - 1], ganho_liq[i - 1]
+            fgts_ant = fgts_bars[i - 1] if (i - 1) < len(fgts_bars) else 0.0
             tem_ant = True
         elif prev_inicial is not None:
             ap_ant, gb_ant, gl_ant = prev_inicial
+            fgts_ant = max(0.0, float(prev_fgts_0 or 0.0))
             tem_ant = True
         else:
-            ap_ant = gb_ant = gl_ant = 0.0
+            ap_ant = gb_ant = gl_ant = fgts_ant = 0.0
             tem_ant = False
 
         pat_b_ant = ap_ant + gb_ant
@@ -13126,14 +13181,17 @@ def html_grafico_evolucao(
             ("Ganho de Capital", cor_gn, gb, gl, dif_gn_b, dif_gn_l, base_gn_b, base_gn_l, "no mês"),
         ]
         if extra_aj:
+            lbl_aj_i = "Com FGTS (- Cartão)" if (fgts_i > 0.0 and cartao_i > 0.0) else ("Com FGTS" if fgts_i > 0.0 else "Patrim. (- Cartão)")
             aj_b = max(0.0, a + gb + net_aj)
             aj_l = max(0.0, a + gl + net_aj)
-            dif_aj_b = (aj_b - pat_b_ant) if tem_ant else None
-            dif_aj_l = (aj_l - pat_l_ant) if tem_ant else None
+            aj_b_ant = max(0.0, pat_b_ant + fgts_ant)
+            aj_l_ant = max(0.0, pat_l_ant + fgts_ant)
+            dif_aj_b = (aj_b - aj_b_ant) if tem_ant else None
+            dif_aj_l = (aj_l - aj_l_ant) if tem_ant else None
             linhas.append((
-                lbl_aj, cor_aj,
+                lbl_aj_i, cor_aj,
                 aj_b, aj_l,
-                dif_aj_b, dif_aj_l, pat_b_ant, pat_l_ant, "vs ant.",
+                dif_aj_b, dif_aj_l, aj_b_ant, aj_l_ant, "vs ant.",
             ))
 
         th = 58 + sum((43 if (suf and tem_ant) else 31) for _, _, _, _, _, _, _, _, suf in linhas) + 8
@@ -15557,6 +15615,8 @@ if "rankear_tickers" not in st.session_state:
     st.session_state["rankear_tickers"] = set()
 if "rankear_sem_news_tickers" not in st.session_state:
     st.session_state["rankear_sem_news_tickers"] = set()
+if "fgts_historico" not in st.session_state:
+    st.session_state["fgts_historico"] = {}
 if "cart_valor_fgts" not in st.session_state:
     st.session_state["cart_valor_fgts"] = 0.0
 if "cart_valor_cartao" not in st.session_state:
@@ -15764,6 +15824,9 @@ with st.sidebar:
                 st.session_state["ms_favs"] = []
                 st.session_state["lancamentos"] = []
                 st.session_state["proventos_open_finance"] = []
+                st.session_state["fgts_historico"] = {}
+                st.session_state["cart_valor_fgts"] = 0.0
+                st.session_state["cart_valor_cartao"] = 0.0
                 if metodo == "sso":
                     st.logout()
                 st.rerun()
@@ -20226,7 +20289,14 @@ with tab3:
                 modal_confirmar_limpar_tudo()
 
         # Cards colapsáveis lado a lado: FGTS & Cartão de Crédito + Lançamentos
+        agora_brt_fgts = datetime.now(BRT)
+        mes_atual_ym = agora_brt_fgts.strftime("%Y-%m")
+        mes_atual_br_lbl = agora_brt_fgts.strftime("%m/%Y")
+        fgts_hist_cur = _normalizar_fgts_historico(st.session_state.get("fgts_historico"))
         val_fgts_atual = float(st.session_state.get("cart_valor_fgts", 0.0) or 0.0)
+        if not fgts_hist_cur and val_fgts_atual > 0.0:
+            fgts_hist_cur[mes_atual_ym] = round(val_fgts_atual, 2)
+            st.session_state["fgts_historico"] = fgts_hist_cur
         val_cartao_atual = float(st.session_state.get("cart_valor_cartao", 0.0) or 0.0)
         n_lancs_atual = len(st.session_state.get("lancamentos", []))
 
@@ -20235,26 +20305,29 @@ with tab3:
             st.markdown("<span class='cart-exp-fgts-host' style='display:none;'></span>", unsafe_allow_html=True)
             with st.expander("**FGTS & Cartão de Crédito** *(Ajuste de Patrimônio)*", expanded=False):
                 st.caption(
-                    "O valor de **FGTS** é somado ao seu Patrimônio Total (ativo garantidor). "
-                    "O valor de **Cartão de Crédito** (fatura em aberto/fechada) é subtraído do Patrimônio Total como passivo de curto prazo."
+                    "O valor de **FGTS** é somado ao seu Patrimônio Total (ativo garantidor) e salvo por mês para a evolução histórica. "
+                    "O valor de **Cartão de Crédito** (fatura em aberto/fechada) é subtraído do Patrimônio Total atual como passivo de curto prazo."
                 )
+                _sync_fgts = st.session_state.pop("_sync_input_fgts", None)
+                if _sync_fgts is not None:
+                    st.session_state["input_fgts_manual"] = float(_sync_fgts)
+                elif "input_fgts_manual" not in st.session_state:
+                    st.session_state["input_fgts_manual"] = val_fgts_atual
                 _sync_cc = st.session_state.pop("_sync_input_cc_of", None)
                 if _sync_cc is not None:
                     st.session_state["input_cc_manual"] = float(_sync_cc)
                 elif "input_cc_manual" not in st.session_state:
                     st.session_state["input_cc_manual"] = val_cartao_atual
-                if "input_fgts_manual" not in st.session_state:
-                    st.session_state["input_fgts_manual"] = val_fgts_atual
 
                 c_fgts_inp, c_cc_inp, c_of_auto = st.columns([1.1, 1.1, 1.2], gap="medium", vertical_alignment="bottom")
                 with c_fgts_inp:
                     novo_fgts = st.number_input(
-                        "🏦 Saldo do FGTS (R$):",
+                        f"🏦 Saldo do FGTS ({mes_atual_br_lbl}) (R$):",
                         min_value=0.0,
                         step=500.0,
                         format="%.2f",
                         key="input_fgts_manual",
-                        help="Saldo das contas ativas/inativas do FGTS (consulte no app FGTS da Caixa).",
+                        help="Saldo atual das contas do FGTS. Ao alterar, grava automaticamente no mês corrente e preserva os meses anteriores.",
                     )
                 with c_cc_inp:
                     novo_cc = st.number_input(
@@ -20292,10 +20365,117 @@ with tab3:
                     st.success(_cc_fb_msg)
 
                 if novo_fgts != val_fgts_atual or novo_cc != val_cartao_atual:
+                    if novo_fgts != val_fgts_atual:
+                        fgts_hist_cur[mes_atual_ym] = round(float(novo_fgts), 2)
+                        st.session_state["fgts_historico"] = fgts_hist_cur
+                        st.session_state["_fgts_ed_nonce"] = int(st.session_state.get("_fgts_ed_nonce", 0)) + 1
                     st.session_state["cart_valor_fgts"] = float(novo_fgts)
                     st.session_state["cart_valor_cartao"] = float(novo_cc)
                     salvar_dados_usuario_nuvem()
                     st.rerun()
+
+                st.markdown("<div style='margin:6px 0; border-top:1px solid rgba(128,128,128,0.22);'></div>", unsafe_allow_html=True)
+                st.markdown("**📅 Histórico mensal do FGTS** *(adicione ou corrija qualquer mês)*")
+
+                _mes_prev_dt = (agora_brt_fgts.replace(day=1) - timedelta(days=1))
+                c_fm1, c_fm2, c_fm3, c_fm4 = st.columns([0.95, 0.9, 1.25, 1.0], vertical_alignment="bottom")
+                with c_fm1:
+                    mes_fg_sel = st.selectbox(
+                        "Mês:",
+                        options=list(range(1, 13)),
+                        index=_mes_prev_dt.month - 1,
+                        format_func=lambda m: f"{m:02d} - {_MESES_ABREV_PT[m - 1].capitalize()}",
+                        key="fgts_hist_add_mes",
+                    )
+                with c_fm2:
+                    ano_fg_sel = int(st.number_input(
+                        "Ano:",
+                        min_value=2000,
+                        max_value=agora_brt_fgts.year + 1,
+                        value=_mes_prev_dt.year,
+                        step=1,
+                        key="fgts_hist_add_ano",
+                    ))
+                with c_fm3:
+                    val_fg_add = float(st.number_input(
+                        "Saldo FGTS (R$):",
+                        min_value=0.0,
+                        value=val_fgts_atual,
+                        step=500.0,
+                        format="%.2f",
+                        key="fgts_hist_add_val",
+                    ))
+                with c_fm4:
+                    if st.button("💾 Gravar mês", use_container_width=True, key="btn_fgts_add_mes"):
+                        ym_novo = f"{ano_fg_sel:04d}-{mes_fg_sel:02d}"
+                        fgts_hist_cur[ym_novo] = round(val_fg_add, 2)
+                        fgts_hist_cur = _normalizar_fgts_historico(fgts_hist_cur)
+                        st.session_state["fgts_historico"] = fgts_hist_cur
+                        val_ef = _resolver_fgts_atual(fgts_hist_cur, mes_atual_ym)
+                        st.session_state["cart_valor_fgts"] = val_ef
+                        st.session_state["_sync_input_fgts"] = val_ef
+                        st.session_state["_fgts_ed_nonce"] = int(st.session_state.get("_fgts_ed_nonce", 0)) + 1
+                        st.session_state["_fgts_hist_msg"] = f"Saldo de {mes_fg_sel:02d}/{ano_fg_sel:04d} salvo: R$ {fmt_num(val_fg_add)}."
+                        salvar_dados_usuario_nuvem()
+                        st.rerun()
+
+                if fgts_hist_cur:
+                    chaves_desc = sorted(fgts_hist_cur.keys(), reverse=True)
+                    df_fgts_ed = pd.DataFrame([
+                        {
+                            "_ym": k_ym,
+                            "Competência": f"{k_ym[5:7]}/{k_ym[:4]}",
+                            "Saldo FGTS (R$)": float(fgts_hist_cur[k_ym]),
+                            "Excluir": False,
+                        }
+                        for k_ym in chaves_desc
+                    ])
+                    ed_nonce = int(st.session_state.get("_fgts_ed_nonce", 0))
+                    df_fgts_editado = st.data_editor(
+                        df_fgts_ed[["Competência", "Saldo FGTS (R$)", "Excluir"]],
+                        hide_index=True,
+                        use_container_width=True,
+                        height=min(230, 38 + 35 * len(df_fgts_ed)),
+                        disabled=["Competência"],
+                        column_config={
+                            "Competência": st.column_config.TextColumn("Mês/Ano", width="small"),
+                            "Saldo FGTS (R$)": st.column_config.NumberColumn(
+                                "Saldo FGTS (R$)", min_value=0.0, step=100.0, format="%.2f", required=True,
+                            ),
+                            "Excluir": st.column_config.CheckboxColumn("🗑️", default=False, width="small"),
+                        },
+                        key=f"fgts_hist_editor_{ed_nonce}",
+                    )
+                    if st.button("✅ Salvar alterações da tabela", use_container_width=True, key="btn_fgts_save_tbl"):
+                        novo_hist: dict[str, float] = {}
+                        for idx_r, k_ym in enumerate(chaves_desc):
+                            excluir_r = bool(df_fgts_editado.iloc[idx_r]["Excluir"])
+                            if excluir_r:
+                                continue
+                            val_r = df_fgts_editado.iloc[idx_r]["Saldo FGTS (R$)"]
+                            try:
+                                fv_r = float(val_r)
+                                if math.isfinite(fv_r) and fv_r >= 0.0:
+                                    novo_hist[k_ym] = round(fv_r, 2)
+                            except (TypeError, ValueError):
+                                novo_hist[k_ym] = fgts_hist_cur[k_ym]
+                        novo_hist = _normalizar_fgts_historico(novo_hist)
+                        st.session_state["fgts_historico"] = novo_hist
+                        val_ef = _resolver_fgts_atual(novo_hist, mes_atual_ym)
+                        st.session_state["cart_valor_fgts"] = val_ef
+                        st.session_state["_sync_input_fgts"] = val_ef
+                        st.session_state["_fgts_ed_nonce"] = ed_nonce + 1
+                        st.session_state["_fgts_hist_msg"] = "Histórico mensal do FGTS atualizado."
+                        salvar_dados_usuario_nuvem()
+                        st.rerun()
+
+                _fgts_fb_msg = st.session_state.pop("_fgts_hist_msg", None)
+                if _fgts_fb_msg:
+                    st.success(_fgts_fb_msg)
+                st.caption(
+                    "Meses sem lançamento após o primeiro registro repetem o último saldo conhecido até o próximo ajuste; "
+                    "meses anteriores ao primeiro registro ficam em R$ 0,00."
+                )
 
         with c_mid_lanc:
             st.markdown("<span class='cart-exp-lanc-host' style='display:none;'></span>", unsafe_allow_html=True)
@@ -20936,14 +21116,23 @@ with tab3:
                         datas_ev = [pd.to_datetime(l["data"]) for l in lancs_ev]
                         mes_ini = min(min(datas_ev).to_period("M"), mes_atual) if datas_ev else mes_atual
 
+                    fgts_hist_ev = _normalizar_fgts_historico(st.session_state.get("fgts_historico"))
+                    mes_atual_ym_ev = hoje_norm_dt.strftime("%Y-%m")
+                    if not fgts_hist_ev and val_fgts_cfg > 0.0:
+                        fgts_hist_ev[mes_atual_ym_ev] = round(val_fgts_cfg, 2)
+
                     prev_inicial_ev = None
+                    prev_fgts_ev = 0.0
                     if periodo_ev != "Desde o Início":
-                        dt_prev_0 = (mes_ini - 1).end_time.normalize()
+                        mes_prev_0 = mes_ini - 1
+                        dt_prev_0 = mes_prev_0.end_time.normalize()
                         ap_p0, sal_b_p0 = _valor_carteira_em(lancs_ev, dt_prev_0, False)
                         _, sal_l_p0 = _valor_carteira_em(lancs_ev, dt_prev_0, True)
                         prev_inicial_ev = (ap_p0, sal_b_p0 - ap_p0, sal_l_p0 - ap_p0)
+                        if tipo_ev == "Todos os tipos":
+                            prev_fgts_ev = _fgts_no_mes(fgts_hist_ev, mes_prev_0.strftime("%Y-%m"), val_fgts_cfg, mes_atual_ym_ev)
 
-                    labels_mes, vals_aplicado, vals_ganho_bru, vals_ganho_liq = [], [], [], []
+                    labels_mes, vals_aplicado, vals_ganho_bru, vals_ganho_liq, fgts_por_mes_ev = [], [], [], [], []
                     for mes in pd.period_range(mes_ini, mes_atual, freq="M"):
                         dt_m = hoje_norm_dt if mes == mes_atual else mes.end_time.normalize()
                         ap_m, sal_bru_m = _valor_carteira_em(lancs_ev, dt_m, False)
@@ -20952,6 +21141,8 @@ with tab3:
                         vals_aplicado.append(ap_m)
                         vals_ganho_bru.append(sal_bru_m - ap_m)
                         vals_ganho_liq.append(sal_liq_m - ap_m)
+                        if tipo_ev == "Todos os tipos":
+                            fgts_por_mes_ev.append(_fgts_no_mes(fgts_hist_ev, mes.strftime("%Y-%m"), val_fgts_cfg, mes_atual_ym_ev))
                     vals_ganho = vals_ganho_liq if descontar_ir_cart else vals_ganho_bru
                     st.markdown(
                         html_grafico_evolucao(
@@ -20959,6 +21150,8 @@ with tab3:
                             fgts=val_fgts_cfg if tipo_ev == "Todos os tipos" else 0.0,
                             cartao=val_cartao_cfg if tipo_ev == "Todos os tipos" else 0.0,
                             prev_inicial=prev_inicial_ev,
+                            fgts_por_mes=fgts_por_mes_ev if tipo_ev == "Todos os tipos" else None,
+                            prev_fgts_0=prev_fgts_ev,
                         ),
                         unsafe_allow_html=True,
                     )

@@ -20377,6 +20377,8 @@ with tab3:
                 st.markdown("<div style='margin:6px 0; border-top:1px solid rgba(128,128,128,0.22);'></div>", unsafe_allow_html=True)
                 n_meses_fg = len(fgts_hist_cur)
                 lbl_tog_fg = f"📅 Histórico mensal do FGTS ({n_meses_fg} {'mês' if n_meses_fg == 1 else 'meses'}) — adicionar ou editar anteriores"
+                if st.session_state.pop("_fgts_fechar_hist", False):
+                    st.session_state["fgts_hist_toggle_open"] = False
                 mostrar_hist_fgts = st.toggle(lbl_tog_fg, value=False, key="fgts_hist_toggle_open")
 
                 _fgts_fb_msg = st.session_state.pop("_fgts_hist_msg", None)
@@ -20427,56 +20429,87 @@ with tab3:
                             st.rerun()
 
                     if fgts_hist_cur:
-                        chaves_desc = sorted(fgts_hist_cur.keys(), reverse=True)
+                        chaves_asc = sorted(fgts_hist_cur.keys())
+                        chaves_desc = list(reversed(chaves_asc))
                         ed_nonce = int(st.session_state.get("_fgts_ed_nonce", 0))
-                        c_h1, c_h2, c_h3 = st.columns([0.9, 1.8, 0.55], vertical_alignment="center")
-                        with c_h1:
-                            st.caption("**Mês/Ano**")
-                        with c_h2:
-                            st.caption("**Saldo FGTS (R$)**")
-                        with c_h3:
-                            st.caption("**Excluir**")
 
-                        _use_scroll_fg = len(chaves_desc) > 5 and "height" in inspect.signature(st.container).parameters
-                        _box_fg = st.container(height=240) if _use_scroll_fg else st.container()
-                        vals_editados_fg: dict[str, float] = {}
-                        with _box_fg:
-                            for k_ym in chaves_desc:
-                                comp_lbl = f"{k_ym[5:7]}/{k_ym[:4]}"
-                                c_r1, c_r2, c_r3 = st.columns([0.9, 1.8, 0.55], vertical_alignment="center")
-                                with c_r1:
-                                    st.markdown(f"**{comp_lbl}**")
-                                with c_r2:
-                                    vals_editados_fg[k_ym] = float(st.number_input(
-                                        f"Saldo {comp_lbl}",
-                                        min_value=0.0,
-                                        value=float(fgts_hist_cur[k_ym]),
-                                        step=100.0,
-                                        format="%.2f",
-                                        label_visibility="collapsed",
-                                        key=f"fgts_row_val_{k_ym}_{ed_nonce}",
-                                    ))
-                                with c_r3:
-                                    if st.button("🗑️", key=f"fgts_row_del_{k_ym}_{ed_nonce}", use_container_width=True, help=f"Excluir lançamento de {comp_lbl}"):
-                                        novo_hist_del = {k: v for k, v in fgts_hist_cur.items() if k != k_ym}
-                                        novo_hist_del = _normalizar_fgts_historico(novo_hist_del)
-                                        st.session_state["fgts_historico"] = novo_hist_del
-                                        val_ef = _resolver_fgts_atual(novo_hist_del, mes_atual_ym)
-                                        st.session_state["cart_valor_fgts"] = val_ef
-                                        st.session_state["_sync_input_fgts"] = val_ef
-                                        st.session_state["_fgts_ed_nonce"] = ed_nonce + 1
-                                        st.session_state["_fgts_hist_msg"] = f"Lançamento de {comp_lbl} excluído."
-                                        salvar_dados_usuario_nuvem()
-                                        st.rerun()
+                        rows_fg_html = []
+                        for k_ym in chaves_desc:
+                            idx_a = chaves_asc.index(k_ym)
+                            v_k = float(fgts_hist_cur[k_ym])
+                            if idx_a > 0:
+                                v_ant = float(fgts_hist_cur[chaves_asc[idx_a - 1]])
+                                dif_f = v_k - v_ant
+                                pct_f_txt = f" ({'+' if dif_f > 0 else ''}{fmt_num((dif_f / v_ant) * 100.0, 2)}%)" if v_ant > 0.01 else ""
+                                if dif_f > 0.004:
+                                    var_fg_html = f"<span style='color:#2fe6b5;font-weight:600;'>+R$ {fmt_num(dif_f)}{pct_f_txt}</span>"
+                                elif dif_f < -0.004:
+                                    var_fg_html = f"<span style='color:#ff6b6b;font-weight:600;'>-R$ {fmt_num(abs(dif_f))}{pct_f_txt}</span>"
+                                else:
+                                    var_fg_html = "<span style='opacity:0.7;'>R$ 0,00</span>"
+                            else:
+                                var_fg_html = "<span style='opacity:0.6;'>—</span>"
+                            rows_fg_html.append(
+                                "<tr>"
+                                f"<td style='padding:5px 10px;font-weight:700;'>{k_ym[5:7]}/{k_ym[:4]}</td>"
+                                f"<td style='padding:5px 10px;text-align:right;font-weight:600;'>R$ {fmt_num(v_k)}</td>"
+                                f"<td style='padding:5px 10px;text-align:right;'>{var_fg_html}</td>"
+                                "</tr>"
+                            )
+
+                        st.markdown(
+                            "<div style='max-height:125px;overflow-y:auto;border:1px solid rgba(148,163,184,0.24);border-radius:8px;margin:4px 0 8px 0;'>"
+                            "<table style='width:100%;border-collapse:collapse;font-size:12px;'>"
+                            "<thead><tr style='background:rgba(15,23,42,0.85);position:sticky;top:0;'>"
+                            "<th style='padding:5px 10px;text-align:left;color:#94a3b8;'>Mês/Ano</th>"
+                            "<th style='padding:5px 10px;text-align:right;color:#94a3b8;'>Saldo FGTS</th>"
+                            "<th style='padding:5px 10px;text-align:right;color:#94a3b8;'>Var. vs ant.</th>"
+                            "</tr></thead>"
+                            f"<tbody>{''.join(rows_fg_html)}</tbody>"
+                            "</table></div>",
+                            unsafe_allow_html=True,
+                        )
+
+                        c_ed1, c_ed2, c_ed3 = st.columns([1.25, 1.35, 0.48], vertical_alignment="bottom")
+                        with c_ed1:
+                            pick_ym = st.selectbox(
+                                "Editar / excluir mês:",
+                                options=chaves_desc,
+                                format_func=lambda k: f"{k[5:7]}/{k[:4]} — R$ {fmt_num(fgts_hist_cur[k])}",
+                                key=f"fgts_ed_pick_{ed_nonce}",
+                            )
+                        with c_ed2:
+                            novo_val_ed = float(st.number_input(
+                                "Novo saldo (R$):",
+                                min_value=0.0,
+                                value=float(fgts_hist_cur[pick_ym]),
+                                step=100.0,
+                                format="%.2f",
+                                key=f"fgts_ed_val_{pick_ym}_{ed_nonce}",
+                            ))
+                        with c_ed3:
+                            if st.button("🗑️", key=f"fgts_ed_del_{ed_nonce}", use_container_width=True, help=f"Excluir lançamento de {pick_ym[5:7]}/{pick_ym[:4]}"):
+                                novo_hist_del = {k: v for k, v in fgts_hist_cur.items() if k != pick_ym}
+                                novo_hist_del = _normalizar_fgts_historico(novo_hist_del)
+                                st.session_state["fgts_historico"] = novo_hist_del
+                                val_ef = _resolver_fgts_atual(novo_hist_del, mes_atual_ym)
+                                st.session_state["cart_valor_fgts"] = val_ef
+                                st.session_state["_sync_input_fgts"] = val_ef
+                                st.session_state["_fgts_ed_nonce"] = ed_nonce + 1
+                                st.session_state["_fgts_hist_msg"] = f"Lançamento de {pick_ym[5:7]}/{pick_ym[:4]} excluído."
+                                salvar_dados_usuario_nuvem()
+                                st.rerun()
 
                         if st.button("✅ Salvar alterações dos valores", use_container_width=True, key="btn_fgts_save_tbl"):
-                            novo_hist = _normalizar_fgts_historico(vals_editados_fg)
+                            fgts_hist_cur[pick_ym] = round(novo_val_ed, 2)
+                            novo_hist = _normalizar_fgts_historico(fgts_hist_cur)
                             st.session_state["fgts_historico"] = novo_hist
                             val_ef = _resolver_fgts_atual(novo_hist, mes_atual_ym)
                             st.session_state["cart_valor_fgts"] = val_ef
                             st.session_state["_sync_input_fgts"] = val_ef
                             st.session_state["_fgts_ed_nonce"] = ed_nonce + 1
-                            st.session_state["_fgts_hist_msg"] = "Histórico mensal do FGTS atualizado."
+                            st.session_state["_fgts_fechar_hist"] = True
+                            st.session_state["_fgts_hist_msg"] = f"Saldo de {pick_ym[5:7]}/{pick_ym[:4]} atualizado: R$ {fmt_num(novo_val_ed)}."
                             salvar_dados_usuario_nuvem()
                             st.rerun()
 

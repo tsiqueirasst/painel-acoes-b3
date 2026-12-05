@@ -9221,6 +9221,7 @@ def render_grafico_e_tabela_ativo(
 
             tem_sem_reinv = False
             valor_sem_reinv_liq = None
+            ret_sem_reinv_pct = 0.0
             s_sem_reinv = "—"
             sem_reinv_top_rs = ""
             cor_sem_reinv = "#94a3b8"
@@ -9297,31 +9298,88 @@ def render_grafico_e_tabela_ativo(
                 diff_pp = ret_acao_pct - ret_selic_pct
                 acao_venceu = diff_sim >= 0.0
                 selic_venceu = not acao_venceu
+                tem_sem_cmp = tem_sem_reinv and (valor_sem_reinv_liq is not None)
 
                 if acao_venceu:
-                    vantagem_acao_html = (
-                        "<div style='background:rgba(16,185,129,0.18); border:1px solid rgba(52,211,153,0.45); border-radius:8px; padding:10px 12px;'>"
-                        "<div style='display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;'>"
-                        f"<span style='font-size:11px; font-weight:700; letter-spacing:0.4px; color:#4ade80;'>🏆 VANTAGEM DE {html.escape(ticker)}</span>"
-                        f"<span style='font-size:16px; font-weight:800; color:#4ade80;'>+ R$ {fmt_num(abs(diff_sim))}</span>"
-                        "</div>"
-                        f"<div style='font-size:12px; color:rgba(236,253,245,0.92); margin-top:4px; line-height:1.4;'>"
-                        f"<strong>{html.escape(ticker)}</strong> entregou <strong>R$ {fmt_num(abs(diff_sim))}</strong> ({fmt_num(abs(diff_pp), 2)} p.p.) a mais que o Tesouro Selic (Calculadora do Cidadão) no período (já descontando impostos e custódia nos dois casos)."
-                        "</div>"
-                        "</div>"
-                    )
+                    if tem_sem_cmp:
+                        diff_sem = float(valor_sem_reinv_liq) - valor_selic_liq
+                        diff_pp_sem = ret_sem_reinv_pct - ret_selic_pct
+                        cor_sem_v = "#4ade80" if diff_sem >= 0.0 else "#f87171"
+                        sinal_sem_v = "+" if diff_sem >= 0.0 else "-"
+                        dir_sem_txt = "a mais" if diff_sem >= 0.0 else "a menos"
+                        vantagem_acao_html = (
+                            "<div style='background:rgba(16,185,129,0.18); border:1px solid rgba(52,211,153,0.45); border-radius:8px; padding:10px 12px;'>"
+                            "<div style='display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:7px;'>"
+                            f"<span style='font-size:11px; font-weight:700; letter-spacing:0.4px; color:#4ade80;'>🏆 VANTAGEM DE {html.escape(ticker)}</span>"
+                            "<span style='font-size:11px; color:rgba(236,253,245,0.78);'>vs. Tesouro Selic (Calculadora do Cidadão)</span>"
+                            "</div>"
+                            "<div style='display:flex; flex-direction:column; gap:5px;'>"
+                            "<div style='background:rgba(0,0,0,0.22); border:1px solid rgba(52,211,153,0.28); border-radius:6px; padding:6px 10px; display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;'>"
+                            "<span style='font-size:11.5px; color:rgba(236,253,245,0.92);'>Valor final com reinvestimento:</span>"
+                            f"<span style='font-size:13.5px; font-weight:800; color:#4ade80; white-space:nowrap;'>+ R$ {fmt_num(abs(diff_sim))} <span style='font-size:11.5px; font-weight:600; opacity:0.92;'>({fmt_num(abs(diff_pp), 2)} p.p. a mais)</span></span>"
+                            "</div>"
+                            "<div style='background:rgba(0,0,0,0.22); border:1px solid rgba(52,211,153,0.28); border-radius:6px; padding:6px 10px; display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;'>"
+                            "<span style='font-size:11.5px; color:rgba(236,253,245,0.92);'>Valor final sem reinvestimento:</span>"
+                            f"<span style='font-size:13.5px; font-weight:800; color:{cor_sem_v}; white-space:nowrap;'>{sinal_sem_v} R$ {fmt_num(abs(diff_sem))} <span style='font-size:11.5px; font-weight:600; opacity:0.92;'>({fmt_num(abs(diff_pp_sem), 2)} p.p. {dir_sem_txt})</span></span>"
+                            "</div>"
+                            "</div>"
+                            "<div style='font-size:11px; color:rgba(236,253,245,0.80); margin-top:6px; line-height:1.35;'>"
+                            f"Diferença de <strong>{html.escape(ticker)}</strong> frente ao Tesouro Selic no período (já descontando impostos e custódia nos dois casos)."
+                            "</div>"
+                            "</div>"
+                        )
+                    else:
+                        vantagem_acao_html = (
+                            "<div style='background:rgba(16,185,129,0.18); border:1px solid rgba(52,211,153,0.45); border-radius:8px; padding:10px 12px;'>"
+                            "<div style='display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;'>"
+                            f"<span style='font-size:11px; font-weight:700; letter-spacing:0.4px; color:#4ade80;'>🏆 VANTAGEM DE {html.escape(ticker)}</span>"
+                            f"<span style='font-size:16px; font-weight:800; color:#4ade80;'>+ R$ {fmt_num(abs(diff_sim))}</span>"
+                            "</div>"
+                            f"<div style='font-size:12px; color:rgba(236,253,245,0.92); margin-top:4px; line-height:1.4;'>"
+                            f"<strong>{html.escape(ticker)}</strong> entregou <strong>R$ {fmt_num(abs(diff_sim))}</strong> ({fmt_num(abs(diff_pp), 2)} p.p.) a mais que o Tesouro Selic (Calculadora do Cidadão) no período (já descontando impostos e custódia nos dois casos)."
+                            "</div>"
+                            "</div>"
+                        )
                 else:
-                    vantagem_selic_html = (
-                        "<div style='background:rgba(16,185,129,0.18); border:1px solid rgba(52,211,153,0.45); border-radius:8px; padding:10px 12px;'>"
-                        "<div style='display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;'>"
-                        "<span style='font-size:11px; font-weight:700; letter-spacing:0.4px; color:#4ade80;'>🏆 VANTAGEM DO TESOURO SELIC</span>"
-                        f"<span style='font-size:16px; font-weight:800; color:#4ade80;'>+ R$ {fmt_num(abs(diff_sim))}</span>"
-                        "</div>"
-                        f"<div style='font-size:12px; color:rgba(236,253,245,0.92); margin-top:4px; line-height:1.4;'>"
-                        f"O <strong>Tesouro Selic (Calculadora do Cidadão)</strong> entregou <strong>R$ {fmt_num(abs(diff_sim))}</strong> ({fmt_num(abs(diff_pp), 2)} p.p.) a mais que {html.escape(ticker)} no período (já descontando impostos e custódia nos dois casos)."
-                        "</div>"
-                        "</div>"
-                    )
+                    if tem_sem_cmp:
+                        diff_selic_sem = valor_selic_liq - float(valor_sem_reinv_liq)
+                        diff_pp_selic_sem = ret_selic_pct - ret_sem_reinv_pct
+                        cor_s_sem = "#4ade80" if diff_selic_sem >= 0.0 else "#f87171"
+                        sinal_s_sem = "+" if diff_selic_sem >= 0.0 else "-"
+                        dir_s_sem = "a mais" if diff_selic_sem >= 0.0 else "a menos"
+                        vantagem_selic_html = (
+                            "<div style='background:rgba(16,185,129,0.18); border:1px solid rgba(52,211,153,0.45); border-radius:8px; padding:10px 12px;'>"
+                            "<div style='display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:7px;'>"
+                            "<span style='font-size:11px; font-weight:700; letter-spacing:0.4px; color:#4ade80;'>🏆 VANTAGEM DO TESOURO SELIC</span>"
+                            f"<span style='font-size:11px; color:rgba(236,253,245,0.78);'>vs. {html.escape(ticker)}</span>"
+                            "</div>"
+                            "<div style='display:flex; flex-direction:column; gap:5px;'>"
+                            "<div style='background:rgba(0,0,0,0.22); border:1px solid rgba(52,211,153,0.28); border-radius:6px; padding:6px 10px; display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;'>"
+                            "<span style='font-size:11.5px; color:rgba(236,253,245,0.92);'>vs. Valor final com reinvestimento:</span>"
+                            f"<span style='font-size:13.5px; font-weight:800; color:#4ade80; white-space:nowrap;'>+ R$ {fmt_num(abs(diff_sim))} <span style='font-size:11.5px; font-weight:600; opacity:0.92;'>({fmt_num(abs(diff_pp), 2)} p.p. a mais)</span></span>"
+                            "</div>"
+                            "<div style='background:rgba(0,0,0,0.22); border:1px solid rgba(52,211,153,0.28); border-radius:6px; padding:6px 10px; display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;'>"
+                            "<span style='font-size:11.5px; color:rgba(236,253,245,0.92);'>vs. Valor final sem reinvestimento:</span>"
+                            f"<span style='font-size:13.5px; font-weight:800; color:{cor_s_sem}; white-space:nowrap;'>{sinal_s_sem} R$ {fmt_num(abs(diff_selic_sem))} <span style='font-size:11.5px; font-weight:600; opacity:0.92;'>({fmt_num(abs(diff_pp_selic_sem), 2)} p.p. {dir_s_sem})</span></span>"
+                            "</div>"
+                            "</div>"
+                            "<div style='font-size:11px; color:rgba(236,253,245,0.80); margin-top:6px; line-height:1.35;'>"
+                            f"O <strong>Tesouro Selic (Calculadora do Cidadão)</strong> frente a {html.escape(ticker)} no período (já descontando impostos e custódia nos dois casos)."
+                            "</div>"
+                            "</div>"
+                        )
+                    else:
+                        vantagem_selic_html = (
+                            "<div style='background:rgba(16,185,129,0.18); border:1px solid rgba(52,211,153,0.45); border-radius:8px; padding:10px 12px;'>"
+                            "<div style='display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;'>"
+                            "<span style='font-size:11px; font-weight:700; letter-spacing:0.4px; color:#4ade80;'>🏆 VANTAGEM DO TESOURO SELIC</span>"
+                            f"<span style='font-size:16px; font-weight:800; color:#4ade80;'>+ R$ {fmt_num(abs(diff_sim))}</span>"
+                            "</div>"
+                            f"<div style='font-size:12px; color:rgba(236,253,245,0.92); margin-top:4px; line-height:1.4;'>"
+                            f"O <strong>Tesouro Selic (Calculadora do Cidadão)</strong> entregou <strong>R$ {fmt_num(abs(diff_sim))}</strong> ({fmt_num(abs(diff_pp), 2)} p.p.) a mais que {html.escape(ticker)} no período (já descontando impostos e custódia nos dois casos)."
+                            "</div>"
+                            "</div>"
+                        )
 
                 selic_badge_txt = "Rentabilidade positiva" if ret_selic_pct >= 0 else "Rentabilidade negativa"
                 selic_badge_css = (

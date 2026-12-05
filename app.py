@@ -13019,11 +13019,12 @@ def _barra_svg(x: float, larg: float, y0: float, y1: float, cor: str, arred_topo
 def html_grafico_evolucao(
     labels: list[str], aplicado: list[float], ganho_bruto: list[float], ganho_liq: list[float],
     barras_liquido: bool = False, fgts: float = 0.0, cartao: float = 0.0,
+    prev_inicial: tuple[float, float, float] | None = None,
 ) -> str:
     """Gráfico no estilo do Investidor 10. As barras seguem Bruto ou Líquido; o balão mostra os dois lado a lado."""
     cor_ap, cor_gn = "#2fc97e", "#98e9c1"
     ganho = ganho_liq if barras_liquido else ganho_bruto
-    W, H, ML, MR, MT, MB = 760, 270, 68, 12, 10, 42
+    W, H, ML, MR, MT, MB = 760, 290, 68, 12, 10, 42
     # ganho positivo empilha sobre o aplicado; negativo fica abaixo do zero
     cor_aj = "#8b5cf6"
     tem_aj = float(fgts) > 0.0 or float(cartao) > 0.0
@@ -13047,7 +13048,7 @@ def html_grafico_evolucao(
     slot = (W - ML - MR) / n
     larg = min(40.0, slot * 0.72)
     passo_lb = max(1, math.ceil(n / 18))
-    tw, th_base = 238, 148
+    tw = 258
     tooltips = []
     if float(fgts) > 0.0 and float(cartao) > 0.0:
         lbl_aj = "Com FGTS (- Cartão)"
@@ -13055,12 +13056,22 @@ def html_grafico_evolucao(
         lbl_aj = "Com FGTS"
     else:
         lbl_aj = "Patrim. (- Cartão)"
+
+    def _fmt_delta_svg(dv: float | None, sufixo: str) -> tuple[str, str]:
+        if dv is None:
+            return "#9ea0a8", "— (1º mês)"
+        rnd = round(float(dv), 2)
+        if rnd > 0:
+            return "#2fe6b5", f"▲ +R$ {fmt_num(abs(dv))} {sufixo}"
+        if rnd < 0:
+            return "#ff6b6b", f"▼ -R$ {fmt_num(abs(dv))} {sufixo}"
+        return "#9ea0a8", f"R$ 0,00 {sufixo}"
+
     for i, (lb, a, g, gb, gl) in enumerate(zip(labels, aplicado, ganho, ganho_bruto, ganho_liq)):
         cx = ML + slot * (i + 0.5)
         x = cx - larg / 2
         # FGTS e fatura do cartão só existem como saldo atual: o ajuste aparece apenas no último mês
         extra_aj = tem_aj and i == n - 1
-        th = th_base + (31 if extra_aj else 0)
         aj_cima = extra_aj and net_aj > 0
         aj_baixo = extra_aj and net_aj < 0
         barras = _barra_svg(x, larg, y(a), y(0), cor_ap, arred_topo=(g <= 0 and not aj_cima))
@@ -13080,34 +13091,59 @@ def html_grafico_evolucao(
             partes.append(
                 f"<text transform='translate({cx + 4:.1f},{H - MB + 16}) rotate(-40)' text-anchor='end' font-size='10.5' fill='#9ea0a8'>{lb}</text>"
             )
-        # balão à esquerda da barra; se não couber, à direita
-        tx = cx - tw - 12 if cx - tw - 12 >= 2 else min(cx + 12, W - tw - 2)
-        c1, c2 = tx + 14, tx + 128
-        tip = [
-            f"<rect x='{tx:.1f}' y='{MT}' width='{tw}' height='{th}' rx='9' fill='#111219' style='filter:drop-shadow(0 5px 10px rgba(0,0,0,.55));'/>",
-            f"<text x='{c1:.1f}' y='{MT + 21}' font-size='13' font-weight='700' fill='#fff'>{lb}</text>",
-            f"<text x='{c1:.1f}' y='{MT + 40}' font-size='10' font-weight='700' fill='#ff6b6b'>BRUTO</text>",
-            f"<text x='{c2:.1f}' y='{MT + 40}' font-size='10' font-weight='700' fill='#60a5fa'>LÍQUIDO</text>",
-        ]
+
+        if i > 0:
+            ap_ant, gb_ant, gl_ant = aplicado[i - 1], ganho_bruto[i - 1], ganho_liq[i - 1]
+            tem_ant = True
+        elif prev_inicial is not None:
+            ap_ant, gb_ant, gl_ant = prev_inicial
+            tem_ant = True
+        else:
+            ap_ant = gb_ant = gl_ant = 0.0
+            tem_ant = False
+
+        dif_pat_b = ((a + gb) - (ap_ant + gb_ant)) if tem_ant else None
+        dif_pat_l = ((a + gl) - (ap_ant + gl_ant)) if tem_ant else None
+        dif_gn_b = (gb - gb_ant) if tem_ant else None
+        dif_gn_l = (gl - gl_ant) if tem_ant else None
+
         linhas = [
-            ("Patrimônio", "#34498f", a + gb, a + gl),
-            ("Valor aplicado", cor_ap, a, a),
-            ("Ganho de Capital", cor_gn, gb, gl),
+            ("Patrimônio", "#34498f", a + gb, a + gl, dif_pat_b, dif_pat_l, "vs ant."),
+            ("Valor aplicado", cor_ap, a, a, None, None, ""),
+            ("Ganho de Capital", cor_gn, gb, gl, dif_gn_b, dif_gn_l, "no mês"),
         ]
         if extra_aj:
             linhas.append((
                 lbl_aj, cor_aj,
                 max(0.0, a + gb + float(fgts) - float(cartao)),
                 max(0.0, a + gl + float(fgts) - float(cartao)),
+                None, None, "",
             ))
-        for j, (nome, cor_q, vb, vl) in enumerate(linhas):
-            ly = MT + 58 + j * 31
-            for cx_col, valor in ((c1, vb), (c2, vl)):
+
+        th = 58 + sum((43 if (suf and tem_ant) else 31) for _, _, _, _, _, _, suf in linhas) + 8
+        # balão à esquerda da barra; se não couber, à direita
+        tx = cx - tw - 12 if cx - tw - 12 >= 2 else min(cx + 12, W - tw - 2)
+        c1, c2 = tx + 14, tx + 138
+        tip = [
+            f"<rect x='{tx:.1f}' y='{MT}' width='{tw}' height='{th}' rx='9' fill='#111219' style='filter:drop-shadow(0 5px 10px rgba(0,0,0,.55));'/>",
+            f"<text x='{c1:.1f}' y='{MT + 21}' font-size='13' font-weight='700' fill='#fff'>{lb}</text>",
+            f"<text x='{c1:.1f}' y='{MT + 40}' font-size='10' font-weight='700' fill='#ff6b6b'>BRUTO</text>",
+            f"<text x='{c2:.1f}' y='{MT + 40}' font-size='10' font-weight='700' fill='#60a5fa'>LÍQUIDO</text>",
+        ]
+        ly = MT + 58
+        for nome, cor_q, vb, vl, db, dl, suf in linhas:
+            for cx_col, valor, dv in ((c1, vb, db), (c2, vl, dl)):
                 tip.append(
                     f"<rect x='{cx_col:.1f}' y='{ly - 8}' width='9' height='9' rx='1.5' fill='{cor_q}'/>"
                     f"<text x='{cx_col + 15:.1f}' y='{ly}' font-size='10' fill='#c4c6ce'>{nome}</text>"
                     f"<text x='{cx_col:.1f}' y='{ly + 15}' font-size='11.5' font-weight='700' fill='#fff'>{_brl_sinal(valor)}</text>"
                 )
+                if suf and tem_ant:
+                    cor_d, txt_d = _fmt_delta_svg(dv, suf)
+                    tip.append(
+                        f"<text x='{cx_col:.1f}' y='{ly + 28}' font-size='9.5' font-weight='600' fill='{cor_d}'>{txt_d}</text>"
+                    )
+            ly += 43 if (suf and tem_ant) else 31
         tooltips.append(
             f"<g class='pc-col'><rect x='{cx - slot / 2:.1f}' y='{MT}' width='{slot:.1f}' height='{H - MT - MB}' fill='transparent'/>"
             f"<g class='pc-tip'><line x1='{cx:.1f}' x2='{cx:.1f}' y1='{MT}' y2='{H - MB}' stroke='#8b8d96' stroke-dasharray='4 3'/>"
@@ -20884,6 +20920,13 @@ with tab3:
                         datas_ev = [pd.to_datetime(l["data"]) for l in lancs_ev]
                         mes_ini = min(min(datas_ev).to_period("M"), mes_atual) if datas_ev else mes_atual
 
+                    prev_inicial_ev = None
+                    if periodo_ev != "Desde o Início":
+                        dt_prev_0 = (mes_ini - 1).end_time.normalize()
+                        ap_p0, sal_b_p0 = _valor_carteira_em(lancs_ev, dt_prev_0, False)
+                        _, sal_l_p0 = _valor_carteira_em(lancs_ev, dt_prev_0, True)
+                        prev_inicial_ev = (ap_p0, sal_b_p0 - ap_p0, sal_l_p0 - ap_p0)
+
                     labels_mes, vals_aplicado, vals_ganho_bru, vals_ganho_liq = [], [], [], []
                     for mes in pd.period_range(mes_ini, mes_atual, freq="M"):
                         dt_m = hoje_norm_dt if mes == mes_atual else mes.end_time.normalize()
@@ -20899,6 +20942,7 @@ with tab3:
                             labels_mes, vals_aplicado, vals_ganho_bru, vals_ganho_liq, valor_ev == "Líquido",
                             fgts=val_fgts_cfg if tipo_ev == "Todos os tipos" else 0.0,
                             cartao=val_cartao_cfg if tipo_ev == "Todos os tipos" else 0.0,
+                            prev_inicial=prev_inicial_ev,
                         ),
                         unsafe_allow_html=True,
                     )

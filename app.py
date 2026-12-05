@@ -12096,15 +12096,16 @@ def calcular_proventos_recebidos(
     return sorted((dt_ref, float(val_b)) for dt_ref, val_b, _ in recebidos_brutos)
 
 
-def calcular_proventos_a_receber(
-    lancs: list[dict], pagamentos: list, hoje: pd.Timestamp, descontar_ir: bool = True
-) -> float:
-    """Soma proventos (líquidos de IRRF se descontar_ir=True) com Data-Com atingida e pagamento futuro (ou sem data definida)."""
+def detalhar_proventos_a_receber(
+    lancs: list[dict], pagamentos: list, hoje: pd.Timestamp, ticker: str = ""
+) -> list[dict]:
+    """Lista proventos com Data-Com atingida e pagamento futuro (ou sem data definida), com valores bruto, IRRF e líquido."""
     if not pagamentos:
-        return 0.0
+        return []
     hoje = hoje.normalize()
     limite_ant = hoje - timedelta(days=365)
-    brutos_rec: list[tuple[pd.Timestamp, float, str]] = []
+    itens_raw: list[tuple[pd.Timestamp, date, date | None, float, float, float, str]] = []
+    divs_mes: dict[tuple[int, int], float] = {}
     for item_p in pagamentos:
         dt_com, dt_pag, valor = item_p[0], item_p[1], item_p[2]
         tp_ev = item_p[3] if len(item_p) >= 4 else "div"
@@ -12115,11 +12116,47 @@ def calcular_proventos_a_receber(
             continue
         qtd = _qtd_ate(lancs, dt_com_ts, inclusive=True)
         if qtd > 0:
+            val_b = float(qtd) * float(valor)
             dt_ref = pd.Timestamp(dt_pag) if dt_pag is not None else max(dt_com_ts, hoje)
-            brutos_rec.append((dt_ref, qtd * float(valor), tp_ev))
-    if descontar_ir:
-        return sum(v for _, v in _descontar_ir_proventos(brutos_rec))
-    return sum(float(val_b) for _, val_b, _ in brutos_rec)
+            if tp_ev == "div" and dt_ref.year >= 2026:
+                ch_m = (dt_ref.year, dt_ref.month)
+                divs_mes[ch_m] = divs_mes.get(ch_m, 0.0) + val_b
+            itens_raw.append((dt_ref, dt_com_ts.date(), pd.Timestamp(dt_pag).date() if dt_pag is not None else None, float(qtd), float(valor), val_b, tp_ev))
+
+    detalhes: list[dict] = []
+    for dt_ref, dt_com_d, dt_pag_d, qtd_f, val_ac, val_b, tp_ev in itens_raw:
+        if tp_ev == "jcp":
+            aliq_jcp = 0.175 if dt_ref.year >= 2026 else 0.15
+            ir_v = val_b * aliq_jcp
+            tipo_lbl = "JCP"
+        elif tp_ev == "div" and dt_ref.year >= 2026 and divs_mes.get((dt_ref.year, dt_ref.month), 0.0) > 50_000.0:
+            ir_v = val_b * 0.10
+            tipo_lbl = "Dividendo"
+        else:
+            ir_v = 0.0
+            tipo_lbl = "Rend." if tp_ev == "rend" else "Dividendo"
+        detalhes.append({
+            "ticker": ticker,
+            "tipo": tipo_lbl,
+            "tp_ev": tp_ev,
+            "data_com": dt_com_d,
+            "data_pag": dt_pag_d,
+            "qtd": qtd_f,
+            "valor_acao": val_ac,
+            "valor_bruto": val_b,
+            "ir": ir_v,
+            "valor_liquido": max(0.0, val_b - ir_v),
+        })
+    return detalhes
+
+
+def calcular_proventos_a_receber(
+    lancs: list[dict], pagamentos: list, hoje: pd.Timestamp, descontar_ir: bool = True
+) -> float:
+    """Soma proventos (líquidos de IRRF se descontar_ir=True) com Data-Com atingida e pagamento futuro (ou sem data definida)."""
+    itens = detalhar_proventos_a_receber(lancs, pagamentos, hoje)
+    chave = "valor_liquido" if descontar_ir else "valor_bruto"
+    return sum(float(it[chave]) for it in itens)
 
 
 def calcular_posicao_em(lancs_rv: list[dict], dt_ref: pd.Timestamp) -> dict[str, dict]:
@@ -18186,7 +18223,9 @@ def _emitir_js_tabela_raiox():
                         } else if (attr === "idx_trib") {
                             if (val === "__ISENTO__" && tr.getAttribute("data-f-isento") !== "1") { ok = false; break; }
                             if (val === "__TRIBUTADO__" && tr.getAttribute("data-f-isento") !== "0") { ok = false; break; }
-                            if (val !== "__ISENTO__" && val !== "__TRIBUTADO__" && tr.getAttribute("data-f-idx") !== val) { ok = false; break; }
+                            if (val === "__VENC30__" && tr.getAttribute("data-f-venc30") !== "1") { ok = false; break; }
+                            if (val === "__IOF__" && tr.getAttribute("data-f-iof") !== "1") { ok = false; break; }
+                            if (val !== "__ISENTO__" && val !== "__TRIBUTADO__" && val !== "__VENC30__" && val !== "__IOF__" && tr.getAttribute("data-f-idx") !== val) { ok = false; break; }
                         } else {
                             if ((tr.getAttribute("data-f-" + attr) || "") !== val) { ok = false; break; }
                         }
@@ -20762,6 +20801,7 @@ with tab3:
             # Proventos calculados nos DOIS modos: bruto (igual Investidor 10) e líquido (IRRF sobre JCP descontado)
             prov_liq_por_ativo: dict[str, list] = {}
             prov_bru_por_ativo: dict[str, list] = {}
+            detalhe_a_receber_all: list[dict] = []
             a_receber_liq_tot = 0.0
             a_receber_bru_tot = 0.0
             sem_data_pagamento = []
@@ -20771,8 +20811,10 @@ with tab3:
                 pags_t = pagamentos_cart.get(t, [])
                 prov_liq_por_ativo[t] = calcular_proventos_recebidos(lancs_t, pags_t, divs_yh, hoje_norm_dt, descontar_ir=True)
                 prov_bru_por_ativo[t] = calcular_proventos_recebidos(lancs_t, pags_t, divs_yh, hoje_norm_dt, descontar_ir=False)
-                a_receber_liq_tot += calcular_proventos_a_receber(lancs_t, pags_t, hoje_norm_dt, descontar_ir=True)
-                a_receber_bru_tot += calcular_proventos_a_receber(lancs_t, pags_t, hoje_norm_dt, descontar_ir=False)
+                det_rec_t = detalhar_proventos_a_receber(lancs_t, pags_t, hoje_norm_dt, ticker=t)
+                detalhe_a_receber_all.extend(det_rec_t)
+                a_receber_liq_tot += sum(float(x["valor_liquido"]) for x in det_rec_t)
+                a_receber_bru_tot += sum(float(x["valor_bruto"]) for x in det_rec_t)
                 if not pags_t and "-" not in t:
                     sem_data_pagamento.append(t)
 
@@ -20962,6 +21004,8 @@ with tab3:
             total_rf_liq_pleno = 0.0
             total_imposto_rf_calc = 0.0
             itens_tabela_rf = []
+            rf_por_banco: dict[str, float] = {}
+            rf_por_indexador: dict[str, float] = {}
             for lt in lotes_rf_ativos:
                 val_r = _valorizar_lote_rf(lt, hoje_norm_dt, serie_cdi, cdi_aa, serie_ipca)
                 val_rf_exib = val_r["valor_liquido"] if descontar_ir_cart else val_r["valor_bruto"]
@@ -20972,6 +21016,10 @@ with tab3:
                 total_liquido_rf += val_rf_exib
                 total_imposto_rf += (val_r["iof"] + val_r["ir"]) if descontar_ir_cart else 0.0
                 valor_por_setor["Renda Fixa (CDB/LCI/LCA)"] = valor_por_setor.get("Renda Fixa (CDB/LCI/LCA)", 0.0) + val_rf_exib
+                inst_rf_g = str(lt.get("instituicao") or "").strip() or "Sem instituição (RF)"
+                rf_por_banco[inst_rf_g] = rf_por_banco.get(inst_rf_g, 0.0) + val_rf_exib
+                idx_rf_g = "Isentos (LCI/LCA)" if lt.get("isento_ir") else (str(lt.get("indexador") or "CDI").strip() or "CDI")
+                rf_por_indexador[idx_rf_g] = rf_por_indexador.get(idx_rf_g, 0.0) + val_rf_exib
                 nome_rf_graf = _nome_agrupado_rf_grafico(lt)
                 valor_por_ativo_pizza[nome_rf_graf] = valor_por_ativo_pizza.get(nome_rf_graf, 0.0) + val_rf_exib
                 itens_tabela_rf.append({**lt, **val_r})
@@ -21161,6 +21209,10 @@ with tab3:
                 )
 
             # ---- Faixa macro + Ganho Aproximado (Diário/Mensal) — logo abaixo dos 4 cards do topo ----
+            _ganho_pn = None
+            _cdi_aa_pn = cdi_aa
+            _ipca12_pn = None
+            _fator_liq_prov_pn = min(1.0, max(0.0, divs_total_liq / divs_total_bru)) if divs_total_bru > 0.0 else 1.0
             try:
                 _serie_ipca_pn = serie_ipca if (serie_ipca is not None and not serie_ipca.empty) else buscar_historico_ipca_bcb()
                 _ipca12_pn, _ipca_ref_pn = calcular_ipca_acum_12m(_serie_ipca_pn)
@@ -21334,10 +21386,18 @@ with tab3:
                         st.markdown("<div class='pc-titulo'>Ativos na Carteira</div>", unsafe_allow_html=True)
                     with c_modo_r:
                         modo_pizza = st.selectbox(
-                            "Ativos na Carteira:", ["Todos os tipos"] + tipos_presentes + ["Por Ativo", "Por Setor"],
+                            "Ativos na Carteira:",
+                            ["Todos os tipos"] + tipos_presentes + ["Por Ativo", "Por Setor", "Por Banco / Instituição", "Por Indexador"],
                             label_visibility="collapsed", key="cart_rosca_modo",
                         )
                     ocultar_fgts = val_fgts_cfg > 0 and st.toggle("Tirar FGTS do gráfico", key="cart_rosca_sem_fgts")
+                    somente_rf_rosca = True
+                    if modo_pizza in ("Por Banco / Instituição", "Por Indexador") and total_atual_rv > 0 and itens_tabela_rf:
+                        somente_rf_rosca = st.toggle(
+                            "Apenas Renda Fixa" + (" (FGC)" if modo_pizza == "Por Banco / Instituição" else ""),
+                            value=True,
+                            key=f"cart_rosca_so_rf_{'bk' if modo_pizza == 'Por Banco / Instituição' else 'ix'}",
+                        )
                     classe_por_ticker = {t: _classe_ativo(pos) for t, pos in posicoes_rv.items()}
                     classe_por_ticker.update({_nome_agrupado_rf_grafico(lt): "Renda Fixa" for lt in lotes_rf_ativos})
                     if val_fgts_cfg > 0:
@@ -21346,6 +21406,20 @@ with tab3:
                         dados_rosca = valor_por_ativo_pizza
                     elif modo_pizza == "Por Setor":
                         dados_rosca = valor_por_setor
+                    elif modo_pizza == "Por Banco / Instituição":
+                        dados_rosca = dict(rf_por_banco)
+                        if not somente_rf_rosca:
+                            if total_atual_rv > 0:
+                                dados_rosca["Renda Variável (B3/Cripto)"] = total_atual_rv
+                            if val_fgts_cfg > 0:
+                                dados_rosca["FGTS"] = val_fgts_cfg
+                    elif modo_pizza == "Por Indexador":
+                        dados_rosca = dict(rf_por_indexador)
+                        if not somente_rf_rosca:
+                            if total_atual_rv > 0:
+                                dados_rosca["Renda Variável (B3/Cripto)"] = total_atual_rv
+                            if val_fgts_cfg > 0:
+                                dados_rosca["FGTS"] = val_fgts_cfg
                     elif modo_pizza == "Todos os tipos":
                         dados_rosca = {}
                         for t, v in valor_por_ativo_pizza.items():
@@ -21356,6 +21430,22 @@ with tab3:
                     if ocultar_fgts:
                         dados_rosca = {k: v for k, v in dados_rosca.items() if k != "FGTS"}
                     st.markdown(html_rosca_carteira(dados_rosca), unsafe_allow_html=True)
+                    if modo_pizza == "Por Banco / Instituição" and rf_por_banco:
+                        bancos_fgc = [
+                            (bk, val_b) for bk, val_b in sorted(rf_por_banco.items(), key=lambda kv: kv[1], reverse=True)
+                            if bk != "Sem instituição (RF)" and "tesouro" not in bk.lower()
+                        ]
+                        acima_fgc = [(bk, val_b) for bk, val_b in bancos_fgc if val_b > 250_000.0]
+                        perto_fgc = [(bk, val_b) for bk, val_b in bancos_fgc if 200_000.0 <= val_b <= 250_000.0]
+                        if acima_fgc:
+                            txt_ac = ", ".join(f"{b} (R$ {fmt_num(v)})" for b, v in acima_fgc)
+                            st.caption(f"⚠️ **Limite FGC (R$ 250 mil/instituição):** {txt_ac} acima de R$ 250 mil.")
+                        elif perto_fgc:
+                            txt_pt = ", ".join(f"{b} (R$ {fmt_num(v)})" for b, v in perto_fgc)
+                            st.caption(f"ℹ️ **FGC (R$ 250 mil/instituição):** {txt_pt} próximo do teto.")
+                        elif bancos_fgc:
+                            bk_top, val_top = bancos_fgc[0]
+                            st.caption(f"🛡️ **FGC:** todas as instituições abaixo de R$ 250 mil (maior: {bk_top} · R$ {fmt_num(val_top)}).")
 
             dados_rosca_geral = {}
             for t_rg, v_rg in valor_por_ativo_pizza.items():
@@ -22233,12 +22323,62 @@ with tab3:
                         f"{fmt_num(tx_r, 1)}% do CDI" if idx_r == "CDI"
                         else (f"CDI + {fmt_num(tx_r, 2)}% a.a." if idx_r == "CDI+" else (f"IPCA + {fmt_num(tx_r, 2)}% a.a." if idx_r == "IPCA+" else f"Prefixado {fmt_num(tx_r, 2)}% a.a."))
                     )
+                    hoje_rf_d = hoje_norm_dt.date()
                     venc_ts_rf = pd.to_datetime(rf["vencimento"], errors="coerce") if rf.get("vencimento") else pd.NaT
                     venc_str = venc_ts_rf.strftime("%d/%m/%Y") if pd.notna(venc_ts_rf) else "Liquidez / N/D"
                     venc_iso_rf = venc_ts_rf.strftime("%Y-%m-%d") if pd.notna(venc_ts_rf) else ""
+                    if pd.notna(venc_ts_rf):
+                        dias_venc_rf = int((venc_ts_rf.date() - hoje_rf_d).days)
+                        if dias_venc_rf < 0:
+                            venc_alerta_html = (
+                                "<br><span style='display:inline-block;margin-top:2px;padding:1px 7px;border-radius:999px;font-size:10.5px;font-weight:700;"
+                                f"background:rgba(239,68,68,0.18);color:#f87171;border:1px solid rgba(239,68,68,0.42);'>⚠️ Vencido há {abs(dias_venc_rf)}d</span>"
+                            )
+                        elif dias_venc_rf == 0:
+                            venc_alerta_html = (
+                                "<br><span style='display:inline-block;margin-top:2px;padding:1px 7px;border-radius:999px;font-size:10.5px;font-weight:700;"
+                                "background:rgba(239,68,68,0.20);color:#f87171;border:1px solid rgba(239,68,68,0.48);'>🔴 Vence hoje!</span>"
+                            )
+                        elif dias_venc_rf <= 30:
+                            venc_alerta_html = (
+                                "<br><span style='display:inline-block;margin-top:2px;padding:1px 7px;border-radius:999px;font-size:10.5px;font-weight:700;"
+                                f"background:rgba(245,158,11,0.20);color:#fbbf24;border:1px solid rgba(245,158,11,0.48);'>⏳ Vence em {dias_venc_rf}d</span>"
+                            )
+                        else:
+                            venc_alerta_html = f"<br><small style='opacity:0.75;'>Faltam {fmt_num(dias_venc_rf, 0)} dias</small>"
+                    else:
+                        dias_venc_rf = None
+                        venc_alerta_html = ""
+
                     dt_ap_str = rf["data"].strftime("%d/%m/%Y")
                     dt_ap_iso = rf["data"].strftime("%Y-%m-%d")
                     ir_str = "Isento IR" if rf.get("isento_ir") else f"IR {fmt_num(rf['aliq_ir'], 1)}%" + (f" + IOF {fmt_num(rf['aliq_iof'], 0)}%" if rf["aliq_iof"] > 0 else "")
+                    dias_c_rf = int(rf["dias_corridos"])
+                    prox_ir_dias = None
+                    prox_ir_html = ""
+                    tem_iof_rf = False
+                    if not rf.get("isento_ir"):
+                        partes_t_rf = []
+                        if 0 < dias_c_rf < 30:
+                            tem_iof_rf = True
+                            partes_t_rf.append(f"<span style='color:#fb923c;font-weight:600;'>IOF zera em {30 - dias_c_rf}d</span>")
+                        if dias_c_rf <= 180:
+                            prox_ir_dias, prox_aliq_s = 181 - dias_c_rf, "20,0%"
+                        elif dias_c_rf <= 360:
+                            prox_ir_dias, prox_aliq_s = 361 - dias_c_rf, "17,5%"
+                        elif dias_c_rf <= 720:
+                            prox_ir_dias, prox_aliq_s = 721 - dias_c_rf, "15,0%"
+                        else:
+                            prox_ir_dias, prox_aliq_s = 0, ""
+                        if prox_ir_dias == 0:
+                            partes_t_rf.append("<span style='color:#4ade80;'>✓ IR mínimo (15%)</span>")
+                        else:
+                            cor_ir_d = "#38bdf8" if prox_ir_dias <= 20 else "#94a3b8"
+                            fw_ir_d = "700" if prox_ir_dias <= 20 else "500"
+                            obs_v_ir = " (pós-venc.)" if (dias_venc_rf is not None and dias_venc_rf >= 0 and prox_ir_dias > dias_venc_rf) else ""
+                            partes_t_rf.append(f"<span style='color:{cor_ir_d};font-weight:{fw_ir_d};'>IR {prox_aliq_s} em {prox_ir_dias}d{obs_v_ir}</span>")
+                        prox_ir_html = f"<br><small>{' · '.join(partes_t_rf)}</small>"
+
                     lanc_idx_rf = rf.get("lanc_idx")
                     inst_cur_rf = str(rf.get("instituicao") or "").strip()
                     if inst_cur_rf:
@@ -22272,17 +22412,22 @@ with tab3:
                     q_busca_rf = _norm_txt(f"{titulo_rf_exib} {inst_cur_rf} {rf['tipo_ativo']} {idx_r}")
                     inst_attr_rf = inst_cur_rf if inst_cur_rf else "__SEM_INST__"
                     isento_attr_rf = "1" if rf.get("isento_ir") else "0"
+                    venc30_attr_rf = "1" if (dias_venc_rf is not None and dias_venc_rf <= 30) else "0"
+                    iof_attr_rf = "1" if tem_iof_rf else "0"
                     attrs_rf = (
                         f"data-orig-idx='{idx_rf_i}' "
                         f"data-f-q='{html.escape(q_busca_rf, quote=True)}' "
                         f"data-f-inst='{html.escape(inst_attr_rf, quote=True)}' "
                         f"data-f-idx='{html.escape(str(idx_r), quote=True)}' "
                         f"data-f-isento='{isento_attr_rf}' "
+                        f"data-f-venc30='{venc30_attr_rf}' "
+                        f"data-f-iof='{iof_attr_rf}' "
                         f"data-f-liq='{_s_num(val_rf_row)}' "
                         f"data-s-val_liq='{_s_num(rf['valor_liquido'])}' data-s-val_bruto='{_s_num(rf['valor_bruto'])}' "
                         f"data-s-aplicado='{_s_num(rf['valor_aplicado'])}' data-s-ganho_liq='{_s_num(rf['ganho_liquido'])}' "
                         f"data-s-ganho_bruto='{_s_num(rf['ganho_bruto'])}' data-s-rent_pct='{_s_num(rent_rf_row)}' "
                         f"data-s-taxa='{_s_num(tx_r)}' data-s-dias='{_s_num(rf['dias_corridos'])}' "
+                        f"data-s-dias_venc='{_s_num(dias_venc_rf)}' data-s-prox_ir='{_s_num(prox_ir_dias)}' "
                         f"data-s-data_ap='{dt_ap_iso}' data-s-venc='{venc_iso_rf}' "
                         f"data-s-imposto='{_s_num(imp_rf)}' data-s-peso='{_s_num(pct_cart_rf)}' "
                         f"data-s-inst='{html.escape(inst_cur_rf, quote=True)}' "
@@ -22291,8 +22436,8 @@ with tab3:
                     rows_rf.append(
                         f"<tr {attrs_rf}>"
                         f"<td><strong style='color:#fbbf24;'>{html.escape(titulo_rf_exib)}</strong>{inst_badge}<br><small style='opacity:0.72;'>{html.escape(rf['tipo_ativo'])}</small></td>"
-                        f"<td><strong>{html.escape(tx_str)}</strong><br><small>Venc.: {venc_str}</small></td>"
-                        f"<td>Aplic.: {dt_ap_str}<br><small>{rf['dias_corridos']} dias · {ir_str}</small></td>"
+                        f"<td><strong>{html.escape(tx_str)}</strong><br><small>Venc.: {venc_str}</small>{venc_alerta_html}</td>"
+                        f"<td>Aplic.: {dt_ap_str}<br><small>{rf['dias_corridos']} dias · {ir_str}</small>{prox_ir_html}</td>"
                         f"<td><strong>R$ {fmt_num(rf['valor_aplicado'])}</strong></td>"
                         f"<td><strong>R$ {fmt_num(rf['valor_bruto'])}</strong><br><small style='color:#22c55e;'>+R$ {fmt_num(rf['ganho_bruto'])}</small></td>"
                         f"<td>{imp_rf_cel}</td>"
@@ -22307,10 +22452,21 @@ with tab3:
                     _txt_cdi_real = f" &nbsp;|&nbsp; CDI real dos investimentos (bruto): <strong>{fmt_num(_r_real, 2)}% a.a.</strong>"
                     if _p_real is not None:
                         _txt_cdi_real += f" equivalente a <strong>{fmt_num(_p_real, 1)}% do CDI</strong>"
-                cdi_rodape_rf = (
-                    f"<div style='padding:8px 14px; font-size:11.5px; opacity:0.72; border-top:1px solid rgba(148,163,184,0.16);'>CDI atual (BCB): <strong>{fmt_num(cdi_aa, 2)}% a.a.</strong>{_txt_cdi_real}</div>"
-                    if cdi_aa
+                _n_venc30_rf = sum(
+                    1 for _rf in itens_tabela_rf
+                    if _rf.get("vencimento")
+                    and pd.notna(pd.to_datetime(_rf["vencimento"], errors="coerce"))
+                    and (pd.to_datetime(_rf["vencimento"], errors="coerce").date() - hoje_norm_dt.date()).days <= 30
+                )
+                _alerta_venc_rod = (
+                    f" &nbsp;|&nbsp; <span style='color:#fbbf24;font-weight:700;'>⏳ {_n_venc30_rf} título(s) vencendo em ≤ 30 dias (ou vencido)</span>"
+                    if _n_venc30_rf > 0
                     else ""
+                )
+                cdi_rodape_rf = (
+                    f"<div style='padding:8px 14px; font-size:11.5px; opacity:0.82; border-top:1px solid rgba(148,163,184,0.16);'>CDI atual (BCB): <strong>{fmt_num(cdi_aa, 2)}% a.a.</strong>{_txt_cdi_real}{_alerta_venc_rod}</div>"
+                    if cdi_aa
+                    else (f"<div style='padding:8px 14px; font-size:11.5px; opacity:0.82; border-top:1px solid rgba(148,163,184,0.16);'>{_alerta_venc_rod.lstrip(' &nbsp;|')}</div>" if _alerta_venc_rod else "")
                 )
                 opcs_inst_rf = [("", "Todas as instituições")] + [(i_o, i_o) for i_o in sorted(insts_rf_disp, key=_norm_txt)]
                 if tem_sem_inst_rf:
@@ -22318,6 +22474,8 @@ with tab3:
                 opcs_idx_rf = [("", "Todos indexadores/IR")] + [(ix_o, ix_o) for ix_o in sorted(idxs_rf_disp)] + [
                     ("__ISENTO__", "Somente Isentos de IR (LCI/LCA)"),
                     ("__TRIBUTADO__", "Somente Tributados (IR)"),
+                    ("__VENC30__", "Vencendo ≤ 30 dias / Vencidos"),
+                    ("__IOF__", "Com IOF (< 30 dias)"),
                 ]
                 tb_rf = _html_toolbar_cart(
                     "rf",
@@ -22335,6 +22493,8 @@ with tab3:
                         ("rent_pct", "Rentabilidade (%)", "num", "desc"),
                         ("taxa", "Taxa contratada (%)", "num", "desc"),
                         ("dias", "Dias corridos", "num", "desc"),
+                        ("dias_venc", "Dias para vencer", "num", "asc"),
+                        ("prox_ir", "Dias p/ cair faixa IR", "num", "asc"),
                         ("data_ap", "Data de aplicação", "str", "desc"),
                         ("venc", "Vencimento", "str", "asc"),
                         ("imposto", "IR / IOF estimado (R$)", "num", "desc"),
@@ -22403,6 +22563,181 @@ with tab3:
                 ),
                 unsafe_allow_html=True,
             )
+
+            with st.expander(
+                f"💰 Proventos — A Receber (R$ {fmt_num(a_receber_liq_tot)} líq.) & Recebidos Mês a Mês (R$ {fmt_num(divs_total_liq)} líq.)",
+                expanded=False,
+            ):
+                @st.fragment
+                def _frag_detalhamento_proventos():
+                    tem_rec = bool(detalhe_a_receber_all)
+                    tem_pag = any(bool(v) for v in prov_liq_por_ativo.values())
+                    if not tem_rec and not tem_pag:
+                        st.info("Nenhum provento recebido ou a receber registrado para os ativos desta carteira até o momento.")
+                        return
+
+                    st.markdown("#### ⏳ Proventos A Receber (Data-Com atingida)")
+                    if not tem_rec:
+                        st.caption("Nenhum provento com Data-Com atingida e pagamento futuro pendente no momento.")
+                    else:
+                        det_ord = sorted(
+                            detalhe_a_receber_all,
+                            key=lambda x: (x["data_pag"] or date(2099, 12, 31), x["data_com"], x["ticker"]),
+                        )
+                        c_pr1, c_pr2, c_pr3 = st.columns(3)
+                        with c_pr1:
+                            st.metric("Total Líquido a Receber", f"R$ {fmt_num(a_receber_liq_tot)}")
+                        with c_pr2:
+                            st.metric("Total Bruto a Receber", f"R$ {fmt_num(a_receber_bru_tot)}")
+                        with c_pr3:
+                            st.metric("IRRF Estimado (JCP/Div.)", f"R$ {fmt_num(max(0.0, a_receber_bru_tot - a_receber_liq_tot))}")
+
+                        df_rec = pd.DataFrame([
+                            {
+                                "Ativo": d["ticker"],
+                                "Tipo": d["tipo"],
+                                "Data-Com": d["data_com"].strftime("%d/%m/%Y"),
+                                "Pagamento": d["data_pag"].strftime("%d/%m/%Y") if d["data_pag"] else "A definir",
+                                "Qtd": f"{int(d['qtd']):,}".replace(",", ".") if float(d["qtd"]).is_integer() else fmt_num(d["qtd"], 4),
+                                "Por Ação": f"R$ {fmt_num(d['valor_acao'], 4)}",
+                                "Bruto": f"R$ {fmt_num(d['valor_bruto'])}",
+                                "IRRF": f"R$ {fmt_num(d['ir'])}" if d["ir"] > 0 else "Isento",
+                                "Líquido": f"R$ {fmt_num(d['valor_liquido'])}",
+                            }
+                            for d in det_ord
+                        ])
+                        st.dataframe(df_rec, use_container_width=True, hide_index=True)
+
+                    st.markdown("---")
+                    st.markdown("#### 📅 Proventos Recebidos Mês a Mês")
+                    if not tem_pag:
+                        st.caption("Ainda não há proventos recebidos contabilizados no período.")
+                        return
+
+                    mes_bru_map: dict[pd.Period, float] = {}
+                    mes_liq_map: dict[pd.Period, float] = {}
+                    mes_det_tk: dict[pd.Period, dict[str, float]] = {}
+                    tot_liq_tk: dict[str, float] = {}
+                    tot_bru_tk: dict[str, float] = {}
+
+                    for tk_p, evs_l in prov_liq_por_ativo.items():
+                        for dt_p, v_l in evs_l:
+                            pm_p = pd.Timestamp(dt_p).to_period("M")
+                            fv_l = float(v_l)
+                            mes_liq_map[pm_p] = mes_liq_map.get(pm_p, 0.0) + fv_l
+                            d_tks = mes_det_tk.setdefault(pm_p, {})
+                            d_tks[tk_p] = d_tks.get(tk_p, 0.0) + fv_l
+                            tot_liq_tk[tk_p] = tot_liq_tk.get(tk_p, 0.0) + fv_l
+
+                    for tk_p, evs_b in prov_bru_por_ativo.items():
+                        for dt_p, v_b in evs_b:
+                            pm_p = pd.Timestamp(dt_p).to_period("M")
+                            fv_b = float(v_b)
+                            mes_bru_map[pm_p] = mes_bru_map.get(pm_p, 0.0) + fv_b
+                            tot_bru_tk[tk_p] = tot_bru_tk.get(tk_p, 0.0) + fv_b
+
+                    todos_meses_p = sorted(set(mes_liq_map.keys()) | set(mes_bru_map.keys()))
+                    if todos_meses_p:
+                        c_pm1, c_pm2 = st.columns([1.8, 1.2], vertical_alignment="center")
+                        with c_pm1:
+                            per_prov_sel = st.radio(
+                                "Janela dos proventos recebidos:",
+                                ["Últimos 12 meses", "Ano atual", "Desde o início"],
+                                index=0,
+                                horizontal=True,
+                                key="cart_prov_per_graf",
+                            )
+                        with c_pm2:
+                            vis_prov_sel = st.radio(
+                                "Exibir valores:",
+                                ["Líquido", "Bruto"],
+                                index=0,
+                                horizontal=True,
+                                key="cart_prov_vis_graf",
+                            )
+
+                        mes_fim_p = hoje_norm_dt.to_period("M")
+                        if per_prov_sel == "Últimos 12 meses":
+                            mes_ini_p = mes_fim_p - 11
+                        elif per_prov_sel == "Ano atual":
+                            mes_ini_p = pd.Period(year=hoje_norm_dt.year, month=1, freq="M")
+                        else:
+                            mes_ini_p = min(todos_meses_p[0], mes_fim_p)
+
+                        rng_meses_p = list(pd.period_range(mes_ini_p, mes_fim_p, freq="M"))
+                        xs_p = [f"{_MESES_ABREV_PT[m.month - 1].capitalize()}/{str(m.year)[-2:]}" for m in rng_meses_p]
+                        eh_liq_p = (vis_prov_sel == "Líquido")
+                        ys_p = [mes_liq_map.get(m, 0.0) if eh_liq_p else mes_bru_map.get(m, 0.0) for m in rng_meses_p]
+                        tot_per_p = sum(ys_p)
+                        med_per_p = tot_per_p / max(1, len(rng_meses_p))
+                        melhor_i = max(range(len(ys_p)), key=lambda idx: ys_p[idx]) if ys_p else 0
+
+                        hovers_p = []
+                        for m_p, lbl_m_p in zip(rng_meses_p, xs_p):
+                            v_l_m = mes_liq_map.get(m_p, 0.0)
+                            v_b_m = mes_bru_map.get(m_p, 0.0)
+                            top_tks_m = sorted((mes_det_tk.get(m_p) or {}).items(), key=lambda kv: kv[1], reverse=True)[:5]
+                            det_linhas_m = "<br>".join(f"• {tk_m}: R$ {fmt_num(v_m)}" for tk_m, v_m in top_tks_m if v_m > 0)
+                            hovers_p.append(
+                                f"<b>{lbl_m_p}</b><br>Líquido: <b>R$ {fmt_num(v_l_m)}</b><br>Bruto: R$ {fmt_num(v_b_m)}"
+                                + (f"<br><br>{det_linhas_m}" if det_linhas_m else "")
+                            )
+
+                        k1_p, k2_p, k3_p = st.columns(3)
+                        with k1_p:
+                            st.metric(f"Total no período ({vis_prov_sel})", f"R$ {fmt_num(tot_per_p)}")
+                        with k2_p:
+                            st.metric("Média mensal no período", f"R$ {fmt_num(med_per_p)}")
+                        with k3_p:
+                            st.metric("Melhor mês do período", f"R$ {fmt_num(ys_p[melhor_i])} ({xs_p[melhor_i]})" if ys_p else "—")
+
+                        fig_prov = go.Figure(
+                            go.Bar(
+                                x=xs_p,
+                                y=ys_p,
+                                marker_color="#22c55e" if eh_liq_p else "#60a5fa",
+                                text=[f"R$ {fmt_num(v)}" if v > 0 else "" for v in ys_p],
+                                textposition="outside",
+                                hovertext=hovers_p,
+                                hoverinfo="text",
+                            )
+                        )
+                        y_max_p = max(ys_p) if ys_p else 0.0
+                        fig_prov.update_layout(
+                            height=275,
+                            margin=dict(l=14, r=14, t=22, b=36),
+                            paper_bgcolor="rgba(0,0,0,0)",
+                            plot_bgcolor="rgba(0,0,0,0)",
+                            separators=",.",
+                            xaxis=dict(showgrid=False),
+                            yaxis=dict(
+                                showgrid=True,
+                                gridcolor="rgba(148,163,184,0.14)",
+                                tickprefix="R$ ",
+                                range=[0, y_max_p * 1.18 if y_max_p > 0 else 10.0],
+                            ),
+                        )
+                        st.plotly_chart(fig_prov, use_container_width=True, config={"displaylogo": False}, key="cart_prov_mensal_chart")
+
+                        top_pagadores = sorted(
+                            ((tk_p, tot_liq_tk.get(tk_p, 0.0), tot_bru_tk.get(tk_p, 0.0)) for tk_p in set(tot_liq_tk) | set(tot_bru_tk)),
+                            key=lambda x: x[1],
+                            reverse=True,
+                        )
+                        if top_pagadores:
+                            with st.expander("🏆 Resumo por ativo (Total recebido desde o início)", expanded=False):
+                                df_pag_tot = pd.DataFrame([
+                                    {
+                                        "Ativo": tk_p,
+                                        "Recebido Bruto": f"R$ {fmt_num(vb_p)}",
+                                        "Recebido Líquido": f"R$ {fmt_num(vl_p)}",
+                                        "% do Total Líq.": f"{fmt_num((vl_p / divs_total_liq * 100.0) if divs_total_liq > 0 else 0.0, 1)}%",
+                                    }
+                                    for tk_p, vl_p, vb_p in top_pagadores if vb_p > 0 or vl_p > 0
+                                ])
+                                st.dataframe(df_pag_tot, use_container_width=True, hide_index=True)
+
+                _frag_detalhamento_proventos()
 
             @st.fragment
             def _frag_assistente_aporte():
@@ -23248,6 +23583,141 @@ with tab3:
 
             with st.expander("🧭 Assistente de Aporte Inteligente — Sugestão de Onde Aportar este Mês", expanded=False):
                 _frag_assistente_aporte()
+
+            with st.expander("🏁 Simulador de Independência Financeira — Meta de Renda Passiva da Carteira", expanded=False):
+                @st.fragment
+                def _frag_simulador_independencia():
+                    g_ind = _ganho_pn
+                    if g_ind is None and (itens_tabela_rf or itens_tabela_cart):
+                        g_ind = calcular_ganho_aproximado_carteira(
+                            itens_tabela_rf, itens_tabela_cart, _cdi_aa_pn, _ipca12_pn, _fator_liq_prov_pn,
+                        )
+                    if g_ind is None:
+                        st.info("Adicione ativos de Renda Fixa ou Renda Variável (Ações/FIIs) para simular sua independência financeira com base na sua carteira.")
+                        return
+
+                    renda_rf_m = float(g_ind.get("rf_m_liq") or 0.0)
+                    renda_rv_m = float(g_ind.get("rv_m_liq") or 0.0)
+                    renda_tot_m = renda_rf_m + renda_rv_m
+                    base_geradora = float(g_ind.get("base_liq") or 0.0)
+                    taxa_aa_cart = float(g_ind.get("taxa_aa_liq") or 0.0)
+                    taxa_am_cart = ((1.0 + taxa_aa_cart / 100.0) ** (1.0 / 12.0) - 1.0) if taxa_aa_cart > 0.0 else 0.0
+
+                    if taxa_am_cart <= 0.0 and _cdi_aa_pn and float(_cdi_aa_pn) > 0.0:
+                        taxa_aa_ref = float(_cdi_aa_pn) * 0.85
+                        taxa_am_eff = ((1.0 + taxa_aa_ref / 100.0) ** (1.0 / 12.0) - 1.0)
+                        usando_ref_cdi = True
+                    else:
+                        taxa_aa_ref = taxa_aa_cart
+                        taxa_am_eff = taxa_am_cart
+                        usando_ref_cdi = False
+
+                    c_if1, c_if2 = st.columns(2, gap="medium")
+                    with c_if1:
+                        meta_if = st.number_input(
+                            "🎯 Meta de renda passiva mensal líquida (R$):",
+                            min_value=50.0,
+                            value=5000.0,
+                            step=250.0,
+                            format="%.2f",
+                            key="cart_indep_meta_mensal",
+                            help="Quanto você deseja receber por mês em rendimentos líquidos (Renda Fixa + proventos de Ações/FIIs).",
+                        )
+                    with c_if2:
+                        aporte_if = st.number_input(
+                            "💵 Aporte mensal adicional previsto (R$ · opcional):",
+                            min_value=0.0,
+                            value=1500.0,
+                            step=100.0,
+                            format="%.2f",
+                            key="cart_indep_aporte_mensal",
+                            help="Usado para estimar em quanto tempo você atinge a meta reinvestindo os rendimentos da carteira.",
+                        )
+
+                    pct_if = min(999.9, (renda_tot_m / meta_if) * 100.0) if meta_if > 0.0 else 0.0
+                    falta_renda_m = max(0.0, meta_if - renda_tot_m)
+                    exced_renda_m = max(0.0, renda_tot_m - meta_if)
+                    pat_necessario = (meta_if / taxa_am_eff) if taxa_am_eff > 0.0 else 0.0
+                    pat_faltante = max(0.0, pat_necessario - base_geradora)
+
+                    def _meses_para_meta(pat_ini: float, alvo: float, r_m: float, ap_m: float) -> int | None:
+                        if alvo <= 0.0:
+                            return None
+                        if pat_ini >= alvo:
+                            return 0
+                        if r_m <= 0.0 and ap_m <= 0.0:
+                            return None
+                        p_cur = float(pat_ini)
+                        for m_i in range(1, 601):
+                            p_cur = p_cur * (1.0 + max(0.0, r_m)) + max(0.0, ap_m)
+                            if p_cur >= alvo:
+                                return m_i
+                        return None
+
+                    def _fmt_prazo(meses_n: int | None) -> str:
+                        if meses_n is None:
+                            return "Mais de 50 anos"
+                        if meses_n == 0:
+                            return "Meta já atingida!"
+                        anos_p, mes_p = divmod(meses_n, 12)
+                        partes_p = []
+                        if anos_p:
+                            partes_p.append(f"{anos_p} {'ano' if anos_p == 1 else 'anos'}")
+                        if mes_p:
+                            partes_p.append(f"{mes_p} {'mês' if mes_p == 1 else 'meses'}")
+                        dt_alvo_p = (hoje_norm_dt + pd.DateOffset(months=meses_n)).strftime("%m/%Y")
+                        return f"~{' e '.join(partes_p)} ({dt_alvo_p})"
+
+                    meses_com_ap = _meses_para_meta(base_geradora, pat_necessario, taxa_am_eff, aporte_if)
+                    meses_sem_ap = _meses_para_meta(base_geradora, pat_necessario, taxa_am_eff, 0.0)
+
+                    st.progress(min(1.0, max(0.0, pct_if / 100.0)))
+
+                    cor_prog = "#4ade80" if pct_if >= 100.0 else ("#38bdf8" if pct_if >= 50.0 else "#fbbf24")
+                    txt_falta_lbl = "Superávit Mensal" if falta_renda_m == 0.0 else "Falta para a Meta"
+                    txt_falta_val = f"+R$ {fmt_num(exced_renda_m)}/mês" if falta_renda_m == 0.0 else f"R$ {fmt_num(falta_renda_m)}/mês"
+                    cor_falta = "#4ade80" if falta_renda_m == 0.0 else "#fbbf24"
+                    sub_taxa = (
+                        f"Ref. 100% CDI líq. ≈ {fmt_num(taxa_aa_ref, 2)}% a.a."
+                        if usando_ref_cdi
+                        else f"Taxa líq. da carteira: {fmt_num(taxa_aa_ref, 2)}% a.a. ({fmt_num(taxa_am_eff * 100.0, 2)}% a.m.)"
+                    )
+
+                    cards_if_html = (
+                        "<div style='display:grid;grid-template-columns:repeat(auto-fit,minmax(215px,1fr));gap:12px;margin:8px 0 12px 0;'>"
+                        "<div style='background:linear-gradient(145deg, rgba(16,185,129,0.16) 0%, rgba(10,24,18,0.95) 100%);"
+                        "border:1px solid rgba(34,197,94,0.44);border-radius:12px;padding:13px 15px;'>"
+                        "<div style='font-size:12px;color:#86efac;font-weight:600;'>💸 Renda Passiva Atual (Líq.)</div>"
+                        f"<div style='font-size:23px;font-weight:800;color:#f8fafc;margin:4px 0;'>R$ {fmt_num(renda_tot_m)}<span style='font-size:13px;font-weight:600;opacity:0.7;'>/mês</span></div>"
+                        f"<div style='font-size:11.5px;opacity:0.82;'>RF: R$ {fmt_num(renda_rf_m)} · RV: R$ {fmt_num(renda_rv_m)}</div>"
+                        "</div>"
+                        "<div style='background:linear-gradient(145deg, rgba(245,158,11,0.16) 0%, rgba(24,18,10,0.95) 100%);"
+                        "border:1px solid rgba(245,158,11,0.44);border-radius:12px;padding:13px 15px;'>"
+                        f"<div style='font-size:12px;color:{cor_falta};font-weight:600;'>🎯 {txt_falta_lbl}</div>"
+                        f"<div style='font-size:23px;font-weight:800;color:{cor_falta};margin:4px 0;'>{txt_falta_val}</div>"
+                        f"<div style='font-size:11.5px;opacity:0.82;'>Progresso: <strong style='color:{cor_prog};'>{fmt_num(pct_if, 1)}%</strong> da meta (R$ {fmt_num(meta_if)})</div>"
+                        "</div>"
+                        "<div style='background:linear-gradient(145deg, rgba(59,130,246,0.16) 0%, rgba(11,20,38,0.95) 100%);"
+                        "border:1px solid rgba(59,130,246,0.44);border-radius:12px;padding:13px 15px;'>"
+                        "<div style='font-size:12px;color:#93c5fd;font-weight:600;'>🏛️ Patrimônio p/ a Meta</div>"
+                        f"<div style='font-size:23px;font-weight:800;color:#f8fafc;margin:4px 0;'>R$ {fmt_num(pat_necessario)}</div>"
+                        f"<div style='font-size:11.5px;opacity:0.82;'>{'Meta superada!' if pat_faltante == 0.0 else f'Faltam acumular: R$ {fmt_num(pat_faltante)}'}</div>"
+                        "</div>"
+                        "<div style='background:linear-gradient(145deg, rgba(168,85,247,0.16) 0%, rgba(20,14,34,0.95) 100%);"
+                        "border:1px solid rgba(168,85,247,0.44);border-radius:12px;padding:13px 15px;'>"
+                        "<div style='font-size:12px;color:#d8b4fe;font-weight:600;'>⏳ Tempo Estimado (c/ Reinv.)</div>"
+                        f"<div style='font-size:19px;font-weight:800;color:#f8fafc;margin:6px 0;'>{html.escape(_fmt_prazo(meses_com_ap))}</div>"
+                        f"<div style='font-size:11.5px;opacity:0.82;'>Sem novos aportes: {html.escape(_fmt_prazo(meses_sem_ap))}</div>"
+                        "</div>"
+                        "</div>"
+                    )
+                    st.markdown(cards_if_html, unsafe_allow_html=True)
+                    st.caption(
+                        f"🧮 Base geradora atual (RF + Ações/FIIs líquidos, sem FGTS/cripto): **R$ {fmt_num(base_geradora)}** · "
+                        f"{sub_taxa}. Simulação assume reinvestimento mensal dos rendimentos e manutenção das taxas atuais."
+                    )
+
+                _frag_simulador_independencia()
 
             _emitir_js_tabela_raiox()
 

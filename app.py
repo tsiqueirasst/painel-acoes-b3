@@ -13117,11 +13117,14 @@ def html_grafico_evolucao(
     prev_inicial: tuple[float, float, float] | None = None,
     fgts_por_mes: list[float] | None = None,
     prev_fgts_0: float = 0.0,
+    divs_bruto: list[float] | None = None,
+    divs_liq: list[float] | None = None,
+    prev_divs_0: tuple[float, float] = (0.0, 0.0),
 ) -> str:
     """Gráfico no estilo do Investidor 10. As barras seguem Bruto ou Líquido; o balão mostra os dois lado a lado."""
     cor_ap, cor_gn = "#2fc97e", "#98e9c1"
     ganho = ganho_liq if barras_liquido else ganho_bruto
-    W, H, ML, MR, MT, MB = 760, 306, 68, 12, 10, 42
+    W, H, ML, MR, MT, MB = 760, 326, 68, 12, 10, 42
     # ganho positivo empilha sobre o aplicado; negativo fica abaixo do zero
     cor_aj = "#8b5cf6"
     n = max(1, len(labels))
@@ -13150,8 +13153,10 @@ def html_grafico_evolucao(
     slot = (W - ML - MR) / n
     larg = min(40.0, slot * 0.72)
     passo_lb = max(1, math.ceil(n / 18))
-    tw = 388
+    tw = 394
     tooltips = []
+    divs_b_list = [max(0.0, float(v or 0.0)) for v in divs_bruto] if divs_bruto is not None else [0.0] * n
+    divs_l_list = [max(0.0, float(v or 0.0)) for v in divs_liq] if divs_liq is not None else [0.0] * n
     if has_fgts_any and float(cartao) > 0.0:
         lbl_aj = "Patrimônio com FGTS (- Cartão)"
     elif has_fgts_any:
@@ -13202,16 +13207,22 @@ def html_grafico_evolucao(
                 f"<text transform='translate({cx + 4:.1f},{H - MB + 16}) rotate(-40)' text-anchor='end' font-size='10.5' fill='#9ea0a8'>{lb}</text>"
             )
 
+        db_cur = divs_b_list[i] if i < len(divs_b_list) else 0.0
+        dl_cur = divs_l_list[i] if i < len(divs_l_list) else 0.0
         if i > 0:
             ap_ant, gb_ant, gl_ant = aplicado[i - 1], ganho_bruto[i - 1], ganho_liq[i - 1]
             fgts_ant = fgts_bars[i - 1] if (i - 1) < len(fgts_bars) else 0.0
+            db_ant = divs_b_list[i - 1] if (i - 1) < len(divs_b_list) else 0.0
+            dl_ant = divs_l_list[i - 1] if (i - 1) < len(divs_l_list) else 0.0
             tem_ant = True
         elif prev_inicial is not None:
             ap_ant, gb_ant, gl_ant = prev_inicial
             fgts_ant = max(0.0, float(prev_fgts_0 or 0.0))
+            db_ant = max(0.0, float((prev_divs_0 or (0.0, 0.0))[0] or 0.0))
+            dl_ant = max(0.0, float((prev_divs_0 or (0.0, 0.0))[1] or 0.0))
             tem_ant = True
         else:
-            ap_ant = gb_ant = gl_ant = fgts_ant = 0.0
+            ap_ant = gb_ant = gl_ant = fgts_ant = db_ant = dl_ant = 0.0
             tem_ant = False
 
         pat_b_ant = ap_ant + gb_ant
@@ -13220,16 +13231,21 @@ def html_grafico_evolucao(
         base_gn_b = (pat_b_ant + aporte_mes) if pat_b_ant > 0.01 else a
         base_gn_l = (pat_l_ant + aporte_mes) if pat_l_ant > 0.01 else a
 
+        luc_b = gb + db_cur
+        luc_l = gl + dl_cur
+        luc_b_ant = gb_ant + db_ant
+        luc_l_ant = gl_ant + dl_ant
+
         dif_pat_b = ((a + gb) - pat_b_ant) if tem_ant else None
         dif_pat_l = ((a + gl) - pat_l_ant) if tem_ant else None
         dif_ap = (a - ap_ant) if tem_ant else None
-        dif_gn_b = (gb - gb_ant) if tem_ant else None
-        dif_gn_l = (gl - gl_ant) if tem_ant else None
+        dif_luc_b = (luc_b - luc_b_ant) if tem_ant else None
+        dif_luc_l = (luc_l - luc_l_ant) if tem_ant else None
 
         linhas = [
-            ("Patrimônio Investido", "#34498f", a + gb, a + gl, dif_pat_b, dif_pat_l, pat_b_ant, pat_l_ant, "vs ant."),
-            ("Valor aplicado", cor_ap, a, a, dif_ap, dif_ap, ap_ant, ap_ant, "vs ant."),
-            ("Ganho de Capital", cor_gn, gb, gl, dif_gn_b, dif_gn_l, base_gn_b, base_gn_l, "no mês"),
+            ("Patrimônio Investido", "#34498f", a + gb, a + gl, dif_pat_b, dif_pat_l, pat_b_ant, pat_l_ant, "vs ant.", None),
+            ("Valor aplicado", cor_ap, a, a, dif_ap, dif_ap, ap_ant, ap_ant, "vs ant.", None),
+            ("Lucro", cor_gn, luc_b, luc_l, dif_luc_b, dif_luc_l, base_gn_b, base_gn_l, "no mês", ((gb, db_cur), (gl, dl_cur))),
         ]
         if extra_aj:
             lbl_aj_i = "Patrimônio com FGTS (- Cartão)" if (fgts_i > 0.0 and cartao_i > 0.0) else ("Patrimônio com FGTS" if fgts_i > 0.0 else "Patrim. (- Cartão)")
@@ -13242,13 +13258,13 @@ def html_grafico_evolucao(
             linhas.append((
                 lbl_aj_i, cor_aj,
                 aj_b, aj_l,
-                dif_aj_b, dif_aj_l, aj_b_ant, aj_l_ant, "vs ant.",
+                dif_aj_b, dif_aj_l, aj_b_ant, aj_l_ant, "vs ant.", None,
             ))
 
-        th = 58 + sum((43 if (suf and tem_ant) else 31) for _, _, _, _, _, _, _, _, suf in linhas) + 8
+        th = 58 + sum(((43 if (suf and tem_ant) else 31) + (28 if sub_det else 0)) for _, _, _, _, _, _, _, _, suf, sub_det in linhas) + 8
         # balão à esquerda da barra; se não couber, à direita
         tx = cx - tw - 12 if cx - tw - 12 >= 2 else min(cx + 12, W - tw - 2)
-        c1, c2 = tx + 14, tx + 200
+        c1, c2 = tx + 14, tx + 204
         tip = [
             f"<rect x='{tx:.1f}' y='{MT}' width='{tw}' height='{th}' rx='9' fill='#111219' style='filter:drop-shadow(0 5px 10px rgba(0,0,0,.55));'/>",
             f"<text x='{c1:.1f}' y='{MT + 21}' font-size='13' font-weight='700' fill='#fff'>{lb}</text>",
@@ -13256,8 +13272,8 @@ def html_grafico_evolucao(
             f"<text x='{c2:.1f}' y='{MT + 40}' font-size='10' font-weight='700' fill='#60a5fa'>LÍQUIDO</text>",
         ]
         ly = MT + 58
-        for nome, cor_q, vb, vl, db, dl, bb, bl_base, suf in linhas:
-            for cx_col, valor, dv, b_pct in ((c1, vb, db, bb), (c2, vl, dl, bl_base)):
+        for nome, cor_q, vb, vl, db, dl, bb, bl_base, suf, sub_det in linhas:
+            for col_i, (cx_col, valor, dv, b_pct) in enumerate(((c1, vb, db, bb), (c2, vl, dl, bl_base))):
                 tip.append(
                     f"<rect x='{cx_col:.1f}' y='{ly - 8}' width='9' height='9' rx='1.5' fill='{cor_q}'/>"
                     f"<text x='{cx_col + 15:.1f}' y='{ly}' font-size='10' fill='#c4c6ce'>{nome}</text>"
@@ -13268,7 +13284,16 @@ def html_grafico_evolucao(
                     tip.append(
                         f"<text x='{cx_col:.1f}' y='{ly + 28}' font-size='9' font-weight='600' fill='{cor_d}'>{txt_d}</text>"
                     )
-            ly += 43 if (suf and tem_ant) else 31
+                if sub_det:
+                    gc_v, dv_v = sub_det[col_i]
+                    y_sub = ly + (42 if (suf and tem_ant) else 29)
+                    cor_gc = "#2fe6b5" if round(gc_v, 2) >= 0 else "#ff6b6b"
+                    tip.append(
+                        f"<line x1='{cx_col + 2:.1f}' x2='{cx_col + 2:.1f}' y1='{y_sub - 9}' y2='{y_sub + 15}' stroke='rgba(148,163,184,0.35)' stroke-width='1.4'/>"
+                        f"<text x='{cx_col + 8:.1f}' y='{y_sub}' font-size='9.5' fill='#9ea0a8'>Ganho de Capital: <tspan font-weight='700' fill='{cor_gc}'>{_brl_sinal(gc_v)}</tspan></text>"
+                        f"<text x='{cx_col + 8:.1f}' y='{y_sub + 13}' font-size='9.5' fill='#9ea0a8'>Dividendos Recebidos: <tspan font-weight='700' fill='#e2e8f0'>R$ {fmt_num(dv_v)}</tspan></text>"
+                    )
+            ly += (43 if (suf and tem_ant) else 31) + (28 if sub_det else 0)
         tooltips.append(
             f"<g class='pc-col'><rect x='{cx - slot / 2:.1f}' y='{MT}' width='{slot:.1f}' height='{H - MT - MB}' fill='transparent'/>"
             f"<g class='pc-tip'><line x1='{cx:.1f}' x2='{cx:.1f}' y1='{MT}' y2='{H - MB}' stroke='#8b8d96' stroke-dasharray='4 3'/>"
@@ -21248,26 +21273,42 @@ with tab3:
                     if not fgts_hist_ev and val_fgts_cfg > 0.0:
                         fgts_hist_ev[mes_atual_ym_ev] = round(val_fgts_cfg, 2)
 
+                    def _divs_acum_ate(dt_lim_d: pd.Timestamp) -> tuple[float, float]:
+                        if tipo_ev == "Todos os tipos":
+                            b_d = sum(v for evs in prov_bru_por_ativo.values() for d, v in evs if d <= dt_lim_d)
+                            l_d = sum(v for evs in prov_liq_por_ativo.values() for d, v in evs if d <= dt_lim_d)
+                            return b_d, l_d
+                        tks_f = {l["ticker"] for l in lancs_ev if not _eh_renda_fixa(l.get("tipo_ativo", ""))}
+                        b_d = sum(v for tk_f in tks_f for d, v in prov_bru_por_ativo.get(tk_f, []) if d <= dt_lim_d)
+                        l_d = sum(v for tk_f in tks_f for d, v in prov_liq_por_ativo.get(tk_f, []) if d <= dt_lim_d)
+                        return b_d, l_d
+
                     prev_inicial_ev = None
                     prev_fgts_ev = 0.0
+                    prev_divs_ev = (0.0, 0.0)
                     if periodo_ev != "Desde o Início":
                         mes_prev_0 = mes_ini - 1
                         dt_prev_0 = mes_prev_0.end_time.normalize()
                         ap_p0, sal_b_p0 = _valor_carteira_em(lancs_ev, dt_prev_0, False)
                         _, sal_l_p0 = _valor_carteira_em(lancs_ev, dt_prev_0, True)
                         prev_inicial_ev = (ap_p0, sal_b_p0 - ap_p0, sal_l_p0 - ap_p0)
+                        prev_divs_ev = _divs_acum_ate(dt_prev_0)
                         if tipo_ev == "Todos os tipos":
                             prev_fgts_ev = _fgts_no_mes(fgts_hist_ev, mes_prev_0.strftime("%Y-%m"), val_fgts_cfg, mes_atual_ym_ev)
 
                     labels_mes, vals_aplicado, vals_ganho_bru, vals_ganho_liq, fgts_por_mes_ev = [], [], [], [], []
+                    divs_bru_ev, divs_liq_ev = [], []
                     for mes in pd.period_range(mes_ini, mes_atual, freq="M"):
                         dt_m = hoje_norm_dt if mes == mes_atual else mes.end_time.normalize()
                         ap_m, sal_bru_m = _valor_carteira_em(lancs_ev, dt_m, False)
                         _, sal_liq_m = _valor_carteira_em(lancs_ev, dt_m, True)
+                        db_m, dl_m = _divs_acum_ate(dt_m)
                         labels_mes.append(mes.strftime("%m/%y"))
                         vals_aplicado.append(ap_m)
                         vals_ganho_bru.append(sal_bru_m - ap_m)
                         vals_ganho_liq.append(sal_liq_m - ap_m)
+                        divs_bru_ev.append(db_m)
+                        divs_liq_ev.append(dl_m)
                         if tipo_ev == "Todos os tipos":
                             fgts_por_mes_ev.append(_fgts_no_mes(fgts_hist_ev, mes.strftime("%Y-%m"), val_fgts_cfg, mes_atual_ym_ev))
                     vals_ganho = vals_ganho_liq if descontar_ir_cart else vals_ganho_bru
@@ -21279,6 +21320,9 @@ with tab3:
                             prev_inicial=prev_inicial_ev,
                             fgts_por_mes=fgts_por_mes_ev if tipo_ev == "Todos os tipos" else None,
                             prev_fgts_0=prev_fgts_ev,
+                            divs_bruto=divs_bru_ev,
+                            divs_liq=divs_liq_ev,
+                            prev_divs_0=prev_divs_ev,
                         ),
                         unsafe_allow_html=True,
                     )

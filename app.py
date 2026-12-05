@@ -13048,7 +13048,7 @@ def html_grafico_evolucao(
     slot = (W - ML - MR) / n
     larg = min(40.0, slot * 0.72)
     passo_lb = max(1, math.ceil(n / 18))
-    tw = 258
+    tw = 336
     tooltips = []
     if float(fgts) > 0.0 and float(cartao) > 0.0:
         lbl_aj = "Com FGTS (- Cartão)"
@@ -13057,15 +13057,21 @@ def html_grafico_evolucao(
     else:
         lbl_aj = "Patrim. (- Cartão)"
 
-    def _fmt_delta_svg(dv: float | None, sufixo: str) -> tuple[str, str]:
+    def _fmt_delta_svg(dv: float | None, base_pct: float | None, sufixo: str) -> tuple[str, str]:
         if dv is None:
             return "#9ea0a8", "— (1º mês)"
         rnd = round(float(dv), 2)
+        pct_txt = ""
+        if base_pct is not None and abs(float(base_pct)) > 0.01:
+            pct = (float(dv) / float(base_pct)) * 100.0
+            pct_rnd = round(pct, 2)
+            s_p = "+" if pct_rnd > 0 else ("-" if pct_rnd < 0 else "")
+            pct_txt = f" ({s_p}{fmt_num(abs(pct), 2)}%)"
         if rnd > 0:
-            return "#2fe6b5", f"▲ +R$ {fmt_num(abs(dv))} {sufixo}"
+            return "#2fe6b5", f"▲ +R$ {fmt_num(abs(dv))}{pct_txt} {sufixo}".strip()
         if rnd < 0:
-            return "#ff6b6b", f"▼ -R$ {fmt_num(abs(dv))} {sufixo}"
-        return "#9ea0a8", f"R$ 0,00 {sufixo}"
+            return "#ff6b6b", f"▼ -R$ {fmt_num(abs(dv))}{pct_txt} {sufixo}".strip()
+        return "#9ea0a8", f"R$ 0,00{pct_txt} {sufixo}".strip()
 
     for i, (lb, a, g, gb, gl) in enumerate(zip(labels, aplicado, ganho, ganho_bruto, ganho_liq)):
         cx = ML + slot * (i + 0.5)
@@ -13102,28 +13108,34 @@ def html_grafico_evolucao(
             ap_ant = gb_ant = gl_ant = 0.0
             tem_ant = False
 
-        dif_pat_b = ((a + gb) - (ap_ant + gb_ant)) if tem_ant else None
-        dif_pat_l = ((a + gl) - (ap_ant + gl_ant)) if tem_ant else None
+        pat_b_ant = ap_ant + gb_ant
+        pat_l_ant = ap_ant + gl_ant
+        aporte_mes = max(0.0, a - ap_ant)
+        base_gn_b = (pat_b_ant + aporte_mes) if pat_b_ant > 0.01 else a
+        base_gn_l = (pat_l_ant + aporte_mes) if pat_l_ant > 0.01 else a
+
+        dif_pat_b = ((a + gb) - pat_b_ant) if tem_ant else None
+        dif_pat_l = ((a + gl) - pat_l_ant) if tem_ant else None
         dif_gn_b = (gb - gb_ant) if tem_ant else None
         dif_gn_l = (gl - gl_ant) if tem_ant else None
 
         linhas = [
-            ("Patrimônio", "#34498f", a + gb, a + gl, dif_pat_b, dif_pat_l, "vs ant."),
-            ("Valor aplicado", cor_ap, a, a, None, None, ""),
-            ("Ganho de Capital", cor_gn, gb, gl, dif_gn_b, dif_gn_l, "no mês"),
+            ("Patrimônio", "#34498f", a + gb, a + gl, dif_pat_b, dif_pat_l, pat_b_ant, pat_l_ant, "vs ant."),
+            ("Valor aplicado", cor_ap, a, a, None, None, None, None, ""),
+            ("Ganho de Capital", cor_gn, gb, gl, dif_gn_b, dif_gn_l, base_gn_b, base_gn_l, "no mês"),
         ]
         if extra_aj:
             linhas.append((
                 lbl_aj, cor_aj,
                 max(0.0, a + gb + float(fgts) - float(cartao)),
                 max(0.0, a + gl + float(fgts) - float(cartao)),
-                None, None, "",
+                None, None, None, None, "",
             ))
 
-        th = 58 + sum((43 if (suf and tem_ant) else 31) for _, _, _, _, _, _, suf in linhas) + 8
+        th = 58 + sum((43 if (suf and tem_ant) else 31) for _, _, _, _, _, _, _, _, suf in linhas) + 8
         # balão à esquerda da barra; se não couber, à direita
         tx = cx - tw - 12 if cx - tw - 12 >= 2 else min(cx + 12, W - tw - 2)
-        c1, c2 = tx + 14, tx + 138
+        c1, c2 = tx + 14, tx + 174
         tip = [
             f"<rect x='{tx:.1f}' y='{MT}' width='{tw}' height='{th}' rx='9' fill='#111219' style='filter:drop-shadow(0 5px 10px rgba(0,0,0,.55));'/>",
             f"<text x='{c1:.1f}' y='{MT + 21}' font-size='13' font-weight='700' fill='#fff'>{lb}</text>",
@@ -13131,17 +13143,17 @@ def html_grafico_evolucao(
             f"<text x='{c2:.1f}' y='{MT + 40}' font-size='10' font-weight='700' fill='#60a5fa'>LÍQUIDO</text>",
         ]
         ly = MT + 58
-        for nome, cor_q, vb, vl, db, dl, suf in linhas:
-            for cx_col, valor, dv in ((c1, vb, db), (c2, vl, dl)):
+        for nome, cor_q, vb, vl, db, dl, bb, bl_base, suf in linhas:
+            for cx_col, valor, dv, b_pct in ((c1, vb, db, bb), (c2, vl, dl, bl_base)):
                 tip.append(
                     f"<rect x='{cx_col:.1f}' y='{ly - 8}' width='9' height='9' rx='1.5' fill='{cor_q}'/>"
                     f"<text x='{cx_col + 15:.1f}' y='{ly}' font-size='10' fill='#c4c6ce'>{nome}</text>"
                     f"<text x='{cx_col:.1f}' y='{ly + 15}' font-size='11.5' font-weight='700' fill='#fff'>{_brl_sinal(valor)}</text>"
                 )
                 if suf and tem_ant:
-                    cor_d, txt_d = _fmt_delta_svg(dv, suf)
+                    cor_d, txt_d = _fmt_delta_svg(dv, b_pct, suf)
                     tip.append(
-                        f"<text x='{cx_col:.1f}' y='{ly + 28}' font-size='9.5' font-weight='600' fill='{cor_d}'>{txt_d}</text>"
+                        f"<text x='{cx_col:.1f}' y='{ly + 28}' font-size='9' font-weight='600' fill='{cor_d}'>{txt_d}</text>"
                     )
             ly += 43 if (suf and tem_ant) else 31
         tooltips.append(

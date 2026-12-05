@@ -13264,7 +13264,7 @@ def html_grafico_evolucao(
         th = 58 + sum(((43 if (suf and tem_ant) else 31) + (28 if sub_det else 0)) for _, _, _, _, _, _, _, _, suf, sub_det in linhas) + 8
         # balão à esquerda da barra; se não couber, à direita
         tx = cx - tw - 12 if cx - tw - 12 >= 2 else min(cx + 12, W - tw - 2)
-        c1, c2 = tx + 14, tx + 204
+        c1, c2 = tx + 14, tx + 202
         tip = [
             f"<rect x='{tx:.1f}' y='{MT}' width='{tw}' height='{th}' rx='9' fill='#111219' style='filter:drop-shadow(0 5px 10px rgba(0,0,0,.55));'/>",
             f"<text x='{c1:.1f}' y='{MT + 21}' font-size='13' font-weight='700' fill='#fff'>{lb}</text>",
@@ -13290,8 +13290,8 @@ def html_grafico_evolucao(
                     cor_gc = "#2fe6b5" if round(gc_v, 2) >= 0 else "#ff6b6b"
                     tip.append(
                         f"<line x1='{cx_col + 2:.1f}' x2='{cx_col + 2:.1f}' y1='{y_sub - 9}' y2='{y_sub + 15}' stroke='rgba(148,163,184,0.35)' stroke-width='1.4'/>"
-                        f"<text x='{cx_col + 8:.1f}' y='{y_sub}' font-size='9.5' fill='#9ea0a8'>Ganho de Capital: <tspan font-weight='700' fill='{cor_gc}'>{_brl_sinal(gc_v)}</tspan></text>"
-                        f"<text x='{cx_col + 8:.1f}' y='{y_sub + 13}' font-size='9.5' fill='#9ea0a8'>Dividendos Recebidos: <tspan font-weight='700' fill='#e2e8f0'>R$ {fmt_num(dv_v)}</tspan></text>"
+                        f"<text x='{cx_col + 6:.1f}' y='{y_sub}' font-size='9' fill='#9ea0a8'>Ganho de Capital: <tspan font-weight='700' fill='{cor_gc}'>{_brl_sinal(gc_v)}</tspan></text>"
+                        f"<text x='{cx_col + 6:.1f}' y='{y_sub + 13}' font-size='9' fill='#9ea0a8'>Dividendos Recebidos: <tspan font-weight='700' fill='#e2e8f0'>R$ {fmt_num(dv_v)}</tspan></text>"
                     )
             ly += (43 if (suf and tem_ant) else 31) + (28 if sub_det else 0)
         tooltips.append(

@@ -4569,14 +4569,17 @@ def _calc_impostos_renda_fixa(ganho_bruto: float, dias_corridos: int) -> tuple[f
 
 
 def _ttl_serie_diaria_bcb(serie: pd.Series, agora_brt: datetime) -> float | None:
-    """Se o último dia útil anterior ainda não saiu no BCB, usa TTL curto de manhã (20 min) para capturar a atualização."""
+    """Se o último dia útil anterior ainda não saiu no BCB, usa TTL curto (e não prende série incompleta em cache)."""
     if serie is None or serie.empty:
-        return 600.0
+        return 300.0
     ult_util_esp = agora_brt.date() - timedelta(days=1)
     while ult_util_esp.weekday() >= 5:
         ult_util_esp -= timedelta(days=1)
-    if serie.index.max().date() >= ult_util_esp:
+    max_dt = serie.index.max().date()
+    if max_dt >= ult_util_esp:
         return None
+    if (ult_util_esp - max_dt).days > 7:
+        return 300.0
     return 1200.0 if agora_brt.hour < 14 else 14400.0
 
 
@@ -4584,52 +4587,22 @@ def buscar_historico_selic_bcb() -> tuple[pd.Series, float | None]:
     """Retorna (serie_selic_diaria_pct, selic_anual_atual_pct) via API SGS do Banco Central."""
     agora_brt = datetime.now(BRT)
     hoje_brt = agora_brt.date()
-    cache_k = hoje_brt.isoformat()
+    cache_k = ("selic_v2", hoje_brt.isoformat())
     cached = _CACHE_SELIC.get(cache_k)
     if cached is not _CACHE_MISS:
         return cached
 
-    janelas = [
-        (hoje_brt - timedelta(days=365 * 16 + 30), hoje_brt - timedelta(days=365 * 8 + 1)),
-        (hoje_brt - timedelta(days=365 * 8), hoje_brt),
-    ]
-
-    def _baixar_serie_sgs(cod_serie: int) -> pd.Series:
-        def _jan(par):
-            d_ini, d_fim = par
-            try:
-                url = (
-                    f"https://api.bcb.gov.br/dados/serie/bcdata.sgs.{cod_serie}/dados"
-                    f"?formato=json&dataInicial={d_ini.strftime('%d/%m/%Y')}&dataFinal={d_fim.strftime('%d/%m/%Y')}"
-                )
-                with _get_http_session().get(url, headers=HEADERS, timeout=12) as resp:
-                    if resp.status_code == 200:
-                        js = resp.json()
-                        if isinstance(js, list):
-                            return js
-            except Exception:
-                pass
-            return []
-
-        regs = []
-        with ThreadPoolExecutor(max_workers=len(janelas)) as ex_sgs:
-            for lote_j in ex_sgs.map(_jan, janelas):
-                regs.extend(lote_j)
-        if not regs:
-            return pd.Series(dtype=float)
-        df_s = pd.DataFrame(regs)
-        if not {"data", "valor"}.issubset(df_s.columns):
-            return pd.Series(dtype=float)
-        df_s["dt"] = pd.to_datetime(df_s["data"], format="%d/%m/%Y", errors="coerce")
-        df_s["val"] = pd.to_numeric(df_s["valor"], errors="coerce")
-        df_s = df_s.dropna(subset=["dt", "val"]).drop_duplicates(subset=["dt"]).sort_values("dt")
-        if df_s.empty:
-            return pd.Series(dtype=float)
-        return pd.Series(df_s["val"].values, index=pd.DatetimeIndex(df_s["dt"]))
-
-    serie = _baixar_serie_sgs(11)
-    if serie.empty:
-        serie = _baixar_serie_sgs(12)
+    serie = _baixar_serie_sgs_bcb(11, anos=16)
+    corte_rec = hoje_brt - timedelta(days=10)
+    if serie.empty or serie.index.max().date() < corte_rec:
+        s_12 = _baixar_serie_sgs_bcb(12, anos=16)
+        if not s_12.empty:
+            if serie.empty:
+                serie = s_12
+            else:
+                s_12_falt = s_12[s_12.index > serie.index.max()]
+                if not s_12_falt.empty:
+                    serie = pd.concat([serie, s_12_falt]).sort_index()
 
     selic_aa = None
     for cod_aa in (1178, 432):
@@ -4638,11 +4611,11 @@ def buscar_historico_selic_bcb() -> tuple[pd.Series, float | None]:
                 f"https://api.bcb.gov.br/dados/serie/bcdata.sgs.{cod_aa}/dados"
                 f"?formato=json&dataInicial={(hoje_brt - timedelta(days=30)).strftime('%d/%m/%Y')}&dataFinal={hoje_brt.strftime('%d/%m/%Y')}"
             )
-            with _get_http_session().get(url_aa, headers=HEADERS, timeout=8) as resp_aa:
+            with _get_http_session().get(url_aa, headers=HEADERS, timeout=10) as resp_aa:
                 if resp_aa.status_code == 200:
                     arr_aa = resp_aa.json()
                     if isinstance(arr_aa, list) and arr_aa:
-                        v_aa = float(arr_aa[-1]["valor"])
+                        v_aa = float(str(arr_aa[-1]["valor"]).replace(",", "."))
                         if v_aa > 0:
                             selic_aa = v_aa
                             break
@@ -4660,45 +4633,72 @@ def buscar_historico_selic_bcb() -> tuple[pd.Series, float | None]:
 
 def _baixar_serie_sgs_bcb(cod_serie: int, anos: int = 16) -> pd.Series:
     hoje_brt = datetime.now(BRT).date()
-    if anos > 8:
-        meio = anos // 2
-        janelas = [
-            (hoje_brt - timedelta(days=365 * anos + 30), hoje_brt - timedelta(days=365 * meio + 1)),
-            (hoje_brt - timedelta(days=365 * meio), hoje_brt),
-        ]
+    dt_ini_tot = hoje_brt - timedelta(days=365 * anos + 30)
+    if anos > 3:
+        step_dias = 365 * 3
+        janelas: list[tuple[date, date]] = []
+        cur_fim = hoje_brt
+        while cur_fim >= dt_ini_tot:
+            cur_ini = max(dt_ini_tot, cur_fim - timedelta(days=step_dias - 1))
+            janelas.append((cur_ini, cur_fim))
+            cur_fim = cur_ini - timedelta(days=1)
+        janelas.reverse()
     else:
-        janelas = [(hoje_brt - timedelta(days=365 * anos + 30), hoje_brt)]
-    def _jan_bcb(par):
-        d_ini, d_fim = par
-        try:
-            url = (
-                f"https://api.bcb.gov.br/dados/serie/bcdata.sgs.{cod_serie}/dados"
-                f"?formato=json&dataInicial={d_ini.strftime('%d/%m/%Y')}&dataFinal={d_fim.strftime('%d/%m/%Y')}"
-            )
-            with _get_http_session().get(url, headers=HEADERS, timeout=12) as resp:
-                if resp.status_code == 200:
-                    js = resp.json()
-                    if isinstance(js, list):
-                        return js
-        except Exception:
-            pass
-        return []
+        janelas = [(dt_ini_tot, hoje_brt)]
 
-    regs = []
+    def _jan_bcb(par: tuple[date, date]) -> tuple[list, bool]:
+        d_ini, d_fim = par
+        url = (
+            f"https://api.bcb.gov.br/dados/serie/bcdata.sgs.{cod_serie}/dados"
+            f"?formato=json&dataInicial={d_ini.strftime('%d/%m/%Y')}&dataFinal={d_fim.strftime('%d/%m/%Y')}"
+        )
+        for tent in range(2):
+            try:
+                with _get_http_session().get(url, headers=HEADERS, timeout=18) as resp:
+                    if resp.status_code == 200:
+                        js = resp.json()
+                        if isinstance(js, list):
+                            return js, True
+            except Exception:
+                pass
+            if tent == 0:
+                time.sleep(0.6)
+        return [], False
+
+    regs: list = []
+    falhas: list[tuple[date, date]] = []
     if len(janelas) > 1:
-        with ThreadPoolExecutor(max_workers=len(janelas)) as ex_bcb:
-            for lote_b in ex_bcb.map(_jan_bcb, janelas):
-                regs.extend(lote_b)
+        with ThreadPoolExecutor(max_workers=min(3, len(janelas))) as ex_bcb:
+            for par_b, (lote_b, ok_b) in zip(janelas, ex_bcb.map(_jan_bcb, janelas)):
+                if ok_b:
+                    regs.extend(lote_b)
+                else:
+                    falhas.append(par_b)
     else:
         for par_b in janelas:
-            regs.extend(_jan_bcb(par_b))
+            lote_b, ok_b = _jan_bcb(par_b)
+            if ok_b:
+                regs.extend(lote_b)
+            else:
+                falhas.append(par_b)
+
+    # Reconsulta em pedaços de 1 ano caso alguma janela (principalmente a mais recente) tenha falhado
+    for d_f_ini, d_f_fim in falhas:
+        c_fim = d_f_fim
+        while c_fim >= d_f_ini:
+            c_ini = max(d_f_ini, c_fim - timedelta(days=364))
+            lote_r, ok_r = _jan_bcb((c_ini, c_fim))
+            if ok_r:
+                regs.extend(lote_r)
+            c_fim = c_ini - timedelta(days=1)
+
     if not regs:
         return pd.Series(dtype=float)
     df_s = pd.DataFrame(regs)
     if not {"data", "valor"}.issubset(df_s.columns):
         return pd.Series(dtype=float)
     df_s["dt"] = pd.to_datetime(df_s["data"], format="%d/%m/%Y", errors="coerce")
-    df_s["val"] = pd.to_numeric(df_s["valor"], errors="coerce")
+    df_s["val"] = pd.to_numeric(df_s["valor"].astype(str).str.replace(",", ".", regex=False), errors="coerce")
     df_s = df_s.dropna(subset=["dt", "val"]).drop_duplicates(subset=["dt"]).sort_values("dt")
     if df_s.empty:
         return pd.Series(dtype=float)
@@ -4708,7 +4708,7 @@ def buscar_historico_cdi_bcb() -> tuple[pd.Series, float | None]:
     """Retorna (serie_cdi_diaria_pct, cdi_anual_atual_pct) via API SGS do Banco Central."""
     agora_brt = datetime.now(BRT)
     hoje_brt = agora_brt.date()
-    cache_k = ("cdi", hoje_brt.isoformat())
+    cache_k = ("cdi_v2", hoje_brt.isoformat())
     cached = _CACHE_SELIC.get(cache_k)
     if cached is not _CACHE_MISS:
         return cached
@@ -4720,25 +4720,50 @@ def buscar_historico_cdi_bcb() -> tuple[pd.Series, float | None]:
             "https://api.bcb.gov.br/dados/serie/bcdata.sgs.4389/dados"
             f"?formato=json&dataInicial={(hoje_brt - timedelta(days=30)).strftime('%d/%m/%Y')}&dataFinal={hoje_brt.strftime('%d/%m/%Y')}"
         )
-        with _get_http_session().get(url_aa, headers=HEADERS, timeout=8) as resp_aa:
+        with _get_http_session().get(url_aa, headers=HEADERS, timeout=10) as resp_aa:
             if resp_aa.status_code == 200:
                 arr_aa = resp_aa.json()
                 if isinstance(arr_aa, list) and arr_aa:
-                    v_aa = float(arr_aa[-1]["valor"])
+                    v_aa = float(str(arr_aa[-1]["valor"]).replace(",", "."))
                     if v_aa > 0:
                         cdi_aa = v_aa
     except Exception:
         pass
 
-    if serie_cdi.empty:
+    corte_rec = hoje_brt - timedelta(days=10)
+    if serie_cdi.empty or serie_cdi.index.max().date() < corte_rec:
+        s_cdi_rec = _baixar_serie_sgs_bcb(12, anos=2)
+        if not s_cdi_rec.empty:
+            if serie_cdi.empty:
+                serie_cdi = s_cdi_rec
+            else:
+                s_comb = pd.concat([serie_cdi, s_cdi_rec])
+                serie_cdi = s_comb[~s_comb.index.duplicated(keep="last")].sort_index()
+
+    if serie_cdi.empty or serie_cdi.index.max().date() < corte_rec:
         s_sel, sel_aa = buscar_historico_selic_bcb()
-        serie_cdi = s_sel
+        if not s_sel.empty:
+            if serie_cdi.empty:
+                serie_cdi = s_sel
+            else:
+                s_sel_falt = s_sel[s_sel.index > serie_cdi.index.max()]
+                if not s_sel_falt.empty:
+                    serie_cdi = pd.concat([serie_cdi, s_sel_falt]).sort_index()
         if cdi_aa is None and sel_aa:
             cdi_aa = max(0.0, float(sel_aa) - 0.10)
     elif cdi_aa is None:
         r_ult = float(serie_cdi.iloc[-1]) / 100.0
         if r_ult > 0:
             cdi_aa = ((1.0 + r_ult) ** 252.0 - 1.0) * 100.0
+        else:
+            _, sel_aa = buscar_historico_selic_bcb()
+            if sel_aa:
+                cdi_aa = max(0.0, float(sel_aa) - 0.10)
+
+    if cdi_aa is None:
+        _, sel_aa = buscar_historico_selic_bcb()
+        if sel_aa:
+            cdi_aa = max(0.0, float(sel_aa) - 0.10)
 
     res = (serie_cdi, cdi_aa)
     _CACHE_SELIC.set(cache_k, res, ttl=_ttl_serie_diaria_bcb(serie_cdi, agora_brt))
@@ -5449,7 +5474,12 @@ def _contar_dias_uteis_aprox(d_ini: date, d_fim: date, serie_cdi: pd.Series | No
     for off in range(resto):
         if (wd + off) % 7 < 5:
             uteis += 1
-    return max(0, uteis)
+    feriados = 0
+    for ano in range(d_ini.year, d_fim.year + 1):
+        for f_dt in _feriados_b3_ano(ano):
+            if d_ini <= f_dt < d_fim and f_dt.weekday() < 5:
+                feriados += 1
+    return max(0, uteis - feriados)
 
 def consolidar_lotes_rf(lancamentos: list[dict], dt_limite: pd.Timestamp | None = None) -> list[dict]:
     """Consolida lançamentos de Renda Fixa em lotes ativos (FIFO) até dt_limite."""
@@ -5609,20 +5639,28 @@ def _valorizar_lote_rf(
 
     if idx_code == "CDI":
         pct_cdi = max(0.0, taxa) / 100.0
-        if not serie_cdi.empty:
-            sub = serie_cdi[(serie_cdi.index >= dt_ini) & (serie_cdi.index < dt_fim)]
-            if not sub.empty:
-                fator = float((1.0 + (sub / 100.0) * pct_cdi).prod())
+        sub = serie_cdi[(serie_cdi.index >= dt_ini) & (serie_cdi.index < dt_fim)] if not serie_cdi.empty else pd.Series(dtype=float)
+        if not sub.empty:
+            fator = float((1.0 + (sub / 100.0) * pct_cdi).prod())
+            dt_max_cdi = serie_cdi.index.max().normalize()
+            if cdi_aa and cdi_aa > 0 and dt_fim > dt_max_cdi and (dt_fim - dt_max_cdi).days > 5:
+                du_rest = _contar_dias_uteis_aprox((dt_max_cdi + timedelta(days=1)).date(), dt_fim.date())
+                if du_rest > 0:
+                    fator *= (1.0 + (cdi_aa / 100.0) * pct_cdi) ** (du_rest / 252.0)
         elif cdi_aa and cdi_aa > 0:
             du = _contar_dias_uteis_aprox(dt_ini.date(), dt_fim.date())
             fator = (1.0 + (cdi_aa / 100.0) * pct_cdi) ** (du / 252.0)
     elif idx_code == "CDI+":
         spread_aa = max(0.0, taxa) / 100.0
         fator_dia_sp = (1.0 + spread_aa) ** (1.0 / 252.0)
-        if not serie_cdi.empty:
-            sub = serie_cdi[(serie_cdi.index >= dt_ini) & (serie_cdi.index < dt_fim)]
-            if not sub.empty:
-                fator = float(((1.0 + (sub / 100.0)) * fator_dia_sp).prod())
+        sub = serie_cdi[(serie_cdi.index >= dt_ini) & (serie_cdi.index < dt_fim)] if not serie_cdi.empty else pd.Series(dtype=float)
+        if not sub.empty:
+            fator = float(((1.0 + (sub / 100.0)) * fator_dia_sp).prod())
+            dt_max_cdi = serie_cdi.index.max().normalize()
+            if cdi_aa and cdi_aa > 0 and dt_fim > dt_max_cdi and (dt_fim - dt_max_cdi).days > 5:
+                du_rest = _contar_dias_uteis_aprox((dt_max_cdi + timedelta(days=1)).date(), dt_fim.date())
+                if du_rest > 0:
+                    fator *= ((1.0 + cdi_aa / 100.0) * (1.0 + spread_aa)) ** (du_rest / 252.0)
         elif cdi_aa and cdi_aa > 0:
             du = _contar_dias_uteis_aprox(dt_ini.date(), dt_fim.date())
             fator = ((1.0 + cdi_aa / 100.0) * (1.0 + spread_aa)) ** (du / 252.0)
@@ -5648,8 +5686,9 @@ def _valorizar_lote_rf(
         fator = fator_ipca * fator_juros
 
     valor_bruto = val_ap * fator
-    if taxa <= 0.0 and float(lote.get("valor_atual_ref") or 0.0) > 0.0 and dt_fim >= pd.Timestamp.now().tz_localize(None).normalize():
-        valor_bruto = float(lote["valor_atual_ref"])
+    val_ref_ext = float(lote.get("valor_atual_ref") or 0.0)
+    if (taxa <= 0.0 or (fator <= 1.0 + 1e-12 and val_ref_ext > val_ap)) and val_ref_ext > 0.0 and dt_fim >= pd.Timestamp.now().tz_localize(None).normalize():
+        valor_bruto = val_ref_ext
 
     _inst_key = str(lote.get("instituicao") or "").strip().lower().replace(" ", "")
     _regra_bk = _REGRA_ARRED_RF_BANCO.get(_inst_key, {})
@@ -5676,7 +5715,11 @@ def _valorizar_lote_rf(
         imp_tot = iof_v + ir_v
         valor_liq = round(max(0.0, valor_bruto - imp_tot), 2)
     ganho_liq = valor_liq - val_ap
+    if abs(ganho_liq) < 1e-9:
+        ganho_liq = 0.0
     rent_liq = ((valor_liq / val_ap) - 1.0) * 100.0 if val_ap > 0.0 else 0.0
+    if abs(rent_liq) < 1e-9:
+        rent_liq = 0.0
     return {
         "valor_aplicado": val_ap,
         "valor_bruto": valor_bruto,
@@ -5724,6 +5767,8 @@ def _cdi_real_carteira_rf(itens: list[dict], dt_ref: pd.Timestamp, serie_cdi: pd
         else:
             hi = mid
     r_real = (lo + hi) / 2.0
+    if abs(r_real) < 1e-9:
+        r_real = 0.0
     pct_cdi = None
     # % do CDI medido contra o CDI que realmente correu em cada período (o CDI mudou ao longo do tempo)
     if serie_cdi is not None and not serie_cdi.empty:
@@ -5733,11 +5778,14 @@ def _cdi_real_carteira_rf(itens: list[dict], dt_ref: pd.Timestamp, serie_cdi: pd
             br = float(it.get("valor_bruto") or 0.0)
             if ap <= 0.0 or br <= 0.0:
                 continue
+            du_it = _contar_dias_uteis_aprox(pd.Timestamp(it["data"]).date(), dt_ref.date(), serie_cdi)
+            if du_it <= 0:
+                continue
             dt_i = pd.Timestamp(it["data"]).normalize()
             sub = serie_cdi[(serie_cdi.index >= dt_i) & (serie_cdi.index < dt_ref.normalize())]
             if not sub.empty:
                 subs.append((ap, (sub / 100.0).to_numpy(dtype=float)))
-        if subs:
+        if len(subs) == len(base):
             def _soma_p(pc: float) -> float:
                 return sum(a * float((1.0 + c * pc).prod()) for a, c in subs)
             alvo_p = sum(b for _, b, _ in base)
@@ -5752,6 +5800,8 @@ def _cdi_real_carteira_rf(itens: list[dict], dt_ref: pd.Timestamp, serie_cdi: pd
                 pct_cdi = (lo_p + hi_p) / 2.0 * 100.0
     if pct_cdi is None and cdi_aa and cdi_aa > 0:
         pct_cdi = math.log1p(r_real) / math.log1p(cdi_aa / 100.0) * 100.0
+    if pct_cdi is not None and abs(pct_cdi) < 1e-9:
+        pct_cdi = 0.0
     return r_real * 100.0, pct_cdi
 
 
@@ -13322,6 +13372,8 @@ def html_card_secao_carteira(
         )
     diff_val = float(valor) - float(investido)
     diff_pct = ((float(valor) / float(investido)) - 1.0) * 100.0 if investido > 0 else 0.0
+    if round(diff_pct, 2) == 0:
+        diff_pct = 0.0
     d_rnd = round(diff_val, 2)
     cor_d = "#22c55e" if d_rnd > 0 else ("#ef4444" if d_rnd < 0 else "#cbd5e1")
     sinal_d = "+" if d_rnd > 0 else ("-" if d_rnd < 0 else "")
@@ -13331,6 +13383,8 @@ def html_card_secao_carteira(
     def _dif_txt_bl(v_atual: float) -> tuple[str, str]:
         dv = float(v_atual) - float(investido)
         dp = ((float(v_atual) / float(investido)) - 1.0) * 100.0 if investido > 0 else 0.0
+        if round(dp, 2) == 0:
+            dp = 0.0
         c = "#22c55e" if round(dv, 2) > 0 else ("#ef4444" if round(dv, 2) < 0 else "#cbd5e1")
         sg = "+" if round(dv, 2) > 0 else ("-" if round(dv, 2) < 0 else "")
         sgp = "+" if round(dp, 2) > 0 else ""
@@ -13347,10 +13401,11 @@ def html_card_secao_carteira(
             f"<span class='cart-sec-stat-val' style='color:{cor_d};'>{diff_txt}</span>"
             "</div>"
         )
+        rent_ex = 0.0 if round(rent_pct, 2) == 0 else rent_pct
         bloco_rent = (
             f"<div class='cart-sec-stat' title='{dica_rent_sec}'>"
             "<span class='cart-sec-stat-lbl'>Rentabilidade ⓘ</span>"
-            f"<span class='cart-sec-pill' style='background:{bg}; color:{fg}; border:1px solid {bd};'>{fmt_num(rent_pct, 2)}% {seta}</span>"
+            f"<span class='cart-sec-pill' style='background:{bg}; color:{fg}; border:1px solid {bd};'>{fmt_num(rent_ex, 2)}% {seta}</span>"
             "</div>"
         )
     else:
@@ -13364,6 +13419,7 @@ def html_card_secao_carteira(
                 bg_, fg_, bd_, st_ = "rgba(239,68,68,0.18)", "#f87171", "rgba(239,68,68,0.42)", "↘"
             else:
                 bg_, fg_, bd_, st_ = "rgba(148,163,184,0.14)", "#cbd5e1", "rgba(148,163,184,0.34)", "—"
+                rv = 0.0
             return (
                 f"<span class='cart-sec-pill' style='background:{bg_}; color:{fg_}; border:1px solid {bd_}; margin-right:4px;'>"
                 f"{rotulo} {fmt_num(rv, 2)}% {st_}</span>"
@@ -16008,10 +16064,10 @@ with st.sidebar:
         if tks_atu_filt:
             for c_mem in (_CACHE_YF, _CACHE_YF_LEVE, _CACHE_I10, _CACHE_FUND_DET, _CACHE_DIVS_AT, _CACHE_DIVS_CART):
                 c_mem.delete_keys(tks_atu_filt)
-            for c_p in (_CACHE_OHLCV, _CACHE_I10_CHART):
+            for c_p in (_CACHE_OHLCV, _CACHE_I10_CHART, _CACHE_SELIC):
                 c_p.clear()
         else:
-            for c_mem in (_CACHE_YF, _CACHE_YF_LEVE, _CACHE_I10, _CACHE_FUND_DET, _CACHE_OHLCV, _CACHE_I10_CHART, _CACHE_DIVS_AT, _CACHE_DIVS_CART):
+            for c_mem in (_CACHE_YF, _CACHE_YF_LEVE, _CACHE_I10, _CACHE_FUND_DET, _CACHE_OHLCV, _CACHE_I10_CHART, _CACHE_DIVS_AT, _CACHE_DIVS_CART, _CACHE_SELIC):
                 c_mem.clear()
         if st.session_state.get("_cob_setor_baixa"):
             _ESTADO["setores"]["proxima_tentativa"] = 0.0
@@ -22166,7 +22222,7 @@ with tab3:
                         f"<td><strong>R$ {fmt_num(rf['valor_aplicado'])}</strong></td>"
                         f"<td><strong>R$ {fmt_num(rf['valor_bruto'])}</strong><br><small style='color:#22c55e;'>+R$ {fmt_num(rf['ganho_bruto'])}</small></td>"
                         f"<td>{imp_rf_cel}</td>"
-                        f"<td><strong style='color:#22c55e;'>R$ {fmt_num(val_rf_row)}</strong><br><small style='color:{_cor_sinal_cart(ganho_rf_row)}; font-weight:600;'>{_brl_dif_cart(ganho_rf_row)} ({rent_rf_row:+.2f}%)</small><br><small>Peso {fmt_num(pct_cart_rf, 1)}%</small></td>"
+                        f"<td><strong style='color:#22c55e;'>R$ {fmt_num(val_rf_row)}</strong><br><small style='color:{_cor_sinal_cart(ganho_rf_row)}; font-weight:600;'>{_brl_dif_cart(ganho_rf_row)} ({(0.0 if round(rent_rf_row, 2) == 0 else rent_rf_row):+.2f}%)</small><br><small>Peso {fmt_num(pct_cart_rf, 1)}%</small></td>"
                         f"{_td_excluir(rf['ticker'], lanc_idx_rf)}"
                         "</tr>"
                     )

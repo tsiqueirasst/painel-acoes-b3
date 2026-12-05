@@ -12255,8 +12255,9 @@ def partes_faixa_macro_carteira(
         fx_corpo = _corpo("<div class='pc-mbig'>—</div><div class='pc-msub'>Cotação indisponível</div>")
     else:
         v = d.get("var_pct")
+        cor_fx = vermelho if (v is not None and v > 0) else verde
         var_html = (
-            f"<div class='pc-mvar' style='color:{cor(v)};'>{'▲' if v >= 0 else '▼'} {'+' if v >= 0 else '−'}{fmt_num(abs(v))}% no dia</div>"
+            f"<div class='pc-mvar' style='color:{cor_fx};'>{'▲' if v >= 0 else '▼'} {'+' if v >= 0 else '−'}{fmt_num(abs(v))}% no dia</div>"
             if v is not None else "<div class='pc-msub'>Variação indisponível</div>"
         )
         fx_corpo = _corpo(f"<div class='pc-mbig'>R$ {fmt_num(d['valor'], casas_m)}</div>{var_html}")

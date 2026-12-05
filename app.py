@@ -12123,8 +12123,9 @@ def calcular_proventos_a_receber(
 
 
 def calcular_posicao_em(lancs_rv: list[dict], dt_ref: pd.Timestamp) -> dict[str, dict]:
-    ate = [l for l in lancs_rv if pd.to_datetime(l["data"]) <= dt_ref]
-    return consolidar_carteira_por_ativo(ate)
+    dt_lim = dt_ref.normalize()
+    ate = [l for l in lancs_rv if pd.to_datetime(l["data"]).normalize() <= dt_lim]
+    return somar_taxa_b3_no_investido(consolidar_carteira_por_ativo(ate), ate)
 
 
 def calcular_serie_rentabilidade(
@@ -13149,12 +13150,12 @@ def html_grafico_evolucao(
     slot = (W - ML - MR) / n
     larg = min(40.0, slot * 0.72)
     passo_lb = max(1, math.ceil(n / 18))
-    tw = 336
+    tw = 388
     tooltips = []
     if has_fgts_any and float(cartao) > 0.0:
-        lbl_aj = "Com FGTS (- Cartão)"
+        lbl_aj = "Patrimônio com FGTS (- Cartão)"
     elif has_fgts_any:
-        lbl_aj = "Com FGTS"
+        lbl_aj = "Patrimônio com FGTS"
     else:
         lbl_aj = "Patrim. (- Cartão)"
 
@@ -13226,12 +13227,12 @@ def html_grafico_evolucao(
         dif_gn_l = (gl - gl_ant) if tem_ant else None
 
         linhas = [
-            ("Patrimônio", "#34498f", a + gb, a + gl, dif_pat_b, dif_pat_l, pat_b_ant, pat_l_ant, "vs ant."),
+            ("Patrimônio Investido", "#34498f", a + gb, a + gl, dif_pat_b, dif_pat_l, pat_b_ant, pat_l_ant, "vs ant."),
             ("Valor aplicado", cor_ap, a, a, dif_ap, dif_ap, ap_ant, ap_ant, "vs ant."),
             ("Ganho de Capital", cor_gn, gb, gl, dif_gn_b, dif_gn_l, base_gn_b, base_gn_l, "no mês"),
         ]
         if extra_aj:
-            lbl_aj_i = "Com FGTS (- Cartão)" if (fgts_i > 0.0 and cartao_i > 0.0) else ("Com FGTS" if fgts_i > 0.0 else "Patrim. (- Cartão)")
+            lbl_aj_i = "Patrimônio com FGTS (- Cartão)" if (fgts_i > 0.0 and cartao_i > 0.0) else ("Patrimônio com FGTS" if fgts_i > 0.0 else "Patrim. (- Cartão)")
             aj_b = max(0.0, a + gb + net_aj)
             aj_l = max(0.0, a + gl + net_aj)
             aj_b_ant = max(0.0, pat_b_ant + fgts_ant)
@@ -13247,7 +13248,7 @@ def html_grafico_evolucao(
         th = 58 + sum((43 if (suf and tem_ant) else 31) for _, _, _, _, _, _, _, _, suf in linhas) + 8
         # balão à esquerda da barra; se não couber, à direita
         tx = cx - tw - 12 if cx - tw - 12 >= 2 else min(cx + 12, W - tw - 2)
-        c1, c2 = tx + 14, tx + 174
+        c1, c2 = tx + 14, tx + 200
         tip = [
             f"<rect x='{tx:.1f}' y='{MT}' width='{tw}' height='{th}' rx='9' fill='#111219' style='filter:drop-shadow(0 5px 10px rgba(0,0,0,.55));'/>",
             f"<text x='{c1:.1f}' y='{MT + 21}' font-size='13' font-weight='700' fill='#fff'>{lb}</text>",

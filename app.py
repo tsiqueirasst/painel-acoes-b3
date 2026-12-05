@@ -4773,12 +4773,18 @@ def _fetch_google_finance_fx(codigo: str) -> dict | None:
         return None
     soup = None
     try:
-        url_gf = f"https://www.google.com/finance/quote/{cod}-BRL?hl=pt"
-        hdrs_gf = {**HEADERS, "Accept-Language": "pt-BR,pt;q=0.9,en-US;q=0.8"}
+        url_gf = f"https://www.google.com/finance/quote/{cod}-BRL?hl=en"
+        hdrs_gf = {
+            **HEADERS,
+            "Accept-Language": "en-US,en;q=0.9,pt-BR;q=0.8",
+            "Cookie": "CONSENT=YES+cb.20210328-17-p0.en+FX+299; SOCS=CAISHAgBEhJnd3NfMjAyMzA4MTAtMF9SQzIaAmVuIAEaBgiAo_CmBg",
+        }
         with _get_http_session().get(url_gf, headers=hdrs_gf, timeout=5) as resp:
-            if resp.status_code != 200:
+            if resp.status_code != 200 or "consent.google" in str(resp.url or "").lower():
                 return None
             html_gf = resp.text
+        if "before you continue" in html_gf[:6000].lower():
+            return None
         soup = BeautifulSoup(html_gf, "lxml")
         main_el = soup.select_one("main") or soup
 
@@ -4786,37 +4792,18 @@ def _fetch_google_finance_fx(codigo: str) -> dict | None:
         prev_close = None
         pct_direct = None
 
-        m_af = re.search(
-            rf'\["{re.escape(cod)}"\s*,\s*"BRL"\].{{0,260}}?\[(\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)',
-            html_gf,
-        )
-        if m_af:
-            try:
-                lp_af = float(m_af.group(1))
-                chg_af = float(m_af.group(2))
-                pct_af = float(m_af.group(3))
-                if lp_af > 0.0 and abs(chg_af) < lp_af * 0.30 and abs(pct_af) < 30.0:
-                    last_price = lp_af
-                    if (lp_af - chg_af) > 0.0:
-                        prev_close = lp_af - chg_af
-                    pct_direct = pct_af
-            except (TypeError, ValueError):
-                pass
-
         el_px = (
             soup.find(attrs={"data-source": cod, "data-target": "BRL", "data-last-price": True})
             or soup.find(attrs={"data-source": cod, "data-last-price": True})
-            or main_el.select_one("[data-last-price]")
         )
         if el_px:
-            if last_price is None:
-                try:
-                    lp = float(el_px["data-last-price"])
-                    if lp > 0.0:
-                        last_price = lp
-                except (TypeError, ValueError):
-                    pass
-            if prev_close is None and el_px.get("data-previous-close"):
+            try:
+                lp = float(el_px["data-last-price"])
+                if lp > 0.0:
+                    last_price = lp
+            except (TypeError, ValueError):
+                pass
+            if el_px.get("data-previous-close"):
                 try:
                     pc_v = float(el_px["data-previous-close"])
                     if pc_v > 0.0:
@@ -4836,7 +4823,7 @@ def _fetch_google_finance_fx(codigo: str) -> dict | None:
             val_el = row_gf.select_one("div.P6K39c")
             if lbl_el and val_el and prev_close is None:
                 tn = _norm_txt(lbl_el.get_text(" ", strip=True))
-                if any(k in tn for k in ("fechamento anterior", "fech. ant", "previous close", "prev close")):
+                if any(k in tn for k in ("previous close", "prev close", "fechamento anterior", "fech. ant")):
                     v_pc = _parse_gf_num_fx(val_el.get_text(" ", strip=True))
                     if v_pc and v_pc > 0.0:
                         prev_close = v_pc
@@ -4847,7 +4834,7 @@ def _fetch_google_finance_fx(codigo: str) -> dict | None:
             for idx, t in enumerate(txts):
                 if len(t) <= 45 and idx + 1 < len(txts):
                     tn = _norm_txt(t)
-                    if any(k in tn for k in ("fechamento anterior", "fech. ant", "previous close", "prev close")):
+                    if any(k in tn for k in ("previous close", "prev close", "fechamento anterior", "fech. ant")):
                         v_pc = _parse_gf_num_fx(txts[idx + 1])
                         if v_pc and v_pc > 0.0:
                             prev_close = v_pc
@@ -4866,11 +4853,35 @@ def _fetch_google_finance_fx(codigo: str) -> dict | None:
                     txt_p = el_pct.get_text(" ", strip=True)
                     pct_v = _parse_gf_num_fx(txt_p)
                     if pct_v is not None:
-                        if any(k in aria_p for k in ("baixa", "queda", "down", "caiu", "menos")) or "-" in txt_p or "\u2212" in txt_p:
+                        if any(k in aria_p for k in ("down", "baixa", "queda", "caiu", "menos")) or "-" in txt_p or "\u2212" in txt_p:
                             pct_v = -abs(pct_v)
-                        elif any(k in aria_p for k in ("alta", "subiu", "up", "mais")) or "+" in txt_p:
+                        elif any(k in aria_p for k in ("up", "alta", "subiu", "mais")) or "+" in txt_p:
                             pct_v = abs(pct_v)
                         pct_direct = pct_v
+
+        if last_price is None or (prev_close is None and pct_direct is None):
+            m_af = re.search(
+                rf'\["{re.escape(cod)}"\s*,\s*"BRL"\].{{0,260}}?\[(\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)',
+                html_gf,
+            )
+            if m_af:
+                try:
+                    lp_af = float(m_af.group(1))
+                    chg_af = float(m_af.group(2))
+                    pct_af = float(m_af.group(3))
+                    if lp_af > 0.0 and abs(chg_af) < lp_af * 0.30 and abs(pct_af) < 30.0:
+                        if last_price is None:
+                            last_price = lp_af
+                            if (lp_af - chg_af) > 0.0:
+                                prev_close = lp_af - chg_af
+                            pct_direct = pct_af
+                        elif abs(lp_af - last_price) / last_price < 0.02:
+                            if prev_close is None and (lp_af - chg_af) > 0.0:
+                                prev_close = lp_af - chg_af
+                            if pct_direct is None:
+                                pct_direct = pct_af
+                except (TypeError, ValueError):
+                    pass
 
         if last_price and last_price > 0.0:
             var_pct = ((last_price / prev_close) - 1.0) * 100.0 if (prev_close and prev_close > 0.0) else pct_direct
@@ -4883,17 +4894,107 @@ def _fetch_google_finance_fx(codigo: str) -> dict | None:
     return None
 
 
-@st.cache_data(ttl=300, show_spinner=False, max_entries=24)
-def buscar_cotacao_fx_painel(codigo: str, _v: int = 2) -> dict | None:
-    """Cotação MOEDA/BRL com variação do dia (%). Google Finance (Morningstar); Yahoo Finance (live/intraday) e AwesomeAPI como reserva."""
-    cod = str(codigo or "").strip().upper()
-    out = _fetch_google_finance_fx(cod)
-    if out is not None and out.get("valor") and out.get("var_pct") is not None:
-        return out
+def _fetch_dolarapi_fx_lote() -> dict[str, dict]:
+    """Lê cotações em BRL (Investing.com) com fechamento anterior via DolarApi."""
+    out: dict[str, dict] = {}
+    try:
+        with _get_http_session().get("https://br.dolarapi.com/v1/cotacoes", headers=HEADERS, timeout=5) as resp:
+            if resp.status_code != 200:
+                return out
+            arr = resp.json()
+            if not isinstance(arr, list):
+                return out
+            for it in arr:
+                if not isinstance(it, dict):
+                    continue
+                cod = str(it.get("moeda") or "").strip().upper()
+                if not cod:
+                    continue
+                compra = float(it.get("compra") or 0.0)
+                venda = float(it.get("venda") or 0.0)
+                fecho_ant = float(it.get("fechoAnterior") or 0.0)
+                val = (compra + venda) / 2.0 if (compra > 0.0 and venda > 0.0) else (venda if venda > 0.0 else compra)
+                if val > 0.0:
+                    var_pct = ((val / fecho_ant) - 1.0) * 100.0 if fecho_ant > 0.0 else None
+                    out[cod] = {"valor": float(val), "var_pct": float(var_pct) if var_pct is not None else None}
+    except Exception:
+        pass
+    return out
 
-    if out is None or out.get("var_pct") is None:
+
+def _fetch_open_er_brl() -> dict[str, float]:
+    """Lê taxas spot em BRL via ExchangeRate-API (open.er-api.com)."""
+    out: dict[str, float] = {}
+    try:
+        with _get_http_session().get("https://open.er-api.com/v6/latest/BRL", headers=HEADERS, timeout=5) as resp:
+            if resp.status_code != 200:
+                return out
+            js = resp.json()
+            rates = js.get("rates") if isinstance(js, dict) else None
+            if isinstance(rates, dict):
+                for k, v in rates.items():
+                    try:
+                        fv = float(v)
+                        if fv > 0.0:
+                            out[str(k).upper()] = 1.0 / fv
+                    except (TypeError, ValueError):
+                        pass
+    except Exception:
+        pass
+    return out
+
+
+def _fetch_fawaz_brl_com_var() -> dict[str, dict]:
+    """Lê cotações e variação diária via Currency-API (jsDelivr CDN)."""
+    out: dict[str, dict] = {}
+    try:
+        base_u = "https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api"
+        with _get_http_session().get(f"{base_u}@latest/v1/currencies/brl.json", headers=HEADERS, timeout=5) as resp:
+            if resp.status_code != 200:
+                return out
+            js = resp.json()
+        brl_cur = js.get("brl") if isinstance(js, dict) else None
+        if not isinstance(brl_cur, dict):
+            return out
+        brl_prev: dict = {}
         try:
-            tk = yf.Ticker(f"{cod}BRL=X")
+            dt_cur = date.fromisoformat(str(js.get("date") or "")[:10])
+            off_d = 3 if dt_cur.weekday() in (0, 6) else (2 if dt_cur.weekday() == 5 else 1)
+            d_prev = (dt_cur - timedelta(days=off_d)).isoformat()
+            with _get_http_session().get(f"{base_u}@{d_prev}/v1/currencies/brl.json", headers=HEADERS, timeout=4) as r_p:
+                if r_p.status_code == 200:
+                    js_p = r_p.json()
+                    if isinstance(js_p, dict) and isinstance(js_p.get("brl"), dict):
+                        brl_prev = js_p["brl"]
+        except Exception:
+            pass
+        for k, v in brl_cur.items():
+            try:
+                fv = float(v)
+                if fv <= 0.0:
+                    continue
+                val = 1.0 / fv
+                var_pct = None
+                pv = brl_prev.get(k)
+                if pv is not None:
+                    fpv = float(pv)
+                    if fpv > 0.0:
+                        prev_val = 1.0 / fpv
+                        var_pct = ((val / prev_val) - 1.0) * 100.0
+                out[str(k).upper()] = {"valor": float(val), "var_pct": var_pct}
+            except (TypeError, ValueError):
+                pass
+    except Exception:
+        pass
+    return out
+
+
+def _fetch_yahoo_fx_fallback(codigo: str) -> dict | None:
+    cod = str(codigo or "").strip().upper()
+    syms = ["BRL=X", "USDBRL=X"] if cod == "USD" else [f"{cod}BRL=X"]
+    for sym in syms:
+        try:
+            tk = yf.Ticker(sym)
             fi_px, fi_pc = None, None
             try:
                 fi = tk.fast_info
@@ -4946,16 +5047,41 @@ def buscar_cotacao_fx_painel(codigo: str, _v: int = 2) -> dict | None:
             prev_yf = float(fi_pc) if (fi_pc and float(fi_pc) > 0.0) else h1d_prev
             if valor_yf and valor_yf > 0.0:
                 var_yf = ((valor_yf / prev_yf) - 1.0) * 100.0 if (prev_yf and prev_yf > 0.0) else None
-                if out is None:
-                    out = {"valor": float(valor_yf), "var_pct": var_yf}
-                elif out.get("var_pct") is None and var_yf is not None:
-                    out["var_pct"] = var_yf
+                return {"valor": float(valor_yf), "var_pct": var_yf}
         except Exception:
-            pass
+            continue
+    return None
+
+
+@st.cache_data(ttl=300, show_spinner=False, max_entries=24)
+def buscar_cotacao_fx_painel(codigo: str, _v: int = 3) -> dict | None:
+    """Cotação MOEDA/BRL com variação do dia (%). Google Finance, DolarApi, ExchangeRate-API, Currency-API; AwesomeAPI e Yahoo como reserva."""
+    cod = str(codigo or "").strip().upper()
+    out = _fetch_google_finance_fx(cod)
+    if out is not None and out.get("valor") and out.get("var_pct") is not None:
+        return out
+
+    if out is None or out.get("var_pct") is None:
+        da = _fetch_dolarapi_fx_lote().get(cod)
+        if da:
+            if out is None:
+                out = da
+            elif out.get("var_pct") is None and da.get("var_pct") is not None:
+                out["var_pct"] = da["var_pct"]
+
+    if out is None or out.get("var_pct") is None:
+        er_v = _fetch_open_er_brl().get(cod)
+        fw_d = _fetch_fawaz_brl_com_var().get(cod)
+        if out is None and er_v:
+            out = {"valor": float(er_v), "var_pct": fw_d.get("var_pct") if fw_d else None}
+        elif out is None and fw_d:
+            out = fw_d
+        elif out is not None and out.get("var_pct") is None and fw_d and fw_d.get("var_pct") is not None:
+            out["var_pct"] = fw_d["var_pct"]
 
     if out is None or out.get("var_pct") is None:
         try:
-            with _get_http_session().get(f"https://economia.awesomeapi.com.br/json/last/{cod}-BRL", headers=HEADERS, timeout=8) as resp:
+            with _get_http_session().get(f"https://economia.awesomeapi.com.br/json/last/{cod}-BRL", headers=HEADERS, timeout=6) as resp:
                 if resp.status_code == 200:
                     d = resp.json().get(f"{cod}BRL")
                     if isinstance(d, dict):
@@ -4967,17 +5093,90 @@ def buscar_cotacao_fx_painel(codigo: str, _v: int = 2) -> dict | None:
                             out["var_pct"] = pct
         except Exception:
             pass
+
+    if out is None or out.get("var_pct") is None:
+        yf_fb = _fetch_yahoo_fx_fallback(cod)
+        if yf_fb:
+            if out is None:
+                out = yf_fb
+            elif out.get("var_pct") is None and yf_fb.get("var_pct") is not None:
+                out["var_pct"] = yf_fb["var_pct"]
     return out
 
 
 @st.cache_data(ttl=300, show_spinner=False, max_entries=4)
-def buscar_cotacoes_fx_lote(codigos: tuple, _v: int = 2) -> dict:
-    """Cotações MOEDA/BRL e variação do dia de várias moedas de uma vez (Google Finance; Yahoo/AwesomeAPI como reserva)."""
+def buscar_cotacoes_fx_lote(codigos: tuple, _v: int = 3) -> dict:
+    """Cotações MOEDA/BRL e variação do dia de várias moedas de uma vez (Google Finance, DolarApi, ExchangeRate-API, Currency-API)."""
     out: dict = {c: None for c in codigos}
-    if codigos:
-        with ThreadPoolExecutor(max_workers=min(6, len(codigos))) as ex_fx:
-            for c, d_fx in zip(codigos, ex_fx.map(buscar_cotacao_fx_painel, codigos)):
-                out[c] = d_fx
+    if not codigos:
+        return out
+
+    with ThreadPoolExecutor(max_workers=8) as ex_fx:
+        fut_da = ex_fx.submit(_fetch_dolarapi_fx_lote)
+        fut_er = ex_fx.submit(_fetch_open_er_brl)
+        fut_fw = ex_fx.submit(_fetch_fawaz_brl_com_var)
+        fut_gfs = {c: ex_fx.submit(_fetch_google_finance_fx, c) for c in codigos}
+
+        dolarapi_map = fut_da.result()
+        open_er_map = fut_er.result()
+        fawaz_map = fut_fw.result()
+        gf_map = {c: f.result() for c, f in fut_gfs.items()}
+
+    falt_fb: list[str] = []
+    for c in codigos:
+        item = gf_map.get(c)
+        da = dolarapi_map.get(c)
+        er_v = open_er_map.get(c)
+        fw = fawaz_map.get(c)
+
+        if item is None or not item.get("valor"):
+            if da and da.get("valor"):
+                item = dict(da)
+            elif er_v:
+                item = {"valor": float(er_v), "var_pct": fw.get("var_pct") if fw else None}
+            elif fw and fw.get("valor"):
+                item = dict(fw)
+
+        if item is not None and item.get("var_pct") is None:
+            if da and da.get("var_pct") is not None:
+                item["var_pct"] = da["var_pct"]
+            elif fw and fw.get("var_pct") is not None:
+                item["var_pct"] = fw["var_pct"]
+
+        out[c] = item
+        if item is None or item.get("var_pct") is None:
+            falt_fb.append(c)
+
+    if falt_fb:
+        def _fb_one(cod_f: str):
+            res = out.get(cod_f)
+            if res is None or res.get("var_pct") is None:
+                try:
+                    with _get_http_session().get(f"https://economia.awesomeapi.com.br/json/last/{cod_f}-BRL", headers=HEADERS, timeout=5) as resp:
+                        if resp.status_code == 200:
+                            d = resp.json().get(f"{cod_f}BRL")
+                            if isinstance(d, dict):
+                                v = float(d.get("bid") or 0.0)
+                                pct = float(d.get("pctChange") or 0.0)
+                                if res is None and v > 0.0:
+                                    res = {"valor": v, "var_pct": pct}
+                                elif res is not None and res.get("var_pct") is None:
+                                    res["var_pct"] = pct
+                except Exception:
+                    pass
+            if res is None or res.get("var_pct") is None:
+                yf_fb = _fetch_yahoo_fx_fallback(cod_f)
+                if yf_fb:
+                    if res is None:
+                        res = yf_fb
+                    elif res.get("var_pct") is None and yf_fb.get("var_pct") is not None:
+                        res["var_pct"] = yf_fb["var_pct"]
+            return cod_f, res
+
+        with ThreadPoolExecutor(max_workers=min(4, len(falt_fb))) as ex_fb:
+            for c_f, d_fb in ex_fb.map(_fb_one, falt_fb):
+                out[c_f] = d_fb
+
     return out
 
 

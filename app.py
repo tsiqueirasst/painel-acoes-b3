@@ -21178,7 +21178,12 @@ with tab3:
             g_esq, g_dir = st.columns([1.5, 1])
             with g_esq:
                 with st.container(border=True):
-                    c_tit, c_per, c_tipo, c_val = st.columns([1.5, 1.2, 1.1, 0.9], vertical_alignment="center")
+                    eh_escolher_meses = (st.session_state.get("cart_ev_periodo") == "Escolher meses")
+                    if eh_escolher_meses:
+                        c_tit, c_per, c_qm, c_tipo, c_val = st.columns([1.28, 1.15, 0.85, 0.98, 0.74], gap="small", vertical_alignment="center")
+                    else:
+                        c_tit, c_per, c_tipo, c_val = st.columns([1.5, 1.2, 1.1, 0.9], vertical_alignment="center")
+                        c_qm = None
                     with c_tit:
                         st.markdown("<div class='pc-titulo'>Evolução do Patrimônio</div>", unsafe_allow_html=True)
                     with c_per:
@@ -21187,6 +21192,19 @@ with tab3:
                             label_visibility="collapsed", key="cart_ev_periodo",
                             format_func=lambda o: f"📅 {o}",
                         )
+                    qtd_meses_ev = int(st.session_state.get("cart_ev_qtd_meses", 2) or 2)
+                    if c_qm is not None:
+                        with c_qm:
+                            qtd_meses_ev = int(st.number_input(
+                                "Meses (contando com o atual):",
+                                min_value=1,
+                                max_value=240,
+                                value=2,
+                                step=1,
+                                label_visibility="collapsed",
+                                key="cart_ev_qtd_meses",
+                                help="Quantidade de meses para trás contando com o mês atual (1 = só o mês atual, 2 = atual e anterior, etc.).",
+                            ))
                     with c_tipo:
                         tipo_ev = st.selectbox(
                             "Tipo:", ["Todos os tipos"] + tipos_historico, label_visibility="collapsed", key="cart_ev_tipo",
@@ -21199,25 +21217,14 @@ with tab3:
                         )
 
                     mes_atual = hoje_norm_dt.to_period("M")
-                    qtd_meses_ev = 12
                     if periodo_ev == "Escolher meses":
-                        c_qm_lbl, c_qm_inp, c_qm_info = st.columns([1.35, 0.85, 1.55], gap="small", vertical_alignment="center")
-                        with c_qm_lbl:
-                            st.markdown("<div style='font-size:12.5px;color:#cbd5e1;font-weight:600;'>Meses (com o atual):</div>", unsafe_allow_html=True)
-                        with c_qm_inp:
-                            qtd_meses_ev = int(st.number_input(
-                                "Meses (contando com o atual):",
-                                min_value=1,
-                                max_value=240,
-                                value=2,
-                                step=1,
-                                label_visibility="collapsed",
-                                key="cart_ev_qtd_meses",
-                            ))
                         mes_ini_prev = mes_atual - (qtd_meses_ev - 1)
-                        with c_qm_info:
-                            lbl_rng_ev = f"{mes_ini_prev.strftime('%m/%y')} a {mes_atual.strftime('%m/%y')}" if qtd_meses_ev > 1 else f"somente {mes_atual.strftime('%m/%y')}"
-                            st.markdown(f"<div style='font-size:12px;color:#94a3b8;'>Exibindo <strong style='color:#e2e8f0;'>{qtd_meses_ev}</strong> {'mês' if qtd_meses_ev == 1 else 'meses'} ({lbl_rng_ev})</div>", unsafe_allow_html=True)
+                        lbl_rng_ev = f"{mes_ini_prev.strftime('%m/%y')} a {mes_atual.strftime('%m/%y')}" if qtd_meses_ev > 1 else f"somente {mes_atual.strftime('%m/%y')}"
+                        st.markdown(
+                            f"<div style='font-size:11.5px;color:#94a3b8;text-align:right;margin:-6px 0 4px 0;'>"
+                            f"Meses (com o atual): exibindo <strong style='color:#e2e8f0;'>{qtd_meses_ev}</strong> {'mês' if qtd_meses_ev == 1 else 'meses'} ({lbl_rng_ev})</div>",
+                            unsafe_allow_html=True,
+                        )
 
                     lancs_ev = [
                         l for l in st.session_state["lancamentos"]

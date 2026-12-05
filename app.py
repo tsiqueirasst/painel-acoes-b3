@@ -13024,7 +13024,7 @@ def html_grafico_evolucao(
     """Gráfico no estilo do Investidor 10. As barras seguem Bruto ou Líquido; o balão mostra os dois lado a lado."""
     cor_ap, cor_gn = "#2fc97e", "#98e9c1"
     ganho = ganho_liq if barras_liquido else ganho_bruto
-    W, H, ML, MR, MT, MB = 760, 290, 68, 12, 10, 42
+    W, H, ML, MR, MT, MB = 760, 306, 68, 12, 10, 42
     # ganho positivo empilha sobre o aplicado; negativo fica abaixo do zero
     cor_aj = "#8b5cf6"
     tem_aj = float(fgts) > 0.0 or float(cartao) > 0.0
@@ -13116,20 +13116,24 @@ def html_grafico_evolucao(
 
         dif_pat_b = ((a + gb) - pat_b_ant) if tem_ant else None
         dif_pat_l = ((a + gl) - pat_l_ant) if tem_ant else None
+        dif_ap = (a - ap_ant) if tem_ant else None
         dif_gn_b = (gb - gb_ant) if tem_ant else None
         dif_gn_l = (gl - gl_ant) if tem_ant else None
 
         linhas = [
             ("Patrimônio", "#34498f", a + gb, a + gl, dif_pat_b, dif_pat_l, pat_b_ant, pat_l_ant, "vs ant."),
-            ("Valor aplicado", cor_ap, a, a, None, None, None, None, ""),
+            ("Valor aplicado", cor_ap, a, a, dif_ap, dif_ap, ap_ant, ap_ant, "vs ant."),
             ("Ganho de Capital", cor_gn, gb, gl, dif_gn_b, dif_gn_l, base_gn_b, base_gn_l, "no mês"),
         ]
         if extra_aj:
+            aj_b = max(0.0, a + gb + net_aj)
+            aj_l = max(0.0, a + gl + net_aj)
+            dif_aj_b = (aj_b - pat_b_ant) if tem_ant else None
+            dif_aj_l = (aj_l - pat_l_ant) if tem_ant else None
             linhas.append((
                 lbl_aj, cor_aj,
-                max(0.0, a + gb + float(fgts) - float(cartao)),
-                max(0.0, a + gl + float(fgts) - float(cartao)),
-                None, None, None, None, "",
+                aj_b, aj_l,
+                dif_aj_b, dif_aj_l, pat_b_ant, pat_l_ant, "vs ant.",
             ))
 
         th = 58 + sum((43 if (suf and tem_ant) else 31) for _, _, _, _, _, _, _, _, suf in linhas) + 8

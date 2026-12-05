@@ -5104,22 +5104,106 @@ def buscar_cotacao_fx_painel(codigo: str, _v: int = 3) -> dict | None:
     return out
 
 
+def _fetch_historico_fx_lote(codigos: tuple[str, ...]) -> dict[str, list[list]]:
+    """Série histórica diária (até 1 ano) em BRL para o mini-gráfico do card Moeda hoje."""
+    out: dict[str, list[list]] = {c: [] for c in codigos}
+    if not codigos:
+        return out
+    hoje_d = datetime.now(BRT).date()
+    d_ini = hoje_d - timedelta(days=375)
+    frank_suportadas = {"USD", "EUR", "CNY", "GBP", "JPY", "CHF", "CAD", "AUD", "MXN"}
+    alvos_frank = [c for c in codigos if c in frank_suportadas]
+    if alvos_frank:
+        try:
+            url_fr = f"https://api.frankfurter.app/{d_ini.isoformat()}..{hoje_d.isoformat()}?from=BRL&to={','.join(alvos_frank)}"
+            with _get_http_session().get(url_fr, headers=HEADERS, timeout=6) as resp:
+                if resp.status_code == 200:
+                    rates = (resp.json() or {}).get("rates")
+                    if isinstance(rates, dict):
+                        for dt_s in sorted(rates.keys()):
+                            mp = rates.get(dt_s)
+                            if not isinstance(mp, dict):
+                                continue
+                            for c in alvos_frank:
+                                rv = mp.get(c)
+                                try:
+                                    frv = float(rv)
+                                    if frv > 0.0:
+                                        out[c].append([dt_s[:10], round(1.0 / frv, 6)])
+                                except (TypeError, ValueError):
+                                    pass
+        except Exception:
+            pass
+
+    falt_h = [c for c in codigos if len(out.get(c) or []) < 10]
+    if falt_h:
+        def _hist_fb_one(cod_h: str):
+            pts: list[list] = []
+            try:
+                sym = "BRL=X" if cod_h == "USD" else f"{cod_h}BRL=X"
+                h = yf.Ticker(sym).history(period="1y", interval="1d")
+                if h is not None and not h.empty and "Close" in h.columns:
+                    s = h["Close"].dropna()
+                    if not s.empty:
+                        idx_b = _idx_para_brt_naive(s.index)
+                        por_dia: dict[str, float] = {}
+                        for dt_i, v_i in zip(idx_b, s.values):
+                            fv = float(v_i)
+                            if fv > 0.0 and math.isfinite(fv):
+                                por_dia[dt_i.strftime("%Y-%m-%d")] = round(fv, 6)
+                        pts = [[k, por_dia[k]] for k in sorted(por_dia.keys())]
+            except Exception:
+                pass
+            if len(pts) < 10:
+                try:
+                    with _get_http_session().get(f"https://economia.awesomeapi.com.br/json/daily/{cod_h}-BRL/90", headers=HEADERS, timeout=5) as r_aw:
+                        if r_aw.status_code == 200:
+                            arr = r_aw.json()
+                            if isinstance(arr, list):
+                                por_dia_a: dict[str, float] = {}
+                                for it_a in arr:
+                                    if not isinstance(it_a, dict):
+                                        continue
+                                    ts_a = it_a.get("timestamp")
+                                    bid_a = it_a.get("bid")
+                                    try:
+                                        fv_a = float(bid_a)
+                                        if ts_a and fv_a > 0.0:
+                                            d_a = datetime.fromtimestamp(float(ts_a), tz=BRT).strftime("%Y-%m-%d")
+                                            por_dia_a[d_a] = round(fv_a, 6)
+                                    except (TypeError, ValueError):
+                                        pass
+                                if len(por_dia_a) > len(pts):
+                                    pts = [[k, por_dia_a[k]] for k in sorted(por_dia_a.keys())]
+                except Exception:
+                    pass
+            return cod_h, pts
+
+        with ThreadPoolExecutor(max_workers=min(4, len(falt_h))) as ex_hf:
+            for c_h, pts_h in ex_hf.map(_hist_fb_one, falt_h):
+                if pts_h:
+                    out[c_h] = pts_h
+    return out
+
+
 @st.cache_data(ttl=300, show_spinner=False, max_entries=4)
-def buscar_cotacoes_fx_lote(codigos: tuple, _v: int = 3) -> dict:
-    """Cotações MOEDA/BRL e variação do dia de várias moedas de uma vez (Google Finance, DolarApi, ExchangeRate-API, Currency-API)."""
+def buscar_cotacoes_fx_lote(codigos: tuple, _v: int = 4) -> dict:
+    """Cotações MOEDA/BRL, variação do dia e série histórica (Google Finance, DolarApi, ExchangeRate-API, Currency-API, Frankfurter)."""
     out: dict = {c: None for c in codigos}
     if not codigos:
         return out
 
-    with ThreadPoolExecutor(max_workers=8) as ex_fx:
+    with ThreadPoolExecutor(max_workers=9) as ex_fx:
         fut_da = ex_fx.submit(_fetch_dolarapi_fx_lote)
         fut_er = ex_fx.submit(_fetch_open_er_brl)
         fut_fw = ex_fx.submit(_fetch_fawaz_brl_com_var)
+        fut_hist = ex_fx.submit(_fetch_historico_fx_lote, codigos)
         fut_gfs = {c: ex_fx.submit(_fetch_google_finance_fx, c) for c in codigos}
 
         dolarapi_map = fut_da.result()
         open_er_map = fut_er.result()
         fawaz_map = fut_fw.result()
+        hist_map = fut_hist.result()
         gf_map = {c: f.result() for c, f in fut_gfs.items()}
 
     falt_fb: list[str] = []
@@ -5176,6 +5260,22 @@ def buscar_cotacoes_fx_lote(codigos: tuple, _v: int = 3) -> dict:
         with ThreadPoolExecutor(max_workers=min(4, len(falt_fb))) as ex_fb:
             for c_f, d_fb in ex_fb.map(_fb_one, falt_fb):
                 out[c_f] = d_fb
+
+    hoje_brt = datetime.now(BRT).date()
+    dt_live_iso = hoje_brt.isoformat() if hoje_brt.weekday() < 5 else (hoje_brt - timedelta(days=hoje_brt.weekday() - 4)).isoformat()
+    for c in codigos:
+        it_fx = out.get(c)
+        if it_fx is None:
+            continue
+        hist_c = [list(pt) for pt in (hist_map.get(c) or [])]
+        val_cur = float(it_fx.get("valor") or 0.0)
+        if val_cur > 0.0:
+            val_rnd = round(val_cur, 6)
+            if hist_c and hist_c[-1][0] >= dt_live_iso:
+                hist_c[-1][1] = val_rnd
+            else:
+                hist_c.append([dt_live_iso, val_rnd])
+        it_fx["hist"] = hist_c
 
     return out
 
@@ -12517,6 +12617,20 @@ CSS_FAIXA_MACRO = (
     ".pc-msub{font-size:11.5px;color:#a9a9a9;margin-top:3px;}"
     ".pc-msub b{color:#d9d9d9;}"
     ".pc-mvar{font-size:12.5px;font-weight:700;margin-top:3px;white-space:nowrap;}"
+    ".pc-fx-mbody{padding-left:8px!important;}"
+    ".pc-fx-wrap{display:flex;align-items:flex-end;justify-content:space-between;gap:8px;}"
+    ".pc-fx-left{flex:0 0 auto;min-width:0;padding-left:25px;}"
+    ".pc-fx-left .pc-mbig{font-size:18px;}"
+    ".pc-fx-left .pc-mvar{font-size:11.5px;}"
+    ".pc-fx-chart{flex:1 1 92px;min-width:86px;max-width:178px;display:flex;flex-direction:column;gap:2px;}"
+    ".pc-fx-top{display:flex;align-items:center;justify-content:space-between;gap:4px;min-height:14px;}"
+    ".pc-fx-info{font-size:9.5px;color:#a9a9a9;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}"
+    ".pc-fx-info b{color:#e8e8e8;}"
+    ".pc-fx-pers{display:flex;gap:1px;flex-shrink:0;}"
+    ".pc-fx-per{background:transparent;border:1px solid transparent;color:#8e9099;font-size:9px;font-weight:600;padding:0 4px;line-height:13px;border-radius:3px;cursor:pointer;font-family:inherit;}"
+    ".pc-fx-per:hover{color:#e8e8e8;}"
+    ".pc-fx-per.on{background:rgba(255,255,255,0.12);border-color:rgba(255,255,255,0.18);color:#f1f1f1;}"
+    ".pc-fx-svg{width:100%;height:52px;display:block;overflow:visible;cursor:crosshair;}"
     ".pc-macro-foot{margin:2px 0 8px;padding:0 4px;font-size:12px;color:#a9a9a9;line-height:1.5;}"
     ".pc-macro-foot b{color:#d9d9d9;}"
     ".pc-macro-foot .pc-bru-t b{color:#ff6b6b;}"
@@ -12636,7 +12750,15 @@ def partes_faixa_macro_carteira(
             f"<div class='pc-mvar' style='color:{cor_fx};'>{'▲' if v >= 0 else '▼'} {'+' if v >= 0 else '−'}{fmt_num(abs(v))}% no dia</div>"
             if v is not None else "<div class='pc-msub'>Variação indisponível</div>"
         )
-        fx_corpo = _corpo(f"<div class='pc-mbig'>R$ {fmt_num(d['valor'], casas_m)}</div>{var_html}")
+        fx_corpo = _seguro_md(
+            "<div class='pc-cell'><div class='pc-mbody pc-fx-mbody'>"
+            "<div class='pc-fx-wrap'>"
+            "<div class='pc-fx-left'>"
+            f"<div class='pc-mbig'>R$ {fmt_num(d['valor'], casas_m)}</div>{var_html}"
+            "</div>"
+            f"<div class='pc-fx-chart' data-fx-cod='{esc(moeda_sel)}' data-fx-casas='{casas_m}'></div>"
+            "</div></div></div>"
+        )
 
     # --- Ganhos
     if g is None:
@@ -12734,7 +12856,9 @@ def html_faixa_macro_iframe(macro: dict, g: dict | None, modo_liquido: bool, fx_
         {"id": "fx", "key": "moeda", "opts": [[c, f"{c} · {v[0]}"] for c, v in _MOEDAS_PAINEL.items()]},
         {"id": "gn", "key": "ganho", "opts": [[k, k] for k in ("Diário", "Mensal", "Anual")]},
     ]
-    js_dados = json.dumps({"D": dados, "C": cartoes}, ensure_ascii=False).replace("</", "<\\/")
+    fx_hist = {c: (fx_todas.get(c) or {}).get("hist") or [] for c in _MOEDAS_PAINEL}
+    fx_casas = {c: _MOEDAS_PAINEL[c][2] for c in _MOEDAS_PAINEL}
+    js_dados = json.dumps({"D": dados, "C": cartoes, "FH": fx_hist, "FC": fx_casas}, ensure_ascii=False).replace("</", "<\\/")
     css_extra = (
         "<style>"
         "html,body{margin:0;padding:0;background:transparent;color:#e8e8e8;font-size:14px;}"
@@ -12753,11 +12877,83 @@ def html_faixa_macro_iframe(macro: dict, g: dict | None, modo_liquido: bool, fx_
     )
     js = (
         "<script>"
-        "const P=" + js_dados + ";const D=P.D,C=P.C;"
+        "const P=" + js_dados + ";const D=P.D,C=P.C,FH=P.FH||{},FC=P.FC||{};"
         "try{document.body.style.fontFamily=getComputedStyle(window.parent.document.body).fontFamily;}catch(e){}"
         "const cards=document.getElementById('cards');"
         "function fit(){try{const h=document.getElementById('wrap').offsetHeight+6;"
         "window.frameElement.style.height=h+'px';window.frameElement.height=h;}catch(e){}}"
+        "function fmtFx(v,casas){return Number(v).toLocaleString('pt-BR',{minimumFractionDigits:casas,maximumFractionDigits:casas});}"
+        "function fmtDtBr(iso){const p=String(iso||'').split('-');return p.length===3?(p[2]+'/'+p[1]):iso;}"
+        "function drawFxChart(container,cod){"
+        " const box=container.querySelector('.pc-fx-chart');"
+        " if(!box)return;"
+        " const hist=FH[cod]||[];"
+        " const casas=Number(box.getAttribute('data-fx-casas')||FC[cod]||2);"
+        " if(hist.length<2){box.innerHTML='';return;}"
+        " let per='1M';"
+        " try{const sp=localStorage.getItem('pcm_fx_per');if(sp==='5D'||sp==='1M'||sp==='1A')per=sp;}catch(e){}"
+        " function renderPer(){"
+        "  const lastMs=Date.parse(hist[hist.length-1][0]+'T00:00:00Z');"
+        "  const days=per==='5D'?6:(per==='1M'?30:370);"
+        "  let pts=hist.filter(function(p){return Date.parse(p[0]+'T00:00:00Z')>=lastMs-days*86400000;});"
+        "  if(per==='5D'&&pts.length<4)pts=hist.slice(-5);"
+        "  if(per==='1M'&&pts.length<6)pts=hist.slice(-22);"
+        "  if(pts.length<2)pts=hist.slice(-2);"
+        "  const vals=pts.map(function(p){return Number(p[1]);});"
+        "  const v0=vals[0],vN=vals[vals.length-1];"
+        "  const pct=v0>0?((vN/v0-1)*100):0;"
+        "  const cor=pct>0.005?'#ff6b6b':(pct<-0.005?'#2fe6b5':'#9aa0a6');"
+        "  const pctTxt=(pct>0?'+':(pct<0?'−':''))+Math.abs(pct).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2})+'%';"
+        "  const defInfo='<span style=\"color:'+cor+';font-weight:700;\">'+pctTxt+'</span> ('+per+')';"
+        "  const vMin=Math.min.apply(null,vals),vMax=Math.max.apply(null,vals);"
+        "  const pad=(vMax-vMin)*0.14||(vMax*0.005)||0.01;"
+        "  const lo=vMin-pad,hi=vMax+pad;"
+        "  const W=162,H=52,x0=28,x1=158,y0=4,y1=47;"
+        "  const px=function(i){return x0+(i/(pts.length-1))*(x1-x0);};"
+        "  const py=function(v){return y1-((v-lo)/((hi-lo)||1))*(y1-y0);};"
+        "  const coords=vals.map(function(v,i){return px(i).toFixed(1)+','+py(v).toFixed(1);});"
+        "  const yMaxP=py(vMax).toFixed(1),yMinP=py(vMin).toFixed(1);"
+        "  const xEnd=px(pts.length-1).toFixed(1),yEnd=py(vN).toFixed(1);"
+        "  const casasAx=vMax<1?Math.min(casas,4):2;"
+        "  const svgHtml="
+        "   '<svg class=\"pc-fx-svg\" viewBox=\"0 0 '+W+' '+H+'\" preserveAspectRatio=\"xMidYMid meet\">'"
+        "   +'<line x1=\"'+x0+'\" x2=\"'+x1+'\" y1=\"'+yMaxP+'\" y2=\"'+yMaxP+'\" stroke=\"#3a3b40\" stroke-width=\"0.8\" stroke-dasharray=\"2 2\"/>'"
+        "   +'<line x1=\"'+x0+'\" x2=\"'+x1+'\" y1=\"'+yMinP+'\" y2=\"'+yMinP+'\" stroke=\"#3a3b40\" stroke-width=\"0.8\" stroke-dasharray=\"2 2\"/>'"
+        "   +'<text x=\"'+(x0-3)+'\" y=\"'+(Number(yMaxP)+2.5).toFixed(1)+'\" text-anchor=\"end\" font-size=\"8\" fill=\"#8e9099\">'+fmtFx(vMax,casasAx)+'</text>'"
+        "   +'<text x=\"'+(x0-3)+'\" y=\"'+(Number(yMinP)+2.5).toFixed(1)+'\" text-anchor=\"end\" font-size=\"8\" fill=\"#8e9099\">'+fmtFx(vMin,casasAx)+'</text>'"
+        "   +'<polygon points=\"'+x0+','+y1+' '+coords.join(' ')+' '+xEnd+','+y1+'\" fill=\"'+cor+'\" opacity=\"0.16\"/>'"
+        "   +'<polyline points=\"'+coords.join(' ')+'\" fill=\"none\" stroke=\"'+cor+'\" stroke-width=\"1.7\" stroke-linejoin=\"round\" stroke-linecap=\"round\"/>'"
+        "   +'<circle cx=\"'+xEnd+'\" cy=\"'+yEnd+'\" r=\"2.5\" fill=\"'+cor+'\"/>'"
+        "   +'<line class=\"fx-xhair\" x1=\"0\" x2=\"0\" y1=\"2\" y2=\"'+y1+'\" stroke=\"rgba(255,255,255,0.45)\" stroke-width=\"0.9\" stroke-dasharray=\"2 2\" style=\"display:none;\"/>'"
+        "   +'<circle class=\"fx-dot\" cx=\"0\" cy=\"0\" r=\"3\" fill=\"'+cor+'\" stroke=\"#1e1f21\" stroke-width=\"1.2\" style=\"display:none;\"/>'"
+        "   +'<rect class=\"fx-hit\" x=\"'+x0+'\" y=\"0\" width=\"'+(x1-x0)+'\" height=\"'+H+'\" fill=\"transparent\"/>'"
+        "   +'</svg>';"
+        "  const btns=['5D','1M','1A'].map(function(k){return '<button type=\"button\" class=\"pc-fx-per'+(k===per?' on':'')+'\" data-p=\"'+k+'\">'+k+'</button>';}).join('');"
+        "  box.innerHTML='<div class=\"pc-fx-top\"><div class=\"pc-fx-info\">'+defInfo+'</div><div class=\"pc-fx-pers\">'+btns+'</div></div>'+svgHtml;"
+        "  const infoEl=box.querySelector('.pc-fx-info');"
+        "  box.querySelectorAll('.pc-fx-per').forEach(function(b){"
+        "   b.addEventListener('click',function(){per=b.getAttribute('data-p');try{localStorage.setItem('pcm_fx_per',per);}catch(e){}renderPer();});"
+        "  });"
+        "  const svg=box.querySelector('.pc-fx-svg'),hit=box.querySelector('.fx-hit'),xh=box.querySelector('.fx-xhair'),dot=box.querySelector('.fx-dot');"
+        "  if(svg&&hit&&xh&&dot&&infoEl){"
+        "   function onMove(ev){"
+        "    const r=svg.getBoundingClientRect();"
+        "    const clX=ev.touches?ev.touches[0].clientX:ev.clientX;"
+        "    const sx=((clX-r.left)/(r.width||1))*W;"
+        "    const t=Math.max(0,Math.min(1,(sx-x0)/(x1-x0)));"
+        "    const i=Math.round(t*(pts.length-1));"
+        "    const cx=px(i).toFixed(1),cy=py(vals[i]).toFixed(1);"
+        "    xh.setAttribute('x1',cx);xh.setAttribute('x2',cx);xh.style.display='';"
+        "    dot.setAttribute('cx',cx);dot.setAttribute('cy',cy);dot.style.display='';"
+        "    infoEl.innerHTML='<b>'+fmtFx(vals[i],casas)+'</b> · '+fmtDtBr(pts[i][0]);"
+        "   }"
+        "   hit.addEventListener('mousemove',onMove);"
+        "   hit.addEventListener('touchmove',onMove,{passive:true});"
+        "   hit.addEventListener('mouseleave',function(){xh.style.display='none';dot.style.display='none';infoEl.innerHTML=defInfo;});"
+        "  }"
+        " }"
+        " renderPer();"
+        "}"
         "C.forEach(function(c){"
         " const el=document.createElement('div');el.className='pc-card';cards.appendChild(el);"
         " if(!c.key){el.innerHTML=D[c.id];return;}"
@@ -12766,7 +12962,7 @@ def html_faixa_macro_iframe(macro: dict, g: dict | None, modo_liquido: bool, fx_
         " c.opts.forEach(function(o){const op=document.createElement('option');op.value=o[0];op.textContent=o[1];sel.appendChild(op);});"
         " let cur=c.def||c.opts[0][0];"
         " try{const s=localStorage.getItem('pcm_'+c.key);if(s&&c.opts.some(function(o){return o[0]===s;}))cur=s;}catch(e){}"
-        " function draw(){sel.value=cur;cab.innerHTML=D[c.id][cur].cab;corpo.innerHTML=D[c.id][cur].corpo;fit();}"
+        " function draw(){sel.value=cur;cab.innerHTML=D[c.id][cur].cab;corpo.innerHTML=D[c.id][cur].corpo;if(c.id==='fx')drawFxChart(corpo,cur);fit();}"
         " sel.addEventListener('change',function(){cur=sel.value;try{localStorage.setItem('pcm_'+c.key,cur);}catch(e){}draw();});"
         " el.appendChild(cab);el.appendChild(sel);el.appendChild(corpo);draw();});"
         "document.getElementById('foot').innerHTML=D.foot||'';"

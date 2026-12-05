@@ -20423,6 +20423,34 @@ with tab2:
                 alvo_v = max(validos.values()) if dir_melhor == "maior" else min(validos.values())
                 return {k for k, v in validos.items() if abs(v - alvo_v) <= 1e-6}
 
+            def _fmt_diff_media_cmp(v, v_med, fmt_tp: str, dir_melhor: str, rotulo: str = "Média") -> tuple[str, str]:
+                """Retorna (texto 'Média (X): ±val (±% acima/abaixo)', cor_css) comparando o ativo com sua própria média."""
+                if not _ok_cmp(v) or not _ok_cmp(v_med):
+                    return "", "#94a3b8"
+                fv, fm = float(v), float(v_med)
+                diff = fv - fm
+                v_med_s = _fmt_cmp_val(fm, fmt_tp)
+                if abs(diff) < 1e-6:
+                    return f"{rotulo} ({v_med_s}): na média (0,0%)", "#94a3b8"
+                pct_rel = (diff / abs(fm)) * 100.0 if abs(fm) > 1e-9 else None
+                if fmt_tp == "rs":
+                    d_txt = f"{'+' if diff > 0 else '-'}R$ {fmt_num(abs(diff))}"
+                elif fmt_tp == "bi":
+                    d_txt = f"{'+' if diff > 0 else '-'}R$ {fmt_bi_mi(abs(diff))}"
+                elif fmt_tp in ("pct1", "pct2"):
+                    casas_p = 1 if fmt_tp == "pct1" else 2
+                    d_txt = f"{diff:+.{casas_p}f} p.p."
+                elif fmt_tp == "mult":
+                    d_txt = f"{diff:+.2f}x"
+                elif fmt_tp in ("pts", "num1"):
+                    d_txt = f"{diff:+.1f}"
+                else:
+                    d_txt = f"{diff:+.2f}"
+                pos_lbl = "acima" if diff > 0 else "abaixo"
+                pct_txt = f" ({pct_rel:+.1f}% {pos_lbl})" if pct_rel is not None else f" ({pos_lbl})"
+                _, cor, _ = _calc_diff_cmp(fv, fm, fmt_tp, dir_melhor)
+                return f"{rotulo} ({v_med_s}): {d_txt}{pct_txt}", cor
+
             # --- Painel de Controles Globais do Comparador ---
             with st.container(border=True):
                 c_cfg1, c_cfg2, c_cfg3 = st.columns([1.05, 1.45, 1.15], vertical_alignment="bottom")
@@ -20513,11 +20541,15 @@ with tab2:
                     if ref_item is not None and not eh_ref_c:
                         d_txt, d_cor, _ = _calc_diff_cmp(val, ref_item.get(ref_key), fmt_tp, dir_m)
                         if d_txt != "—":
-                            diff_s = f"<div style='font-size:10.5px;color:{d_cor};font-weight:600;text-align:right;'>{html.escape(d_txt)}</div>"
+                            diff_s = f"<div style='font-size:10.5px;line-height:1.3;color:{d_cor};font-weight:600;text-align:right;white-space:nowrap;'>{html.escape(d_txt)}</div>"
+                        else:
+                            diff_s = "<div style='font-size:10.5px;line-height:1.3;color:#64748b;text-align:right;white-space:nowrap;'>—</div>"
+                    elif ref_item is not None and eh_ref_c:
+                        diff_s = "<div style='font-size:10.5px;line-height:1.3;visibility:hidden;user-select:none;white-space:nowrap;'>&nbsp;</div>"
                     return (
-                        "<div style='display:flex;justify-content:space-between;align-items:flex-start;gap:8px;padding:4px 0;border-bottom:1px solid rgba(255,255,255,0.06);'>"
-                        f"<span style='font-size:12px;color:#94a3b8;'>{html.escape(lbl)}</span>"
-                        f"<div style='text-align:right;'><div style='font-size:12.5px;font-weight:700;color:#f8fafc;'>{html.escape(v_s)}</div>{diff_s}</div>"
+                        "<div style='display:flex;justify-content:space-between;align-items:center;gap:8px;padding:5px 0;border-bottom:1px solid rgba(255,255,255,0.06);'>"
+                        f"<span style='font-size:12px;line-height:1.3;color:#94a3b8;'>{html.escape(lbl)}</span>"
+                        f"<div style='text-align:right;'><div style='font-size:12.5px;line-height:1.3;font-weight:700;color:#f8fafc;white-space:nowrap;'>{html.escape(v_s)}</div>{diff_s}</div>"
                         "</div>"
                     )
 
@@ -20525,7 +20557,9 @@ with tab2:
                 if ref_item is not None and not eh_ref_c:
                     d_cot_t, d_cot_c, _ = _calc_diff_cmp(r.get("cotacao"), ref_item.get("cotacao"), "rs", "neutro")
                     if d_cot_t != "—":
-                        cot_diff_h = f"<span style='font-size:11px;color:{d_cot_c};font-weight:600;'>vs. {html.escape(ref_tk)}: {html.escape(d_cot_t)}</span>"
+                        cot_diff_h = f"<span style='font-size:11px;color:{d_cot_c};font-weight:600;white-space:nowrap;'>vs. {html.escape(ref_tk)}: {html.escape(d_cot_t)}</span>"
+                elif ref_item is not None and eh_ref_c:
+                    cot_diff_h = "<span style='font-size:11px;color:#93c5fd;font-weight:600;white-space:nowrap;'>🎯 Base de comparação</span>"
 
                 ms_v_c = r.get("avg_ms")
                 ms_h_c = f" ({ms_v_c:+.1f}%)" if _ok_cmp(ms_v_c) else ""
@@ -20534,7 +20568,7 @@ with tab2:
                 cards_cmp_html.append(
                     f"<div style='background:{bg_card_c};border:1px solid {bd_card_c};border-top:3px solid {cor_top_c};"
                     "border-radius:13px;padding:14px 15px;display:flex;flex-direction:column;gap:8px;min-width:0;box-sizing:border-box;'>"
-                    "<div style='display:flex;align-items:center;justify-content:space-between;gap:8px;'>"
+                    "<div style='display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:54px;'>"
                     "<div style='display:flex;align-items:center;gap:10px;min-width:0;'>"
                     f"{logo_c_h}"
                     "<div style='min-width:0;'>"
@@ -20542,11 +20576,11 @@ with tab2:
                     f"<div style='font-size:11.5px;color:#94a3b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;' title='{html.escape(r['nome'])}'>{html.escape(r['nome'])}</div>"
                     + (f"<div style='font-size:10.5px;color:#60a5fa;'>{html.escape(setor_c_s)}</div>" if setor_c_s else "")
                     + "</div></div>"
-                    f"<div style='display:flex;flex-direction:column;align-items:flex-end;gap:4px;'>{ref_pill_h}{ver_c_h}</div>"
+                    f"<div style='display:flex;flex-direction:column;align-items:flex-end;justify-content:center;gap:4px;flex-shrink:0;'>{ref_pill_h}{ver_c_h}</div>"
                     "</div>"
-                    "<div style='background:rgba(0,0,0,0.24);border:1px solid rgba(255,255,255,0.08);border-radius:9px;padding:8px 11px;"
-                    "display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:6px;'>"
-                    f"<span style='font-size:21px;font-weight:800;color:#f8fafc;'>R$ {fmt_num(r['cotacao'])}</span>"
+                    "<div style='background:rgba(0,0,0,0.24);border:1px solid rgba(255,255,255,0.08);border-radius:9px;padding:8px 11px;min-height:48px;box-sizing:border-box;"
+                    "display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;'>"
+                    f"<span style='font-size:21px;font-weight:800;color:#f8fafc;white-space:nowrap;'>R$ {fmt_num(r['cotacao'])}</span>"
                     f"{cot_diff_h}"
                     "</div>"
                     "<div>"
@@ -21185,6 +21219,7 @@ with tab2:
                         tk_r = r["ticker"]
                         mp_r = hf_idx.get(tk_r, {})
                         ys_hf = [mp_r.get(p, {}).get(ch_hf_g) for p in ordem_pers_hf]
+                        v_med_own_g = mp_r.get("MÉDIA", {}).get(ch_hf_g)
                         cor_s = cor_por_tk.get(tk_r, "#3b82f6")
                         cd_hf = []
                         for p, y_v in zip(ordem_pers_hf, ys_hf):
@@ -21197,6 +21232,10 @@ with tab2:
                                 extra_h = "<br><span style='color:#60a5fa'>🎯 Referência</span>"
                             else:
                                 extra_h = ""
+                            if p != "MÉDIA":
+                                dm_txt, cm_txt = _fmt_diff_media_cmp(y_v, v_med_own_g, fmt_hf_g, dir_hf_g)
+                                if dm_txt:
+                                    extra_h += f"<br><span style='color:{cm_txt}'>{html.escape(dm_txt)}</span>"
                             cd_hf.append(f"{v_fmt}{extra_h}")
                         fig_hf.add_trace(
                             go.Bar(
@@ -21224,10 +21263,21 @@ with tab2:
                         tk_r = r["ticker"]
                         mp_r = hf_idx.get(tk_r, {})
                         ys_hf = [float(mp_r.get(p, {}).get(ch_hf_g)) if _ok_cmp(mp_r.get(p, {}).get(ch_hf_g)) else None for p in ordem_pers_hf]
+                        v_med_own_s = mp_r.get("MÉDIA", {}).get(ch_hf_g)
+                        v_at_own_s = mp_r.get("ATUAL", {}).get(ch_hf_g)
                         cor_s = cor_por_tk.get(tk_r, "#3b82f6")
                         with cols_sep_hf[i_shf % 2]:
                             with st.container(border=True):
-                                st.markdown(f"**{tk_r}** — {met_hf_g}" + (" · 🎯 Referência" if tk_r == ref_tk else ""))
+                                dm_s_txt, cm_s_txt = _fmt_diff_media_cmp(v_at_own_s, v_med_own_s, fmt_hf_g, dir_hf_g)
+                                sub_sep_h = ""
+                                if dm_s_txt:
+                                    sub_sep_h = f"<div style='font-size:11.5px;color:{cm_s_txt};font-weight:600;margin-bottom:4px;'>ATUAL vs. {html.escape(dm_s_txt)}</div>"
+                                st.markdown(
+                                    f"<div style='font-size:14px;font-weight:800;color:#f8fafc;'>{html.escape(tk_r)} — {html.escape(met_hf_g)}"
+                                    + (" · <span style='color:#93c5fd;'>🎯 Referência</span>" if tk_r == ref_tk else "")
+                                    + f"</div>{sub_sep_h}",
+                                    unsafe_allow_html=True,
+                                )
                                 fig_hfs = go.Figure(
                                     go.Bar(
                                         x=ordem_pers_hf, y=ys_hf, name=tk_r, marker_color=cor_s,
@@ -21235,6 +21285,14 @@ with tab2:
                                         textposition="outside",
                                     )
                                 )
+                                if _ok_cmp(v_med_own_s):
+                                    fig_hfs.add_hline(
+                                        y=float(v_med_own_s), line_dash="dash", line_width=1.4,
+                                        line_color="#fbbf24",
+                                        annotation_text=f"Média: {_fmt_cmp_val(v_med_own_s, fmt_hf_g)}",
+                                        annotation_position="top left",
+                                        annotation_font=dict(size=10, color="#fbbf24"),
+                                    )
                                 if ref_tk and tk_r != ref_tk and ref_tk in hf_idx:
                                     ys_rf_h = [float(hf_idx[ref_tk].get(p, {}).get(ch_hf_g)) if _ok_cmp(hf_idx[ref_tk].get(p, {}).get(ch_hf_g)) else None for p in ordem_pers_hf]
                                     fig_hfs.add_trace(
@@ -21257,7 +21315,11 @@ with tab2:
                 # Tabela Fundamentalista Lado a Lado
                 rows_hf_tbl = []
                 if modo_hf_tbl.startswith("📅"):
-                    per_def_idx = ordem_pers_hf.index("ÚLT. 12M") if "ÚLT. 12M" in ordem_pers_hf else max(0, len(ordem_pers_hf) - 1)
+                    per_def_idx = (
+                        ordem_pers_hf.index("ATUAL")
+                        if "ATUAL" in ordem_pers_hf
+                        else (ordem_pers_hf.index("ÚLT. 12M") if "ÚLT. 12M" in ordem_pers_hf else max(0, len(ordem_pers_hf) - 1))
+                    )
                     per_hf_sel = st.selectbox("Período do histórico fundamentalista:", options=ordem_pers_hf, index=per_def_idx, key="comp_hf_per_tbl")
                     for lbl_m, ch_m, fmt_m, dir_m in hf_metricas_spec:
                         vals_m = {r["ticker"]: hf_idx.get(r["ticker"], {}).get(per_hf_sel, {}).get(ch_m) for r in itens_vis}
@@ -21274,7 +21336,17 @@ with tab2:
                             if ref_tk and tk_c != ref_tk:
                                 dt_m, dc_m, _ = _calc_diff_cmp(v_c, v_rf_m, fmt_m, dir_m)
                                 if dt_m != "—":
-                                    diff_b = f"<br><small style='color:{dc_m};font-weight:600;'>{html.escape(dt_m)}</small>"
+                                    diff_b += f"<br><small style='color:{dc_m};font-weight:600;'>vs. {html.escape(ref_tk)}: {html.escape(dt_m)}</small>"
+                            if per_hf_sel == "MÉDIA":
+                                v_at_own = hf_idx.get(tk_c, {}).get("ATUAL", {}).get(ch_m)
+                                dm_txt, dm_cor = _fmt_diff_media_cmp(v_at_own, v_c, fmt_m, dir_m, rotulo="Atual vs. Média")
+                                if dm_txt:
+                                    diff_b += f"<br><small style='color:{dm_cor};font-weight:600;'>{html.escape(dm_txt)}</small>"
+                            else:
+                                v_med_own = hf_idx.get(tk_c, {}).get("MÉDIA", {}).get(ch_m)
+                                dm_txt, dm_cor = _fmt_diff_media_cmp(v_c, v_med_own, fmt_m, dir_m, rotulo="Média")
+                                if dm_txt:
+                                    diff_b += f"<br><small style='color:{dm_cor};font-weight:600;'>{html.escape(dm_txt)}</small>"
                             bg_c = "background:rgba(34,197,94,0.08);" if eh_w else ("background:rgba(59,130,246,0.06);" if tk_c == ref_tk else "")
                             tds_m.append(f"<td style='{bg_c}'><strong>{html.escape(v_txt)}</strong>{w_ic}{diff_b}</td>")
                         rows_hf_tbl.append(f"<tr><td class='col-sticky-0' style='font-weight:600;color:#e2e8f0;'>{html.escape(lbl_m)}</td>{''.join(tds_m)}</tr>")
@@ -21295,7 +21367,12 @@ with tab2:
                             if ref_tk and tk_c != ref_tk:
                                 dt_p, dc_p, _ = _calc_diff_cmp(v_c, v_rf_p, fmt_hf_g, dir_hf_g)
                                 if dt_p != "—":
-                                    diff_b = f"<br><small style='color:{dc_p};font-weight:600;'>{html.escape(dt_p)}</small>"
+                                    diff_b += f"<br><small style='color:{dc_p};font-weight:600;'>vs. {html.escape(ref_tk)}: {html.escape(dt_p)}</small>"
+                            if p_hf != "MÉDIA":
+                                v_med_own = hf_idx.get(tk_c, {}).get("MÉDIA", {}).get(ch_hf_g)
+                                dm_txt, dm_cor = _fmt_diff_media_cmp(v_c, v_med_own, fmt_hf_g, dir_hf_g, rotulo="Média")
+                                if dm_txt:
+                                    diff_b += f"<br><small style='color:{dm_cor};font-weight:600;'>{html.escape(dm_txt)}</small>"
                             bg_c = "background:rgba(34,197,94,0.08);" if eh_w else ("background:rgba(59,130,246,0.06);" if tk_c == ref_tk else "")
                             tds_p.append(f"<td style='{bg_c}'><strong>{html.escape(v_txt)}</strong>{w_ic}{diff_b}</td>")
                         rows_hf_tbl.append(f"<tr><td class='col-sticky-0' style='font-weight:700;color:#e2e8f0;'>{html.escape(p_hf)}</td>{''.join(tds_p)}</tr>")

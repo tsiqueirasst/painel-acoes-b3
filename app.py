@@ -21183,7 +21183,7 @@ with tab3:
                         st.markdown("<div class='pc-titulo'>Evolução do Patrimônio</div>", unsafe_allow_html=True)
                     with c_per:
                         periodo_ev = st.selectbox(
-                            "Período:", ["Últimos 12 Meses", "Últimos 6 Meses", "Ano Atual", "Desde o Início"],
+                            "Período:", ["Últimos 12 Meses", "Últimos 6 Meses", "Ano Atual", "Desde o Início", "Escolher meses"],
                             label_visibility="collapsed", key="cart_ev_periodo",
                             format_func=lambda o: f"📅 {o}",
                         )
@@ -21198,17 +21198,39 @@ with tab3:
                             label_visibility="collapsed", key=f"cart_ev_valor_{int(bool(descontar_ir_cart))}",
                         )
 
+                    mes_atual = hoje_norm_dt.to_period("M")
+                    qtd_meses_ev = 12
+                    if periodo_ev == "Escolher meses":
+                        c_qm_lbl, c_qm_inp, c_qm_info = st.columns([1.35, 0.85, 1.55], gap="small", vertical_alignment="center")
+                        with c_qm_lbl:
+                            st.markdown("<div style='font-size:12.5px;color:#cbd5e1;font-weight:600;'>Meses (com o atual):</div>", unsafe_allow_html=True)
+                        with c_qm_inp:
+                            qtd_meses_ev = int(st.number_input(
+                                "Meses (contando com o atual):",
+                                min_value=1,
+                                max_value=240,
+                                value=2,
+                                step=1,
+                                label_visibility="collapsed",
+                                key="cart_ev_qtd_meses",
+                            ))
+                        mes_ini_prev = mes_atual - (qtd_meses_ev - 1)
+                        with c_qm_info:
+                            lbl_rng_ev = f"{mes_ini_prev.strftime('%m/%y')} a {mes_atual.strftime('%m/%y')}" if qtd_meses_ev > 1 else f"somente {mes_atual.strftime('%m/%y')}"
+                            st.markdown(f"<div style='font-size:12px;color:#94a3b8;'>Exibindo <strong style='color:#e2e8f0;'>{qtd_meses_ev}</strong> {'mês' if qtd_meses_ev == 1 else 'meses'} ({lbl_rng_ev})</div>", unsafe_allow_html=True)
+
                     lancs_ev = [
                         l for l in st.session_state["lancamentos"]
                         if tipo_ev == "Todos os tipos" or _classe_ativo(l) == tipo_ev
                     ]
-                    mes_atual = hoje_norm_dt.to_period("M")
                     if periodo_ev == "Últimos 12 Meses":
                         mes_ini = mes_atual - 12
                     elif periodo_ev == "Últimos 6 Meses":
                         mes_ini = mes_atual - 6
                     elif periodo_ev == "Ano Atual":
                         mes_ini = pd.Period(year=hoje_norm_dt.year, month=1, freq="M")
+                    elif periodo_ev == "Escolher meses":
+                        mes_ini = mes_atual - (qtd_meses_ev - 1)
                     else:
                         datas_ev = [pd.to_datetime(l["data"]) for l in lancs_ev]
                         mes_ini = min(min(datas_ev).to_period("M"), mes_atual) if datas_ev else mes_atual

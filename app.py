@@ -20593,6 +20593,41 @@ with tab2:
                     else None
                 )
 
+                def _linha_card_teto(lbl: str, teto_v, ref_teto_v) -> str:
+                    cot_v = r.get("cotacao")
+                    tem_t = _ok_cmp(teto_v) and float(teto_v) > 0 and _ok_cmp(cot_v) and float(cot_v) > 0
+                    if tem_t:
+                        ms_v = calc_ms(float(teto_v), float(cot_v))
+                        cor_ms = "#4ade80" if round(ms_v, 1) > 0 else ("#f87171" if round(ms_v, 1) < 0 else "#cbd5e1")
+                        sinal_ms = "+" if round(ms_v, 1) > 0 else ""
+                        val_html = f"R$ {fmt_num(float(teto_v))} <span style='color:{cor_ms};font-size:11.5px;'>({sinal_ms}{fmt_num(ms_v, 1)}%)</span>"
+                    else:
+                        ms_v = None
+                        val_html = "—"
+                    diff_s = ""
+                    if ref_item is not None and not eh_ref_c:
+                        ref_cot_v = ref_item.get("cotacao")
+                        tem_ref_t = _ok_cmp(ref_teto_v) and float(ref_teto_v) > 0 and _ok_cmp(ref_cot_v) and float(ref_cot_v) > 0
+                        if tem_t and tem_ref_t:
+                            ms_rf = calc_ms(float(ref_teto_v), float(ref_cot_v))
+                            d_pp = float(ms_v) - float(ms_rf)
+                            if abs(d_pp) < 0.05:
+                                d_txt_t, d_cor_t = "0,0 p.p.", "#94a3b8"
+                            else:
+                                d_cor_t = "#4ade80" if d_pp > 0 else "#f87171"
+                                d_txt_t = f"{'+' if d_pp > 0 else ''}{fmt_num(d_pp, 1)} p.p."
+                            diff_s = f"<div style='font-size:10.5px;line-height:1.3;color:{d_cor_t};font-weight:600;text-align:right;white-space:nowrap;'>{html.escape(d_txt_t)}</div>"
+                        else:
+                            diff_s = "<div style='font-size:10.5px;line-height:1.3;color:#64748b;text-align:right;white-space:nowrap;'>—</div>"
+                    elif ref_item is not None and eh_ref_c:
+                        diff_s = "<div style='font-size:10.5px;line-height:1.3;visibility:hidden;user-select:none;white-space:nowrap;'>&nbsp;</div>"
+                    return (
+                        "<div style='display:flex;justify-content:space-between;align-items:center;gap:8px;padding:5px 0;border-bottom:1px solid rgba(255,255,255,0.06);'>"
+                        f"<span style='font-size:12px;line-height:1.3;color:#94a3b8;'>{html.escape(lbl)}</span>"
+                        f"<div style='text-align:right;'><div style='font-size:12.5px;line-height:1.3;font-weight:700;color:#f8fafc;white-space:nowrap;'>{val_html}</div>{diff_s}</div>"
+                        "</div>"
+                    )
+
                 cot_diff_h = ""
                 if ref_item is not None and not eh_ref_c:
                     d_cot_t, d_cot_c, _ = _calc_diff_cmp(r.get("cotacao"), ref_item.get("cotacao"), "rs", "neutro")
@@ -20640,9 +20675,9 @@ with tab2:
                     + _linha_card("ROE", r.get("roe"), "pct1", "maior", "roe")
                     + _linha_card("ROIC", r.get("roic"), "pct1", "maior", "roic")
                     + _linha_card("Dív.Líq/EBITDA", r.get("div_liq_ebitda"), "mult", "menor", "div_liq_ebitda")
-                    + _linha_card(f"Justo Cons.{ms_h_c}", r.get("pt_justo_consolidado"), "rs", "maior", "pt_justo_consolidado")
-                    + _linha_card("PT Bazin (12m)", r.get("pt_bazin"), "rs", "maior", "pt_bazin")
-                    + _linha_card("Graham Adj.", r.get("graham"), "rs", "maior", "graham")
+                    + _linha_card_teto("Justo Cons.", r.get("pt_justo_consolidado"), ref_item.get("pt_justo_consolidado") if ref_item is not None else None)
+                    + _linha_card_teto("PT Bazin (12m)", r.get("pt_bazin"), ref_item.get("pt_bazin") if ref_item is not None else None)
+                    + _linha_card_teto("Graham Adj.", r.get("graham"), ref_item.get("graham") if ref_item is not None else None)
                     + "</div>"
                     "</div>"
                 )
@@ -20703,8 +20738,24 @@ with tab2:
                 ("⚡ Técnicos & Notícias", "Liquidez Média 2m", "liq_2m", "bi", "maior", None),
             ]
 
+            _CEILING_KEYS = {
+                "pt_justo_consolidado",
+                "preco_teto_modelo",
+                "pt_bazin",
+                "pt_med",
+                "pt_proj",
+                "graham",
+                "pt_mult_justo",
+            }
+
             def _val_spec(r: dict, ch: str, fn):
                 return fn(r) if fn is not None else r.get(ch)
+
+            def _ms_teto_item(r: dict, teto_val) -> float | None:
+                cot_i = r.get("cotacao")
+                if not _ok_cmp(teto_val) or float(teto_val) <= 0.0 or not _ok_cmp(cot_i) or float(cot_i) <= 0.0:
+                    return None
+                return calc_ms(float(teto_val), float(cot_i))
 
             vitorias_tot: dict[str, int] = {r["ticker"]: 0 for r in itens_vis}
             vence_ref_tot: dict[str, int] = {r["ticker"]: 0 for r in itens_vis}
@@ -20714,19 +20765,25 @@ with tab2:
                 if dir_s == "neutro":
                     continue
                 vals_row = {r["ticker"]: _val_spec(r, ch_s, fn_s) for r in itens_vis}
-                if sum(1 for v in vals_row.values() if _ok_cmp(v)) >= 2:
+                if ch_s in _CEILING_KEYS:
+                    cmp_row = {r["ticker"]: _ms_teto_item(r, vals_row[r["ticker"]]) for r in itens_vis}
+                    dir_cmp, fmt_cmp = "maior", "pct1"
+                else:
+                    cmp_row = vals_row
+                    dir_cmp, fmt_cmp = dir_s, fmt_s
+                if sum(1 for v in cmp_row.values() if _ok_cmp(v)) >= 2:
                     total_criterios_comp += 1
-                    for tk_w in _melhores_linha(vals_row, dir_s):
+                    for tk_w in _melhores_linha(cmp_row, dir_cmp):
                         vitorias_tot[tk_w] += 1
                 if ref_item is not None:
-                    v_rf = vals_row.get(ref_tk)
+                    v_rf = cmp_row.get(ref_tk)
                     if _ok_cmp(v_rf):
                         for r_c in itens_vis:
                             tk_c = r_c["ticker"]
-                            if tk_c == ref_tk or not _ok_cmp(vals_row.get(tk_c)):
+                            if tk_c == ref_tk or not _ok_cmp(cmp_row.get(tk_c)):
                                 continue
                             total_criterios_vs_ref[tk_c] += 1
-                            _, _, rel_st = _calc_diff_cmp(vals_row[tk_c], v_rf, fmt_s, dir_s)
+                            _, _, rel_st = _calc_diff_cmp(cmp_row[tk_c], v_rf, fmt_cmp, dir_cmp)
                             if rel_st == "win":
                                 vence_ref_tot[tk_c] += 1
 
@@ -20775,8 +20832,10 @@ with tab2:
                         f"<tr><td colspan='{len(itens_vis) + 1}' style='background:rgba(59,130,246,0.12);color:#93c5fd;"
                         f"font-weight:700;font-size:12px;padding:6px 10px;'>{html.escape(cat_s)}</td></tr>"
                     )
-                melhores = _melhores_linha(vals_row, dir_s)
-                v_ref_row = vals_row.get(ref_tk) if ref_tk else None
+                eh_teto_row = ch_s in _CEILING_KEYS
+                cmp_row = {r["ticker"]: _ms_teto_item(r, vals_row[r["ticker"]]) for r in itens_vis} if eh_teto_row else vals_row
+                melhores = _melhores_linha(cmp_row, "maior" if eh_teto_row else dir_s)
+                v_ref_row = cmp_row.get(ref_tk) if ref_tk else None
                 tds_r = []
                 for r_c in itens_vis:
                     tk_c = r_c["ticker"]
@@ -20785,7 +20844,31 @@ with tab2:
                     eh_win = tk_c in melhores
                     win_badge = " <span title='Melhor neste critério' style='font-size:11px;'>🏆</span>" if eh_win else ""
                     diff_bloco = ""
-                    if ref_tk and tk_c != ref_tk:
+                    if eh_teto_row:
+                        ms_c = cmp_row.get(tk_c)
+                        cot_c = r_c.get("cotacao")
+                        if _ok_cmp(ms_c) and _ok_cmp(cot_c):
+                            d_teto = float(v_c) - float(cot_c)
+                            ms_rnd = round(float(ms_c), 1)
+                            if ms_rnd > 0:
+                                own_cor = "#4ade80"
+                                own_txt = f"🟢 {fmt_num(ms_c, 1)}% abaixo (R$ {fmt_num(d_teto)} desc.)"
+                            elif ms_rnd < 0:
+                                own_cor = "#f87171"
+                                own_txt = f"🔴 {fmt_num(abs(ms_c), 1)}% acima (+R$ {fmt_num(abs(d_teto))})"
+                            else:
+                                own_cor = "#cbd5e1"
+                                own_txt = "⚪ 0,0% (no teto)"
+                            diff_bloco += f"<br><small style='color:{own_cor};font-weight:600;'>{own_txt}</small>"
+                        if ref_tk and tk_c != ref_tk and _ok_cmp(ms_c) and _ok_cmp(v_ref_row):
+                            d_pp = float(ms_c) - float(v_ref_row)
+                            if abs(d_pp) < 0.05:
+                                c_pp, t_pp = "#94a3b8", "0,0 p.p."
+                            else:
+                                c_pp = "#4ade80" if d_pp > 0 else "#f87171"
+                                t_pp = f"{'+' if d_pp > 0 else ''}{fmt_num(d_pp, 1)} p.p."
+                            diff_bloco += f"<br><small style='color:{c_pp};font-weight:600;'>vs. {html.escape(ref_tk)}: {html.escape(t_pp)}</small>"
+                    elif ref_tk and tk_c != ref_tk:
                         d_txt, d_cor, _ = _calc_diff_cmp(v_c, v_ref_row, fmt_s, dir_s)
                         if d_txt != "—":
                             diff_bloco = f"<br><small style='color:{d_cor};font-weight:600;'>{html.escape(d_txt)}</small>"

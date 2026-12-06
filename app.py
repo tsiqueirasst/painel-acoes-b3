@@ -22807,15 +22807,6 @@ with tab2:
                         unsafe_allow_html=True,
                     )
 
-            # --- 6) RAIO-X INDIVIDUAL SOB DEMANDA ---
-            st.markdown("### 🔍 Gráfico Individual, Renda Passiva e Raio-X Completo (sob demanda)")
-            opcs_det_comp = ["(Selecione um ativo para carregar Raio-X completo)"] + [r["ticker"] for r in itens_vis]
-            tk_det_comp = st.selectbox("Ver Raio-X completo de:", options=opcs_det_comp, key="comp_det_ativo_sel")
-            if tk_det_comp != opcs_det_comp[0]:
-                r_det_c = next((x for x in itens_vis if x["ticker"] == tk_det_comp), None)
-                if r_det_c:
-                    render_grafico_e_tabela_ativo(r_det_c["ticker"], r_det_c["nome"], base_ativo=r_det_c, key_prefix="comp_sub")
-
         _frag_comparar_ativos()
 
 # ==================== ABA 3: MINHA CARTEIRA (PROTEGIDA POR LOGIN) ====================

@@ -23588,42 +23588,203 @@ with tab3:
                         st.info("Nenhum provento recebido ou a receber registrado para os ativos desta carteira até o momento.")
                         return
 
-                    st.markdown("#### ⏳ Proventos A Receber (Data-Com atingida)")
+                    st.markdown(
+                        "<span class='prov-css-host' style='display:none;'></span>"
+                        "<style>"
+                        "div[data-testid='stElementContainer']:has(.prov-css-host),"
+                        "div.element-container:has(.prov-css-host),"
+                        "div[data-testid='stElementContainer']:has(.prov-card-mensal-anchor),"
+                        "div.element-container:has(.prov-card-mensal-anchor){"
+                        "display:none!important;margin:0!important;padding:0!important;height:0!important;}"
+                        "div[data-testid='stExpander']:has(.prov-css-host) div[data-testid='stExpanderDetails'] > div[data-testid='stVerticalBlock']{"
+                        "gap:14px!important;row-gap:14px!important;}"
+                        ".prov-panel-card{"
+                        "background:linear-gradient(155deg, rgba(16,32,68,0.44) 0%, rgba(8,13,26,0.98) 100%);"
+                        "border:1px solid rgba(59,130,246,0.38);border-radius:14px;padding:16px 18px;"
+                        "box-shadow:0 6px 24px rgba(0,0,0,0.34), inset 0 1px 0 rgba(147,197,253,0.08);"
+                        "box-sizing:border-box;width:100%;}"
+                        "div[data-testid='stVerticalBlockBorderWrapper']:has(.prov-card-mensal-anchor){"
+                        "background:linear-gradient(155deg, rgba(16,32,68,0.44) 0%, rgba(8,13,26,0.98) 100%)!important;"
+                        "border:1px solid rgba(59,130,246,0.38)!important;border-radius:14px!important;"
+                        "padding:16px 18px!important;"
+                        "box-shadow:0 6px 24px rgba(0,0,0,0.34), inset 0 1px 0 rgba(147,197,253,0.08)!important;}"
+                        "div[data-testid='stVerticalBlockBorderWrapper']:has(.prov-card-mensal-anchor) [data-testid='stVerticalBlock']{gap:10px!important;}"
+                        "div[data-testid='stVerticalBlockBorderWrapper']:has(.prov-card-mensal-anchor) [data-testid='stMarkdownContainer']{margin-bottom:0!important;}"
+                        "div[data-testid='stVerticalBlockBorderWrapper']:has(.prov-card-mensal-anchor) [data-testid='stButtonGroup']{"
+                        "background:rgba(8,14,28,0.85)!important;border:1px solid rgba(59,130,246,0.32)!important;"
+                        "border-radius:999px!important;padding:3px!important;gap:2px!important;}"
+                        "div[data-testid='stVerticalBlockBorderWrapper']:has(.prov-card-mensal-anchor) [data-testid='stButtonGroup'] button{"
+                        "border:none!important;border-radius:999px!important;min-height:28px!important;"
+                        "padding:3px 10px!important;font-size:12px!important;font-weight:600!important;"
+                        "background:transparent!important;color:#94a3b8!important;box-shadow:none!important;}"
+                        "div[data-testid='stVerticalBlockBorderWrapper']:has(.prov-card-mensal-anchor) [data-testid='stButtonGroup'] button:hover{"
+                        "color:#f8fafc!important;background:rgba(59,130,246,0.16)!important;}"
+                        "div[data-testid='stVerticalBlockBorderWrapper']:has(.prov-card-mensal-anchor) [data-testid='stButtonGroup'] button[aria-checked='true'],"
+                        "div[data-testid='stVerticalBlockBorderWrapper']:has(.prov-card-mensal-anchor) [data-testid='stButtonGroup'] button[aria-pressed='true'],"
+                        "div[data-testid='stVerticalBlockBorderWrapper']:has(.prov-card-mensal-anchor) [data-testid='stButtonGroup'] button[kind='pillsActive'],"
+                        "div[data-testid='stVerticalBlockBorderWrapper']:has(.prov-card-mensal-anchor) [data-testid='stButtonGroup'] button[data-testid='stBaseButton-pillsActive']{"
+                        "background:linear-gradient(135deg,#0284c7,#2563eb)!important;color:#ffffff!important;"
+                        "box-shadow:0 2px 8px rgba(37,99,235,0.45)!important;}"
+                        ".prov-card-hdr{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:12px;}"
+                        ".prov-card-tit-wrap{display:flex;align-items:center;gap:10px;min-width:0;flex-wrap:wrap;}"
+                        ".prov-card-ico-box{width:34px;height:34px;border-radius:9px;background:rgba(37,99,235,0.18);"
+                        "border:1px solid rgba(59,130,246,0.42);display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;}"
+                        ".prov-card-tit{font-size:18px;font-weight:800;color:#f8fafc;line-height:1.15;}"
+                        ".prov-card-sub{font-size:14px;font-weight:600;color:#60a5fa;}"
+                        ".prov-card-upd{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;color:#94a3b8;}"
+                        ".prov-card-upd strong{color:#e2e8f0;}"
+                        ".prov-kpi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin:2px 0 14px 0;}"
+                        ".prov-kpi-box{background:linear-gradient(145deg, rgba(20,38,76,0.52) 0%, rgba(10,16,30,0.92) 100%);"
+                        "border:1px solid rgba(59,130,246,0.32);border-radius:12px;padding:13px 16px;"
+                        "display:flex;align-items:center;gap:14px;box-sizing:border-box;}"
+                        ".prov-kpi-circ{width:46px;height:46px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;}"
+                        ".prov-kpi-circ.blue{background:radial-gradient(circle at 30% 30%, rgba(37,99,235,0.45), rgba(15,23,42,0.92));border:1px solid rgba(59,130,246,0.55);}"
+                        ".prov-kpi-circ.teal{background:radial-gradient(circle at 30% 30%, rgba(16,185,129,0.38), rgba(10,28,24,0.92));border:1px solid rgba(45,212,191,0.50);}"
+                        ".prov-kpi-lbl{font-size:12px;color:#cbd5e1;font-weight:500;line-height:1.2;}"
+                        ".prov-kpi-val{font-size:24px;font-weight:800;color:#f8fafc;line-height:1.15;margin-top:3px;}"
+                        ".prov-tbl-wrap{width:100%;overflow-x:auto;border:1px solid rgba(59,130,246,0.24);border-radius:10px;background:rgba(7,12,24,0.72);}"
+                        ".prov-tbl{width:100%;border-collapse:collapse;font-size:13px;line-height:1.4;}"
+                        ".prov-tbl thead th{background:linear-gradient(180deg, rgba(23,41,82,0.68) 0%, rgba(14,25,50,0.78) 100%);"
+                        "color:#cbd5e1;font-weight:600;font-size:12.5px;text-align:left;padding:9px 12px;"
+                        "border-bottom:1px solid rgba(59,130,246,0.26);white-space:nowrap;}"
+                        ".prov-th-in{display:inline-flex;align-items:center;gap:6px;}"
+                        ".prov-tbl tbody td{padding:8px 12px;border-bottom:1px solid rgba(59,130,246,0.12);color:#e2e8f0;white-space:nowrap;vertical-align:middle;}"
+                        ".prov-tbl tbody tr:last-child td{border-bottom:none;}"
+                        ".prov-tbl tbody tr:hover td{background:rgba(59,130,246,0.10);}"
+                        ".prov-m-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:14px;padding:4px 4px 2px 4px;}"
+                        ".prov-m-kpi{display:flex;align-items:center;gap:12px;}"
+                        ".prov-m-ico{width:34px;height:34px;border-radius:9px;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;}"
+                        ".prov-m-lbl{font-size:12px;color:#94a3b8;line-height:1.2;}"
+                        ".prov-m-val{font-size:21px;font-weight:800;color:#f8fafc;line-height:1.15;margin-top:2px;}"
+                        "details.prov-resumo-details{padding:0!important;overflow:hidden;}"
+                        "details.prov-resumo-details>summary{list-style:none;cursor:pointer;outline:none;user-select:none;"
+                        "padding:13px 18px;display:flex;align-items:center;justify-content:space-between;gap:10px;"
+                        "background:linear-gradient(90deg, rgba(20,38,76,0.45) 0%, rgba(10,16,30,0.85) 100%);}"
+                        "details.prov-resumo-details[open]>summary{border-bottom:1px solid rgba(59,130,246,0.24);}"
+                        "details.prov-resumo-details>summary:hover{background:linear-gradient(90deg, rgba(28,52,102,0.55) 0%, rgba(14,22,40,0.92) 100%);}"
+                        "details.prov-resumo-details>summary::-webkit-details-marker{display:none;}"
+                        "details.prov-resumo-details .prov-chev{transition:transform 0.18s ease;color:#94a3b8;font-size:14px;}"
+                        "details.prov-resumo-details:not([open]) .prov-chev{transform:rotate(-90deg);}"
+                        ".prov-resumo-body{padding:12px 16px 14px 16px;}"
+                        "</style>",
+                        unsafe_allow_html=True,
+                    )
+
+                    _ico_th_play = "<svg width='12' height='12' viewBox='0 0 24 24' fill='#38bdf8'><polygon points='6 4 20 12 6 20 6 4'/></svg>"
+                    _ico_th_tag = "<svg width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='#38bdf8' stroke-width='2.2'><path d='M12 2H2v10l9.29 9.29a2.4 2.4 0 0 0 3.42 0l6.58-6.58a2.4 2.4 0 0 0 0-3.42L12 2Z'/><circle cx='7' cy='7' r='1.5' fill='#38bdf8'/></svg>"
+                    _ico_th_cal = "<svg width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='#38bdf8' stroke-width='2.2'><rect x='3' y='4' width='18' height='18' rx='2'/><path d='M16 2v4M8 2v4M3 10h18'/></svg>"
+                    _ico_th_coin = "<svg width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='#38bdf8' stroke-width='2.2'><ellipse cx='12' cy='6' rx='7' ry='3'/><path d='M5 6v6c0 1.7 3.1 3 7 3s7-1.3 7-3V6'/><path d='M5 12v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6'/></svg>"
+                    _ico_th_bolt = "<svg width='12' height='12' viewBox='0 0 24 24' fill='#38bdf8'><polygon points='13 2 3 14 12 14 11 22 21 10 12 10 13 2'/></svg>"
+                    _ico_th_pct = "<svg width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='#38bdf8' stroke-width='2.2'><circle cx='12' cy='12' r='9'/><path d='m9 15 6-6'/></svg>"
+                    _ico_th_dlr = "<svg width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='#38bdf8' stroke-width='2.2'><circle cx='12' cy='12' r='9'/><path d='M14.5 9.5a2.5 2.5 0 0 0-2.5-1.5c-1.4 0-2.5.8-2.5 2s1.1 1.8 2.5 2 2.5.8 2.5 2-1.1 2-2.5 2a2.5 2.5 0 0 1-2.5-1.5M12 6.5v11'/></svg>"
+
+                    # --- 1) PROVENTOS A RECEBER ---
+                    hdr_rec_html = (
+                        "<div class='prov-card-hdr'>"
+                        "<div class='prov-card-tit-wrap'>"
+                        "<span class='prov-card-ico-box'>"
+                        "<svg width='18' height='18' viewBox='0 0 24 24' fill='none' stroke='#60a5fa' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'>"
+                        "<path d='M5 22h14'/><path d='M5 2h14'/><path d='M17 22v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22'/>"
+                        "<path d='M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2'/></svg>"
+                        "</span>"
+                        "<span class='prov-card-tit'>Proventos A Receber</span>"
+                        "<span class='prov-card-sub'>(Data-Com atingida)</span>"
+                        "</div>"
+                        f"<div class='prov-card-upd'>{_ico_th_cal}<span>Dados atualizados em: <strong>{hoje_dt.strftime('%d/%m/%Y')}</strong></span></div>"
+                        "</div>"
+                    )
                     if not tem_rec:
-                        st.caption("Nenhum provento com Data-Com atingida e pagamento futuro pendente no momento.")
+                        st.markdown(
+                            _seguro_md(
+                                f"<div class='prov-panel-card'>{hdr_rec_html}"
+                                "<div style='font-size:13px;color:#94a3b8;padding:4px 2px;'>Nenhum provento com Data-Com atingida e pagamento futuro pendente no momento.</div>"
+                                "</div>"
+                            ),
+                            unsafe_allow_html=True,
+                        )
                     else:
                         det_ord = sorted(
                             detalhe_a_receber_all,
                             key=lambda x: (x["data_pag"] or date(2099, 12, 31), x["data_com"], x["ticker"]),
                         )
-                        c_pr1, c_pr2, c_pr3 = st.columns(3)
-                        with c_pr1:
-                            st.metric("Total Líquido a Receber", f"R$ {fmt_num(a_receber_liq_tot)}")
-                        with c_pr2:
-                            st.metric("Total Bruto a Receber", f"R$ {fmt_num(a_receber_bru_tot)}")
-                        with c_pr3:
-                            st.metric("IRRF Estimado (JCP/Div.)", f"R$ {fmt_num(max(0.0, a_receber_bru_tot - a_receber_liq_tot))}")
+                        irrf_rec_tot = max(0.0, a_receber_bru_tot - a_receber_liq_tot)
+                        kpis_rec_html = (
+                            "<div class='prov-kpi-grid'>"
+                            "<div class='prov-kpi-box'>"
+                            "<span class='prov-kpi-circ blue'>"
+                            "<svg width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='#fbbf24' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'>"
+                            "<ellipse cx='12' cy='6' rx='7' ry='2.5'/><path d='M5 6v5c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5V6'/>"
+                            "<path d='M5 11v5c0 1.4 3.1 2.5 7 2.5s7-1.1 7-2.5v-5'/></svg>"
+                            "</span>"
+                            f"<div><div class='prov-kpi-lbl'>Total Líquido a Receber</div><div class='prov-kpi-val'>R$ {fmt_num(a_receber_liq_tot)}</div></div>"
+                            "</div>"
+                            "<div class='prov-kpi-box'>"
+                            "<span class='prov-kpi-circ teal'>"
+                            "<svg width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='#2dd4bf' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'>"
+                            "<path d='M6 3h12l4 6-10 13L2 9Z'/><path d='M2 9h20'/><path d='m12 22 4-13-4-6-4 6 4 13Z'/></svg>"
+                            "</span>"
+                            f"<div><div class='prov-kpi-lbl'>Total Bruto a Receber</div><div class='prov-kpi-val'>R$ {fmt_num(a_receber_bru_tot)}</div></div>"
+                            "</div>"
+                            "<div class='prov-kpi-box'>"
+                            "<span class='prov-kpi-circ blue'>"
+                            "<svg width='24' height='24' viewBox='0 0 24 24' fill='none' stroke='#38bdf8' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'>"
+                            "<path d='M3 20h18'/><path d='M6 20v-4'/><path d='M10 20v-7'/><path d='M14 20v-5'/><path d='M18 20v-9'/>"
+                            "<path d='m5 11 5-4 4 3 5-5'/><path d='M16 5h3v3'/></svg>"
+                            "</span>"
+                            f"<div><div class='prov-kpi-lbl'>IRRF Estimado (JCP/Div.)</div><div class='prov-kpi-val'>R$ {fmt_num(irrf_rec_tot)}</div></div>"
+                            "</div>"
+                            "</div>"
+                        )
+                        rows_rec_html = []
+                        for d in det_ord:
+                            pag_s = d["data_pag"].strftime("%d/%m/%Y") if d["data_pag"] else "A definir"
+                            qtd_s = f"{int(d['qtd']):,}".replace(",", ".") if float(d["qtd"]).is_integer() else fmt_num(d["qtd"], 4)
+                            irrf_s = f"R$ {fmt_num(d['ir'])}" if d["ir"] > 0 else "<span style='color:#4ade80;font-weight:600;'>Isento</span>"
+                            rows_rec_html.append(
+                                "<tr>"
+                                f"<td><strong style='color:#f8fafc;'>{html.escape(d['ticker'])}</strong></td>"
+                                f"<td>{html.escape(d['tipo'])}</td>"
+                                f"<td>{d['data_com'].strftime('%d/%m/%Y')}</td>"
+                                f"<td>{pag_s}</td>"
+                                f"<td>{qtd_s}</td>"
+                                f"<td>R$ {fmt_num(d['valor_acao'], 4)}</td>"
+                                f"<td>R$ {fmt_num(d['valor_bruto'])}</td>"
+                                f"<td>{irrf_s}</td>"
+                                f"<td><strong style='color:#f8fafc;'>R$ {fmt_num(d['valor_liquido'])}</strong></td>"
+                                "</tr>"
+                            )
+                        tbl_rec_html = (
+                            "<div class='prov-tbl-wrap'><table class='prov-tbl'><thead><tr>"
+                            f"<th><span class='prov-th-in'>{_ico_th_play}<span>Ativo</span></span></th>"
+                            f"<th><span class='prov-th-in'>{_ico_th_tag}<span>Tipo</span></span></th>"
+                            f"<th><span class='prov-th-in'>{_ico_th_cal}<span>Data-Com</span></span></th>"
+                            f"<th><span class='prov-th-in'>{_ico_th_cal}<span>Pagamento</span></span></th>"
+                            f"<th><span class='prov-th-in'>{_ico_th_coin}<span>Qtd</span></span></th>"
+                            f"<th><span class='prov-th-in'>{_ico_th_bolt}<span>Por Ação</span></span></th>"
+                            f"<th><span class='prov-th-in'>{_ico_th_coin}<span>Bruto</span></span></th>"
+                            f"<th><span class='prov-th-in'>{_ico_th_pct}<span>IRRF</span></span></th>"
+                            f"<th><span class='prov-th-in'>{_ico_th_dlr}<span>Líquido</span></span></th>"
+                            f"</tr></thead><tbody>{''.join(rows_rec_html)}</tbody></table></div>"
+                        )
+                        st.markdown(
+                            _seguro_md(f"<div class='prov-panel-card'>{hdr_rec_html}{kpis_rec_html}{tbl_rec_html}</div>"),
+                            unsafe_allow_html=True,
+                        )
 
-                        df_rec = pd.DataFrame([
-                            {
-                                "Ativo": d["ticker"],
-                                "Tipo": d["tipo"],
-                                "Data-Com": d["data_com"].strftime("%d/%m/%Y"),
-                                "Pagamento": d["data_pag"].strftime("%d/%m/%Y") if d["data_pag"] else "A definir",
-                                "Qtd": f"{int(d['qtd']):,}".replace(",", ".") if float(d["qtd"]).is_integer() else fmt_num(d["qtd"], 4),
-                                "Por Ação": f"R$ {fmt_num(d['valor_acao'], 4)}",
-                                "Bruto": f"R$ {fmt_num(d['valor_bruto'])}",
-                                "IRRF": f"R$ {fmt_num(d['ir'])}" if d["ir"] > 0 else "Isento",
-                                "Líquido": f"R$ {fmt_num(d['valor_liquido'])}",
-                            }
-                            for d in det_ord
-                        ])
-                        st.dataframe(df_rec, use_container_width=True, hide_index=True)
-
-                    st.markdown("---")
-                    st.markdown("#### 📅 Proventos Recebidos Mês a Mês")
+                    # --- 2) PROVENTOS RECEBIDOS MÊS A MÊS ---
                     if not tem_pag:
-                        st.caption("Ainda não há proventos recebidos contabilizados no período.")
+                        st.markdown(
+                            _seguro_md(
+                                "<div class='prov-panel-card'>"
+                                "<div class='prov-card-hdr'><div class='prov-card-tit-wrap'>"
+                                "<span class='prov-card-ico-box'>"
+                                "<svg width='18' height='18' viewBox='0 0 24 24' fill='none' stroke='#38bdf8' stroke-width='2.2'><path d='M4 20v-6'/><path d='M10 20V8'/><path d='M16 20v-9'/><path d='M20 20V4'/></svg>"
+                                "</span><span class='prov-card-tit'>Proventos Recebidos Mês a Mês</span></div></div>"
+                                "<div style='font-size:13px;color:#94a3b8;'>Ainda não há proventos recebidos contabilizados no período.</div>"
+                                "</div>"
+                            ),
+                            unsafe_allow_html=True,
+                        )
                         return
 
                     mes_bru_map: dict[pd.Period, float] = {}
@@ -23650,104 +23811,209 @@ with tab3:
 
                     todos_meses_p = sorted(set(mes_liq_map.keys()) | set(mes_bru_map.keys()))
                     if todos_meses_p:
-                        c_pm1, c_pm2 = st.columns([1.8, 1.2], vertical_alignment="center")
-                        with c_pm1:
-                            per_prov_sel = st.radio(
-                                "Janela dos proventos recebidos:",
-                                ["Últimos 12 meses", "Ano atual", "Desde o início"],
-                                index=0,
-                                horizontal=True,
-                                key="cart_prov_per_graf",
+                        with st.container(border=True):
+                            c_pm_tit, c_pm1, c_pm2 = st.columns([1.95, 1.85, 0.95], vertical_alignment="center")
+                            with c_pm_tit:
+                                st.markdown(
+                                    "<span class='prov-card-mensal-anchor' style='display:none;'></span>"
+                                    "<div class='prov-card-tit-wrap' style='margin-bottom:0;'>"
+                                    "<span class='prov-card-ico-box'>"
+                                    "<svg width='18' height='18' viewBox='0 0 24 24' fill='none' stroke='#38bdf8' stroke-width='2.2' stroke-linecap='round'>"
+                                    "<path d='M5 20v-7'/><path d='M10 20V8'/><path d='M15 20v-9'/><path d='M20 20V4'/></svg>"
+                                    "</span>"
+                                    "<span class='prov-card-tit'>Proventos Recebidos Mês a Mês</span>"
+                                    "</div>",
+                                    unsafe_allow_html=True,
+                                )
+                            with c_pm1:
+                                if hasattr(st, "segmented_control"):
+                                    per_prov_sel = st.segmented_control(
+                                        "Janela dos proventos recebidos:",
+                                        ["Últimos 12 meses", "Ano atual", "Desde o início"],
+                                        default=st.session_state.get("_cart_prov_per_last", "Últimos 12 meses"),
+                                        label_visibility="collapsed",
+                                        key="cart_prov_per_graf",
+                                        width="stretch",
+                                    )
+                                    if not per_prov_sel:
+                                        per_prov_sel = st.session_state.get("_cart_prov_per_last", "Últimos 12 meses")
+                                    st.session_state["_cart_prov_per_last"] = per_prov_sel
+                                else:
+                                    per_prov_sel = st.radio(
+                                        "Janela dos proventos recebidos:",
+                                        ["Últimos 12 meses", "Ano atual", "Desde o início"],
+                                        index=0,
+                                        horizontal=True,
+                                        label_visibility="collapsed",
+                                        key="cart_prov_per_graf",
+                                    )
+                            with c_pm2:
+                                if hasattr(st, "segmented_control"):
+                                    vis_prov_sel = st.segmented_control(
+                                        "Exibir valores:",
+                                        ["Líquido", "Bruto"],
+                                        default=st.session_state.get("_cart_prov_vis_last", "Líquido"),
+                                        label_visibility="collapsed",
+                                        key="cart_prov_vis_graf",
+                                        width="stretch",
+                                    )
+                                    if not vis_prov_sel:
+                                        vis_prov_sel = st.session_state.get("_cart_prov_vis_last", "Líquido")
+                                    st.session_state["_cart_prov_vis_last"] = vis_prov_sel
+                                else:
+                                    vis_prov_sel = st.radio(
+                                        "Exibir valores:",
+                                        ["Líquido", "Bruto"],
+                                        index=0,
+                                        horizontal=True,
+                                        label_visibility="collapsed",
+                                        key="cart_prov_vis_graf",
+                                    )
+
+                            mes_fim_p = hoje_norm_dt.to_period("M")
+                            if per_prov_sel == "Últimos 12 meses":
+                                mes_ini_p = mes_fim_p - 11
+                            elif per_prov_sel == "Ano atual":
+                                mes_ini_p = pd.Period(year=hoje_norm_dt.year, month=1, freq="M")
+                            else:
+                                mes_ini_p = min(todos_meses_p[0], mes_fim_p)
+
+                            rng_meses_p = list(pd.period_range(mes_ini_p, mes_fim_p, freq="M"))
+                            xs_p = [f"{_MESES_ABREV_PT[m.month - 1].capitalize()}/{str(m.year)[-2:]}" for m in rng_meses_p]
+                            eh_liq_p = (vis_prov_sel == "Líquido")
+                            ys_p = [mes_liq_map.get(m, 0.0) if eh_liq_p else mes_bru_map.get(m, 0.0) for m in rng_meses_p]
+                            tot_per_p = sum(ys_p)
+                            med_per_p = tot_per_p / max(1, len(rng_meses_p))
+                            melhor_i = max(range(len(ys_p)), key=lambda idx: ys_p[idx]) if ys_p else 0
+                            melhor_txt = f"R$ {fmt_num(ys_p[melhor_i])} ({xs_p[melhor_i]})" if ys_p else "—"
+
+                            hovers_p = []
+                            for m_p, lbl_m_p in zip(rng_meses_p, xs_p):
+                                v_l_m = mes_liq_map.get(m_p, 0.0)
+                                v_b_m = mes_bru_map.get(m_p, 0.0)
+                                top_tks_m = sorted((mes_det_tk.get(m_p) or {}).items(), key=lambda kv: kv[1], reverse=True)[:5]
+                                det_linhas_m = "<br>".join(f"• {tk_m}: R$ {fmt_num(v_m)}" for tk_m, v_m in top_tks_m if v_m > 0)
+                                hovers_p.append(
+                                    f"<b>{lbl_m_p}</b><br>Líquido: <b>R$ {fmt_num(v_l_m)}</b><br>Bruto: R$ {fmt_num(v_b_m)}"
+                                    + (f"<br><br>{det_linhas_m}" if det_linhas_m else "")
+                                )
+
+                            st.markdown(
+                                _seguro_md(
+                                    "<div class='prov-m-kpis'>"
+                                    "<div class='prov-m-kpi'>"
+                                    "<span class='prov-m-ico' style='background:rgba(59,130,246,0.16);border:1px solid rgba(59,130,246,0.40);'>"
+                                    "<svg width='18' height='18' viewBox='0 0 24 24' fill='none' stroke='#38bdf8' stroke-width='2.1'><rect x='3' y='4' width='18' height='18' rx='2'/><path d='M16 2v4M8 2v4M3 10h18'/></svg>"
+                                    "</span>"
+                                    f"<div><div class='prov-m-lbl'>Total no Período ({html.escape(vis_prov_sel)})</div><div class='prov-m-val'>R$ {fmt_num(tot_per_p)}</div></div>"
+                                    "</div>"
+                                    "<div class='prov-m-kpi'>"
+                                    "<span class='prov-m-ico' style='background:rgba(16,185,129,0.15);border:1px solid rgba(16,185,129,0.38);'>"
+                                    "<svg width='18' height='18' viewBox='0 0 24 24' fill='none' stroke='#34d399' stroke-width='2.3' stroke-linecap='round' stroke-linejoin='round'><path d='m3 17 6-6 4 4 8-8'/><path d='M15 7h6v6'/></svg>"
+                                    "</span>"
+                                    f"<div><div class='prov-m-lbl'>Média Mensal no Período</div><div class='prov-m-val'>R$ {fmt_num(med_per_p)}</div></div>"
+                                    "</div>"
+                                    "<div class='prov-m-kpi'>"
+                                    "<span class='prov-m-ico' style='background:rgba(168,85,247,0.16);border:1px solid rgba(168,85,247,0.40);'>"
+                                    "<svg width='18' height='18' viewBox='0 0 24 24' fill='#a855f7' stroke='#c084fc' stroke-width='1.4'><polygon points='12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2'/></svg>"
+                                    "</span>"
+                                    f"<div><div class='prov-m-lbl'>Melhor Mês do Período</div><div class='prov-m-val'>{html.escape(melhor_txt)}</div></div>"
+                                    "</div>"
+                                    "</div>"
+                                ),
+                                unsafe_allow_html=True,
                             )
-                        with c_pm2:
-                            vis_prov_sel = st.radio(
-                                "Exibir valores:",
-                                ["Líquido", "Bruto"],
-                                index=0,
-                                horizontal=True,
-                                key="cart_prov_vis_graf",
+
+                            fig_prov = go.Figure(
+                                go.Bar(
+                                    x=xs_p,
+                                    y=ys_p,
+                                    name=f"Total Recebido ({vis_prov_sel})",
+                                    marker=dict(color="#0ea5e9" if eh_liq_p else "#38bdf8"),
+                                    text=[f"<b>R$ {fmt_num(v)}</b>" if v > 0 else "" for v in ys_p],
+                                    textposition="outside",
+                                    textfont=dict(color="#f8fafc", size=11.5),
+                                    hovertext=hovers_p,
+                                    hoverinfo="text",
+                                )
                             )
-
-                        mes_fim_p = hoje_norm_dt.to_period("M")
-                        if per_prov_sel == "Últimos 12 meses":
-                            mes_ini_p = mes_fim_p - 11
-                        elif per_prov_sel == "Ano atual":
-                            mes_ini_p = pd.Period(year=hoje_norm_dt.year, month=1, freq="M")
-                        else:
-                            mes_ini_p = min(todos_meses_p[0], mes_fim_p)
-
-                        rng_meses_p = list(pd.period_range(mes_ini_p, mes_fim_p, freq="M"))
-                        xs_p = [f"{_MESES_ABREV_PT[m.month - 1].capitalize()}/{str(m.year)[-2:]}" for m in rng_meses_p]
-                        eh_liq_p = (vis_prov_sel == "Líquido")
-                        ys_p = [mes_liq_map.get(m, 0.0) if eh_liq_p else mes_bru_map.get(m, 0.0) for m in rng_meses_p]
-                        tot_per_p = sum(ys_p)
-                        med_per_p = tot_per_p / max(1, len(rng_meses_p))
-                        melhor_i = max(range(len(ys_p)), key=lambda idx: ys_p[idx]) if ys_p else 0
-
-                        hovers_p = []
-                        for m_p, lbl_m_p in zip(rng_meses_p, xs_p):
-                            v_l_m = mes_liq_map.get(m_p, 0.0)
-                            v_b_m = mes_bru_map.get(m_p, 0.0)
-                            top_tks_m = sorted((mes_det_tk.get(m_p) or {}).items(), key=lambda kv: kv[1], reverse=True)[:5]
-                            det_linhas_m = "<br>".join(f"• {tk_m}: R$ {fmt_num(v_m)}" for tk_m, v_m in top_tks_m if v_m > 0)
-                            hovers_p.append(
-                                f"<b>{lbl_m_p}</b><br>Líquido: <b>R$ {fmt_num(v_l_m)}</b><br>Bruto: R$ {fmt_num(v_b_m)}"
-                                + (f"<br><br>{det_linhas_m}" if det_linhas_m else "")
+                            try:
+                                fig_prov.update_traces(marker_cornerradius=6)
+                            except Exception:
+                                pass
+                            y_max_p = max(ys_p) if ys_p else 0.0
+                            fig_prov.update_layout(
+                                height=265,
+                                margin=dict(l=12, r=12, t=18, b=44),
+                                paper_bgcolor="rgba(0,0,0,0)",
+                                plot_bgcolor="rgba(0,0,0,0)",
+                                separators=",.",
+                                showlegend=True,
+                                legend=dict(
+                                    orientation="h",
+                                    yanchor="top",
+                                    y=-0.16,
+                                    xanchor="right",
+                                    x=1,
+                                    font=dict(size=11.5, color="#cbd5e1"),
+                                ),
+                                xaxis=dict(showgrid=False, tickfont=dict(size=11.5, color="#cbd5e1")),
+                                yaxis=dict(
+                                    showgrid=True,
+                                    gridcolor="rgba(148,163,184,0.12)",
+                                    tickprefix="R$ ",
+                                    tickfont=dict(size=11, color="#94a3b8"),
+                                    range=[0, y_max_p * 1.24 if y_max_p > 0 else 10.0],
+                                ),
                             )
+                            st.plotly_chart(fig_prov, use_container_width=True, config={"displaylogo": False}, key="cart_prov_mensal_chart")
 
-                        k1_p, k2_p, k3_p = st.columns(3)
-                        with k1_p:
-                            st.metric(f"Total no período ({vis_prov_sel})", f"R$ {fmt_num(tot_per_p)}")
-                        with k2_p:
-                            st.metric("Média mensal no período", f"R$ {fmt_num(med_per_p)}")
-                        with k3_p:
-                            st.metric("Melhor mês do período", f"R$ {fmt_num(ys_p[melhor_i])} ({xs_p[melhor_i]})" if ys_p else "—")
-
-                        fig_prov = go.Figure(
-                            go.Bar(
-                                x=xs_p,
-                                y=ys_p,
-                                marker_color="#22c55e" if eh_liq_p else "#60a5fa",
-                                text=[f"R$ {fmt_num(v)}" if v > 0 else "" for v in ys_p],
-                                textposition="outside",
-                                hovertext=hovers_p,
-                                hoverinfo="text",
-                            )
-                        )
-                        y_max_p = max(ys_p) if ys_p else 0.0
-                        fig_prov.update_layout(
-                            height=275,
-                            margin=dict(l=14, r=14, t=22, b=36),
-                            paper_bgcolor="rgba(0,0,0,0)",
-                            plot_bgcolor="rgba(0,0,0,0)",
-                            separators=",.",
-                            xaxis=dict(showgrid=False),
-                            yaxis=dict(
-                                showgrid=True,
-                                gridcolor="rgba(148,163,184,0.14)",
-                                tickprefix="R$ ",
-                                range=[0, y_max_p * 1.18 if y_max_p > 0 else 10.0],
-                            ),
-                        )
-                        st.plotly_chart(fig_prov, use_container_width=True, config={"displaylogo": False}, key="cart_prov_mensal_chart")
-
+                        # --- 3) RESUMO POR ATIVO ---
                         top_pagadores = sorted(
                             ((tk_p, tot_liq_tk.get(tk_p, 0.0), tot_bru_tk.get(tk_p, 0.0)) for tk_p in set(tot_liq_tk) | set(tot_bru_tk)),
                             key=lambda x: x[1],
                             reverse=True,
                         )
-                        if top_pagadores:
-                            with st.expander("🏆 Resumo por ativo (Total recebido desde o início)", expanded=False):
-                                df_pag_tot = pd.DataFrame([
-                                    {
-                                        "Ativo": tk_p,
-                                        "Recebido Bruto": f"R$ {fmt_num(vb_p)}",
-                                        "Recebido Líquido": f"R$ {fmt_num(vl_p)}",
-                                        "% do Total Líq.": f"{fmt_num((vl_p / divs_total_liq * 100.0) if divs_total_liq > 0 else 0.0, 1)}%",
-                                    }
-                                    for tk_p, vl_p, vb_p in top_pagadores if vb_p > 0 or vl_p > 0
-                                ])
-                                st.dataframe(df_pag_tot, use_container_width=True, hide_index=True)
+                        pag_validos = [(tk_p, vl_p, vb_p) for tk_p, vl_p, vb_p in top_pagadores if vb_p > 0 or vl_p > 0]
+                        if pag_validos:
+                            logos_prov_map = {
+                                r["ticker"]: (r.get("logo_i10") or (dados_i10.get(r["ticker"]) or {}).get("logo_i10") or "")
+                                for r in itens_tabela_cart
+                            }
+                            rows_pag_html = []
+                            for tk_p, vl_p, vb_p in pag_validos:
+                                logo_fb_p = logos_prov_map.get(tk_p) or (dados_i10.get(tk_p) or {}).get("logo_i10") or ""
+                                logo_p_html = html_logo_ativo(tk_p, logo_fb_p, size=24, radius=5)
+                                pct_tot_p = (vl_p / divs_total_liq * 100.0) if divs_total_liq > 0 else 0.0
+                                rows_pag_html.append(
+                                    "<tr>"
+                                    f"<td><div style='display:flex;align-items:center;gap:10px;'>{logo_p_html}<strong style='color:#f8fafc;'>{html.escape(tk_p)}</strong></div></td>"
+                                    f"<td>R$ {fmt_num(vb_p)}</td>"
+                                    f"<td><strong style='color:#f8fafc;'>R$ {fmt_num(vl_p)}</strong></td>"
+                                    f"<td><span style='font-weight:600;color:#93c5fd;'>{fmt_num(pct_tot_p, 1)}%</span></td>"
+                                    "</tr>"
+                                )
+                            resumo_html = (
+                                "<details class='prov-panel-card prov-resumo-details' open>"
+                                "<summary title='Clique para minimizar ou maximizar'>"
+                                "<div class='prov-card-tit-wrap'>"
+                                "<span class='prov-card-ico-box'>"
+                                "<svg width='18' height='18' viewBox='0 0 24 24' fill='none' stroke='#38bdf8' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'>"
+                                "<path d='M21.21 15.89A10 10 0 1 1 8 2.83'/><path d='M22 12A10 10 0 0 0 12 2v10z'/></svg>"
+                                "</span>"
+                                "<span class='prov-card-tit'>Resumo por Ativo</span>"
+                                "<span class='prov-card-sub'>(Total recebido desde o início)</span>"
+                                "</div>"
+                                "<span class='prov-chev'>▾</span>"
+                                "</summary>"
+                                "<div class='prov-resumo-body'>"
+                                "<div class='prov-tbl-wrap'><table class='prov-tbl'><thead><tr>"
+                                "<th>Ativo</th><th>Recebido Bruto</th><th>Recebido Líquido</th><th>% do Total Líq.</th>"
+                                f"</tr></thead><tbody>{''.join(rows_pag_html)}</tbody></table></div>"
+                                "</div>"
+                                "</details>"
+                            )
+                            st.markdown(_seguro_md(resumo_html), unsafe_allow_html=True)
 
                 _frag_detalhamento_proventos()
 

@@ -23954,8 +23954,12 @@ with tab3:
                 ".cart-sec-cmp{display:flex;align-items:center;gap:16px;flex-wrap:wrap;border-left:1px solid rgba(148,163,184,0.22);padding-left:14px;margin-left:4px;}"
                 ".cart-sec-stat-l{display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-width:64px;}"
                 ".cart-sec-right{display:flex;align-items:center;gap:22px;flex-wrap:wrap;margin-left:auto;}"
-                ".cart-sec-mid{margin:0 auto;padding:5px 12px;border-radius:9px;background:rgba(59,130,246,0.08);border:1px solid rgba(59,130,246,0.24);font-size:11.5px;line-height:1.35;color:#cbd5e1;display:flex;flex-direction:column;gap:1px;}"
-                ".cart-sec-mid + .cart-sec-right{margin-left:0!important;}"
+                ".cart-sec-mid{margin:0 auto;padding:3px 10px;border-radius:8px;background:rgba(59,130,246,0.08);border:1px solid rgba(59,130,246,0.24);font-size:11px;line-height:1.25;color:#cbd5e1;display:flex;flex-direction:column;gap:1px;flex:0 1 auto;min-width:0;max-width:100%;}"
+                ".cart-sec-mid>div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}"
+                ".cart-sec-summary:has(.cart-sec-mid){gap:10px;flex-wrap:nowrap;}"
+                ".cart-sec-summary:has(.cart-sec-mid) .cart-sec-cmp{gap:12px;}"
+                ".cart-sec-summary:has(.cart-sec-mid) .cart-sec-right{margin-left:0!important;gap:14px;}"
+                "@media(max-width:1180px){.cart-sec-summary:has(.cart-sec-mid){flex-wrap:wrap;}}"
                 ".cart-sec-stat{display:flex;flex-direction:column;align-items:flex-end;gap:2px;min-width:64px;}"
                 ".cart-sec-stat-lbl{font-size:11px;color:rgba(203,213,225,0.68);line-height:1.15;white-space:nowrap;}"
                 ".cart-sec-stat-val{font-size:14.5px;font-weight:700;color:#f8fafc;line-height:1.2;white-space:nowrap;}"
@@ -24907,22 +24911,28 @@ with tab3:
                     else ""
                 )
                 _linhas_cdi_hdr = []
+                _dica_cdi_parts = []
                 if cdi_aa:
                     _linhas_cdi_hdr.append(
                         f"<div>CDI atual (BCB): <strong style='color:#f8fafc;'>{fmt_num(cdi_aa, 2)}% a.a.</strong></div>"
                     )
+                    _dica_cdi_parts.append(f"CDI atual (BCB): {fmt_num(cdi_aa, 2)}% a.a.")
                 if _cdi_real_rf is not None:
                     _r_real, _p_real = _cdi_real_rf
                     _eq_cdi_txt = (
-                        f" equivalente a <strong style='color:#4ade80;'>{fmt_num(_p_real, 1)}% do CDI</strong>"
+                        f" <span style='color:#4ade80;font-weight:700;'>({fmt_num(_p_real, 1)}% do CDI)</span>"
                         if _p_real is not None
                         else ""
                     )
                     _linhas_cdi_hdr.append(
-                        f"<div>CDI real dos investimentos (bruto): <strong style='color:#60a5fa;'>{fmt_num(_r_real, 2)}% a.a.</strong>{_eq_cdi_txt}</div>"
+                        f"<div>CDI real (bruto): <strong style='color:#60a5fa;'>{fmt_num(_r_real, 2)}% a.a.</strong>{_eq_cdi_txt}</div>"
+                    )
+                    _dica_cdi_parts.append(
+                        f"CDI real dos investimentos (bruto): {fmt_num(_r_real, 2)}% a.a."
+                        + (f" equivalente a {fmt_num(_p_real, 1)}% do CDI" if _p_real is not None else "")
                     )
                 cdi_hdr_rf_html = (
-                    "<div class='cart-sec-mid'>"
+                    f"<div class='cart-sec-mid' title='{html.escape(' | '.join(_dica_cdi_parts), quote=True)}'>"
                     + "".join(_linhas_cdi_hdr)
                     + "</div>"
                     if _linhas_cdi_hdr

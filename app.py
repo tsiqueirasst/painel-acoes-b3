@@ -20516,225 +20516,72 @@ with tab2:
             ref_item = mapa_itens_comp.get(ref_tk) if ref_tk else None
             graf_juntos = modo_graf_comp.startswith("🔗")
 
-            # --- 1) CARDS RESUMO LADO A LADO ---
-            cards_cmp_html = []
-            for r in itens_vis:
-                tk_r = r["ticker"]
-                eh_ref_c = (tk_r == ref_tk)
-                cor_top_c = cor_por_tk.get(tk_r, "#3b82f6")
-                pos_c_lbl = f" ({r['pos_ranking']}º)" if r.get("pos_ranking") else ""
-                logo_c_h = html_logo_ativo(tk_r, r.get("logo_i10", ""), size=40, radius=9)
-                ver_c_h = badge_veredito_html(r.get("veredito", "")) if "veredito" in r else ""
-                ref_pill_h = (
-                    "<span style='padding:2px 9px;border-radius:999px;font-size:10.5px;font-weight:800;"
-                    "background:rgba(59,130,246,0.24);color:#93c5fd;border:1px solid rgba(96,165,250,0.60);white-space:nowrap;'>🎯 REFERÊNCIA</span>"
-                    if eh_ref_c
-                    else ""
-                )
-                bd_card_c = "rgba(59,130,246,0.72)" if eh_ref_c else "rgba(148,163,184,0.26)"
-                bg_card_c = (
-                    "linear-gradient(155deg, rgba(29,78,216,0.18) 0%, rgba(10,16,32,0.97) 100%)"
-                    if eh_ref_c
-                    else "linear-gradient(155deg, rgba(255,255,255,0.03) 0%, rgba(12,17,29,0.96) 100%)"
-                )
-
-                def _linha_card(
-                    lbl: str,
-                    val,
-                    fmt_tp: str,
-                    dir_m: str,
-                    ref_key: str,
-                    custom_val: str | None = None,
-                    ref_val_override=None,
-                    use_ref_override: bool = False,
-                ) -> str:
-                    v_s = custom_val if custom_val is not None else _fmt_cmp_val(val, fmt_tp)
-                    diff_s = ""
-                    if ref_item is not None and not eh_ref_c:
-                        v_ref_cmp = ref_val_override if use_ref_override else ref_item.get(ref_key)
-                        d_txt, d_cor, _ = _calc_diff_cmp(val, v_ref_cmp, fmt_tp, dir_m)
-                        if d_txt != "—":
-                            diff_s = f"<div style='font-size:10.5px;line-height:1.3;color:{d_cor};font-weight:600;text-align:right;white-space:nowrap;'>{html.escape(d_txt)}</div>"
-                        else:
-                            diff_s = "<div style='font-size:10.5px;line-height:1.3;color:#64748b;text-align:right;white-space:nowrap;'>—</div>"
-                    elif ref_item is not None and eh_ref_c:
-                        diff_s = "<div style='font-size:10.5px;line-height:1.3;visibility:hidden;user-select:none;white-space:nowrap;'>&nbsp;</div>"
-                    return (
-                        "<div style='display:flex;justify-content:space-between;align-items:center;gap:8px;padding:5px 0;border-bottom:1px solid rgba(255,255,255,0.06);'>"
-                        f"<span style='font-size:12px;line-height:1.3;color:#94a3b8;'>{html.escape(lbl)}</span>"
-                        f"<div style='text-align:right;'><div style='font-size:12.5px;line-height:1.3;font-weight:700;color:#f8fafc;white-space:nowrap;'>{html.escape(v_s)}</div>{diff_s}</div>"
-                        "</div>"
-                    )
-
-                ifr_c = r.get("ifr_14")
-                if _ok_cmp(ifr_c):
-                    fv_i = float(ifr_c)
-                    ic_i = "🎯" if 30.0 <= fv_i <= 48.0 else ("🧊" if fv_i < 30.0 else ("🔥" if fv_i >= 70.0 else "📊"))
-                    ifr_txt_c = f"{ic_i} {fmt_num(fv_i, 1)}"
-                else:
-                    ifr_txt_c = "—"
-
-                nres_c = str(r.get("news_resumo") or "⚪ Neutro")
-                if r.get("news_indisponivel"):
-                    ns_val_c = None
-                    nw_txt_c = "⚠️ Indisponível"
-                elif not r.get("tem_news"):
-                    ns_val_c = None
-                    nw_txt_c = "—"
-                else:
-                    ns_val_c = float(r.get("news_score") or 0.0)
-                    ic_nw = "🚨" if "🚨" in nres_c else ("🔴" if "🔴" in nres_c else ("🟢" if "🟢" in nres_c else "⚪"))
-                    sinal_nw = "+" if ns_val_c >= 0.05 else ""
-                    nw_txt_c = f"{ic_nw} {sinal_nw}{fmt_num(ns_val_c, 1)}"
-
-                ref_nw_val = (
-                    ref_item.get("news_score")
-                    if (ref_item is not None and ref_item.get("tem_news") and not ref_item.get("news_indisponivel"))
-                    else None
-                )
-
-                def _linha_card_teto(lbl: str, teto_v, ref_teto_v) -> str:
-                    cot_v = r.get("cotacao")
-                    tem_t = _ok_cmp(teto_v) and float(teto_v) > 0 and _ok_cmp(cot_v) and float(cot_v) > 0
-                    if tem_t:
-                        ms_v = calc_ms(float(teto_v), float(cot_v))
-                        cor_ms = "#4ade80" if round(ms_v, 1) > 0 else ("#f87171" if round(ms_v, 1) < 0 else "#cbd5e1")
-                        sinal_ms = "+" if round(ms_v, 1) > 0 else ""
-                        val_html = f"R$ {fmt_num(float(teto_v))} <span style='color:{cor_ms};font-size:11.5px;'>({sinal_ms}{fmt_num(ms_v, 1)}%)</span>"
-                    else:
-                        ms_v = None
-                        val_html = "—"
-                    diff_s = ""
-                    if ref_item is not None and not eh_ref_c:
-                        ref_cot_v = ref_item.get("cotacao")
-                        tem_ref_t = _ok_cmp(ref_teto_v) and float(ref_teto_v) > 0 and _ok_cmp(ref_cot_v) and float(ref_cot_v) > 0
-                        if tem_t and tem_ref_t:
-                            ms_rf = calc_ms(float(ref_teto_v), float(ref_cot_v))
-                            d_pp = float(ms_v) - float(ms_rf)
-                            if abs(d_pp) < 0.05:
-                                d_txt_t, d_cor_t = "0,0 p.p.", "#94a3b8"
-                            else:
-                                d_cor_t = "#4ade80" if d_pp > 0 else "#f87171"
-                                d_txt_t = f"{'+' if d_pp > 0 else ''}{fmt_num(d_pp, 1)} p.p."
-                            diff_s = f"<div style='font-size:10.5px;line-height:1.3;color:{d_cor_t};font-weight:600;text-align:right;white-space:nowrap;'>{html.escape(d_txt_t)}</div>"
-                        else:
-                            diff_s = "<div style='font-size:10.5px;line-height:1.3;color:#64748b;text-align:right;white-space:nowrap;'>—</div>"
-                    elif ref_item is not None and eh_ref_c:
-                        diff_s = "<div style='font-size:10.5px;line-height:1.3;visibility:hidden;user-select:none;white-space:nowrap;'>&nbsp;</div>"
-                    return (
-                        "<div style='display:flex;justify-content:space-between;align-items:center;gap:8px;padding:5px 0;border-bottom:1px solid rgba(255,255,255,0.06);'>"
-                        f"<span style='font-size:12px;line-height:1.3;color:#94a3b8;'>{html.escape(lbl)}</span>"
-                        f"<div style='text-align:right;'><div style='font-size:12.5px;line-height:1.3;font-weight:700;color:#f8fafc;white-space:nowrap;'>{val_html}</div>{diff_s}</div>"
-                        "</div>"
-                    )
-
-                cot_diff_h = ""
-                if ref_item is not None and not eh_ref_c:
-                    d_cot_t, d_cot_c, _ = _calc_diff_cmp(r.get("cotacao"), ref_item.get("cotacao"), "rs", "neutro")
-                    if d_cot_t != "—":
-                        cot_diff_h = f"<span style='font-size:11px;color:{d_cot_c};font-weight:600;white-space:nowrap;'>vs. {html.escape(ref_tk)}: {html.escape(d_cot_t)}</span>"
-                elif ref_item is not None and eh_ref_c:
-                    cot_diff_h = "<span style='font-size:11px;color:#93c5fd;font-weight:600;white-space:nowrap;'>🎯 Base de comparação</span>"
-
-                ms_v_c = r.get("avg_ms")
-                ms_h_c = f" ({ms_v_c:+.1f}%)" if _ok_cmp(ms_v_c) else ""
-                setor_c_s = r.get("setor_nome") or r.get("setor_oficial") or ""
-
-                cards_cmp_html.append(
-                    f"<div style='background:{bg_card_c};border:1px solid {bd_card_c};border-top:3px solid {cor_top_c};"
-                    "border-radius:13px;padding:14px 15px;display:flex;flex-direction:column;gap:8px;min-width:0;box-sizing:border-box;'>"
-                    "<div style='display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:54px;'>"
-                    "<div style='display:flex;align-items:center;gap:10px;min-width:0;'>"
-                    f"{logo_c_h}"
-                    "<div style='min-width:0;'>"
-                    f"<div style='font-size:17px;font-weight:800;color:#f8fafc;line-height:1.15;'>{html.escape(tk_r)}{html.escape(pos_c_lbl)}</div>"
-                    f"<div style='font-size:11.5px;color:#94a3b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;' title='{html.escape(r['nome'])}'>{html.escape(r['nome'])}</div>"
-                    + (f"<div style='font-size:10.5px;color:#60a5fa;'>{html.escape(setor_c_s)}</div>" if setor_c_s else "")
-                    + "</div></div>"
-                    f"<div style='display:flex;flex-direction:column;align-items:flex-end;justify-content:center;gap:4px;flex-shrink:0;'>{ref_pill_h}{ver_c_h}</div>"
-                    "</div>"
-                    "<div style='background:rgba(0,0,0,0.24);border:1px solid rgba(255,255,255,0.08);border-radius:9px;padding:8px 11px;min-height:48px;box-sizing:border-box;"
-                    "display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;'>"
-                    f"<span style='font-size:21px;font-weight:800;color:#f8fafc;white-space:nowrap;'>R$ {fmt_num(r['cotacao'])}</span>"
-                    f"{cot_diff_h}"
-                    "</div>"
-                    "<div>"
-                    + _linha_card("Score Geral", r.get("score_geral"), "pts", "maior", "score_geral")
-                    + _linha_card("Longo Prazo (LP)", r.get("score_lp"), "pts", "maior", "score_lp")
-                    + _linha_card("Curto Prazo (CP)", r.get("score_cp"), "pts", "maior", "score_cp")
-                    + _linha_card("IFR (14d)", ifr_c, "num1", "neutro", "ifr_14", custom_val=ifr_txt_c)
-                    + _linha_card("Notícias (30d)", ns_val_c, "num1", "maior", "news_score", custom_val=nw_txt_c, ref_val_override=ref_nw_val, use_ref_override=True)
-                    + _linha_card("DY 12m", r.get("dy_12m"), "pct2", "maior", "dy_12m")
-                    + _linha_card("DPA 12m", r.get("dpa_12m"), "rs", "maior", "dpa_12m")
-                    + _linha_card("DPA 6a", r.get("dpa_med_6a"), "rs", "maior", "dpa_med_6a")
-                    + _linha_card("DPA Proj.", r.get("dpa_proj"), "rs", "maior", "dpa_proj")
-                    + _linha_card("P/L", r.get("pl"), "mult", "menor_pos", "pl")
-                    + _linha_card("P/VP", r.get("pvp"), "mult", "menor_pos", "pvp")
-                    + _linha_card("LPA", r.get("lpa"), "rs", "maior", "lpa")
-                    + _linha_card("VPA", r.get("vpa"), "rs", "maior", "vpa")
-                    + _linha_card("ROE", r.get("roe"), "pct1", "maior", "roe")
-                    + _linha_card("ROIC", r.get("roic"), "pct1", "maior", "roic")
-                    + _linha_card("Dív.Líq/EBITDA", r.get("div_liq_ebitda"), "mult", "menor", "div_liq_ebitda")
-                    + _linha_card_teto("Justo Cons.", r.get("pt_justo_consolidado"), ref_item.get("pt_justo_consolidado") if ref_item is not None else None)
-                    + _linha_card_teto("Teto (c/ Margem)", r.get("preco_teto_modelo"), ref_item.get("preco_teto_modelo") if ref_item is not None else None)
-                    + _linha_card_teto("PT Bazin (12m)", r.get("pt_bazin"), ref_item.get("pt_bazin") if ref_item is not None else None)
-                    + _linha_card_teto("Graham Adj.", r.get("graham"), ref_item.get("graham") if ref_item is not None else None)
-                    + "</div>"
-                    "</div>"
-                )
-
+            # --- 1 & 2) CARDS UNIFICADOS COM SEÇÕES RETRÁTEIS SINCRONIZADAS ---
             st.markdown(
-                "<div style='display:grid;grid-template-columns:repeat(auto-fit,minmax(265px,1fr));gap:14px;margin:6px 0 14px 0;align-items:stretch;'>"
-                f"{''.join(cards_cmp_html)}"
-                "</div>",
+                "<span class='cmp-cards-css-host' style='display:none;'></span>"
+                "<style>"
+                "div[data-testid='stElementContainer']:has(.cmp-cards-css-host),"
+                "div.element-container:has(.cmp-cards-css-host){display:none!important;margin:0!important;padding:0!important;height:0!important;}"
+                "details.cmp-cat-sec{border:1px solid rgba(59,130,246,0.22);border-radius:9px;background:rgba(255,255,255,0.015);margin-bottom:7px;overflow:hidden;}"
+                "details.cmp-cat-sec:last-child{margin-bottom:0;}"
+                "details.cmp-cat-sec>summary{list-style:none;cursor:pointer;outline:none;user-select:none;padding:6px 10px;"
+                "display:flex;align-items:center;justify-content:space-between;gap:8px;"
+                "background:linear-gradient(90deg, rgba(37,99,235,0.20) 0%, rgba(15,23,42,0.55) 100%);"
+                "font-size:12px;font-weight:700;color:#93c5fd;}"
+                "details.cmp-cat-sec[open]>summary{border-bottom:1px solid rgba(59,130,246,0.18);}"
+                "details.cmp-cat-sec>summary:hover{background:linear-gradient(90deg, rgba(37,99,235,0.32) 0%, rgba(15,23,42,0.72) 100%);}"
+                "details.cmp-cat-sec>summary::-webkit-details-marker{display:none;}"
+                "details.cmp-cat-sec .cmp-cat-chev{transition:transform 0.16s ease;font-size:12px;color:#94a3b8;flex-shrink:0;}"
+                "details.cmp-cat-sec:not([open]) .cmp-cat-chev{transform:rotate(-90deg);}"
+                ".cmp-cat-body{padding:2px 9px 4px 9px;}"
+                "</style>",
                 unsafe_allow_html=True,
             )
-
-            # --- 2) TABELA PONTO A PONTO COM DIFERENÇAS EM VALOR E % ---
             st.markdown("### 📊 Análise Ponto a Ponto — Indicadores, Preços-Teto & Técnicos")
+
             spec_indicadores = [
                 # (categoria, label, chave, fmt_tp, dir_melhor, extra_fn)
                 ("🏆 Scores & Veredito", "Score Geral", "score_geral", "pts", "maior", None),
-                ("🏆 Scores & Veredito", "Score Longo Prazo (LP)", "score_lp", "pts", "maior", None),
-                ("🏆 Scores & Veredito", "Score Curto Prazo (CP)", "score_cp", "pts", "maior", None),
-                ("🏆 Scores & Veredito", "News Score (30d)", "news_score", "num1", "maior", None),
+                ("🏆 Scores & Veredito", "Longo Prazo (LP)", "score_lp", "pts", "maior", None),
+                ("🏆 Scores & Veredito", "Curto Prazo (CP)", "score_cp", "pts", "maior", None),
+                ("🏆 Scores & Veredito", "Notícias (30d)", "news_score", "num1", "maior", lambda r: float(r.get("news_score") or 0.0) if (r.get("tem_news") and not r.get("news_indisponivel")) else None),
                 ("🎯 Preços-Teto & Valuation", "Cotação Atual", "cotacao", "rs", "neutro", None),
-                ("🎯 Preços-Teto & Valuation", "Preço Justo Consolidado", "pt_justo_consolidado", "rs", "maior", None),
+                ("🎯 Preços-Teto & Valuation", "Justo Consolidado", "pt_justo_consolidado", "rs", "maior", None),
                 ("🎯 Preços-Teto & Valuation", "Margem de Segurança (%)", "avg_ms", "pct1", "maior", None),
                 ("🎯 Preços-Teto & Valuation", "Teto do Modelo (c/ Margem)", "preco_teto_modelo", "rs", "maior", None),
-                ("🎯 Preços-Teto & Valuation", "Preço-Teto Bazin Dinâmico", "pt_bazin", "rs", "maior", None),
-                ("🎯 Preços-Teto & Valuation", "Preço-Teto Médio (5a)", "pt_med", "rs", "maior", None),
-                ("🎯 Preços-Teto & Valuation", "Preço-Teto Projetivo", "pt_proj", "rs", "maior", None),
-                ("🎯 Preços-Teto & Valuation", "Preço Justo Graham Adj.", "graham", "rs", "maior", None),
+                ("🎯 Preços-Teto & Valuation", "PT Bazin (12m)", "pt_bazin", "rs", "maior", None),
+                ("🎯 Preços-Teto & Valuation", "PT Médio (5a)", "pt_med", "rs", "maior", None),
+                ("🎯 Preços-Teto & Valuation", "PT Projetivo", "pt_proj", "rs", "maior", None),
+                ("🎯 Preços-Teto & Valuation", "Graham Adj.", "graham", "rs", "maior", None),
                 ("🎯 Preços-Teto & Valuation", "Múltiplo Justo Setorial", "pt_mult_justo", "rs", "maior", None),
                 ("📊 Múltiplos", "P/L", "pl", "mult", "menor_pos", None),
                 ("📊 Múltiplos", "P/VP", "pvp", "mult", "menor_pos", None),
                 ("📊 Múltiplos", "EV/EBITDA", "ev_ebitda", "mult", "menor_pos", None),
                 ("📊 Múltiplos", "EV/EBIT", "ev_ebit", "mult", "menor_pos", None),
-                ("📊 Múltiplos", "LPA (Lucro por Ação)", "lpa", "rs", "maior", None),
-                ("📊 Múltiplos", "VPA (Valor Patrimonial/Ação)", "vpa", "rs", "maior", None),
-                ("🏛️ Rentabilidade & Eficiência", "ROE (%)", "roe", "pct1", "maior", None),
-                ("🏛️ Rentabilidade & Eficiência", "ROIC (%)", "roic", "pct1", "maior", None),
-                ("🏛️ Rentabilidade & Eficiência", "Margem Líquida (%)", "marg_liq", "pct1", "maior", None),
-                ("🏛️ Rentabilidade & Eficiência", "Margem EBIT (%)", "marg_ebit", "pct1", "maior", None),
-                ("🏛️ Rentabilidade & Eficiência", "Margem Bruta (%)", "marg_bruta", "pct1", "maior", None),
-                ("🏛️ Rentabilidade & Eficiência", "Cresc. Receita 5a (%)", "cresc_rec_5a", "pct1", "maior", None),
-                ("🏛️ Rentabilidade & Eficiência", "Cresc. Lucro 5a (%)", "cresc_lucro_5a", "pct1", "maior", None),
-                ("🛡️ Saúde & Dívida", "Dívida Líquida / EBITDA", "div_liq_ebitda", "mult", "menor", None),
-                ("🛡️ Saúde & Dívida", "Dívida Bruta / Patrimônio", "div_brut_patrim", "mult", "menor", None),
+                ("📊 Múltiplos", "LPA", "lpa", "rs", "maior", None),
+                ("📊 Múltiplos", "VPA", "vpa", "rs", "maior", None),
+                ("🏛️ Rentabilidade & Eficiência", "ROE", "roe", "pct1", "maior", None),
+                ("🏛️ Rentabilidade & Eficiência", "ROIC", "roic", "pct1", "maior", None),
+                ("🏛️ Rentabilidade & Eficiência", "Margem Líquida", "marg_liq", "pct1", "maior", None),
+                ("🏛️ Rentabilidade & Eficiência", "Margem EBIT", "marg_ebit", "pct1", "maior", None),
+                ("🏛️ Rentabilidade & Eficiência", "Margem Bruta", "marg_bruta", "pct1", "maior", None),
+                ("🏛️ Rentabilidade & Eficiência", "Cresc. Receita 5a", "cresc_rec_5a", "pct1", "maior", None),
+                ("🏛️ Rentabilidade & Eficiência", "Cresc. Lucro 5a", "cresc_lucro_5a", "pct1", "maior", None),
+                ("🛡️ Saúde & Dívida", "Dív.Líq/EBITDA", "div_liq_ebitda", "mult", "menor", None),
+                ("🛡️ Saúde & Dívida", "Dív.Bruta/Patrim.", "div_brut_patrim", "mult", "menor", None),
                 ("🛡️ Saúde & Dívida", "Liquidez Corrente", "liq_corr", "mult", "maior", None),
-                ("🛡️ Saúde & Dívida", "FCF Yield (%)", "fcf_yield", "pct1", "maior", None),
-                ("💰 Dividendos", "Dividend Yield 12m (%)", "dy_12m", "pct2", "maior", None),
+                ("🛡️ Saúde & Dívida", "FCF Yield", "fcf_yield", "pct1", "maior", None),
+                ("💰 Dividendos", "DY 12m", "dy_12m", "pct2", "maior", None),
                 ("💰 Dividendos", "DPA 12m", "dpa_12m", "rs", "maior", None),
-                ("💰 Dividendos", "DPA Médio Aparado (5a)", "dpa_med_6a", "rs", "maior", None),
-                ("💰 Dividendos", "DPA Projetivo", "dpa_proj", "rs", "maior", None),
-                ("💰 Dividendos", "Payout 12m (%)", "_payout_pct", "pct1", "neutro", lambda r: (float(r["dpa_12m"]) / float(r["lpa"]) * 100.0) if (_ok_cmp(r.get("dpa_12m")) and _ok_cmp(r.get("lpa")) and float(r["lpa"]) > 0) else None),
-                ("⚡ Técnicos & Notícias", "Variação no Dia (%)", "var_dia_pct", "pct2", "maior", None),
-                ("⚡ Técnicos & Notícias", "Retorno 30 dias (%)", "ret_30d_pct", "pct1", "maior", None),
-                ("⚡ Técnicos & Notícias", "Força Rel. vs IBOV 30d (p.p.)", "forca_rel_ibov_30d", "pct1", "maior", None),
-                ("⚡ Técnicos & Notícias", "IFR (14 dias)", "ifr_14", "num1", "neutro", None),
-                ("⚡ Técnicos & Notícias", "Distância MM200 (%)", "dist_mm200_pct", "pct1", "neutro", None),
-                ("⚡ Técnicos & Notícias", "Distância Máx. 52s (%)", "dist_max_52s_pct", "pct1", "neutro", None),
+                ("💰 Dividendos", "DPA 6a", "dpa_med_6a", "rs", "maior", None),
+                ("💰 Dividendos", "DPA Proj.", "dpa_proj", "rs", "maior", None),
+                ("💰 Dividendos", "Payout 12m", "_payout_pct", "pct1", "neutro", lambda r: (float(r["dpa_12m"]) / float(r["lpa"]) * 100.0) if (_ok_cmp(r.get("dpa_12m")) and _ok_cmp(r.get("lpa")) and float(r["lpa"]) > 0) else None),
+                ("⚡ Técnicos & Notícias", "IFR (14d)", "ifr_14", "num1", "neutro", None),
+                ("⚡ Técnicos & Notícias", "Variação no Dia", "var_dia_pct", "pct2", "maior", None),
+                ("⚡ Técnicos & Notícias", "Retorno 30 dias", "ret_30d_pct", "pct1", "maior", None),
+                ("⚡ Técnicos & Notícias", "Força Rel. vs IBOV 30d", "forca_rel_ibov_30d", "pct1", "maior", None),
+                ("⚡ Técnicos & Notícias", "Distância MM200", "dist_mm200_pct", "pct1", "neutro", None),
+                ("⚡ Técnicos & Notícias", "Distância Máx. 52s", "dist_max_52s_pct", "pct1", "neutro", None),
                 ("⚡ Técnicos & Notícias", "Razão Volume (5d/60d)", "razao_volume", "mult", "maior", None),
                 ("⚡ Técnicos & Notícias", "Liquidez Média 2m", "liq_2m", "bi", "maior", None),
             ]
@@ -20818,106 +20665,286 @@ with tab2:
                 cat_ind_sel = st.selectbox("Filtrar grupo de indicadores:", options=cats_ind, key="comp_cat_ind_sel")
             with c_ind_f2:
                 apenas_preenchidos = st.checkbox("Ocultar linhas sem dados", value=True, key="comp_hide_empty_ind")
+            st.caption("💡 Clique no título de qualquer seção dentro dos cards (ex: **Scores & Veredito**) para minimizar ou maximizar em todos os ativos ao mesmo tempo.")
 
-            rows_pp_html = []
-            cat_atual = ""
+            cats_render: list[tuple[str, list[dict]]] = []
+            cats_idx_map: dict[str, list[dict]] = {}
             for cat_s, lbl_s, ch_s, fmt_s, dir_s, fn_s in spec_indicadores:
                 if cat_ind_sel != "Todos os indicadores" and cat_s != cat_ind_sel:
                     continue
                 vals_row = {r["ticker"]: _val_spec(r, ch_s, fn_s) for r in itens_vis}
                 if apenas_preenchidos and not any(_ok_cmp(v) for v in vals_row.values()):
                     continue
-                if cat_ind_sel == "Todos os indicadores" and cat_s != cat_atual:
-                    cat_atual = cat_s
-                    rows_pp_html.append(
-                        f"<tr><td colspan='{len(itens_vis) + 1}' style='background:rgba(59,130,246,0.12);color:#93c5fd;"
-                        f"font-weight:700;font-size:12px;padding:6px 10px;'>{html.escape(cat_s)}</td></tr>"
-                    )
                 eh_teto_row = ch_s in _CEILING_KEYS
                 cmp_row = {r["ticker"]: _ms_teto_item(r, vals_row[r["ticker"]]) for r in itens_vis} if eh_teto_row else vals_row
                 melhores = _melhores_linha(cmp_row, "maior" if eh_teto_row else dir_s)
-                v_ref_row = cmp_row.get(ref_tk) if ref_tk else None
-                tds_r = []
-                for r_c in itens_vis:
-                    tk_c = r_c["ticker"]
-                    v_c = vals_row.get(tk_c)
-                    v_txt = _fmt_cmp_val(v_c, fmt_s)
-                    eh_win = tk_c in melhores
-                    win_badge = " <span title='Melhor neste critério' style='font-size:11px;'>🏆</span>" if eh_win else ""
-                    diff_bloco = ""
-                    if eh_teto_row:
-                        ms_c = cmp_row.get(tk_c)
-                        cot_c = r_c.get("cotacao")
-                        if _ok_cmp(ms_c) and _ok_cmp(cot_c):
-                            d_teto = float(v_c) - float(cot_c)
-                            ms_rnd = round(float(ms_c), 1)
-                            if ms_rnd > 0:
-                                own_cor = "#4ade80"
-                                own_txt = f"🟢 {fmt_num(ms_c, 1)}% abaixo (R$ {fmt_num(d_teto)} desc.)"
-                            elif ms_rnd < 0:
-                                own_cor = "#f87171"
-                                own_txt = f"🔴 {fmt_num(abs(ms_c), 1)}% acima (+R$ {fmt_num(abs(d_teto))})"
-                            else:
-                                own_cor = "#cbd5e1"
-                                own_txt = "⚪ 0,0% (no teto)"
-                            lbl_teto_c = "Justo" if ch_s == "pt_justo_consolidado" else "Teto"
-                            teto_extra_c = (
-                                f" · Teto: R$ {fmt_num(float(r_c['preco_teto_modelo']))}"
-                                if (ch_s == "pt_justo_consolidado" and _ok_cmp(r_c.get("preco_teto_modelo")) and float(r_c["preco_teto_modelo"]) > 0)
-                                else ""
-                            )
-                            diff_bloco += (
-                                f"<br><small style='color:{own_cor};font-weight:600;'>{own_txt}</small>"
-                                f"<br><small style='color:#94a3b8;'>{lbl_teto_c}: R$ {fmt_num(float(v_c))} · Cot.: R$ {fmt_num(float(cot_c))}{teto_extra_c}</small>"
-                            )
-                        if ref_tk and tk_c != ref_tk and _ok_cmp(ms_c) and _ok_cmp(v_ref_row):
-                            d_pp = float(ms_c) - float(v_ref_row)
-                            if abs(d_pp) < 0.05:
-                                c_pp, t_pp = "#94a3b8", "0,0 p.p."
-                            else:
-                                c_pp = "#4ade80" if d_pp > 0 else "#f87171"
-                                t_pp = f"{'+' if d_pp > 0 else ''}{fmt_num(d_pp, 1)} p.p."
-                            diff_bloco += f"<br><small style='color:{c_pp};font-weight:600;'>vs. {html.escape(ref_tk)}: {html.escape(t_pp)}</small>"
-                    else:
-                        if ch_s == "avg_ms":
-                            teto_ms = r_c.get("preco_teto_modelo")
-                            justo_ms = r_c.get("pt_justo_consolidado")
-                            cot_ms = r_c.get("cotacao")
-                            partes_ms_det = []
-                            if _ok_cmp(teto_ms) and float(teto_ms) > 0:
-                                partes_ms_det.append(f"Teto: R$ {fmt_num(float(teto_ms))}")
-                            if _ok_cmp(justo_ms) and float(justo_ms) > 0:
-                                partes_ms_det.append(f"Justo: R$ {fmt_num(float(justo_ms))}")
-                            if _ok_cmp(cot_ms) and float(cot_ms) > 0:
-                                partes_ms_det.append(f"Cot.: R$ {fmt_num(float(cot_ms))}")
-                            if partes_ms_det:
-                                diff_bloco += f"<br><small style='color:#94a3b8;'>{' · '.join(partes_ms_det)}</small>"
-                        if ref_tk and tk_c != ref_tk:
-                            d_txt, d_cor, _ = _calc_diff_cmp(v_c, v_ref_row, fmt_s, dir_s)
-                            if d_txt != "—":
-                                diff_bloco += f"<br><small style='color:{d_cor};font-weight:600;'>{html.escape(d_txt)}</small>"
-                    bg_td = "background:rgba(34,197,94,0.08);" if eh_win else ("background:rgba(59,130,246,0.06);" if tk_c == ref_tk else "")
-                    tds_r.append(
-                        f"<td style='{bg_td}'><strong>{html.escape(v_txt)}</strong>{win_badge}{diff_bloco}</td>"
-                    )
-                rows_pp_html.append(
-                    f"<tr><td class='col-sticky-0' style='font-weight:600;color:#e2e8f0;'>{html.escape(lbl_s)}</td>{''.join(tds_r)}</tr>"
+                if cat_s not in cats_idx_map:
+                    cats_idx_map[cat_s] = []
+                    cats_render.append((cat_s, cats_idx_map[cat_s]))
+                cats_idx_map[cat_s].append({
+                    "lbl": lbl_s,
+                    "ch": ch_s,
+                    "fmt": fmt_s,
+                    "dir": dir_s,
+                    "eh_teto": eh_teto_row,
+                    "vals": vals_row,
+                    "cmp": cmp_row,
+                    "melhores": melhores,
+                    "v_ref": cmp_row.get(ref_tk) if ref_tk else None,
+                })
+
+            cards_cmp_html = []
+            for r in itens_vis:
+                tk_r = r["ticker"]
+                eh_ref_c = (tk_r == ref_tk)
+                cor_top_c = cor_por_tk.get(tk_r, "#3b82f6")
+                pos_c_lbl = f" ({r['pos_ranking']}º)" if r.get("pos_ranking") else ""
+                logo_c_h = html_logo_ativo(tk_r, r.get("logo_i10", ""), size=40, radius=9)
+                ver_c_h = badge_veredito_html(r.get("veredito", "")) if "veredito" in r else ""
+                ref_pill_h = (
+                    "<span style='padding:2px 9px;border-radius:999px;font-size:10.5px;font-weight:800;"
+                    "background:rgba(59,130,246,0.24);color:#93c5fd;border:1px solid rgba(96,165,250,0.60);white-space:nowrap;'>🎯 REFERÊNCIA</span>"
+                    if eh_ref_c
+                    else ""
+                )
+                bd_card_c = "rgba(59,130,246,0.72)" if eh_ref_c else "rgba(148,163,184,0.26)"
+                bg_card_c = (
+                    "linear-gradient(155deg, rgba(29,78,216,0.18) 0%, rgba(10,16,32,0.97) 100%)"
+                    if eh_ref_c
+                    else "linear-gradient(155deg, rgba(255,255,255,0.03) 0%, rgba(12,17,29,0.96) 100%)"
                 )
 
-            ths_pp = ["<th class='col-sticky-0'>Indicador</th>"]
-            for r_c in itens_vis:
-                tk_c = r_c["ticker"]
-                tag_rf = " 🎯 REF" if tk_c == ref_tk else ""
-                cor_c = cor_por_tk.get(tk_c, "#60a5fa")
-                ths_pp.append(f"<th style='border-top:3px solid {cor_c};'>{html.escape(tk_c)}{tag_rf}</th>")
+                cot_diff_h = ""
+                if ref_item is not None and not eh_ref_c:
+                    d_cot_t, d_cot_c, _ = _calc_diff_cmp(r.get("cotacao"), ref_item.get("cotacao"), "rs", "neutro")
+                    if d_cot_t != "—":
+                        cot_diff_h = f"<span style='font-size:11px;color:{d_cot_c};font-weight:600;white-space:nowrap;'>vs. {html.escape(ref_tk)}: {html.escape(d_cot_t)}</span>"
+                elif ref_item is not None and eh_ref_c:
+                    cot_diff_h = "<span style='font-size:11px;color:#93c5fd;font-weight:600;white-space:nowrap;'>🎯 Base de comparação</span>"
+
+                setor_c_s = r.get("setor_nome") or r.get("setor_oficial") or ""
+
+                secoes_card_html = []
+                for cat_s, rows_cat in cats_render:
+                    cat_slug = re.sub(r"[^a-z0-9]+", "_", _norm_txt(cat_s)).strip("_")
+                    linhas_cat_html = []
+                    for idx_rc, row_spec in enumerate(rows_cat):
+                        lbl_s = row_spec["lbl"]
+                        ch_s = row_spec["ch"]
+                        fmt_s = row_spec["fmt"]
+                        dir_s = row_spec["dir"]
+                        eh_teto_row = row_spec["eh_teto"]
+                        v_c = row_spec["vals"].get(tk_r)
+                        cmp_c = row_spec["cmp"].get(tk_r)
+                        v_ref_row = row_spec["v_ref"]
+                        eh_win = tk_r in row_spec["melhores"]
+                        win_badge = " <span title='Melhor neste critério' style='font-size:11px;'>🏆</span>" if eh_win else ""
+
+                        if ch_s == "ifr_14":
+                            if _ok_cmp(v_c):
+                                fv_i = float(v_c)
+                                ic_i = "🎯" if 30.0 <= fv_i <= 48.0 else ("🧊" if fv_i < 30.0 else ("🔥" if fv_i >= 70.0 else "📊"))
+                                v_txt = f"{ic_i} {fmt_num(fv_i, 1)}"
+                            else:
+                                v_txt = "—"
+                        elif ch_s == "news_score":
+                            nres_c = str(r.get("news_resumo") or "⚪ Neutro")
+                            if r.get("news_indisponivel"):
+                                v_txt = "⚠️ Indisp."
+                            elif not r.get("tem_news"):
+                                v_txt = "—"
+                            else:
+                                ns_f = float(v_c or 0.0)
+                                ic_nw = "🚨" if "🚨" in nres_c else ("🔴" if "🔴" in nres_c else ("🟢" if "🟢" in nres_c else "⚪"))
+                                v_txt = f"{ic_nw} {'+' if ns_f >= 0.05 else ''}{fmt_num(ns_f, 1)}"
+                        else:
+                            v_txt = _fmt_cmp_val(v_c, fmt_s)
+
+                        det_lines = []
+                        if eh_teto_row:
+                            cot_c = r.get("cotacao")
+                            if _ok_cmp(cmp_c) and _ok_cmp(cot_c):
+                                d_teto = float(v_c) - float(cot_c)
+                                ms_rnd = round(float(cmp_c), 1)
+                                if ms_rnd > 0:
+                                    own_cor = "#4ade80"
+                                    own_txt = f"🟢 {fmt_num(cmp_c, 1)}% abaixo (R$ {fmt_num(d_teto)} desc.)"
+                                elif ms_rnd < 0:
+                                    own_cor = "#f87171"
+                                    own_txt = f"🔴 {fmt_num(abs(cmp_c), 1)}% acima (+R$ {fmt_num(abs(d_teto))})"
+                                else:
+                                    own_cor = "#cbd5e1"
+                                    own_txt = "⚪ 0,0% (no teto)"
+                                lbl_teto_c = "Justo" if ch_s == "pt_justo_consolidado" else "Teto"
+                                teto_extra_c = (
+                                    f" · Teto: R$ {fmt_num(float(r['preco_teto_modelo']))}"
+                                    if (ch_s == "pt_justo_consolidado" and _ok_cmp(r.get("preco_teto_modelo")) and float(r["preco_teto_modelo"]) > 0)
+                                    else ""
+                                )
+                                det_lines.append(f"<div style='font-size:10.5px;line-height:1.3;color:{own_cor};font-weight:600;white-space:nowrap;'>{own_txt}</div>")
+                                det_lines.append(f"<div style='font-size:10px;line-height:1.3;color:#94a3b8;white-space:nowrap;'>{lbl_teto_c}: R$ {fmt_num(float(v_c))} · Cot.: R$ {fmt_num(float(cot_c))}{teto_extra_c}</div>")
+                            elif ref_item is not None:
+                                det_lines.append("<div style='font-size:10.5px;line-height:1.3;visibility:hidden;user-select:none;'>&nbsp;</div>")
+                                det_lines.append("<div style='font-size:10px;line-height:1.3;visibility:hidden;user-select:none;'>&nbsp;</div>")
+
+                            if ref_item is not None and not eh_ref_c:
+                                if _ok_cmp(cmp_c) and _ok_cmp(v_ref_row):
+                                    d_pp = float(cmp_c) - float(v_ref_row)
+                                    if abs(d_pp) < 0.05:
+                                        c_pp, t_pp = "#94a3b8", "0,0 p.p."
+                                    else:
+                                        c_pp = "#4ade80" if d_pp > 0 else "#f87171"
+                                        t_pp = f"{'+' if d_pp > 0 else ''}{fmt_num(d_pp, 1)} p.p."
+                                    det_lines.append(f"<div style='font-size:10.5px;line-height:1.3;color:{c_pp};font-weight:600;white-space:nowrap;'>vs. {html.escape(ref_tk)}: {html.escape(t_pp)}</div>")
+                                else:
+                                    det_lines.append("<div style='font-size:10.5px;line-height:1.3;color:#64748b;white-space:nowrap;'>—</div>")
+                            elif ref_item is not None and eh_ref_c:
+                                det_lines.append("<div style='font-size:10.5px;line-height:1.3;visibility:hidden;user-select:none;'>&nbsp;</div>")
+                        else:
+                            if ch_s == "avg_ms":
+                                teto_ms = r.get("preco_teto_modelo")
+                                justo_ms = r.get("pt_justo_consolidado")
+                                cot_ms = r.get("cotacao")
+                                partes_ms_det = []
+                                if _ok_cmp(teto_ms) and float(teto_ms) > 0:
+                                    partes_ms_det.append(f"Teto: R$ {fmt_num(float(teto_ms))}")
+                                if _ok_cmp(justo_ms) and float(justo_ms) > 0:
+                                    partes_ms_det.append(f"Justo: R$ {fmt_num(float(justo_ms))}")
+                                if _ok_cmp(cot_ms) and float(cot_ms) > 0:
+                                    partes_ms_det.append(f"Cot.: R$ {fmt_num(float(cot_ms))}")
+                                if partes_ms_det:
+                                    det_lines.append(f"<div style='font-size:10px;line-height:1.3;color:#94a3b8;white-space:nowrap;'>{' · '.join(partes_ms_det)}</div>")
+                                elif ref_item is not None:
+                                    det_lines.append("<div style='font-size:10px;line-height:1.3;visibility:hidden;user-select:none;'>&nbsp;</div>")
+                            if ref_item is not None and not eh_ref_c:
+                                d_txt, d_cor, _ = _calc_diff_cmp(cmp_c, v_ref_row, fmt_s, dir_s)
+                                if d_txt != "—":
+                                    det_lines.append(f"<div style='font-size:10.5px;line-height:1.3;color:{d_cor};font-weight:600;white-space:nowrap;'>{html.escape(d_txt)}</div>")
+                                else:
+                                    det_lines.append("<div style='font-size:10.5px;line-height:1.3;color:#64748b;white-space:nowrap;'>—</div>")
+                            elif ref_item is not None and eh_ref_c:
+                                det_lines.append("<div style='font-size:10.5px;line-height:1.3;visibility:hidden;user-select:none;'>&nbsp;</div>")
+
+                        bd_row = "border-bottom:1px solid rgba(255,255,255,0.06);" if idx_rc < len(rows_cat) - 1 else ""
+                        bg_row = "background:rgba(34,197,94,0.08);border-radius:6px;padding:5px 6px;margin:0 -4px;" if eh_win else "padding:5px 2px;"
+                        linhas_cat_html.append(
+                            f"<div style='display:flex;justify-content:space-between;align-items:center;gap:8px;{bd_row}{bg_row}'>"
+                            f"<span style='font-size:12px;line-height:1.3;color:#94a3b8;min-width:0;'>{html.escape(lbl_s)}</span>"
+                            f"<div style='text-align:right;flex-shrink:0;'>"
+                            f"<div style='font-size:12.5px;line-height:1.3;font-weight:700;color:#f8fafc;white-space:nowrap;'>{html.escape(v_txt)}{win_badge}</div>"
+                            f"{''.join(det_lines)}"
+                            "</div></div>"
+                        )
+
+                    secoes_card_html.append(
+                        f"<details class='cmp-cat-sec' data-cmp-cat='{cat_slug}' open>"
+                        f"<summary><span>{html.escape(cat_s)}</span><span class='cmp-cat-chev'>▾</span></summary>"
+                        f"<div class='cmp-cat-body'>{''.join(linhas_cat_html)}</div>"
+                        "</details>"
+                    )
+
+                cards_cmp_html.append(
+                    f"<div style='background:{bg_card_c};border:1px solid {bd_card_c};border-top:3px solid {cor_top_c};"
+                    "border-radius:13px;padding:14px 15px;display:flex;flex-direction:column;gap:8px;min-width:0;box-sizing:border-box;'>"
+                    "<div style='display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:54px;'>"
+                    "<div style='display:flex;align-items:center;gap:10px;min-width:0;'>"
+                    f"{logo_c_h}"
+                    "<div style='min-width:0;'>"
+                    f"<div style='font-size:17px;font-weight:800;color:#f8fafc;line-height:1.15;'>{html.escape(tk_r)}{html.escape(pos_c_lbl)}</div>"
+                    f"<div style='font-size:11.5px;color:#94a3b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;' title='{html.escape(r['nome'])}'>{html.escape(r['nome'])}</div>"
+                    + (f"<div style='font-size:10.5px;color:#60a5fa;'>{html.escape(setor_c_s)}</div>" if setor_c_s else "")
+                    + "</div></div>"
+                    f"<div style='display:flex;flex-direction:column;align-items:flex-end;justify-content:center;gap:4px;flex-shrink:0;'>{ref_pill_h}{ver_c_h}</div>"
+                    "</div>"
+                    "<div style='background:rgba(0,0,0,0.24);border:1px solid rgba(255,255,255,0.08);border-radius:9px;padding:8px 11px;min-height:48px;box-sizing:border-box;"
+                    "display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;'>"
+                    f"<span style='font-size:21px;font-weight:800;color:#f8fafc;white-space:nowrap;'>R$ {fmt_num(r['cotacao'])}</span>"
+                    f"{cot_diff_h}"
+                    "</div>"
+                    f"<div>{''.join(secoes_card_html)}</div>"
+                    "</div>"
+                )
+
             st.markdown(
-                "<div style='width:100%;overflow-x:auto;border:1px solid rgba(148,163,184,0.24);border-radius:10px;margin-bottom:16px;'>"
-                "<table class='val-table' style='width:100%;margin:0;'>"
-                f"<thead><tr>{''.join(ths_pp)}</tr></thead>"
-                f"<tbody>{''.join(rows_pp_html)}</tbody>"
-                "</table></div>",
+                _seguro_md(
+                    "<div style='display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:14px;margin:6px 0 16px 0;align-items:stretch;'>"
+                    f"{''.join(cards_cmp_html)}"
+                    "</div>"
+                ),
                 unsafe_allow_html=True,
             )
+
+            _usa_st_html_cmp = hasattr(st, "html") and "unsafe_allow_javascript" in inspect.signature(st.html).parameters
+            _js_cmp_sync = """
+            <script>
+            (function() {
+                const pWin = __USE_PARENT__ ? window.parent : window;
+                const pDoc = pWin.document;
+                const KEY = "painel_b3_cmp_cats_v1";
+
+                function readState() {
+                    try { return JSON.parse(pWin.localStorage.getItem(KEY) || "{}") || {}; }
+                    catch (e) { return {}; }
+                }
+                function writeState(st) {
+                    try { pWin.localStorage.setItem(KEY, JSON.stringify(st)); }
+                    catch (e) {}
+                }
+                function applySavedStates() {
+                    const st = readState();
+                    pDoc.querySelectorAll("details.cmp-cat-sec[data-cmp-cat]").forEach(function(det) {
+                        const cat = det.getAttribute("data-cmp-cat");
+                        if (!cat) return;
+                        if (Object.prototype.hasOwnProperty.call(st, cat)) {
+                            const wantOpen = !!st[cat];
+                            if (det.open !== wantOpen) det.open = wantOpen;
+                        }
+                    });
+                }
+                function toggleCat(det) {
+                    const cat = det ? det.getAttribute("data-cmp-cat") : "";
+                    if (!cat) return;
+                    const nextOpen = !det.open;
+                    const st = readState();
+                    st[cat] = nextOpen;
+                    writeState(st);
+                    pDoc.querySelectorAll("details.cmp-cat-sec").forEach(function(other) {
+                        if (other.getAttribute("data-cmp-cat") === cat) {
+                            other.open = nextOpen;
+                        }
+                    });
+                }
+
+                if (!pWin.__cmpCatSyncAttached) {
+                    pWin.__cmpCatSyncAttached = true;
+                    pDoc.addEventListener("click", function(ev) {
+                        const sum = ev.target && ev.target.closest ? ev.target.closest("details.cmp-cat-sec > summary") : null;
+                        if (!sum) return;
+                        ev.preventDefault();
+                        ev.stopPropagation();
+                        toggleCat(sum.parentElement);
+                    }, true);
+                    pDoc.addEventListener("keydown", function(ev) {
+                        if (ev.key !== "Enter" && ev.key !== " ") return;
+                        const sum = ev.target && ev.target.closest ? ev.target.closest("details.cmp-cat-sec > summary") : null;
+                        if (!sum) return;
+                        ev.preventDefault();
+                        ev.stopPropagation();
+                        toggleCat(sum.parentElement);
+                    }, true);
+                    new pWin.MutationObserver(function() {
+                        applySavedStates();
+                    }).observe(pDoc.body, { childList: true, subtree: true });
+                }
+
+                applySavedStates();
+            })();
+            </script>
+            """.replace("__USE_PARENT__", "false" if _usa_st_html_cmp else "true")
+            if _usa_st_html_cmp:
+                st.html(_js_cmp_sync, unsafe_allow_javascript=True)
+            else:
+                components.html(_js_cmp_sync, height=0)
 
             # --- 3) GRÁFICO 1: RENTABILIDADE / COTAÇÃO / SIMULAÇÃO ---
             st.markdown("### 📈 Gráfico 1 — Rentabilidade, Cotação & Simulação")

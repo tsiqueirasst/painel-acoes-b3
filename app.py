@@ -20277,7 +20277,11 @@ with tab1:
 # ==================== ABA 2: COMPARAR ATIVOS ====================
 with tab2:
     st.subheader("⚖️ Comparador Ponto a Ponto de Ativos")
-    if "ms_comp" not in st.session_state:
+    _pend_comp = st.session_state.pop("_comp_top3_pending", None)
+    if _pend_comp is not None:
+        st.session_state["ms_comp"] = list(_pend_comp)
+        st.session_state["comp_selecionados"] = list(_pend_comp)
+    elif "ms_comp" not in st.session_state:
         st.session_state["ms_comp"] = list(st.session_state.get("comp_selecionados", []))
     selecionados = st.multiselect(
         "Escolha 2 ou mais ativos para comparar:",
@@ -20294,8 +20298,7 @@ with tab2:
         if len(resultados) >= 2:
             if st.button("⚡ Carregar Top 3 do filtro atual", key="btn_comp_top3"):
                 top3_tks = [r["ticker"] for r in resultados[:min(3, len(resultados))]]
-                st.session_state["ms_comp"] = top3_tks
-                st.session_state["comp_selecionados"] = list(top3_tks)
+                st.session_state["_comp_top3_pending"] = top3_tks
                 st.rerun()
     else:
         mapa_todos = {a["ticker"]: a for a in todos_ativos}

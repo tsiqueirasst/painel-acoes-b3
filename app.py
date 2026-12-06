@@ -20981,6 +20981,1035 @@ with tab2:
                 else:
                     components.html(_js_cmp_sync, height=0)
 
+                st.markdown(
+                    "<span class='comp-hidden-only cmp-subblk-css-host' style='display:none;'></span>"
+                    "<style>"
+                    "details.cmp-subblk-sec{border:1px solid rgba(59,130,246,0.34);border-radius:12px;"
+                    "background:linear-gradient(155deg, rgba(16,32,68,0.22) 0%, rgba(8,13,26,0.96) 100%);"
+                    "margin:10px 0 0 0;overflow:hidden;box-sizing:border-box;}"
+                    "details.cmp-subblk-sec>summary{list-style:none;cursor:pointer;outline:none;user-select:none;"
+                    "padding:10px 15px;display:flex;align-items:center;justify-content:space-between;gap:10px;"
+                    "background:linear-gradient(90deg, rgba(30,58,138,0.28) 0%, rgba(15,23,42,0.72) 100%);"
+                    "font-size:14px;font-weight:700;color:#f8fafc;}"
+                    "details.cmp-subblk-sec[open]>summary{border-bottom:1px solid rgba(59,130,246,0.22);}"
+                    "details.cmp-subblk-sec>summary:hover{background:linear-gradient(90deg, rgba(37,99,235,0.36) 0%, rgba(15,23,42,0.86) 100%);}"
+                    "details.cmp-subblk-sec>summary::-webkit-details-marker{display:none;}"
+                    "details.cmp-subblk-sec .cmp-sub-chev{transition:transform 0.16s ease;font-size:13px;color:#94a3b8;flex-shrink:0;}"
+                    "details.cmp-subblk-sec:not([open]) .cmp-sub-chev{transform:rotate(-90deg);}"
+                    ".cmp-subblk-body{padding:12px 14px 14px 14px;}"
+                    "div[data-testid='stVerticalBlockBorderWrapper']:has(.cmp-sub-box-anchor){"
+                    "background:linear-gradient(155deg, rgba(16,32,68,0.22) 0%, rgba(8,13,26,0.96) 100%)!important;"
+                    "border:1px solid rgba(59,130,246,0.34)!important;border-radius:12px!important;"
+                    "padding:12px 14px!important;margin-top:10px!important;}"
+                    "div[data-testid='stVerticalBlockBorderWrapper']:has(.cmp-sub-box-anchor) [data-testid='stMarkdownContainer']{margin-bottom:0!important;}"
+                    "</style>",
+                    unsafe_allow_html=True,
+                )
+
+                # --- A) FAIXA DE PREÇO DO MODELO & DIAGNÓSTICO TÉCNICO/FUNDAMENTALISTA (IMAGEM 5) ---
+                modo_diag_cmp = MODO_SCORE_OPCOES.get(st.session_state.get("tab1_modo_score_val", ""), "score_geral")
+                cards_fp_diag_html = []
+                for r in itens_vis:
+                    tk_r = r["ticker"]
+                    eh_ref_fp = (tk_r == ref_tk)
+                    cor_top_fp = cor_por_tk.get(tk_r, "#3b82f6")
+                    logo_fp_h = html_logo_ativo(tk_r, r.get("logo_i10", ""), size=36, radius=8)
+                    ver_fp_h = badge_veredito_html(r.get("veredito", "")) if "veredito" in r else ""
+                    faixa_card_h = fmt_faixa_preco_html(r, margin_css="0")
+
+                    just_fp = gerar_justificativa_detalhada(r, modo_diag_cmp)
+                    partes_j_fp = just_fp.split("\n\n", 1)
+                    diag_txt_fp = re.sub(r"^📝\s*\*\*Diagnóstico Técnico & Fundamentalista:\*\*\s*", "", partes_j_fp[0].strip()).strip()
+                    news_html_fp = partes_j_fp[1].strip() if len(partes_j_fp) > 1 else ""
+
+                    ms_cur_fp = r.get("avg_ms")
+                    ms_ref_fp = ref_item.get("avg_ms") if ref_item is not None else None
+                    ms_cmp_pill = ""
+                    if eh_ref_fp:
+                        ms_cmp_pill = "<span style='padding:2px 8px;border-radius:999px;font-size:10.5px;font-weight:700;background:rgba(59,130,246,0.22);color:#93c5fd;border:1px solid rgba(96,165,250,0.50);white-space:nowrap;'>🎯 Referência</span>"
+                    elif ref_item is not None and _ok_cmp(ms_cur_fp) and _ok_cmp(ms_ref_fp):
+                        d_ms_fp = float(ms_cur_fp) - float(ms_ref_fp)
+                        c_ms_fp = "#4ade80" if d_ms_fp >= 0 else "#f87171"
+                        bg_ms_fp = "rgba(34,197,94,0.14)" if d_ms_fp >= 0 else "rgba(239,68,68,0.14)"
+                        bd_ms_fp = "rgba(34,197,94,0.38)" if d_ms_fp >= 0 else "rgba(239,68,68,0.38)"
+                        ms_cmp_pill = (
+                            f"<span style='padding:2px 8px;border-radius:999px;font-size:10.5px;font-weight:700;"
+                            f"background:{bg_ms_fp};color:{c_ms_fp};border:1px solid {bd_ms_fp};white-space:nowrap;'>"
+                            f"MS vs. {html.escape(ref_tk)}: {d_ms_fp:+.1f} p.p.</span>"
+                        )
+
+                    news_blk_fp = (
+                        "<div style='background:rgba(255,255,255,0.025);border:1px solid rgba(148,163,184,0.20);"
+                        "border-radius:10px;padding:10px 13px;font-size:12px;line-height:1.48;'>"
+                        "<div style='font-size:12.5px;font-weight:700;color:#f8fafc;margin-bottom:5px;'>🔔 Notícias</div>"
+                        f"{news_html_fp}</div>"
+                        if news_html_fp
+                        else ""
+                    )
+
+                    cards_fp_diag_html.append(
+                        f"<div style='background:rgba(9,14,26,0.78);border:1px solid rgba(148,163,184,0.24);border-top:3px solid {cor_top_fp};"
+                        "border-radius:12px;padding:13px 14px;display:flex;flex-direction:column;gap:10px;min-width:0;box-sizing:border-box;'>"
+                        "<div style='display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;'>"
+                        "<div style='display:flex;align-items:center;gap:9px;min-width:0;'>"
+                        f"{logo_fp_h}"
+                        "<div style='min-width:0;'>"
+                        f"<div style='font-size:15.5px;font-weight:800;color:#f8fafc;line-height:1.15;'>{html.escape(tk_r)} · R$ {fmt_num(float(r.get('cotacao') or 0.0))}</div>"
+                        f"<div style='font-size:11px;color:#94a3b8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;' title='{html.escape(r['nome'])}'>{html.escape(r['nome'])}</div>"
+                        "</div></div>"
+                        f"<div style='display:flex;align-items:center;gap:6px;flex-wrap:wrap;'>{ms_cmp_pill}{ver_fp_h}</div>"
+                        "</div>"
+                        f"{faixa_card_h}"
+                        "<div style='background:linear-gradient(135deg, rgba(59,130,246,0.13) 0%, rgba(15,23,42,0.92) 100%);"
+                        "border:1px solid rgba(59,130,246,0.34);border-radius:10px;padding:11px 13px;display:flex;align-items:flex-start;gap:10px;box-sizing:border-box;'>"
+                        "<div style='width:34px;height:34px;border-radius:9px;background:rgba(59,130,246,0.16);border:1px solid rgba(59,130,246,0.34);"
+                        "display:flex;align-items:center;justify-content:center;font-size:16px;flex-shrink:0;'>📈</div>"
+                        "<div style='min-width:0;'>"
+                        "<div style='font-size:12.5px;font-weight:700;color:#f8fafc;margin-bottom:3px;'>💡 Diagnóstico Técnico &amp; Fundamentalista</div>"
+                        f"<div style='font-size:12px;line-height:1.48;color:rgba(226,232,240,0.92);'>{html.escape(diag_txt_fp)}</div>"
+                        "</div></div>"
+                        f"{news_blk_fp}"
+                        "</div>"
+                    )
+
+                st.markdown(
+                    _seguro_md(
+                        "<details class='cmp-subblk-sec' open>"
+                        "<summary><span>🎯 Faixa de Preço do Modelo &amp; 💡 Diagnóstico Técnico e Fundamentalista (Todos os Selecionados)</span><span class='cmp-sub-chev'>▾</span></summary>"
+                        "<div class='cmp-subblk-body'>"
+                        "<div style='display:grid;grid-template-columns:repeat(auto-fit,minmax(350px,1fr));gap:14px;align-items:stretch;'>"
+                        f"{''.join(cards_fp_diag_html)}"
+                        "</div></div></details>"
+                    ),
+                    unsafe_allow_html=True,
+                )
+
+                # --- B) SIMULADOR COMPARATIVO DE INVESTIMENTO (IMAGEM 4) ---
+                @st.fragment
+                def _frag_cmp_sim_inv():
+                    with st.container(border=True):
+                        if "comp_sim_aberto" not in st.session_state:
+                            st.session_state["comp_sim_aberto"] = True
+                        c_sh1, c_sh2 = st.columns([3.8, 0.9], vertical_alignment="center")
+                        with c_sh1:
+                            st.markdown(
+                                "<span class='cmp-sub-box-anchor' style='display:none;'></span>"
+                                "<div style='font-size:14.5px;font-weight:700;color:#f8fafc;'>"
+                                "💵 Simulador Comparativo de Investimento (Com/Sem Reinvestimento vs. Tesouro Selic)"
+                                "</div>",
+                                unsafe_allow_html=True,
+                            )
+                        with c_sh2:
+                            lbl_tgl_s = "Minimizar ▾" if st.session_state["comp_sim_aberto"] else "Maximizar ▸"
+                            if st.button(lbl_tgl_s, key="btn_cmp_sim_tgl", use_container_width=True):
+                                st.session_state["comp_sim_aberto"] = not st.session_state["comp_sim_aberto"]
+                                st.rerun()
+
+                        if not st.session_state["comp_sim_aberto"]:
+                            return
+
+                        c_si1, c_si2 = st.columns(2, gap="small", vertical_alignment="bottom")
+                        with c_si1:
+                            valor_inv_c = st.number_input("Se você tivesse investido (R$):", min_value=10.0, value=1000.0, step=100.0, key="comp_sim_val")
+                        with c_si2:
+                            janela_sim_c = st.selectbox("Há:", ["1 mês", "6 meses", "1 ano", "5 anos", "10 anos", "15 anos"], index=2, key="comp_sim_jan")
+
+                        mapa_jan_sim_c = {
+                            "1 mês": "30 D", "6 meses": "6 M", "1 ano": "1 A",
+                            "5 anos": "5 A", "10 anos": "10 A", "15 anos": "15 A",
+                        }
+                        per_sim_c = mapa_jan_sim_c[janela_sim_c]
+                        deltas_sim_c = {
+                            "1 mês": pd.DateOffset(months=1), "6 meses": pd.DateOffset(months=6),
+                            "1 ano": pd.DateOffset(years=1), "5 anos": pd.DateOffset(years=5),
+                            "10 anos": pd.DateOffset(years=10), "15 anos": pd.DateOffset(years=15),
+                        }
+
+                        def _fetch_sim_ativo(r_it: dict):
+                            tk_i = r_it["ticker"]
+                            cot_i = float(r_it.get("cotacao") or 0.0) or None
+                            s_adj = buscar_serie_investidor10_chart(tk_i, per_sim_c, True, cot_i)
+                            if s_adj.empty:
+                                s_adj = buscar_historico_preco(tk_i, per_sim_c, True, cot_i)
+                            if s_adj.empty:
+                                s_max = buscar_serie_max_ajustada(tk_i)
+                                if not s_max.empty:
+                                    ref_d_mx = max(s_max.index.max().normalize(), pd.Timestamp(datetime.now(BRT).date()))
+                                    s_adj = s_max[s_max.index.normalize() >= (ref_d_mx - deltas_sim_c[janela_sim_c])]
+                            s_smp = buscar_serie_investidor10_chart(tk_i, per_sim_c, False, cot_i)
+                            if s_smp.empty:
+                                s_smp = buscar_historico_preco(tk_i, per_sim_c, False, cot_i)
+                            d_divs = buscar_dividendos_ativo(tk_i)
+                            return tk_i, s_adj, s_smp, d_divs
+
+                        with st.spinner("Calculando simulação comparativa para os ativos selecionados..."):
+                            with ThreadPoolExecutor(max_workers=min(6, len(itens_vis) + 1)) as ex_cs:
+                                fut_sel_cs = ex_cs.submit(buscar_historico_selic_bcb)
+                                sim_dados_map = {}
+                                for tk_i, s_adj_i, s_smp_i, d_divs_i in ex_cs.map(_fetch_sim_ativo, itens_vis):
+                                    sim_dados_map[tk_i] = (s_adj_i, s_smp_i, d_divs_i)
+                                serie_selic_cs, _ = fut_sel_cs.result()
+
+                        selic_cache_local: dict[tuple[str, str], dict | None] = {}
+
+                        def _obter_selic_janela(dt_b: pd.Timestamp, dt_f: pd.Timestamp) -> dict | None:
+                            d_e = dt_b.strftime("%d/%m/%Y")
+                            d_f = dt_f.strftime("%d/%m/%Y")
+                            k_sl = (d_e, d_f)
+                            if k_sl in selic_cache_local:
+                                return selic_cache_local[k_sl]
+                            v_br = calcular_selic_calculadora_cidadao(d_e, d_f, valor_inv_c)
+                            if v_br is None and not serie_selic_cs.empty:
+                                sub_s = serie_selic_cs[(serie_selic_cs.index >= dt_b) & (serie_selic_cs.index < dt_f)]
+                                fat_s = float((1.0 + (sub_s / 100.0)).prod()) if not sub_s.empty else 1.0
+                                v_br = valor_inv_c * fat_s
+                            if v_br is None:
+                                selic_cache_local[k_sl] = None
+                                return None
+                            dias_c = max(1, int((dt_f - dt_b).days))
+                            ganho_br = max(0.0, v_br - valor_inv_c)
+                            iof_s, ir_s, al_iof_s, al_ir_s, imp_s = _calc_impostos_renda_fixa(ganho_br, dias_c)
+                            exc_b3 = max(0.0, ((valor_inv_c + v_br) / 2.0) - 10_000.0)
+                            cust_b3 = exc_b3 * (((1.0 + 0.002) ** (dias_c / 365.0)) - 1.0) if exc_b3 > 0.0 else 0.0
+                            v_liq = max(0.0, v_br - imp_s - cust_b3)
+                            ret_lq = ((v_liq / valor_inv_c) - 1.0) * 100.0 if valor_inv_c > 0 else 0.0
+                            ret_br = ((v_br / valor_inv_c) - 1.0) * 100.0 if valor_inv_c > 0 else 0.0
+                            out_sl = {
+                                "data_efetiva": d_e, "data_final_str": d_f,
+                                "valor_bruto": v_br, "valor_liq": v_liq,
+                                "ret_liq_pct": ret_lq, "ret_bruto_pct": ret_br,
+                                "iof": iof_s, "ir": ir_s, "aliq_iof": al_iof_s, "aliq_ir": al_ir_s,
+                                "custodia_b3": cust_b3,
+                            }
+                            selic_cache_local[k_sl] = out_sl
+                            return out_sl
+
+                        sim_res_list = []
+                        for r in itens_vis:
+                            tk_i = r["ticker"]
+                            s_adj, s_smp, divs_s = sim_dados_map.get(tk_i, (pd.Series(dtype=float), pd.Series(dtype=float), pd.Series(dtype=float)))
+                            if s_adj.empty or float(s_adj.iloc[0]) <= 0.0:
+                                continue
+                            dt_b_ts = s_adj.index[0].normalize()
+                            dt_f_ts = s_adj.index[-1].normalize()
+                            p_b = float(s_adj.iloc[0])
+                            p_h = float(s_adj.iloc[-1])
+                            v_acao_br = valor_inv_c * (p_h / p_b)
+                            g_acao = v_acao_br - valor_inv_c
+                            if g_acao > 0.0 and v_acao_br > 20_000.0:
+                                ir_ac = g_acao * 0.15
+                                v_acao_lq = v_acao_br - ir_ac
+                                ir_sub = "15% sobre o ganho (venda &gt; R$ 20k/mês) · com reinvestimento"
+                                ir_bdg = f"-R$ {fmt_num(ir_ac)}"
+                                ir_css = "background:rgba(239,68,68,0.18); color:#f87171; border:1px solid rgba(239,68,68,0.40);"
+                            elif g_acao > 0.0:
+                                ir_ac = 0.0
+                                v_acao_lq = v_acao_br
+                                ir_sub = "Isento — venda ≤ R$ 20k/mês com reinvestimento"
+                                ir_bdg = "Isento"
+                                ir_css = "background:rgba(34,197,94,0.18); color:#4ade80; border:1px solid rgba(34,197,94,0.40);"
+                            else:
+                                ir_ac = 0.0
+                                v_acao_lq = v_acao_br
+                                ir_sub = "Isento — sem lucro tributável com reinvestimento"
+                                ir_bdg = "Isento"
+                                ir_css = "background:rgba(34,197,94,0.18); color:#4ade80; border:1px solid rgba(34,197,94,0.40);"
+                            ret_lq_pct = ((v_acao_lq / valor_inv_c) - 1.0) * 100.0 if valor_inv_c > 0 else 0.0
+
+                            if not s_smp.empty:
+                                sub_ss = s_smp[s_smp.index.normalize() >= dt_b_ts]
+                                if not sub_ss.empty:
+                                    s_smp = sub_ss
+                            divs_win_c = divs_s[(divs_s.index.normalize() > dt_b_ts) & (divs_s.index.normalize() <= dt_f_ts)] if not divs_s.empty else pd.Series(dtype=float)
+
+                            tem_sr = False
+                            v_sr_lq = None
+                            ret_sr_pct = 0.0
+                            v_so_ac = None
+                            ret_so_ac_pct = 0.0
+                            divs_cx = 0.0
+                            if not s_smp.empty and float(s_smp.iloc[0]) > 0.0:
+                                tem_sr = True
+                                q_sim = valor_inv_c / float(s_smp.iloc[0])
+                                v_so_ac = q_sim * float(s_smp.iloc[-1])
+                                ret_so_ac_pct = ((v_so_ac / valor_inv_c) - 1.0) * 100.0 if valor_inv_c > 0 else 0.0
+                                divs_cx = q_sim * float(divs_win_c.sum()) if not divs_win_c.empty else 0.0
+                                v_sr_br = v_so_ac + divs_cx
+                                g_so_ac = v_so_ac - valor_inv_c
+                                v_sr_lq = (v_sr_br - g_so_ac * 0.15) if (g_so_ac > 0.0 and v_so_ac > 20_000.0) else v_sr_br
+                                ret_sr_pct = ((v_sr_lq / valor_inv_c) - 1.0) * 100.0 if valor_inv_c > 0 else 0.0
+
+                            selic_d = _obter_selic_janela(dt_b_ts, dt_f_ts)
+                            sim_res_list.append({
+                                "ticker": tk_i,
+                                "logo": r.get("logo_i10", ""),
+                                "data_efetiva": dt_b_ts.strftime("%d/%m/%Y"),
+                                "data_final_str": dt_f_ts.strftime("%d/%m/%Y"),
+                                "valor_liq": v_acao_lq,
+                                "ret_pct": ret_lq_pct,
+                                "ir_sub": ir_sub, "ir_bdg": ir_bdg, "ir_css": ir_css,
+                                "tem_sem_reinv": tem_sr,
+                                "valor_sem_reinv_liq": v_sr_lq,
+                                "ret_sem_reinv_pct": ret_sr_pct,
+                                "valor_so_acao": v_so_ac,
+                                "ret_so_acao_pct": ret_so_ac_pct,
+                                "divs_caixa": divs_cx,
+                                "selic": selic_d,
+                            })
+
+                        if not sim_res_list:
+                            st.warning("Não foi possível carregar o histórico de preços para simular este período.")
+                            return
+
+                        sim_por_tk = {s["ticker"]: s for s in sim_res_list}
+                        sim_ref_d = sim_por_tk.get(ref_tk) if ref_tk else None
+                        selic_ref_g = (sim_ref_d or sim_res_list[0]).get("selic")
+
+                        # Placar da simulação (todos os ativos + Tesouro Selic)
+                        ranking_sim = [(s["ticker"], s["valor_liq"], s["ret_pct"], False) for s in sim_res_list]
+                        if selic_ref_g:
+                            ranking_sim.append(("Tesouro Selic", selic_ref_g["valor_liq"], selic_ref_g["ret_liq_pct"], True))
+                        ranking_sim.sort(key=lambda x: x[1], reverse=True)
+
+                        pills_sim_rk = []
+                        for pos_s, (nm_s, vl_s, rt_s, eh_sl_s) in enumerate(ranking_sim, start=1):
+                            cor_bd_p = "#fbbf24" if eh_sl_s else cor_por_tk.get(nm_s, "#3b82f6")
+                            cor_v_p = "#4ade80" if rt_s >= 0 else "#f87171"
+                            ic_p = "🏛️ " if eh_sl_s else ("🏆 " if pos_s == 1 else "")
+                            pills_sim_rk.append(
+                                f"<span style='display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;"
+                                f"background:rgba(255,255,255,0.04);border:1px solid {cor_bd_p};font-size:12px;'>"
+                                f"<strong style='color:#f8fafc;'>{pos_s}º {ic_p}{html.escape(nm_s)}</strong>"
+                                f"<span style='color:{cor_v_p};font-weight:700;'>R$ {fmt_num(vl_s)} ({rt_s:+.2f}%)</span>"
+                                "</span>"
+                            )
+                        st.markdown(
+                            _seguro_md(
+                                "<div style='display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:6px 0 10px 0;'>"
+                                "<span style='font-size:12px;font-weight:700;color:#cbd5e1;'>Placar da simulação (com reinvestimento):</span>"
+                                + "".join(pills_sim_rk) + "</div>"
+                            ),
+                            unsafe_allow_html=True,
+                        )
+
+                        card_win_css = (
+                            "background:linear-gradient(145deg, rgba(16,185,129,0.16) 0%, rgba(10,29,21,0.96) 100%);"
+                            "border:1px solid rgba(34,197,94,0.48);border-radius:12px;padding:14px 16px;"
+                            "display:flex;flex-direction:column;justify-content:space-between;gap:11px;height:100%;box-sizing:border-box;"
+                        )
+                        card_lose_css = (
+                            "background:linear-gradient(145deg, rgba(239,68,68,0.14) 0%, rgba(30,12,15,0.96) 100%);"
+                            "border:1px solid rgba(239,68,68,0.46);border-radius:12px;padding:14px 16px;"
+                            "display:flex;flex-direction:column;justify-content:space-between;gap:11px;height:100%;box-sizing:border-box;"
+                        )
+                        card_neu_css = (
+                            "background:rgba(128,128,128,0.10);border:1px solid rgba(128,128,128,0.32);border-radius:12px;padding:14px 16px;"
+                            "display:flex;flex-direction:column;justify-content:space-between;gap:11px;height:100%;box-sizing:border-box;"
+                        )
+                        sub_bx_css = "background:rgba(0,0,0,0.24);border:1px solid rgba(255,255,255,0.09);border-radius:8px;padding:9px 11px;"
+
+                        cards_sim_html = []
+                        best_stock_val = max(s["valor_liq"] for s in sim_res_list)
+                        for s_it in sim_res_list:
+                            tk_i = s_it["ticker"]
+                            sl_i = s_it["selic"]
+                            v_lq = s_it["valor_liq"]
+                            r_lq = s_it["ret_pct"]
+                            d_rs_inv = v_lq - valor_inv_c
+                            s_d_rs = f"({'+' if d_rs_inv >= 0 else '-'}R$ {fmt_num(abs(d_rs_inv))})"
+                            s_r_pct = f"{'+' if r_lq >= 0 else ''}{fmt_num(r_lq, 2)}%"
+                            cor_v = "#4ade80" if r_lq >= 0 else "#f87171"
+                            bdg_txt = "Rentabilidade positiva" if r_lq >= 0 else "Rentabilidade negativa"
+                            bdg_css = (
+                                "background:rgba(34,197,94,0.18); color:#4ade80; border:1px solid rgba(34,197,94,0.42);"
+                                if r_lq >= 0
+                                else "background:rgba(239,68,68,0.18); color:#f87171; border:1px solid rgba(239,68,68,0.42);"
+                            )
+
+                            venceu_sl = (sl_i is None and r_lq >= 0) or (sl_i is not None and v_lq >= sl_i["valor_liq"])
+                            c_style = card_win_css if venceu_sl else card_lose_css
+
+                            if s_it["tem_sem_reinv"] and s_it["valor_sem_reinv_liq"] is not None:
+                                sr_v = float(s_it["valor_sem_reinv_liq"])
+                                sr_r = s_it["ret_sem_reinv_pct"]
+                                d_sr = sr_v - valor_inv_c
+                                sr_top_val = f"R$ {fmt_num(sr_v)}"
+                                sr_top_pct = f"{'+' if sr_r >= 0 else ''}{fmt_num(sr_r, 2)}%"
+                                sr_top_rs = f" ({'+' if d_sr >= 0 else '-'}R$ {fmt_num(abs(d_sr))})"
+                                cor_sr = "#4ade80" if sr_v >= valor_inv_c else "#f87171"
+                                so_ac_val = f"R$ {fmt_num(float(s_it['valor_so_acao']))}"
+                                so_ac_pct = f"{'+' if s_it['ret_so_acao_pct'] >= 0 else ''}{fmt_num(s_it['ret_so_acao_pct'], 2)}%"
+                                cor_so_ac = "#4ade80" if float(s_it["valor_so_acao"]) >= valor_inv_c else "#f87171"
+                                divs_cx_val = f"R$ {fmt_num(s_it['divs_caixa'])}"
+                            else:
+                                sr_top_val, sr_top_pct, sr_top_rs, cor_sr = "—", "", "", "#94a3b8"
+                                so_ac_val, so_ac_pct, cor_so_ac, divs_cx_val = "—", "—", "#94a3b8", "—"
+
+                            linhas_cmp_sim = []
+                            if sim_ref_d is not None and tk_i != ref_tk:
+                                d_ref_rs = v_lq - sim_ref_d["valor_liq"]
+                                d_ref_pp = r_lq - sim_ref_d["ret_pct"]
+                                c_rf_s = "#4ade80" if d_ref_rs >= 0 else "#f87171"
+                                sg_rf_s = "+" if d_ref_rs >= 0 else "-"
+                                txt_rf_s = "a mais" if d_ref_rs >= 0 else "a menos"
+                                linhas_cmp_sim.append(
+                                    "<div style='background:rgba(0,0,0,0.22);border:1px solid rgba(59,130,246,0.34);border-radius:6px;padding:6px 10px;"
+                                    "display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;'>"
+                                    f"<span style='font-size:11.5px;color:#cbd5e1;'>🎯 vs. {html.escape(ref_tk)} (com reinv.):</span>"
+                                    f"<span style='font-size:12.5px;font-weight:800;color:{c_rf_s};white-space:nowrap;'>{sg_rf_s} R$ {fmt_num(abs(d_ref_rs))} "
+                                    f"<span style='font-size:11px;font-weight:600;opacity:0.92;'>({fmt_num(abs(d_ref_pp), 2)} p.p. {txt_rf_s})</span></span></div>"
+                                )
+                            if sl_i is not None:
+                                d_sl_rs = v_lq - sl_i["valor_liq"]
+                                d_sl_pp = r_lq - sl_i["ret_liq_pct"]
+                                c_sl_s = "#4ade80" if d_sl_rs >= 0 else "#f87171"
+                                sg_sl_s = "+" if d_sl_rs >= 0 else "-"
+                                txt_sl_s = "a mais" if d_sl_rs >= 0 else "a menos"
+                                linhas_cmp_sim.append(
+                                    "<div style='background:rgba(0,0,0,0.22);border:1px solid rgba(148,163,184,0.24);border-radius:6px;padding:6px 10px;"
+                                    "display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;'>"
+                                    "<span style='font-size:11.5px;color:#cbd5e1;'>🏛️ vs. Tesouro Selic:</span>"
+                                    f"<span style='font-size:12.5px;font-weight:800;color:{c_sl_s};white-space:nowrap;'>{sg_sl_s} R$ {fmt_num(abs(d_sl_rs))} "
+                                    f"<span style='font-size:11px;font-weight:600;opacity:0.92;'>({fmt_num(abs(d_sl_pp), 2)} p.p. {txt_sl_s})</span></span></div>"
+                                )
+
+                            bloco_cmp_sim_h = (
+                                "<div style='display:flex;flex-direction:column;gap:5px;'>" + "".join(linhas_cmp_sim) + "</div>"
+                                if linhas_cmp_sim
+                                else ""
+                            )
+                            top_win_tag = (
+                                "<span style='padding:2px 8px;border-radius:999px;font-size:10.5px;font-weight:800;background:rgba(250,204,21,0.18);color:#fde047;border:1px solid rgba(250,204,21,0.45);'>🏆 Líder</span>"
+                                if abs(v_lq - best_stock_val) <= 0.01 and len(sim_res_list) >= 2
+                                else ""
+                            )
+
+                            cards_sim_html.append(
+                                f"<div style='{c_style}'>"
+                                "<div>"
+                                "<div style='display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding-bottom:9px;border-bottom:1px solid rgba(255,255,255,0.10);'>"
+                                "<div style='display:flex;align-items:center;gap:9px;'>"
+                                f"{html_logo_ativo(tk_i, s_it['logo'], size=30, radius=7)}"
+                                "<div>"
+                                f"<div style='font-size:14.5px;font-weight:800;color:#f8fafc;line-height:1.15;'>{html.escape(tk_i)} {top_win_tag}</div>"
+                                f"<div style='font-size:11px;opacity:0.72;margin-top:1px;'>{s_it['data_efetiva']} — {s_it['data_final_str']}</div>"
+                                "</div></div>"
+                                f"<span style='padding:2px 9px;border-radius:999px;font-size:10.5px;font-weight:700;{bdg_css}'>{bdg_txt}</span>"
+                                "</div>"
+                                "<div style='display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;padding:10px 0;border-bottom:1px solid rgba(255,255,255,0.10);'>"
+                                "<div>"
+                                "<div style='font-size:10px;font-weight:700;letter-spacing:0.4px;opacity:0.74;'>COM REINVESTIMENTO</div>"
+                                "<div style='display:flex;align-items:baseline;gap:6px;flex-wrap:wrap;margin:3px 0 2px 0;'>"
+                                f"<span style='font-size:21px;font-weight:800;color:{cor_v};line-height:1.1;'>R$ {fmt_num(v_lq)}</span>"
+                                f"<span style='font-size:12.5px;font-weight:700;color:{cor_v};white-space:nowrap;'>{s_r_pct} {s_d_rs}</span>"
+                                "</div>"
+                                "<div style='font-size:11px;opacity:0.74;'>Com reinvestimento · Líquido</div>"
+                                "</div>"
+                                "<div>"
+                                "<div style='font-size:10px;font-weight:700;letter-spacing:0.4px;opacity:0.74;'>SEM REINVESTIMENTO</div>"
+                                "<div style='display:flex;align-items:baseline;gap:6px;flex-wrap:wrap;margin:3px 0 2px 0;'>"
+                                f"<span style='font-size:21px;font-weight:800;color:{cor_sr};line-height:1.1;'>{sr_top_val}</span>"
+                                f"<span style='font-size:12.5px;font-weight:700;color:{cor_sr};white-space:nowrap;'>{sr_top_pct}{sr_top_rs}</span>"
+                                "</div>"
+                                "<div style='font-size:11px;opacity:0.74;'>Sem reinvestimento dos dividendos</div>"
+                                "</div>"
+                                "</div>"
+                                "<div style='padding-top:10px;'>"
+                                "<div style='font-size:12px;font-weight:700;margin-bottom:7px;color:#f8fafc;'>Detalhamento do desempenho</div>"
+                                "<div style='display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;'>"
+                                f"<div style='{sub_bx_css}'><div style='font-size:11px;opacity:0.78;'>Com reinvestimento</div><div style='font-size:14px;font-weight:700;color:#f8fafc;margin-top:3px;'>R$ {fmt_num(v_lq)}</div><div style='font-size:11px;font-weight:600;color:{cor_v};margin-top:1px;'>{s_r_pct}</div></div>"
+                                f"<div style='{sub_bx_css}'><div style='font-size:11px;opacity:0.78;'>Sem reinvestimento</div><div style='font-size:14px;font-weight:700;color:#f8fafc;margin-top:3px;'>{sr_top_val}</div><div style='font-size:11px;font-weight:600;color:{cor_sr};margin-top:1px;'>{sr_top_pct or '—'}</div></div>"
+                                f"<div style='{sub_bx_css}'><div style='font-size:11px;opacity:0.78;'>Somente ações</div><div style='font-size:14px;font-weight:700;color:#f8fafc;margin-top:3px;'>{so_ac_val}</div><div style='font-size:11px;font-weight:600;color:{cor_so_ac};margin-top:1px;'>{so_ac_pct}</div></div>"
+                                f"<div style='{sub_bx_css}'><div style='font-size:11px;opacity:0.78;'>Dividendos em caixa</div><div style='font-size:14px;font-weight:700;color:#f8fafc;margin-top:3px;'>{divs_cx_val}</div><div style='font-size:10.5px;opacity:0.72;margin-top:1px;'>Recebidos no período</div></div>"
+                                "</div>"
+                                f"<div style='{sub_bx_css} margin-top:7px;display:flex;justify-content:space-between;align-items:center;gap:8px;'>"
+                                f"<div><div style='font-size:11.5px;font-weight:700;color:#f8fafc;'>🛡️ Imposto de renda</div><div style='font-size:10.5px;opacity:0.76;margin-top:1px;'>{s_it['ir_sub']}</div></div>"
+                                f"<span style='padding:2px 9px;border-radius:999px;font-size:10.5px;font-weight:700;white-space:nowrap;{s_it['ir_css']}'>{s_it['ir_bdg']}</span>"
+                                "</div>"
+                                "</div></div>"
+                                f"{bloco_cmp_sim_h}"
+                                "</div>"
+                            )
+
+                        if selic_ref_g is not None:
+                            sl_beat_all = selic_ref_g["valor_liq"] >= best_stock_val
+                            sl_beat_none = all(s["valor_liq"] > selic_ref_g["valor_liq"] for s in sim_res_list)
+                            sl_style = card_win_css if sl_beat_all else (card_lose_css if sl_beat_none else card_neu_css)
+                            cor_sl_v = "#4ade80" if selic_ref_g["ret_liq_pct"] >= 0 else "#f87171"
+                            cor_sl_b = "#4ade80" if selic_ref_g["ret_bruto_pct"] >= 0 else "#f87171"
+                            d_sl_rs_inv = selic_ref_g["valor_liq"] - valor_inv_c
+                            s_sl_diff = f"({'+' if d_sl_rs_inv >= 0 else '-'}R$ {fmt_num(abs(d_sl_rs_inv))})"
+                            s_sl_pct = f"{'+' if selic_ref_g['ret_liq_pct'] >= 0 else ''}{fmt_num(selic_ref_g['ret_liq_pct'], 2)}%"
+                            s_sl_br_pct = f"{'+' if selic_ref_g['ret_bruto_pct'] >= 0 else ''}{fmt_num(selic_ref_g['ret_bruto_pct'], 2)}%"
+                            iof_sl_ln = f"<div style='font-size:10.5px;opacity:0.80;margin-top:2px;'>IOF ({fmt_num(selic_ref_g['aliq_iof'], 0)}%): R$ {fmt_num(selic_ref_g['iof'])}</div>" if selic_ref_g["iof"] > 0 else ""
+                            if selic_ref_g["custodia_b3"] > 0:
+                                cust_sl_v = f"<div style='font-size:14px;font-weight:700;color:#f87171;margin-top:3px;'>R$ {fmt_num(selic_ref_g['custodia_b3'])}</div>"
+                                cust_sl_s = "<div style='font-size:10.5px;opacity:0.74;margin-top:1px;'>0,20% a.a. &gt; R$ 10 mil</div>"
+                            else:
+                                cust_sl_v = "<div style='font-size:14px;font-weight:700;color:#f8fafc;margin-top:3px;'>Isento <span style='color:#4ade80;'>✓</span></div>"
+                                cust_sl_s = "<div style='font-size:10.5px;opacity:0.74;margin-top:1px;'>Aplicação até R$ 10 mil</div>"
+                            sl_vs_ref_h = ""
+                            if sim_ref_d is not None:
+                                dv_sr = selic_ref_g["valor_liq"] - sim_ref_d["valor_liq"]
+                                dp_sr = selic_ref_g["ret_liq_pct"] - sim_ref_d["ret_pct"]
+                                c_sr = "#4ade80" if dv_sr >= 0 else "#f87171"
+                                sg_sr = "+" if dv_sr >= 0 else "-"
+                                dir_sr = "a mais" if dv_sr >= 0 else "a menos"
+                                sl_vs_ref_h = (
+                                    "<div style='background:rgba(0,0,0,0.22);border:1px solid rgba(59,130,246,0.34);border-radius:6px;padding:6px 10px;"
+                                    "display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;'>"
+                                    f"<span style='font-size:11.5px;color:#cbd5e1;'>🎯 vs. {html.escape(ref_tk)}:</span>"
+                                    f"<span style='font-size:12.5px;font-weight:800;color:{c_sr};white-space:nowrap;'>{sg_sr} R$ {fmt_num(abs(dv_sr))} "
+                                    f"<span style='font-size:11px;font-weight:600;opacity:0.92;'>({fmt_num(abs(dp_sr), 2)} p.p. {dir_sr})</span></span></div>"
+                                )
+                            cards_sim_html.append(
+                                f"<div style='{sl_style}'>"
+                                "<div>"
+                                "<div style='display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding-bottom:9px;border-bottom:1px solid rgba(255,255,255,0.10);'>"
+                                "<div style='display:flex;align-items:center;gap:9px;'>"
+                                "<div style='width:30px;height:30px;border-radius:7px;background:rgba(245,158,11,0.16);border:1px solid rgba(245,158,11,0.35);display:flex;align-items:center;justify-content:center;font-size:15px;'>🏛️</div>"
+                                "<div>"
+                                "<div style='font-size:14.5px;font-weight:800;color:#f8fafc;line-height:1.15;'>Tesouro Selic</div>"
+                                f"<div style='font-size:11px;opacity:0.72;margin-top:1px;'>{selic_ref_g['data_efetiva']} — {selic_ref_g['data_final_str']}</div>"
+                                "</div></div>"
+                                "<span style='padding:2px 9px;border-radius:999px;font-size:10.5px;font-weight:700;background:rgba(34,197,94,0.18);color:#4ade80;border:1px solid rgba(34,197,94,0.42);'>Referência RF</span>"
+                                "</div>"
+                                "<div style='padding:10px 0;border-bottom:1px solid rgba(255,255,255,0.10);'>"
+                                "<div style='font-size:10px;font-weight:700;letter-spacing:0.4px;opacity:0.74;'>VALOR FINAL LÍQUIDO</div>"
+                                "<div style='display:flex;align-items:baseline;gap:6px;flex-wrap:wrap;margin:3px 0 2px 0;'>"
+                                f"<span style='font-size:21px;font-weight:800;color:{cor_sl_v};line-height:1.1;'>R$ {fmt_num(selic_ref_g['valor_liq'])}</span>"
+                                f"<span style='font-size:12.5px;font-weight:700;color:{cor_sl_v};white-space:nowrap;'>{s_sl_pct} {s_sl_diff}</span>"
+                                "</div>"
+                                "<div style='font-size:11px;opacity:0.74;'>Após impostos e custos (Calculadora do Cidadão)</div>"
+                                "</div>"
+                                "<div style='padding-top:10px;'>"
+                                "<div style='font-size:12px;font-weight:700;margin-bottom:7px;color:#f8fafc;'>Detalhamento do rendimento</div>"
+                                f"<div style='{sub_bx_css} margin-bottom:7px;'>"
+                                f"<div style='display:flex;justify-content:space-between;align-items:center;gap:8px;'><span style='font-size:11.5px;opacity:0.78;'>Valor bruto</span><strong style='font-size:13.5px;color:#f8fafc;'>R$ {fmt_num(selic_ref_g['valor_bruto'])}</strong></div>"
+                                f"<div style='display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:5px;'><span style='font-size:11.5px;opacity:0.78;'>Rentabilidade bruta</span><strong style='font-size:13px;color:{cor_sl_b};'>{s_sl_br_pct}</strong></div>"
+                                "</div>"
+                                "<div style='display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;'>"
+                                f"<div style='{sub_bx_css}'><div style='font-size:11px;opacity:0.78;'>Imposto de renda ({fmt_num(selic_ref_g['aliq_ir'], 1)}%)</div><div style='font-size:14px;font-weight:700;color:#f8fafc;margin-top:3px;'>R$ {fmt_num(selic_ref_g['ir'])}</div>{iof_sl_ln}</div>"
+                                f"<div style='{sub_bx_css}'><div style='font-size:11px;opacity:0.78;'>Custódia B3</div>{cust_sl_v}{cust_sl_s}</div>"
+                                "</div></div></div>"
+                                f"{sl_vs_ref_h}"
+                                "</div>"
+                            )
+
+                        st.markdown(
+                            _seguro_md(
+                                "<div style='display:grid;grid-template-columns:repeat(auto-fit,minmax(330px,1fr));gap:14px;align-items:stretch;margin:4px 0 2px 0;'>"
+                                f"{''.join(cards_sim_html)}"
+                                "</div>"
+                            ),
+                            unsafe_allow_html=True,
+                        )
+
+                _frag_cmp_sim_inv()
+
+                # --- C) SIMULADOR COMPARATIVO DE RENDA PASSIVA (IMAGEM 6) ---
+                @st.fragment
+                def _frag_cmp_renda_passiva():
+                    with st.container(border=True):
+                        if "comp_rp_aberto" not in st.session_state:
+                            st.session_state["comp_rp_aberto"] = True
+                        c_rh1, c_rh2 = st.columns([3.8, 0.9], vertical_alignment="center")
+                        with c_rh1:
+                            st.markdown(
+                                "<span class='cmp-sub-box-anchor' style='display:none;'></span>"
+                                "<div style='font-size:14.5px;font-weight:700;color:#f8fafc;'>"
+                                "💰 Simulador Comparativo de Renda Passiva (Capital Necessário &amp; Tributação vs. CDB 100% DI)"
+                                "</div>",
+                                unsafe_allow_html=True,
+                            )
+                        with c_rh2:
+                            lbl_tgl_rp = "Minimizar ▾" if st.session_state["comp_rp_aberto"] else "Maximizar ▸"
+                            if st.button(lbl_tgl_rp, key="btn_cmp_rp_tgl", use_container_width=True):
+                                st.session_state["comp_rp_aberto"] = not st.session_state["comp_rp_aberto"]
+                                st.rerun()
+
+                        if not st.session_state["comp_rp_aberto"]:
+                            return
+
+                        with st.spinner("Consultando proporção JCP/Dividendos e taxa DI..."):
+                            with ThreadPoolExecutor(max_workers=min(6, len(itens_vis) + 1)) as ex_rp:
+                                fut_sel_rp = ex_rp.submit(buscar_historico_selic_bcb)
+                                jcp_map_cmp = {
+                                    r_it["ticker"]: j_res
+                                    for r_it, j_res in zip(itens_vis, ex_rp.map(lambda x: buscar_proporcao_jcp_ativo(x["ticker"]), itens_vis))
+                                }
+                                _, selic_aa_rp = fut_sel_rp.result()
+
+                        sr_c1, sr_c2, sr_c3 = st.columns([1.15, 0.95, 1.15], gap="small", vertical_alignment="bottom")
+                        with sr_c1:
+                            meta_mensal_c = st.number_input(
+                                "🎯 Meta de Proventos Mensal desejada com cada ativo (R$):",
+                                min_value=10.0,
+                                value=1000.0,
+                                step=100.0,
+                                format="%.2f",
+                                key="comp_rp_meta",
+                            )
+                        selic_badge_c = f"Taxa DI / Selic Efetiva (BCB): {fmt_num(selic_aa_rp, 2)}% a.a." if selic_aa_rp else "Taxa DI / Selic: indisponível"
+                        cap_cdb_225_c = _calc_cdb_di_capital_mensal(meta_mensal_c, selic_aa_rp, 0.225) if (selic_aa_rp and selic_aa_rp > 0) else None
+                        cap_cdb_15_c = _calc_cdb_di_capital_mensal(meta_mensal_c, selic_aa_rp, 0.15) if (selic_aa_rp and selic_aa_rp > 0) else None
+
+                        with sr_c2:
+                            st.markdown(
+                                "<div style='background:linear-gradient(135deg, rgba(30,58,138,0.18) 0%, rgba(15,23,42,0.92) 100%);"
+                                "border:1px solid rgba(59,130,246,0.34);border-radius:10px;padding:8px 12px;min-height:42px;box-sizing:border-box;"
+                                "display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;'>"
+                                f"<span style='color:#e2e8f0;'>🧮 <strong>{html.escape(selic_badge_c)}</strong></span>"
+                                "</div>",
+                                unsafe_allow_html=True,
+                            )
+                        with sr_c3:
+                            cdb_pill_txt = (
+                                f"CDB 100% DI (22,5% IR): R$ {fmt_num(cap_cdb_225_c)} · (15% IR: R$ {fmt_num(cap_cdb_15_c)})"
+                                if cap_cdb_225_c
+                                else "CDB 100% DI: indisponível"
+                            )
+                            st.markdown(
+                                "<div style='background:linear-gradient(135deg, rgba(245,158,11,0.16) 0%, rgba(28,20,9,0.92) 100%);"
+                                "border:1px solid rgba(245,158,11,0.40);border-radius:10px;padding:8px 12px;min-height:42px;box-sizing:border-box;"
+                                "display:flex;align-items:center;gap:8px;font-size:12px;'>"
+                                f"<span style='color:#fef3c7;'>💰 <strong>{html.escape(cdb_pill_txt)}</strong></span>"
+                                "</div>",
+                                unsafe_allow_html=True,
+                            )
+
+                        rp_itens = []
+                        for r in itens_vis:
+                            tk_i = r["ticker"]
+                            cot_s = float(r.get("cotacao") or 0.0)
+                            dpa_p_s = r.get("dpa_proj")
+                            dpa_12_s = r.get("dpa_12m")
+                            dy_s_i = float(r.get("dy_12m") or 0.0)
+                            if dpa_p_s and float(dpa_p_s) > 0:
+                                dpa_base_i = float(dpa_p_s)
+                            elif dpa_12_s and float(dpa_12_s) > 0:
+                                dpa_base_i = float(dpa_12_s)
+                            elif cot_s > 0 and dy_s_i > 0:
+                                dpa_base_i = cot_s * (dy_s_i / 100.0)
+                            else:
+                                dpa_base_i = 0.0
+
+                            j_inf = jcp_map_cmp.get(tk_i) or {}
+                            tem_j = bool(j_inf.get("tem_dados"))
+                            fonte_j = str(j_inf.get("fonte") or "")
+                            n_evs_j = int(j_inf.get("n_eventos") or 0)
+                            f_jcp = float(j_inf.get("frac_jcp") or 0.0)
+                            f_div = max(0.0, 1.0 - f_jcp)
+                            fat_is = (f_jcp * (1.0 - 0.175)) + f_div
+                            bruto_m_est = (meta_mensal_c / fat_is) if fat_is > 0.0 else meta_mensal_c
+                            aplica_50k = (f_div > 0.0) and ((bruto_m_est * f_div) > 50_000.0)
+                            fat_eff = ((f_jcp * (1.0 - 0.175)) + (f_div * 0.90)) if aplica_50k else fat_is
+
+                            if dpa_base_i > 0.0 and cot_s > 0.0 and fat_eff > 0.0:
+                                meta_anual_lq = meta_mensal_c * 12.0
+                                dpa_lq = dpa_base_i * fat_eff
+                                qtd_nec = math.ceil(meta_anual_lq / dpa_lq) if dpa_lq > 0 else 0
+                                custo_tot = qtd_nec * cot_s
+                                dy_br_i = (dpa_base_i / cot_s) * 100.0
+                                dy_lq_i = (dpa_lq / cot_s) * 100.0
+                                br_anual = qtd_nec * dpa_base_i
+                                ir_jcp_an = br_anual * f_jcp * 0.175
+                                ir_div_an = br_anual * f_div * (0.10 if aplica_50k else 0.0)
+                                ir_tot_an = ir_jcp_an + ir_div_an
+                                lq_anual = br_anual - ir_tot_an
+                                rp_itens.append({
+                                    "r": r, "ticker": tk_i, "valido": True, "cot": cot_s,
+                                    "dpa_base": dpa_base_i, "dpa_liq": dpa_lq,
+                                    "qtd_nec": qtd_nec, "custo_tot": custo_tot,
+                                    "dy_bruto": dy_br_i, "dy_liq": dy_lq_i,
+                                    "bruto_anual": br_anual, "ir_jcp": ir_jcp_an, "ir_div": ir_div_an,
+                                    "ir_tot": ir_tot_an, "liq_anual": lq_anual,
+                                    "frac_jcp": f_jcp, "frac_div": f_div, "aplica_50k": aplica_50k,
+                                    "tem_jcp_det": tem_j, "fonte_jcp": fonte_j, "n_evs": n_evs_j,
+                                })
+                            else:
+                                rp_itens.append({
+                                    "r": r, "ticker": tk_i, "valido": False, "cot": cot_s,
+                                    "dpa_base": 0.0, "custo_tot": float("inf"),
+                                })
+
+                        validos_rp = [x for x in rp_itens if x["valido"]]
+                        best_rp_custo = min((x["custo_tot"] for x in validos_rp), default=None)
+                        rp_ref_d = next((x for x in validos_rp if x["ticker"] == ref_tk), None)
+
+                        if validos_rp:
+                            rk_rp_pills = []
+                            for pos_rp, x_rp in enumerate(sorted(validos_rp, key=lambda it: it["custo_tot"]), start=1):
+                                cor_bd_rp = cor_por_tk.get(x_rp["ticker"], "#3b82f6")
+                                cor_v_rp = "#4ade80" if pos_rp == 1 else "#f8fafc"
+                                ic_rp = "🏆 " if pos_rp == 1 else ""
+                                rk_rp_pills.append(
+                                    f"<span style='display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:999px;"
+                                    f"background:rgba(255,255,255,0.04);border:1px solid {cor_bd_rp};font-size:12px;'>"
+                                    f"<strong style='color:#f8fafc;'>{pos_rp}º {ic_rp}{html.escape(x_rp['ticker'])}</strong>"
+                                    f"<span style='color:{cor_v_rp};font-weight:700;'>R$ {fmt_num(x_rp['custo_tot'])} ({fmt_num(x_rp['dy_liq'], 2)}% líq.)</span>"
+                                    "</span>"
+                                )
+                            st.markdown(
+                                _seguro_md(
+                                    "<div style='display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:8px 0 10px 0;'>"
+                                    "<span style='font-size:12px;font-weight:700;color:#cbd5e1;'>Menor capital para atingir a meta:</span>"
+                                    + "".join(rk_rp_pills) + "</div>"
+                                ),
+                                unsafe_allow_html=True,
+                            )
+
+                        cards_rp_html = []
+                        for x_rp in rp_itens:
+                            r_o = x_rp["r"]
+                            tk_i = x_rp["ticker"]
+                            cor_top_rp = cor_por_tk.get(tk_i, "#3b82f6")
+                            logo_rp_c = html_logo_ativo(tk_i, r_o.get("logo_i10", ""), size=36, radius=8)
+
+                            if not x_rp["valido"]:
+                                cards_rp_html.append(
+                                    f"<div style='background:rgba(9,14,26,0.78);border:1px solid rgba(148,163,184,0.24);border-top:3px solid {cor_top_rp};"
+                                    "border-radius:12px;padding:14px 16px;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;min-height:190px;gap:8px;'>"
+                                    f"{logo_rp_c}<div style='font-size:15px;font-weight:800;color:#f8fafc;'>{html.escape(tk_i)}</div>"
+                                    "<div style='font-size:13px;font-weight:700;color:#fbbf24;'>Sem proventos base</div>"
+                                    "<div style='font-size:12px;opacity:0.76;'>Este ativo não possui histórico ou projeção de proventos positivos no momento.</div>"
+                                    "</div>"
+                                )
+                                continue
+
+                            eh_best_rp = (best_rp_custo is not None and abs(x_rp["custo_tot"] - best_rp_custo) <= 0.01 and len(validos_rp) >= 2)
+                            vence_cdb = (cap_cdb_225_c is not None and x_rp["custo_tot"] <= cap_cdb_225_c)
+                            if vence_cdb:
+                                inv_bg = "linear-gradient(145deg, rgba(34,197,94,0.20) 0%, rgba(10,29,20,0.95) 100%)"
+                                inv_bd, inv_fg = "rgba(34,197,94,0.52)", "#4ade80"
+                            else:
+                                inv_bg = "linear-gradient(145deg, rgba(239,68,68,0.18) 0%, rgba(32,12,15,0.95) 100%)"
+                                inv_bd, inv_fg = "rgba(239,68,68,0.48)", "#f87171"
+
+                            f_jcp = x_rp["frac_jcp"]
+                            f_div = x_rp["frac_div"]
+                            if f_jcp >= 0.995:
+                                perf_lbl = "✓ 100% JCP (17,5% IRRF)"
+                                perf_css = "background:rgba(59,130,246,0.18); color:#60a5fa; border:1px solid rgba(59,130,246,0.45);"
+                            elif f_jcp > 0.005:
+                                perf_lbl = f"✓ Misto ({fmt_num(f_jcp * 100.0, 0)}% JCP · {fmt_num(f_div * 100.0, 0)}% Div.)"
+                                perf_css = "background:rgba(168,85,247,0.18); color:#c084fc; border:1px solid rgba(168,85,247,0.45);"
+                            elif x_rp["tem_jcp_det"]:
+                                perf_lbl = "✓ 100% Dividendos"
+                                perf_css = "background:rgba(34,197,94,0.18); color:#4ade80; border:1px solid rgba(34,197,94,0.45);"
+                            else:
+                                perf_lbl = "Composição indisponível"
+                                perf_css = "background:rgba(148,163,184,0.16); color:#cbd5e1; border:1px solid rgba(148,163,184,0.38);"
+
+                            win_tag_rp = (
+                                "<span style='padding:2px 8px;border-radius:999px;font-size:10.5px;font-weight:800;background:rgba(34,197,94,0.20);color:#4ade80;border:1px solid rgba(34,197,94,0.46);'>🏆 Mais Eficiente</span>"
+                                if eh_best_rp
+                                else ""
+                            )
+                            fonte_det_rp = f" · {html.escape(x_rp['fonte_jcp'])} ({x_rp['n_evs']} prov.)" if x_rp["tem_jcp_det"] else ""
+                            col_jcp_c = (
+                                f"<div><div style='font-size:11px;color:#cbd5e1;'><span style='color:#a855f7;'>●</span> JCP ({fmt_num(f_jcp * 100.0, 1)}%)</div>"
+                                f"<div style='font-size:14.5px;font-weight:800;color:#f8fafc;'>Líq. R$ {fmt_num(x_rp['bruto_anual'] * f_jcp - x_rp['ir_jcp'])}/ano</div>"
+                                f"<div style='font-size:10.5px;opacity:0.75;'>IR: R$ {fmt_num(x_rp['ir_jcp'])}</div></div>"
+                                if f_jcp > 0.005
+                                else ""
+                            )
+                            col_div_c = (
+                                f"<div><div style='font-size:11px;color:#cbd5e1;'><span style='color:#22c55e;'>●</span> Dividendos ({fmt_num(f_div * 100.0, 1)}%)</div>"
+                                f"<div style='font-size:14.5px;font-weight:800;color:#4ade80;'>Líq. R$ {fmt_num(x_rp['bruto_anual'] * f_div - x_rp['ir_div'])}/ano</div>"
+                                f"<div style='font-size:10.5px;opacity:0.75;'>{'IR 10%: R$ ' + fmt_num(x_rp['ir_div']) if x_rp['aplica_50k'] else 'Isento (≤ R$50k/mês)'}</div></div>"
+                                if f_div > 0.005
+                                else ""
+                            )
+
+                            cmp_rp_lines = []
+                            if rp_ref_d is not None and tk_i != ref_tk:
+                                d_ref_rp = x_rp["custo_tot"] - rp_ref_d["custo_tot"]
+                                p_ref_rp = (d_ref_rp / rp_ref_d["custo_tot"] * 100.0) if rp_ref_d["custo_tot"] > 0 else 0.0
+                                if d_ref_rp <= 0:
+                                    cmp_rp_lines.append(
+                                        "<div style='background:rgba(16,185,129,0.14);border:1px solid rgba(52,211,153,0.40);border-radius:8px;padding:7px 10px;font-size:11.5px;color:#ecfdf5;'>"
+                                        f"🎯 vs. <strong>{html.escape(ref_tk)}</strong>: exige <strong style='color:#4ade80;'>R$ {fmt_num(abs(d_ref_rp))} a menos</strong> ({p_ref_rp:+.1f}%)</div>"
+                                    )
+                                else:
+                                    cmp_rp_lines.append(
+                                        "<div style='background:rgba(239,68,68,0.14);border:1px solid rgba(248,113,113,0.40);border-radius:8px;padding:7px 10px;font-size:11.5px;color:#fee2e2;'>"
+                                        f"🎯 vs. <strong>{html.escape(ref_tk)}</strong>: exige <strong style='color:#f87171;'>R$ {fmt_num(d_ref_rp)} a mais</strong> ({p_ref_rp:+.1f}%)</div>"
+                                    )
+                            if cap_cdb_225_c and cap_cdb_225_c > 0:
+                                d_cdb_rp = x_rp["custo_tot"] - cap_cdb_225_c
+                                if d_cdb_rp <= 0:
+                                    cmp_rp_lines.append(
+                                        "<div style='background:rgba(16,185,129,0.14);border:1px solid rgba(52,211,153,0.40);border-radius:8px;padding:7px 10px;font-size:11.5px;color:#ecfdf5;'>"
+                                        f"💡 Precisa de <strong style='color:#4ade80;'>R$ {fmt_num(abs(d_cdb_rp))} a menos</strong> que o CDB 100% DI</div>"
+                                    )
+                                else:
+                                    cmp_rp_lines.append(
+                                        "<div style='background:rgba(245,158,11,0.14);border:1px solid rgba(245,158,11,0.40);border-radius:8px;padding:7px 10px;font-size:11.5px;color:#fef3c7;'>"
+                                        f"💡 CDB 100% DI exige <strong style='color:#fbbf24;'>R$ {fmt_num(d_cdb_rp)} a menos</strong> hoje (ações reajustam pela inflação)</div>"
+                                    )
+
+                            cards_rp_html.append(
+                                f"<div style='background:rgba(9,14,26,0.82);border:1px solid rgba(148,163,184,0.26);border-top:3px solid {cor_top_rp};"
+                                "border-radius:12px;padding:14px 15px;display:flex;flex-direction:column;justify-content:space-between;gap:10px;min-width:0;box-sizing:border-box;'>"
+                                "<div style='display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;'>"
+                                "<div style='display:flex;align-items:center;gap:9px;min-width:0;'>"
+                                f"{logo_rp_c}"
+                                "<div style='min-width:0;'>"
+                                f"<div style='font-size:15px;font-weight:800;color:#f8fafc;line-height:1.15;'>RENDA PASSIVA {html.escape(tk_i)} {win_tag_rp}</div>"
+                                f"<div style='font-size:11px;color:#94a3b8;'>Cot.: R$ {fmt_num(x_rp['cot'])} · DPA: R$ {fmt_num(x_rp['dpa_base'])} · Yield líq.: {fmt_num(x_rp['dy_liq'], 2)}%</div>"
+                                "</div></div>"
+                                f"<span style='padding:2px 9px;border-radius:999px;font-size:10.5px;font-weight:700;{perf_css}'>{perf_lbl}</span>"
+                                "</div>"
+                                "<div style='display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;'>"
+                                "<div style='background:linear-gradient(145deg, rgba(37,99,235,0.20) 0%, rgba(11,22,46,0.95) 100%);border:1px solid rgba(59,130,246,0.46);border-radius:10px;padding:10px 12px;'>"
+                                "<div style='font-size:11px;color:#cbd5e1;font-weight:600;'>📈 Ações Necessárias</div>"
+                                f"<div style='font-size:20px;font-weight:800;color:#38bdf8;margin:3px 0;'>{fmt_num(x_rp['qtd_nec'], 0)} ações</div>"
+                                f"<div style='font-size:10.5px;opacity:0.78;'>DPA líq.: R$ {fmt_num(x_rp['dpa_liq'])}</div>"
+                                "</div>"
+                                f"<div style='background:{inv_bg};border:1px solid {inv_bd};border-radius:10px;padding:10px 12px;'>"
+                                "<div style='font-size:11px;color:#cbd5e1;font-weight:600;'>🪙 Total a Investir</div>"
+                                f"<div style='font-size:20px;font-weight:800;color:{inv_fg};margin:3px 0;'>R$ {fmt_num(x_rp['custo_tot'])}</div>"
+                                f"<div style='font-size:10.5px;opacity:0.78;'>Yield bruto: {fmt_num(x_rp['dy_bruto'], 2)}%</div>"
+                                "</div></div>"
+                                "<div style='background:rgba(30,58,138,0.14);border:1px solid rgba(59,130,246,0.28);border-radius:10px;padding:10px 12px;'>"
+                                f"<div style='font-size:12px;font-weight:700;color:#f8fafc;margin-bottom:7px;'>⚖️ Detalhamento Tributário<span style='font-size:11px;font-weight:500;opacity:0.68;'>{fonte_det_rp}</span></div>"
+                                "<div style='display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:8px;'>"
+                                f"<div><div style='font-size:11px;color:#cbd5e1;'><span style='color:#3b82f6;'>●</span> Bruto no ano</div><div style='font-size:14.5px;font-weight:800;color:#f8fafc;'>R$ {fmt_num(x_rp['bruto_anual'])}/ano</div></div>"
+                                f"{col_jcp_c}{col_div_c}"
+                                f"<div><div style='font-size:11px;color:#4ade80;'>✅ Líquido na conta</div><div style='font-size:15px;font-weight:800;color:#4ade80;'>R$ {fmt_num(x_rp['liq_anual'] / 12.0)}/mês</div><div style='font-size:10.5px;opacity:0.76;'>IR total: R$ {fmt_num(x_rp['ir_tot'])}</div></div>"
+                                "</div></div>"
+                                f"<div style='display:flex;flex-direction:column;gap:5px;'>{''.join(cmp_rp_lines)}</div>"
+                                "</div>"
+                            )
+
+                        st.markdown(
+                            _seguro_md(
+                                "<div style='display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:14px;align-items:stretch;'>"
+                                f"{''.join(cards_rp_html)}"
+                                "</div>"
+                            ),
+                            unsafe_allow_html=True,
+                        )
+
+                _frag_cmp_renda_passiva()
+
+                # --- D) SAZONALIDADE DE PROVENTOS & CHECKLIST BUY & HOLD (IMAGEM 7) ---
+                meses_nomes_c = ["JAN", "FEV", "MAR", "ABR", "MAI", "JUN", "JUL", "AGO", "SET", "OUT", "NOV", "DEZ"]
+                meses_cobertos_tot: dict[int, list[str]] = {m_i: [] for m_i in range(1, 13)}
+                bh_resumos: list[tuple[str, int, str]] = []
+                bh_notas_map: dict[str, int] = {}
+
+                for r in itens_vis:
+                    tk_i = r["ticker"]
+                    for m_p in (r.get("meses_dividendos") or []):
+                        if 1 <= int(m_p) <= 12:
+                            meses_cobertos_tot[int(m_p)].append(tk_i)
+
+                    eh_bco_c = bool(r.get("eh_banco_seg", False))
+                    roe_c = r.get("roe")
+                    ml_c = r.get("marg_liq")
+                    div_c = r.get("div_brut_patrim")
+                    pl_c = r.get("pl")
+                    liq2m_c = float(r.get("liq_2m") or 0.0)
+                    consec_c = int(r.get("anos_divs_consec") or r.get("anos_hist") or 0)
+                    graham_c = r.get("graham")
+                    bazin_c = r.get("pt_bazin")
+                    cot_c = float(r.get("cotacao") or 0.0)
+
+                    c1 = (roe_c is not None and roe_c >= 10.0) if eh_bco_c else (roe_c is not None and roe_c >= 12.0)
+                    c2 = (
+                        (ml_c is not None and ml_c >= 10.0)
+                        or (eh_bco_c and (ml_c is None or ml_c == 0.0 or ml_c >= 5.0) and (roe_c is not None and roe_c >= 10.0) and (pl_c is None or pl_c > 0.0) and liq2m_c >= 1_000_000)
+                    )
+                    c3 = True if eh_bco_c else (div_c is not None and div_c <= 1.5)
+                    c4 = consec_c > 3
+                    ab_gr = cot_c > 0 and graham_c is not None and graham_c > 0 and cot_c < float(graham_c)
+                    ab_bz = cot_c > 0 and bazin_c is not None and bazin_c > 0 and cot_c < float(bazin_c)
+                    c5 = ab_gr or ab_bz
+                    nota_c = sum(1 for ok_x in (c1, c2, c3, c4, c5) if ok_x)
+                    bh_notas_map[tk_i] = nota_c
+                    bh_resumos.append((tk_i, nota_c, cor_por_tk.get(tk_i, "#3b82f6")))
+
+                qtd_meses_cob = sum(1 for m_i in range(1, 13) if meses_cobertos_tot[m_i])
+                pills_cob_meses = []
+                for m_i, nm_m in enumerate(meses_nomes_c, start=1):
+                    pag_m = meses_cobertos_tot[m_i]
+                    if pag_m:
+                        tit_m = html.escape(f"{nm_m}: {', '.join(pag_m)}", quote=True)
+                        pills_cob_meses.append(
+                            f"<span title='{tit_m}' style='padding:3px 8px;border-radius:7px;font-size:11px;font-weight:700;"
+                            "background:rgba(34,197,94,0.18);border:1px solid rgba(34,197,94,0.45);color:#4ade80;white-space:nowrap;'>"
+                            f"● {nm_m} ({len(pag_m)})</span>"
+                        )
+                    else:
+                        pills_cob_meses.append(
+                            f"<span style='padding:3px 8px;border-radius:7px;font-size:11px;font-weight:600;"
+                            "background:rgba(255,255,255,0.03);border:1px solid rgba(148,163,184,0.18);color:#64748b;white-space:nowrap;'>"
+                            f"{nm_m}</span>"
+                        )
+
+                bh_pills_top = []
+                for tk_b, nt_b, cr_b in sorted(bh_resumos, key=lambda x: x[1], reverse=True):
+                    bh_pills_top.append(
+                        f"<span style='display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;"
+                        f"background:rgba(255,255,255,0.04);border:1px solid {cr_b};font-size:11.5px;'>"
+                        f"<strong style='color:#f8fafc;'>{html.escape(tk_b)}</strong>"
+                        f"<span style='color:#fbbf24;font-weight:700;'>{nt_b}/5 ★</span></span>"
+                    )
+
+                selos_bh_cmp = {
+                    5: "Empresa Fortaleza / Grau de Investimento",
+                    4: "Ótima Qualidade Buy & Hold",
+                    3: "Qualidade Intermediária (Acompanhar)",
+                    2: "Atenção aos Fundamentos",
+                    1: "Perfil Frágil para Buy & Hold",
+                    0: "Alto Risco / Fora dos Critérios",
+                }
+                nota_ref_bh = bh_notas_map.get(ref_tk) if ref_tk else None
+
+                cards_saz_bh_html = []
+                for r in itens_vis:
+                    tk_i = r["ticker"]
+                    cor_top_sb = cor_por_tk.get(tk_i, "#3b82f6")
+                    logo_sb = html_logo_ativo(tk_i, r.get("logo_i10", ""), size=32, radius=7)
+                    meses_pg_i = set(r.get("meses_dividendos") or [])
+                    pil_m_i = []
+                    for idx_m, nome_m in enumerate(meses_nomes_c, start=1):
+                        if idx_m in meses_pg_i:
+                            pil_m_i.append(
+                                "<div style='padding:6px 4px;border-radius:7px;font-size:11.5px;font-weight:700;"
+                                "background:linear-gradient(145deg, rgba(22,163,74,0.28) 0%, rgba(11,34,21,0.92) 100%);"
+                                "border:1px solid rgba(34,197,94,0.55);color:#e2e8f0;display:flex;align-items:center;justify-content:center;gap:5px;'>"
+                                "<span style='width:7px;height:7px;border-radius:50%;background:#22c55e;box-shadow:0 0 5px #22c55e;flex-shrink:0;'></span>"
+                                f"<span>{nome_m}</span></div>"
+                            )
+                        else:
+                            pil_m_i.append(
+                                "<div style='padding:6px 4px;border-radius:7px;font-size:11.5px;font-weight:600;"
+                                "background:rgba(255,255,255,0.035);border:1px solid rgba(148,163,184,0.16);color:rgba(203,213,225,0.68);"
+                                "display:flex;align-items:center;justify-content:center;gap:5px;'>"
+                                "<span style='width:7px;height:7px;border-radius:50%;background:rgba(148,163,184,0.50);flex-shrink:0;'></span>"
+                                f"<span>{nome_m}</span></div>"
+                            )
+
+                    eh_bco_c = bool(r.get("eh_banco_seg", False))
+                    roe_c = r.get("roe")
+                    ml_c = r.get("marg_liq")
+                    div_c = r.get("div_brut_patrim")
+                    pl_c = r.get("pl")
+                    liq2m_c = float(r.get("liq_2m") or 0.0)
+                    consec_c = int(r.get("anos_divs_consec") or r.get("anos_hist") or 0)
+                    graham_c = r.get("graham")
+                    bazin_c = r.get("pt_bazin")
+                    cot_c = float(r.get("cotacao") or 0.0)
+
+                    c1_ok = (roe_c is not None and roe_c >= 10.0) if eh_bco_c else (roe_c is not None and roe_c >= 12.0)
+                    c1_det = f"ROE: {fmt_num(roe_c, 1)}%" if roe_c is not None else "ROE: N/D"
+                    c2_ok = (
+                        (ml_c is not None and ml_c >= 10.0)
+                        or (eh_bco_c and (ml_c is None or ml_c == 0.0 or ml_c >= 5.0) and (roe_c is not None and roe_c >= 10.0) and (pl_c is None or pl_c > 0.0) and liq2m_c >= 1_000_000)
+                    )
+                    c2_det = "Banco grande" if (eh_bco_c and (ml_c is None or ml_c == 0.0)) else (f"Margem Líq: {fmt_num(ml_c, 1)}%" if ml_c is not None else "Margem: N/D")
+                    c3_ok = True if eh_bco_c else (div_c is not None and div_c <= 1.5)
+                    c3_det = "OK" if eh_bco_c else (f"Dív/PL: {fmt_num(div_c)}x" if div_c is not None else "Dívida: N/D")
+                    c4_ok = consec_c > 3
+                    c4_det = f"{consec_c} ano" if consec_c == 1 else f"{consec_c} anos"
+                    abaixo_gr_c = cot_c > 0 and graham_c is not None and graham_c > 0 and cot_c < float(graham_c)
+                    abaixo_bz_c = cot_c > 0 and bazin_c is not None and bazin_c > 0 and cot_c < float(bazin_c)
+                    c5_ok = abaixo_gr_c or abaixo_bz_c
+                    t_ok_c = [x for x in ("Graham" if abaixo_gr_c else "", "Bazin" if abaixo_bz_c else "") if x]
+                    c5_det = f"Abaixo de {', '.join(t_ok_c)}" if t_ok_c else "Acima dos tetos"
+
+                    crit_list_c = [
+                        ("Lucratividade", "ROE ≥ 12% ou ≥ 10% bancos", c1_ok, c1_det),
+                        ("Margem Líquida Saudável", "≥ 10% ou Banco grande", c2_ok, c2_det),
+                        ("Dívida Sob Controle", "Dív/PL ≤ 1,5x ou Banco", c3_ok, c3_det),
+                        ("Histórico de Dividendos", "> 3 anos consecutivos", c4_ok, c4_det),
+                        ("Margem de Segurança", "< Graham ou Bazin", c5_ok, c5_det),
+                    ]
+                    nota_bh_c = bh_notas_map[tk_i]
+                    stars_c_h = (
+                        "<span style='display:inline-flex;align-items:center;gap:2px;font-size:16px;line-height:1;'>"
+                        + ("<span style='color:#fbbf24;'>★</span>" * nota_bh_c)
+                        + ("<span style='color:rgba(148,163,184,0.45);'>☆</span>" * (5 - nota_bh_c))
+                        + "</span>"
+                    )
+                    linhas_bh_c = []
+                    for idx_b, (tit_c, reg_c, ok_c, det_c) in enumerate(crit_list_c):
+                        ic_bg = "#16a34a" if ok_c else "#dc2626"
+                        ic_sym = "✓" if ok_c else "✕"
+                        p_css = (
+                            "background:rgba(34,197,94,0.18);color:#4ade80;border:1px solid rgba(34,197,94,0.38);"
+                            if ok_c
+                            else "background:rgba(239,68,68,0.18);color:#f87171;border:1px solid rgba(239,68,68,0.38);"
+                        )
+                        r_bd = "border-bottom:1px solid rgba(255,255,255,0.06);" if idx_b < len(crit_list_c) - 1 else ""
+                        linhas_bh_c.append(
+                            f"<div style='display:flex;justify-content:space-between;align-items:center;gap:8px;padding:5px 0;{r_bd}'>"
+                            "<div style='display:flex;align-items:center;gap:7px;min-width:0;font-size:12px;'>"
+                            f"<span style='width:18px;height:18px;border-radius:50%;background:{ic_bg};color:#fff;font-size:10.5px;font-weight:800;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;'>{ic_sym}</span>"
+                            f"<span style='color:#f1f5f9;'><strong>{html.escape(tit_c)}</strong> <span style='opacity:0.68;font-size:11px;'>({html.escape(reg_c)})</span></span>"
+                            "</div>"
+                            f"<span style='padding:2px 8px;border-radius:6px;font-size:11px;font-weight:700;white-space:nowrap;flex-shrink:0;{p_css}'>{html.escape(det_c)}</span>"
+                            "</div>"
+                        )
+
+                    diff_bh_pill = ""
+                    if nota_ref_bh is not None and tk_i != ref_tk:
+                        d_bh = nota_bh_c - nota_ref_bh
+                        c_bh_d = "#4ade80" if d_bh > 0 else ("#f87171" if d_bh < 0 else "#94a3b8")
+                        t_bh_d = f"+{d_bh} crit." if d_bh > 0 else (f"{d_bh} crit." if d_bh < 0 else "empate")
+                        diff_bh_pill = f"<span style='font-size:11px;font-weight:700;color:{c_bh_d};'>vs. {html.escape(ref_tk)}: {t_bh_d}</span>"
+
+                    cards_saz_bh_html.append(
+                        f"<div style='background:rgba(9,14,26,0.82);border:1px solid rgba(148,163,184,0.26);border-top:3px solid {cor_top_sb};"
+                        "border-radius:12px;padding:14px 15px;display:flex;flex-direction:column;gap:12px;min-width:0;box-sizing:border-box;'>"
+                        "<div>"
+                        "<div style='display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:10px;'>"
+                        "<div style='display:flex;align-items:center;gap:9px;min-width:0;'>"
+                        f"{logo_sb}"
+                        f"<div style='font-size:14.5px;font-weight:800;color:#f8fafc;'>Sazonalidade — <span style='color:#facc15;'>{html.escape(tk_i)}</span></div>"
+                        "</div>"
+                        f"<span style='font-size:11.5px;color:#93c5fd;font-weight:700;'>{len(meses_pg_i)}/12 meses</span>"
+                        "</div>"
+                        "<div style='display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;'>"
+                        + "".join(pil_m_i)
+                        + "</div></div>"
+                        "<div style='border-top:1px solid rgba(255,255,255,0.10);padding-top:10px;'>"
+                        "<div style='display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;'>"
+                        f"<div style='font-size:14.5px;font-weight:800;color:#f8fafc;'>🛡️ Checklist Buy &amp; Hold — <span style='color:#facc15;'>{html.escape(tk_i)}</span></div>"
+                        f"{diff_bh_pill}"
+                        "</div>"
+                        "<div style='display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding-bottom:8px;margin-bottom:4px;border-bottom:1px solid rgba(255,255,255,0.08);'>"
+                        f"{stars_c_h}<span style='opacity:0.28;'>|</span>"
+                        f"<span style='font-size:12.5px;color:#f1f5f9;'><strong>{nota_bh_c}/5</strong> — <span style='opacity:0.88;'>{html.escape(selos_bh_cmp[nota_bh_c])}</span></span>"
+                        "</div>"
+                        + "".join(linhas_bh_c)
+                        + "</div></div>"
+                    )
+
+                st.markdown(
+                    _seguro_md(
+                        "<details class='cmp-subblk-sec' open>"
+                        "<summary><span>📅 Sazonalidade de Proventos &amp; 🛡️ Checklist Buy &amp; Hold (Todos os Selecionados)</span><span class='cmp-sub-chev'>▾</span></summary>"
+                        "<div class='cmp-subblk-body'>"
+                        "<div style='display:flex;flex-direction:column;gap:8px;margin-bottom:12px;padding:10px 12px;border-radius:10px;background:rgba(15,23,42,0.72);border:1px solid rgba(59,130,246,0.26);'>"
+                        "<div style='display:flex;flex-wrap:wrap;align-items:center;gap:6px;'>"
+                        f"<span style='font-size:12px;font-weight:700;color:#cbd5e1;margin-right:4px;'>📅 Cobertura combinada ({qtd_meses_cob}/12 meses):</span>"
+                        + "".join(pills_cob_meses)
+                        + "</div>"
+                        "<div style='display:flex;flex-wrap:wrap;align-items:center;gap:7px;'>"
+                        "<span style='font-size:12px;font-weight:700;color:#cbd5e1;margin-right:4px;'>🛡️ Placar Buy &amp; Hold:</span>"
+                        + "".join(bh_pills_top)
+                        + "</div></div>"
+                        "<div style='display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:14px;align-items:stretch;'>"
+                        f"{''.join(cards_saz_bh_html)}"
+                        "</div></div></details>"
+                    ),
+                    unsafe_allow_html=True,
+                )
+
             # --- 3) GRÁFICO 1: RENTABILIDADE, COTAÇÃO & SIMULAÇÃO ---
             st.markdown(
                 "<span class='comp-hidden-only comp-g1-css-host' style='display:none;'></span>"
@@ -21067,8 +22096,11 @@ with tab2:
                                 vertical_alignment="center",
                             )
                         else:
-                            c_tb_t, c_tb_m, c_tb_tp = st.columns([2.4, 1.2, 1.15], vertical_alignment="center")
-                            c_tb_ib = c_tb_sl = c_tb_sh = c_tb_hd = None
+                            c_tb_t, c_tb_ib, c_tb_sl, c_tb_m, c_tb_tp = st.columns(
+                                [1.75, 0.72, 1.02, 1.20, 1.15],
+                                vertical_alignment="center",
+                            )
+                            c_tb_sh = c_tb_hd = None
 
                         with c_tb_t:
                             st.markdown(
@@ -21098,11 +22130,34 @@ with tab2:
                                 label_visibility="collapsed",
                                 key="comp_tipo",
                             )
-                        if graf_juntos and c_tb_ib is not None:
-                            with c_tb_ib:
-                                comp_ibov = st.checkbox("IBOV", value=False, key="comp_px_ibov", help="Incluir Ibovespa no gráfico")
-                            with c_tb_sl:
-                                comp_selic = st.checkbox("Tesouro Selic", value=False, key="comp_px_selic", help="Incluir Tesouro Selic no gráfico")
+
+                        def _sync_sep_ibov_cb():
+                            v_ib_s = bool(st.session_state.get("comp_px_ibov", False))
+                            for r_s in itens_vis:
+                                st.session_state[f"comp_px_ibov_sep_{r_s['ticker']}"] = v_ib_s
+
+                        def _sync_sep_selic_cb():
+                            v_sl_s = bool(st.session_state.get("comp_px_selic", False))
+                            for r_s in itens_vis:
+                                st.session_state[f"comp_px_selic_sep_{r_s['ticker']}"] = v_sl_s
+
+                        with c_tb_ib:
+                            comp_ibov = st.checkbox(
+                                "IBOV",
+                                value=False,
+                                key="comp_px_ibov",
+                                on_change=_sync_sep_ibov_cb,
+                                help="Incluir Ibovespa no gráfico",
+                            )
+                        with c_tb_sl:
+                            comp_selic = st.checkbox(
+                                "Tesouro Selic",
+                                value=False,
+                                key="comp_px_selic",
+                                on_change=_sync_sep_selic_cb,
+                                help="Incluir Tesouro Selic no gráfico",
+                            )
+                        if graf_juntos and c_tb_sh is not None and c_tb_hd is not None:
                             with c_tb_sh:
                                 if st.button("👁️", key="comp_px_show_all", use_container_width=True, help="Exibir todas as linhas no gráfico"):
                                     st.session_state["comp_px_vis_cmd"] = "show_all"
@@ -21113,9 +22168,6 @@ with tab2:
                                     st.session_state["comp_px_vis_cmd"] = "hide_all"
                                     st.session_state["comp_px_vis_id"] = int(st.session_state.get("comp_px_vis_id", 0)) + 1
                                     st.rerun()
-                        else:
-                            comp_ibov = False
-                            comp_selic = False
 
                         eh_ajust_c = (tipo_comp == "Cotação ajustada")
 
@@ -21351,6 +22403,26 @@ with tab2:
                         else:
                             cols_sep_px = st.columns(2, gap="medium")
                             ref_ser_sep = _converter_serie_px(series_px_map[ref_tk]) if (ref_tk and ref_tk in series_px_map) else None
+                            precisa_ib_sep = (met_px_comp != "Cotação (R$)") and (
+                                comp_ibov or any(bool(st.session_state.get(f"comp_px_ibov_sep_{r['ticker']}", comp_ibov)) for r in itens_vis)
+                            )
+                            precisa_sl_sep = (met_px_comp != "Cotação (R$)") and (
+                                comp_selic or any(bool(st.session_state.get(f"comp_px_selic_sep_{r['ticker']}", comp_selic)) for r in itens_vis)
+                            )
+                            s_ib_sep_raw = pd.Series(dtype=float)
+                            if precisa_ib_sep:
+                                try:
+                                    mapa_ib_per = {"30 D": "1 M", "6 M": "6 M", "YTD": "YTD", "1 A": "1 A", "5 A": "5 A", "10 A": "Máx", "15 A": "Máx"}
+                                    s_ib_sep_raw = buscar_dados_ibov_google(mapa_ib_per.get(per_comp, "1 A"))["serie"]
+                                except Exception:
+                                    s_ib_sep_raw = pd.Series(dtype=float)
+                            s_sel_sep_raw = pd.Series(dtype=float)
+                            if precisa_sl_sep:
+                                try:
+                                    s_sel_sep_raw, _ = buscar_historico_selic_bcb()
+                                except Exception:
+                                    s_sel_sep_raw = pd.Series(dtype=float)
+
                             for i_sep, r in enumerate(itens_vis):
                                 tk_r = r["ticker"]
                                 if tk_r not in series_px_map:
@@ -21368,10 +22440,22 @@ with tab2:
                                         elif tk_r == ref_tk:
                                             sub_diff_sep = " · <span style='color:#93c5fd;font-weight:700;'>🎯 Referência</span>"
                                         v_tit_s = f"{v_fim:+.2f}%" if eh_pct_px else f"R$ {fmt_num(v_fim)}"
-                                        st.markdown(
-                                            f"<div style='font-size:14.5px;font-weight:800;color:#f8fafc;'>{html.escape(tk_r)} — {v_tit_s}{sub_diff_sep}</div>",
-                                            unsafe_allow_html=True,
-                                        )
+
+                                        c_sep_tit, c_sep_ib, c_sep_sl = st.columns([2.25, 0.58, 0.90], vertical_alignment="center")
+                                        with c_sep_tit:
+                                            st.markdown(
+                                                f"<div style='font-size:14.5px;font-weight:800;color:#f8fafc;'>{html.escape(tk_r)} — {v_tit_s}{sub_diff_sep}</div>",
+                                                unsafe_allow_html=True,
+                                            )
+                                        with c_sep_ib:
+                                            if f"comp_px_ibov_sep_{tk_r}" not in st.session_state:
+                                                st.session_state[f"comp_px_ibov_sep_{tk_r}"] = bool(comp_ibov)
+                                            ib_sep_on = st.checkbox("IBOV", key=f"comp_px_ibov_sep_{tk_r}", help="Incluir Ibovespa neste gráfico")
+                                        with c_sep_sl:
+                                            if f"comp_px_selic_sep_{tk_r}" not in st.session_state:
+                                                st.session_state[f"comp_px_selic_sep_{tk_r}"] = bool(comp_selic)
+                                            sl_sep_on = st.checkbox("Tesouro Selic", key=f"comp_px_selic_sep_{tk_r}", help="Incluir Tesouro Selic neste gráfico")
+
                                         fig_s = go.Figure()
                                         fig_s.add_trace(
                                             go.Scatter(
@@ -21388,7 +22472,20 @@ with tab2:
                                                 hoverinfo="skip", showlegend=False,
                                             )
                                         )
+                                        y_vals_sep = [float(v) for v in s_val.values]
+                                        pill_s_txt = f"<b>{fmt_num(v_fim, 1)}%</b>" if eh_pct_px else f"<b>{fmt_num(v_fim)}</b>"
+                                        end_badges_sep = [(v_fim, cor_s, pill_s_txt)]
+                                        tem_leg_sep = False
+
                                         if ref_ser_sep is not None and tk_r != ref_tk and met_px_comp != "Cotação (R$)":
+                                            tem_leg_sep = True
+                                            v_rf_end = float(ref_ser_sep.iloc[-1])
+                                            y_vals_sep.extend(float(v) for v in ref_ser_sep.values)
+                                            end_badges_sep.append((
+                                                v_rf_end,
+                                                "#64748b",
+                                                f"<b>{html.escape(ref_tk)} {fmt_num(v_rf_end, 1)}%</b>" if eh_pct_px else f"<b>{html.escape(ref_tk)} {fmt_num(v_rf_end)}</b>",
+                                            ))
                                             fig_s.add_trace(
                                                 go.Scatter(
                                                     x=ref_ser_sep.index, y=ref_ser_sep.values, mode="lines",
@@ -21396,24 +22493,106 @@ with tab2:
                                                     hovertemplate=f"<b>{html.escape(ref_tk)}</b><br>%{{x|%d/%m/%Y}}: <b>{pref_px}%{{y:,.2f}}{suf_px}</b><extra></extra>",
                                                 )
                                             )
+
+                                        if ib_sep_on and met_px_comp != "Cotação (R$)" and not s_ib_sep_raw.empty:
+                                            s_ib_c = s_ib_sep_raw[s_ib_sep_raw.index.normalize() >= s_val.index[0].normalize()]
+                                            if not s_ib_c.empty and float(s_ib_c.iloc[0]) > 0:
+                                                tem_leg_sep = True
+                                                y_ib_c = ((s_ib_c / float(s_ib_c.iloc[0])) - 1.0) * 100.0 if eh_pct_px else 1000.0 * (s_ib_c / float(s_ib_c.iloc[0]))
+                                                v_ib_cf = float(y_ib_c.iloc[-1])
+                                                y_vals_sep.extend(float(v) for v in y_ib_c.values)
+                                                end_badges_sep.append((
+                                                    v_ib_cf,
+                                                    "#3b82f6",
+                                                    f"<b>IBOV {fmt_num(v_ib_cf, 1)}%</b>" if eh_pct_px else f"<b>IBOV {fmt_num(v_ib_cf)}</b>",
+                                                ))
+                                                fig_s.add_trace(
+                                                    go.Scatter(
+                                                        x=y_ib_c.index, y=y_ib_c.values, mode="lines",
+                                                        name=f"IBOV ({v_ib_cf:+.1f}%)" if eh_pct_px else f"IBOV (R$ {fmt_num(v_ib_cf)})",
+                                                        line=dict(color="#60a5fa", width=1.6, dash="dash"),
+                                                        hovertemplate=f"<b>IBOV</b><br>%{{x|%d/%m/%Y}}: <b>{pref_px}%{{y:,.2f}}{suf_px}</b><extra></extra>",
+                                                    )
+                                                )
+
+                                        if sl_sep_on and met_px_comp != "Cotação (R$)" and not s_sel_sep_raw.empty:
+                                            sub_sc_c = s_sel_sep_raw[(s_sel_sep_raw.index >= s_val.index[0].normalize()) & (s_sel_sep_raw.index < s_val.index[-1].normalize())]
+                                            if not sub_sc_c.empty:
+                                                tem_leg_sep = True
+                                                fat_sc_c = (1.0 + (sub_sc_c / 100.0)).cumprod()
+                                                y_sc_c = (fat_sc_c - 1.0) * 100.0 if eh_pct_px else 1000.0 * fat_sc_c
+                                                v_sc_cf = float(y_sc_c.iloc[-1])
+                                                y_vals_sep.extend(float(v) for v in y_sc_c.values)
+                                                end_badges_sep.append((
+                                                    v_sc_cf,
+                                                    "#d97706",
+                                                    f"<b>SELIC {fmt_num(v_sc_cf, 1)}%</b>" if eh_pct_px else f"<b>SELIC {fmt_num(v_sc_cf)}</b>",
+                                                ))
+                                                fig_s.add_trace(
+                                                    go.Scatter(
+                                                        x=y_sc_c.index, y=y_sc_c.values, mode="lines",
+                                                        name=f"Tesouro Selic ({v_sc_cf:+.1f}%)" if eh_pct_px else f"Tesouro Selic (R$ {fmt_num(v_sc_cf)})",
+                                                        line=dict(color="#fbbf24", width=1.6, dash="dot"),
+                                                        hovertemplate=f"<b>Tesouro Selic</b><br>%{{x|%d/%m/%Y}}: <b>{pref_px}%{{y:,.2f}}{suf_px}</b><extra></extra>",
+                                                    )
+                                                )
+
                                         if eh_pct_px:
                                             fig_s.add_hline(y=0.0, line_dash="dot", line_width=1.1, line_color="rgba(148,163,184,0.40)")
                                         elif eh_sim_px:
                                             fig_s.add_hline(y=1000.0, line_dash="dot", line_width=1.1, line_color="rgba(148,163,184,0.40)")
-                                        pill_s_txt = f"<b>{fmt_num(v_fim, 1)}%</b>" if eh_pct_px else f"<b>{fmt_num(v_fim)}</b>"
+
+                                        annots_sep = []
+                                        y_range_sep = None
+                                        if len(end_badges_sep) == 1:
+                                            annots_sep.append(
+                                                dict(
+                                                    xref="paper", x=1.01, y=v_fim, xanchor="left", yanchor="middle",
+                                                    text=pill_s_txt, showarrow=False,
+                                                    font=dict(color="white", size=10.5), bgcolor=cor_s, borderpad=3.5,
+                                                )
+                                            )
+                                        elif y_vals_sep:
+                                            y_min_sp, y_max_sp = min(y_vals_sep), max(y_vals_sep)
+                                            span_sp = (y_max_sp - y_min_sp) if y_max_sp > y_min_sp else max(1.0, abs(y_max_sp) * 0.1)
+                                            y_lo_sp = y_min_sp - span_sp * 0.08
+                                            y_hi_sp = y_max_sp + span_sp * 0.08
+                                            min_sep_sp = (y_hi_sp - y_lo_sp) * 0.115
+                                            end_badges_sep.sort(key=lambda it: it[0])
+                                            placed_sp: list[float] = []
+                                            for y_b, _, _ in end_badges_sep:
+                                                y_p = y_b if not placed_sp else max(y_b, placed_sp[-1] + min_sep_sp)
+                                                placed_sp.append(y_p)
+                                            if placed_sp and placed_sp[-1] > y_hi_sp - min_sep_sp * 0.35:
+                                                shift_dn = placed_sp[-1] - (y_hi_sp - min_sep_sp * 0.35)
+                                                placed_sp = [max(y_lo_sp + min_sep_sp * 0.35, py - shift_dn) for py in placed_sp]
+                                            for (_, col_b, txt_b), y_pos in zip(end_badges_sep, placed_sp):
+                                                annots_sep.append(
+                                                    dict(
+                                                        xref="paper", x=1.01, y=y_pos, xanchor="left", yanchor="middle",
+                                                        text=txt_b, showarrow=False,
+                                                        font=dict(color="white", size=10), bgcolor=col_b, borderpad=3,
+                                                    )
+                                                )
+                                            y_range_sep = [y_lo_sp, y_hi_sp]
+
+                                        yaxis_sep_cfg = dict(
+                                            showgrid=True, gridcolor="rgba(255,255,255,0.08)", zeroline=False,
+                                            tickprefix="" if eh_pct_px else "R$ ", ticksuffix="%" if eh_pct_px else "",
+                                            tickfont=dict(size=10.5, color="#cbd5e1"),
+                                            showspikes=True, spikemode="across", spikesnap="cursor", spikethickness=1,
+                                            spikecolor="rgba(148,163,184,0.55)", spikedash="dash",
+                                        )
+                                        if y_range_sep is not None:
+                                            yaxis_sep_cfg["range"] = y_range_sep
+
                                         fig_s.update_layout(
-                                            height=250, margin=dict(l=64, r=66, t=24, b=28),
+                                            height=250, margin=dict(l=64, r=96 if len(end_badges_sep) > 1 else 66, t=24, b=28),
                                             paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
                                             separators=",.", hovermode="x unified", dragmode="pan",
-                                            showlegend=(ref_ser_sep is not None and tk_r != ref_tk and met_px_comp != "Cotação (R$)"),
+                                            showlegend=tem_leg_sep,
                                             legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
-                                            yaxis=dict(
-                                                showgrid=True, gridcolor="rgba(255,255,255,0.08)", zeroline=False,
-                                                tickprefix="" if eh_pct_px else "R$ ", ticksuffix="%" if eh_pct_px else "",
-                                                tickfont=dict(size=10.5, color="#cbd5e1"),
-                                                showspikes=True, spikemode="across", spikesnap="cursor", spikethickness=1,
-                                                spikecolor="rgba(148,163,184,0.55)", spikedash="dash",
-                                            ),
+                                            yaxis=yaxis_sep_cfg,
                                             xaxis=dict(
                                                 showgrid=False, zeroline=False,
                                                 showline=True, linecolor="rgba(148,163,184,0.32)",
@@ -21423,19 +22602,15 @@ with tab2:
                                                 showspikes=True, spikemode="across", spikesnap="cursor", spikethickness=1,
                                                 spikecolor="rgba(148,163,184,0.55)", spikedash="dash",
                                             ),
-                                            annotations=[
-                                                dict(
-                                                    xref="paper", x=1.01, y=v_fim, xanchor="left", yanchor="middle",
-                                                    text=pill_s_txt, showarrow=False,
-                                                    font=dict(color="white", size=10.5), bgcolor=cor_s, borderpad=3.5,
-                                                )
-                                            ],
+                                            annotations=annots_sep,
                                         )
                                         st.plotly_chart(
                                             fig_s, use_container_width=True,
                                             config={"scrollZoom": True, "displaylogo": False, "modeBarButtonsToRemove": ["zoom2d", "zoomIn2d", "zoomOut2d", "lasso2d", "select2d"]},
                                             key=f"comp_px_sep_{tk_r}",
                                         )
+                                        if (ib_sep_on or sl_sep_on) and met_px_comp == "Cotação (R$)":
+                                            st.caption("ℹ️ IBOV e Tesouro Selic são exibidos nas métricas Rentabilidade (%) e Simulação R$ 1.000.")
                         st.caption("💡 DEXTools: Segure **Shift + Botão Esquerdo e arraste** (ou clique em **📏 Medir**) para medir a variação (%) · Role o mouse para zoom · Arraste para mover.")
 
             # --- 4) GRÁFICO 2: PILARES DO SCORE (JUNTOS OU SEPARADOS) ---

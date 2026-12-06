@@ -20676,6 +20676,7 @@ with tab2:
                     + _linha_card("ROIC", r.get("roic"), "pct1", "maior", "roic")
                     + _linha_card("Dív.Líq/EBITDA", r.get("div_liq_ebitda"), "mult", "menor", "div_liq_ebitda")
                     + _linha_card_teto("Justo Cons.", r.get("pt_justo_consolidado"), ref_item.get("pt_justo_consolidado") if ref_item is not None else None)
+                    + _linha_card_teto("Teto (c/ Margem)", r.get("preco_teto_modelo"), ref_item.get("preco_teto_modelo") if ref_item is not None else None)
                     + _linha_card_teto("PT Bazin (12m)", r.get("pt_bazin"), ref_item.get("pt_bazin") if ref_item is not None else None)
                     + _linha_card_teto("Graham Adj.", r.get("graham"), ref_item.get("graham") if ref_item is not None else None)
                     + "</div>"
@@ -20859,7 +20860,16 @@ with tab2:
                             else:
                                 own_cor = "#cbd5e1"
                                 own_txt = "⚪ 0,0% (no teto)"
-                            diff_bloco += f"<br><small style='color:{own_cor};font-weight:600;'>{own_txt}</small>"
+                            lbl_teto_c = "Justo" if ch_s == "pt_justo_consolidado" else "Teto"
+                            teto_extra_c = (
+                                f" · Teto: R$ {fmt_num(float(r_c['preco_teto_modelo']))}"
+                                if (ch_s == "pt_justo_consolidado" and _ok_cmp(r_c.get("preco_teto_modelo")) and float(r_c["preco_teto_modelo"]) > 0)
+                                else ""
+                            )
+                            diff_bloco += (
+                                f"<br><small style='color:{own_cor};font-weight:600;'>{own_txt}</small>"
+                                f"<br><small style='color:#94a3b8;'>{lbl_teto_c}: R$ {fmt_num(float(v_c))} · Cot.: R$ {fmt_num(float(cot_c))}{teto_extra_c}</small>"
+                            )
                         if ref_tk and tk_c != ref_tk and _ok_cmp(ms_c) and _ok_cmp(v_ref_row):
                             d_pp = float(ms_c) - float(v_ref_row)
                             if abs(d_pp) < 0.05:
@@ -20868,10 +20878,24 @@ with tab2:
                                 c_pp = "#4ade80" if d_pp > 0 else "#f87171"
                                 t_pp = f"{'+' if d_pp > 0 else ''}{fmt_num(d_pp, 1)} p.p."
                             diff_bloco += f"<br><small style='color:{c_pp};font-weight:600;'>vs. {html.escape(ref_tk)}: {html.escape(t_pp)}</small>"
-                    elif ref_tk and tk_c != ref_tk:
-                        d_txt, d_cor, _ = _calc_diff_cmp(v_c, v_ref_row, fmt_s, dir_s)
-                        if d_txt != "—":
-                            diff_bloco = f"<br><small style='color:{d_cor};font-weight:600;'>{html.escape(d_txt)}</small>"
+                    else:
+                        if ch_s == "avg_ms":
+                            teto_ms = r_c.get("preco_teto_modelo")
+                            justo_ms = r_c.get("pt_justo_consolidado")
+                            cot_ms = r_c.get("cotacao")
+                            partes_ms_det = []
+                            if _ok_cmp(teto_ms) and float(teto_ms) > 0:
+                                partes_ms_det.append(f"Teto: R$ {fmt_num(float(teto_ms))}")
+                            if _ok_cmp(justo_ms) and float(justo_ms) > 0:
+                                partes_ms_det.append(f"Justo: R$ {fmt_num(float(justo_ms))}")
+                            if _ok_cmp(cot_ms) and float(cot_ms) > 0:
+                                partes_ms_det.append(f"Cot.: R$ {fmt_num(float(cot_ms))}")
+                            if partes_ms_det:
+                                diff_bloco += f"<br><small style='color:#94a3b8;'>{' · '.join(partes_ms_det)}</small>"
+                        if ref_tk and tk_c != ref_tk:
+                            d_txt, d_cor, _ = _calc_diff_cmp(v_c, v_ref_row, fmt_s, dir_s)
+                            if d_txt != "—":
+                                diff_bloco += f"<br><small style='color:{d_cor};font-weight:600;'>{html.escape(d_txt)}</small>"
                     bg_td = "background:rgba(34,197,94,0.08);" if eh_win else ("background:rgba(59,130,246,0.06);" if tk_c == ref_tk else "")
                     tds_r.append(
                         f"<td style='{bg_td}'><strong>{html.escape(v_txt)}</strong>{win_badge}{diff_bloco}</td>"

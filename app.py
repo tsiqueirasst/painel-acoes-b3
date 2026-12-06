@@ -20677,22 +20677,12 @@ with tab2:
                 unsafe_allow_html=True,
             )
 
-            cats_ind = ["Todos os indicadores"] + list(dict.fromkeys(c[0] for c in spec_indicadores))
-            c_ind_f1, c_ind_f2 = st.columns([2.2, 1.4], vertical_alignment="center")
-            with c_ind_f1:
-                cat_ind_sel = st.selectbox("Filtrar grupo de indicadores:", options=cats_ind, key="comp_cat_ind_sel")
-            with c_ind_f2:
-                apenas_preenchidos = st.checkbox("Ocultar linhas sem dados", value=True, key="comp_hide_empty_ind")
             st.caption("💡 Clique no título de qualquer seção dentro dos cards (ex: **Scores & Veredito**) para minimizar ou maximizar em todos os ativos ao mesmo tempo.")
 
             cats_render: list[tuple[str, list[dict]]] = []
             cats_idx_map: dict[str, list[dict]] = {}
             for cat_s, lbl_s, ch_s, fmt_s, dir_s, fn_s in spec_indicadores:
-                if cat_ind_sel != "Todos os indicadores" and cat_s != cat_ind_sel:
-                    continue
                 vals_row = {r["ticker"]: _val_spec(r, ch_s, fn_s) for r in itens_vis}
-                if apenas_preenchidos and not any(_ok_cmp(v) for v in vals_row.values()):
-                    continue
                 eh_teto_row = ch_s in _CEILING_KEYS
                 eh_sweet_row = ch_s in _SWEET_KEYS
                 if eh_teto_row:

@@ -20969,247 +20969,467 @@ with tab2:
             else:
                 components.html(_js_cmp_sync, height=0)
 
-            # --- 3) GRÁFICO 1: RENTABILIDADE / COTAÇÃO / SIMULAÇÃO ---
-            st.markdown("### 📈 Gráfico 1 — Rentabilidade, Cotação & Simulação")
-            cp1, cp2, cp3 = st.columns([1.8, 1.0, 0.9], vertical_alignment="bottom")
-            with cp1:
-                per_comp = st.radio("Período:", ["30 D", "6 M", "YTD", "1 A", "5 A", "10 A", "15 A"], index=3, horizontal=True, key="comp_per")
-            with cp2:
-                met_px_comp = st.selectbox("Métrica:", ["Rentabilidade (%)", "Cotação (R$)", "Simulação R$ 1.000"], index=0, key="comp_met_px")
-            with cp3:
-                tipo_comp = st.selectbox("Tipo:", ["Cotação ajustada", "Cotação simples"], index=0, key="comp_tipo")
+            # --- 3) GRÁFICO 1: RENTABILIDADE, COTAÇÃO & SIMULAÇÃO ---
+            st.markdown(
+                "<span class='comp-g1-css-host' style='display:none;'></span>"
+                "<style>"
+                "div[data-testid='stElementContainer']:has(.comp-g1-css-host),"
+                "div.element-container:has(.comp-g1-css-host),"
+                "div[data-testid='stElementContainer']:has(.comp-g1-card-anchor),"
+                "div.element-container:has(.comp-g1-card-anchor),"
+                "div[data-testid='stElementContainer']:has(.comp-g1-inner-anchor),"
+                "div.element-container:has(.comp-g1-inner-anchor){"
+                "display:none!important;margin:0!important;padding:0!important;height:0!important;}"
+                "div[data-testid='stVerticalBlockBorderWrapper']:has(.comp-g1-card-anchor){"
+                "background:linear-gradient(155deg, rgba(16,32,68,0.34) 0%, rgba(8,13,26,0.98) 100%)!important;"
+                "border:1px solid rgba(59,130,246,0.36)!important;border-radius:14px!important;"
+                "padding:16px 18px!important;"
+                "box-shadow:0 6px 24px rgba(0,0,0,0.34), inset 0 1px 0 rgba(147,197,253,0.08)!important;}"
+                "div[data-testid='stVerticalBlockBorderWrapper']:has(.comp-g1-card-anchor) [data-testid='stMarkdownContainer']{margin-bottom:0!important;}"
+                "div[data-testid='stVerticalBlockBorderWrapper']:has(.comp-g1-card-anchor) [data-testid='stButtonGroup'] button,"
+                "div[data-testid='stVerticalBlockBorderWrapper']:has(.comp-g1-card-anchor) div[role='radiogroup'] label{"
+                "padding:4px 8px!important;min-height:34px!important;font-size:12px!important;font-weight:600!important;}"
+                "div[data-testid='stVerticalBlockBorderWrapper']:has(.comp-g1-inner-anchor){"
+                "background:rgba(5,10,20,0.52)!important;border:1px solid rgba(148,163,184,0.22)!important;"
+                "border-radius:12px!important;padding:12px 14px!important;margin-top:4px!important;}"
+                "div[data-testid='stVerticalBlockBorderWrapper']:has(.comp-g1-inner-anchor) [data-testid='stCheckbox']{"
+                "min-height:38px!important;display:flex!important;align-items:center!important;margin-bottom:0!important;}"
+                "</style>",
+                unsafe_allow_html=True,
+            )
 
-            eh_ajust_c = (tipo_comp == "Cotação ajustada")
-            if graf_juntos:
-                cb_1, cb_2, cb_3, cb_4 = st.columns([0.9, 1.0, 0.7, 0.7], vertical_alignment="center")
-                with cb_1:
-                    comp_ibov = st.checkbox("Incluir IBOV", value=False, key="comp_px_ibov")
-                with cb_2:
-                    comp_selic = st.checkbox("Incluir Tesouro Selic", value=False, key="comp_px_selic")
-                with cb_3:
-                    if st.button("👁️ Exibir todos", key="comp_px_show_all", use_container_width=True):
-                        st.session_state["comp_px_vis_cmd"] = "show_all"
-                        st.session_state["comp_px_vis_id"] = int(st.session_state.get("comp_px_vis_id", 0)) + 1
-                        st.rerun()
-                with cb_4:
-                    if st.button("🙈 Ocultar todos", key="comp_px_hide_all", use_container_width=True):
-                        st.session_state["comp_px_vis_cmd"] = "hide_all"
-                        st.session_state["comp_px_vis_id"] = int(st.session_state.get("comp_px_vis_id", 0)) + 1
-                        st.rerun()
+            _per_opts_g1 = ["30 D", "6 M", "YTD", "1 A", "5 A", "10 A", "15 A"]
+            _mapa_sub_g1 = {
+                "30 D": "Últimos 30 dias",
+                "6 M": "Últimos 6 meses",
+                "YTD": "Acumulado no ano (YTD)",
+                "1 A": "Últimos 12 meses",
+                "5 A": "Últimos 5 anos",
+                "10 A": "Últimos 10 anos",
+                "15 A": "Últimos 15 anos",
+            }
+            if hasattr(st, "segmented_control"):
+                _per_cur_g1 = st.session_state.get("comp_per") or st.session_state.get("_comp_per_last", "1 A")
             else:
-                comp_ibov = False
-                comp_selic = False
+                _per_cur_g1 = st.session_state.get("comp_per", "1 A")
+            if _per_cur_g1 not in _per_opts_g1:
+                _per_cur_g1 = "1 A"
 
-            def _fetch_serie_comp(r_item: dict):
-                tk_s = r_item["ticker"]
-                cot_l = r_item.get("cotacao")
-                s_out = pd.Series(dtype=float)
-                if per_comp != "1 D":
-                    s_out = buscar_serie_investidor10_chart(tk_s, per_comp, eh_ajust_c, cot_live=cot_l)
-                if s_out.empty:
-                    s_out = buscar_historico_preco(tk_s, per_comp, eh_ajust_c, cot_live=cot_l)
-                if not s_out.empty:
-                    s_out = s_out.copy()
-                    s_out.index = s_out.index.normalize()
-                    s_out = s_out[~s_out.index.duplicated(keep="last")].sort_index()
-                return tk_s, s_out
-
-            series_px_map: dict[str, pd.Series] = {}
-            with ThreadPoolExecutor(max_workers=min(6, len(itens_vis))) as ex_sc:
-                for tk_s, s_res in ex_sc.map(_fetch_serie_comp, itens_vis):
-                    if not s_res.empty and float(s_res.iloc[0]) > 0.0:
-                        series_px_map[tk_s] = s_res
-
-            def _converter_serie_px(s_in: pd.Series) -> pd.Series:
-                p0 = float(s_in.iloc[0])
-                if met_px_comp == "Cotação (R$)":
-                    return s_in
-                if met_px_comp == "Simulação R$ 1.000":
-                    return 1000.0 * (s_in / p0)
-                return ((s_in / p0) - 1.0) * 100.0
-
-            eh_pct_px = (met_px_comp == "Rentabilidade (%)")
-            pref_px = "" if eh_pct_px else "R$ "
-            suf_px = "%" if eh_pct_px else ""
-
-            if not series_px_map:
-                st.warning("Não foi possível carregar o histórico de cotações para os ativos selecionados.")
-            elif graf_juntos:
-                px_cmd = st.session_state.get("comp_px_vis_cmd", "none")
-                px_cmd_id = int(st.session_state.get("comp_px_vis_id", 0))
-                vis_px_tr = "legendonly" if px_cmd == "hide_all" else True
-
-                ref_ser_px = _converter_serie_px(series_px_map[ref_tk]) if (ref_tk and ref_tk in series_px_map) else None
-                fig_comp = go.Figure()
-                for r in itens_vis:
-                    tk_r = r["ticker"]
-                    if tk_r not in series_px_map:
-                        continue
-                    s_val = _converter_serie_px(series_px_map[tk_r])
-                    cor_s = cor_por_tk.get(tk_r, "#3b82f6")
-                    v_fim = float(s_val.iloc[-1])
-                    lbl_tr = f"{tk_r} ({v_fim:+.1f}%)" if eh_pct_px else f"{tk_r} (R$ {fmt_num(v_fim)})"
-
-                    cd_px = []
-                    if ref_ser_px is not None:
-                        if tk_r == ref_tk:
-                            cd_px = ["<br><span style='color:#60a5fa'>🎯 Referência</span>" for _ in s_val.index]
-                        else:
-                            ref_al = ref_ser_px.reindex(s_val.index, method="ffill").bfill()
-                            for v_cur, v_rf in zip(s_val.values, ref_al.values):
-                                d_v = float(v_cur) - float(v_rf)
-                                if eh_pct_px:
-                                    b_r = 1.0 + float(v_rf) / 100.0
-                                    p_r = (((1.0 + float(v_cur) / 100.0) / b_r) - 1.0) * 100.0 if abs(b_r) > 1e-6 else 0.0
-                                    c_d = "#4ade80" if d_v >= 0 else "#f87171"
-                                    cd_px.append(f"<br><span style='color:{c_d}'>vs. {html.escape(ref_tk)}: {d_v:+.2f} p.p. ({p_r:+.1f}%)</span>")
-                                else:
-                                    p_r = (d_v / abs(float(v_rf))) * 100.0 if abs(float(v_rf)) > 1e-9 else 0.0
-                                    c_d = "#4ade80" if d_v >= 0 else "#f87171"
-                                    s_r = "+" if d_v >= 0 else "-"
-                                    cd_px.append(f"<br><span style='color:{c_d}'>vs. {html.escape(ref_tk)}: {s_r}R$ {fmt_num(abs(d_v))} ({p_r:+.1f}%)</span>")
-                    else:
-                        cd_px = ["" for _ in s_val.index]
-
-                    fig_comp.add_trace(
-                        go.Scatter(
-                            x=s_val.index,
-                            y=s_val.values,
-                            mode="lines",
-                            name=lbl_tr,
-                            visible=vis_px_tr,
-                            line=dict(color=cor_s, width=2.8 if tk_r == ref_tk else 2.1),
-                            customdata=cd_px,
-                            hovertemplate=f"<b>{html.escape(tk_r)}</b><br>%{{x|%d/%m/%Y}}: <b>{pref_px}%{{y:,.2f}}{suf_px}</b>%{{customdata}}<extra></extra>",
-                        )
+            with st.container(border=True):
+                c_g1_hdr, c_g1_per = st.columns([1.85, 2.25], vertical_alignment="center")
+                with c_g1_hdr:
+                    st.markdown(
+                        "<span class='comp-g1-card-anchor' style='display:none;'></span>"
+                        "<div style='display:flex;align-items:center;gap:12px;min-width:0;'>"
+                        "<div style='width:42px;height:42px;border-radius:11px;"
+                        "background:linear-gradient(135deg, rgba(37,99,235,0.28) 0%, rgba(15,23,42,0.92) 100%);"
+                        "border:1px solid rgba(59,130,246,0.46);display:flex;align-items:center;justify-content:center;font-size:20px;flex-shrink:0;'>📈</div>"
+                        "<div style='min-width:0;'>"
+                        "<div style='font-size:17px;font-weight:800;color:#f8fafc;line-height:1.15;'>Gráfico 1 — Rentabilidade, Cotação &amp; Simulação</div>"
+                        f"<div style='font-size:12px;color:#94a3b8;margin-top:2px;'>{_mapa_sub_g1.get(_per_cur_g1, _per_cur_g1)} · {len(itens_vis)} ativo(s) em comparação</div>"
+                        "</div></div>",
+                        unsafe_allow_html=True,
                     )
+                with c_g1_per:
+                    if hasattr(st, "segmented_control"):
+                        per_comp = st.segmented_control(
+                            "Período:",
+                            options=_per_opts_g1,
+                            default=st.session_state.get("_comp_per_last", "1 A"),
+                            label_visibility="collapsed",
+                            key="comp_per",
+                            width="stretch",
+                        )
+                        if not per_comp:
+                            per_comp = st.session_state.get("_comp_per_last", "1 A")
+                        st.session_state["_comp_per_last"] = per_comp
+                    else:
+                        per_comp = st.radio(
+                            "Período:",
+                            _per_opts_g1,
+                            index=_per_opts_g1.index(_per_cur_g1),
+                            horizontal=True,
+                            label_visibility="collapsed",
+                            key="comp_per",
+                        )
 
-                dt_min_all = min(s.index[0] for s in series_px_map.values())
-                if comp_ibov and met_px_comp != "Cotação (R$)":
-                    try:
-                        mapa_ib_per = {"30 D": "1 M", "6 M": "6 M", "YTD": "YTD", "1 A": "1 A", "5 A": "5 A", "10 A": "Máx", "15 A": "Máx"}
-                        s_ib = buscar_dados_ibov_google(mapa_ib_per.get(per_comp, "1 A"))["serie"]
-                        if not s_ib.empty:
-                            s_ib = s_ib[s_ib.index.normalize() >= dt_min_all]
-                            if not s_ib.empty and float(s_ib.iloc[0]) > 0:
-                                y_ib = ((s_ib / float(s_ib.iloc[0])) - 1.0) * 100.0 if eh_pct_px else 1000.0 * (s_ib / float(s_ib.iloc[0]))
-                                fig_comp.add_trace(
-                                    go.Scatter(
-                                        x=y_ib.index, y=y_ib.values, mode="lines",
-                                        name=f"IBOV ({y_ib.iloc[-1]:+.1f}%)" if eh_pct_px else f"IBOV (R$ {fmt_num(y_ib.iloc[-1])})",
-                                        visible=vis_px_tr,
-                                        line=dict(color="#94a3b8", width=1.8, dash="dash"),
-                                        hovertemplate=f"<b>IBOV</b><br>%{{x|%d/%m/%Y}}: <b>{pref_px}%{{y:,.2f}}{suf_px}</b><extra></extra>",
-                                    )
-                                )
-                    except Exception:
-                        pass
+                with st.container(border=True):
+                    if graf_juntos:
+                        c_tb_t, c_tb_ib, c_tb_sl, c_tb_m, c_tb_tp, c_tb_sh, c_tb_hd = st.columns(
+                            [1.55, 0.72, 1.02, 1.15, 1.10, 0.36, 0.36],
+                            vertical_alignment="center",
+                        )
+                    else:
+                        c_tb_t, c_tb_m, c_tb_tp = st.columns([2.4, 1.2, 1.15], vertical_alignment="center")
+                        c_tb_ib = c_tb_sl = c_tb_sh = c_tb_hd = None
 
-                if comp_selic and met_px_comp != "Cotação (R$)":
-                    try:
-                        s_sel_c, _ = buscar_historico_selic_bcb()
-                        if not s_sel_c.empty:
-                            dt_max_all = max(s.index[-1] for s in series_px_map.values())
-                            sub_sc = s_sel_c[(s_sel_c.index >= dt_min_all) & (s_sel_c.index < dt_max_all)]
-                            if not sub_sc.empty:
-                                fat_sc = (1.0 + (sub_sc / 100.0)).cumprod()
-                                y_sc = (fat_sc - 1.0) * 100.0 if eh_pct_px else 1000.0 * fat_sc
-                                fig_comp.add_trace(
-                                    go.Scatter(
-                                        x=y_sc.index, y=y_sc.values, mode="lines",
-                                        name=f"Tesouro Selic ({y_sc.iloc[-1]:+.1f}%)" if eh_pct_px else f"Tesouro Selic (R$ {fmt_num(y_sc.iloc[-1])})",
-                                        visible=vis_px_tr,
-                                        line=dict(color="#fbbf24", width=1.8, dash="dot"),
-                                        hovertemplate=f"<b>Tesouro Selic</b><br>%{{x|%d/%m/%Y}}: <b>{pref_px}%{{y:,.2f}}{suf_px}</b><extra></extra>",
-                                    )
-                                )
-                    except Exception:
-                        pass
+                    with c_tb_t:
+                        st.markdown(
+                            "<span class='comp-g1-inner-anchor' style='display:none;'></span>"
+                            "<div style='display:flex;align-items:center;gap:10px;'>"
+                            "<div style='width:34px;height:34px;border-radius:8px;background:rgba(148,163,184,0.12);border:1px solid rgba(148,163,184,0.24);"
+                            "display:flex;align-items:center;justify-content:center;font-size:16px;flex-shrink:0;'>📊</div>"
+                            "<div>"
+                            "<div style='font-size:14.5px;font-weight:700;color:#f8fafc;line-height:1.15;'>Desempenho no Período</div>"
+                            f"<div style='font-size:11.5px;opacity:0.68;margin-top:1px;'>{_mapa_sub_g1.get(per_comp, per_comp)}</div>"
+                            "</div></div>",
+                            unsafe_allow_html=True,
+                        )
+                    with c_tb_m:
+                        met_px_comp = st.selectbox(
+                            "Métrica:",
+                            ["Rentabilidade (%)", "Cotação (R$)", "Simulação R$ 1.000"],
+                            index=0,
+                            label_visibility="collapsed",
+                            key="comp_met_px",
+                        )
+                    with c_tb_tp:
+                        tipo_comp = st.selectbox(
+                            "Tipo:",
+                            ["Cotação ajustada", "Cotação simples"],
+                            index=0,
+                            label_visibility="collapsed",
+                            key="comp_tipo",
+                        )
+                    if graf_juntos and c_tb_ib is not None:
+                        with c_tb_ib:
+                            comp_ibov = st.checkbox("IBOV", value=False, key="comp_px_ibov", help="Incluir Ibovespa no gráfico")
+                        with c_tb_sl:
+                            comp_selic = st.checkbox("Tesouro Selic", value=False, key="comp_px_selic", help="Incluir Tesouro Selic no gráfico")
+                        with c_tb_sh:
+                            if st.button("👁️", key="comp_px_show_all", use_container_width=True, help="Exibir todas as linhas no gráfico"):
+                                st.session_state["comp_px_vis_cmd"] = "show_all"
+                                st.session_state["comp_px_vis_id"] = int(st.session_state.get("comp_px_vis_id", 0)) + 1
+                                st.rerun()
+                        with c_tb_hd:
+                            if st.button("🙈", key="comp_px_hide_all", use_container_width=True, help="Ocultar todas as linhas do gráfico"):
+                                st.session_state["comp_px_vis_cmd"] = "hide_all"
+                                st.session_state["comp_px_vis_id"] = int(st.session_state.get("comp_px_vis_id", 0)) + 1
+                                st.rerun()
+                    else:
+                        comp_ibov = False
+                        comp_selic = False
 
-                fig_comp.update_layout(
-                    height=385,
-                    margin=dict(l=14, r=24, t=42, b=24),
-                    paper_bgcolor="rgba(0,0,0,0)",
-                    plot_bgcolor="rgba(0,0,0,0)",
-                    separators=",.",
-                    hovermode="x unified",
-                    dragmode="pan",
-                    yaxis=dict(
-                        side="left", showgrid=True, gridcolor="rgba(148,163,184,0.16)",
-                        tickprefix="" if eh_pct_px else "R$ ", ticksuffix="%" if eh_pct_px else "",
-                        tickformat=",.2f",
-                        showspikes=True, spikemode="across", spikesnap="cursor", spikethickness=1,
-                        spikecolor="rgba(148,163,184,0.55)", spikedash="dash",
-                    ),
-                    xaxis=dict(
-                        showgrid=True, gridcolor="rgba(148,163,184,0.12)",
-                        showspikes=True, spikemode="across", spikesnap="cursor", spikethickness=1,
-                        spikecolor="rgba(148,163,184,0.55)", spikedash="dash",
-                    ),
-                    legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
-                )
-                st.plotly_chart(
-                    fig_comp,
-                    use_container_width=True,
-                    config={"scrollZoom": True, "displaylogo": False, "modeBarButtonsToRemove": ["zoom2d", "zoomIn2d", "zoomOut2d", "lasso2d", "select2d"]},
-                    key=f"comp_px_juntos_{px_cmd_id}",
-                )
-            else:
-                cols_sep_px = st.columns(2, gap="medium")
-                ref_ser_sep = _converter_serie_px(series_px_map[ref_tk]) if (ref_tk and ref_tk in series_px_map) else None
-                for i_sep, r in enumerate(itens_vis):
-                    tk_r = r["ticker"]
-                    if tk_r not in series_px_map:
-                        continue
-                    s_val = _converter_serie_px(series_px_map[tk_r])
-                    cor_s = cor_por_tk.get(tk_r, "#3b82f6")
-                    v_fim = float(s_val.iloc[-1])
-                    with cols_sep_px[i_sep % 2]:
-                        with st.container(border=True):
-                            sub_diff_sep = ""
-                            if ref_ser_sep is not None and tk_r != ref_tk:
-                                v_rf_f = float(ref_ser_sep.iloc[-1])
-                                d_s, c_s, _ = _calc_diff_cmp(v_fim, v_rf_f, "pct2" if eh_pct_px else "rs", "maior")
-                                sub_diff_sep = f" · <span style='color:{c_s};font-weight:700;'>vs. {html.escape(ref_tk)}: {html.escape(d_s)}</span>"
-                            elif tk_r == ref_tk:
-                                sub_diff_sep = " · <span style='color:#93c5fd;font-weight:700;'>🎯 Referência</span>"
-                            v_tit_s = f"{v_fim:+.2f}%" if eh_pct_px else f"R$ {fmt_num(v_fim)}"
-                            st.markdown(
-                                f"<div style='font-size:14.5px;font-weight:800;color:#f8fafc;'>{html.escape(tk_r)} — {v_tit_s}{sub_diff_sep}</div>",
-                                unsafe_allow_html=True,
-                            )
-                            fig_s = go.Figure()
-                            fig_s.add_trace(
+                    eh_ajust_c = (tipo_comp == "Cotação ajustada")
+
+                    def _fetch_serie_comp(r_item: dict):
+                        tk_s = r_item["ticker"]
+                        cot_l = r_item.get("cotacao")
+                        s_out = pd.Series(dtype=float)
+                        if per_comp != "1 D":
+                            s_out = buscar_serie_investidor10_chart(tk_s, per_comp, eh_ajust_c, cot_live=cot_l)
+                        if s_out.empty:
+                            s_out = buscar_historico_preco(tk_s, per_comp, eh_ajust_c, cot_live=cot_l)
+                        if not s_out.empty:
+                            s_out = s_out.copy()
+                            s_out.index = s_out.index.normalize()
+                            s_out = s_out[~s_out.index.duplicated(keep="last")].sort_index()
+                        return tk_s, s_out
+
+                    series_px_map: dict[str, pd.Series] = {}
+                    with ThreadPoolExecutor(max_workers=min(6, len(itens_vis))) as ex_sc:
+                        for tk_s, s_res in ex_sc.map(_fetch_serie_comp, itens_vis):
+                            if not s_res.empty and float(s_res.iloc[0]) > 0.0:
+                                series_px_map[tk_s] = s_res
+
+                    def _converter_serie_px(s_in: pd.Series) -> pd.Series:
+                        p0 = float(s_in.iloc[0])
+                        if met_px_comp == "Cotação (R$)":
+                            return s_in
+                        if met_px_comp == "Simulação R$ 1.000":
+                            return 1000.0 * (s_in / p0)
+                        return ((s_in / p0) - 1.0) * 100.0
+
+                    eh_pct_px = (met_px_comp == "Rentabilidade (%)")
+                    eh_sim_px = (met_px_comp == "Simulação R$ 1.000")
+                    pref_px = "" if eh_pct_px else "R$ "
+                    suf_px = "%" if eh_pct_px else ""
+                    tick_fmt_x_g1 = "%d/%m/%y" if per_comp in ("30 D", "6 M", "YTD", "1 A") else "%m/%Y"
+
+                    if not series_px_map:
+                        st.warning("Não foi possível carregar o histórico de cotações para os ativos selecionados.")
+                    elif graf_juntos:
+                        px_cmd = st.session_state.get("comp_px_vis_cmd", "none")
+                        px_cmd_id = int(st.session_state.get("comp_px_vis_id", 0))
+                        vis_px_tr = "legendonly" if px_cmd == "hide_all" else True
+
+                        ref_ser_px = _converter_serie_px(series_px_map[ref_tk]) if (ref_tk and ref_tk in series_px_map) else None
+                        fig_comp = go.Figure()
+                        y_vals_all_g1: list[float] = []
+                        end_badges_g1: list[tuple[float, str, str]] = []
+
+                        for r in itens_vis:
+                            tk_r = r["ticker"]
+                            if tk_r not in series_px_map:
+                                continue
+                            s_val = _converter_serie_px(series_px_map[tk_r])
+                            cor_s = cor_por_tk.get(tk_r, "#3b82f6")
+                            v_fim = float(s_val.iloc[-1])
+                            lbl_tr = f"{tk_r} ({v_fim:+.1f}%)" if eh_pct_px else f"{tk_r} (R$ {fmt_num(v_fim)})"
+                            y_vals_all_g1.extend(float(v) for v in s_val.values)
+                            badge_v_txt = f"<b>{html.escape(tk_r)} {fmt_num(v_fim, 1)}%</b>" if eh_pct_px else f"<b>{html.escape(tk_r)} {fmt_num(v_fim)}</b>"
+                            end_badges_g1.append((v_fim, cor_s, badge_v_txt))
+
+                            cd_px = []
+                            if ref_ser_px is not None:
+                                if tk_r == ref_tk:
+                                    cd_px = ["<br><span style='color:#60a5fa'>🎯 Referência</span>" for _ in s_val.index]
+                                else:
+                                    ref_al = ref_ser_px.reindex(s_val.index, method="ffill").bfill()
+                                    for v_cur, v_rf in zip(s_val.values, ref_al.values):
+                                        d_v = float(v_cur) - float(v_rf)
+                                        if eh_pct_px:
+                                            b_r = 1.0 + float(v_rf) / 100.0
+                                            p_r = (((1.0 + float(v_cur) / 100.0) / b_r) - 1.0) * 100.0 if abs(b_r) > 1e-6 else 0.0
+                                            c_d = "#4ade80" if d_v >= 0 else "#f87171"
+                                            cd_px.append(f"<br><span style='color:{c_d}'>vs. {html.escape(ref_tk)}: {d_v:+.2f} p.p. ({p_r:+.1f}%)</span>")
+                                        else:
+                                            p_r = (d_v / abs(float(v_rf))) * 100.0 if abs(float(v_rf)) > 1e-9 else 0.0
+                                            c_d = "#4ade80" if d_v >= 0 else "#f87171"
+                                            s_r = "+" if d_v >= 0 else "-"
+                                            cd_px.append(f"<br><span style='color:{c_d}'>vs. {html.escape(ref_tk)}: {s_r}R$ {fmt_num(abs(d_v))} ({p_r:+.1f}%)</span>")
+                            else:
+                                cd_px = ["" for _ in s_val.index]
+
+                            fill_args = {}
+                            if tk_r == ref_tk:
+                                fill_args = dict(fill="tozeroy", fillcolor="rgba(59,130,246,0.07)")
+                            fig_comp.add_trace(
                                 go.Scatter(
-                                    x=s_val.index, y=s_val.values, mode="lines", name=tk_r,
-                                    line=dict(color=cor_s, width=2.2), fill="tozeroy",
-                                    fillcolor="rgba(59,130,246,0.12)" if tk_r == ref_tk else "rgba(34,197,94,0.10)",
-                                    hovertemplate=f"<b>{html.escape(tk_r)}</b><br>%{{x|%d/%m/%Y}}: <b>{pref_px}%{{y:,.2f}}{suf_px}</b><extra></extra>",
+                                    x=s_val.index,
+                                    y=s_val.values,
+                                    mode="lines",
+                                    name=lbl_tr,
+                                    legendgroup=f"g1_{tk_r}",
+                                    visible=vis_px_tr,
+                                    line=dict(color=cor_s, width=2.6 if tk_r == ref_tk else 2.0),
+                                    customdata=cd_px,
+                                    hovertemplate=f"<b>{html.escape(tk_r)}</b><br>%{{x|%d/%m/%Y}}: <b>{pref_px}%{{y:,.2f}}{suf_px}</b>%{{customdata}}<extra></extra>",
+                                    **fill_args,
                                 )
                             )
-                            if ref_ser_sep is not None and tk_r != ref_tk and met_px_comp != "Cotação (R$)":
-                                fig_s.add_trace(
-                                    go.Scatter(
-                                        x=ref_ser_sep.index, y=ref_ser_sep.values, mode="lines",
-                                        name=f"{ref_tk} (Ref)", line=dict(color="#94a3b8", width=1.4, dash="dot"),
-                                        hovertemplate=f"<b>{html.escape(ref_tk)}</b><br>%{{x|%d/%m/%Y}}: <b>{pref_px}%{{y:,.2f}}{suf_px}</b><extra></extra>",
+                            fig_comp.add_trace(
+                                go.Scatter(
+                                    x=[s_val.index[-1]],
+                                    y=[v_fim],
+                                    mode="markers",
+                                    legendgroup=f"g1_{tk_r}",
+                                    showlegend=False,
+                                    visible=vis_px_tr,
+                                    marker=dict(color=cor_s, size=7, line=dict(color="#ffffff", width=1.6)),
+                                    hoverinfo="skip",
+                                )
+                            )
+
+                        dt_min_all = min(s.index[0] for s in series_px_map.values())
+                        if comp_ibov and met_px_comp != "Cotação (R$)":
+                            try:
+                                mapa_ib_per = {"30 D": "1 M", "6 M": "6 M", "YTD": "YTD", "1 A": "1 A", "5 A": "5 A", "10 A": "Máx", "15 A": "Máx"}
+                                s_ib = buscar_dados_ibov_google(mapa_ib_per.get(per_comp, "1 A"))["serie"]
+                                if not s_ib.empty:
+                                    s_ib = s_ib[s_ib.index.normalize() >= dt_min_all]
+                                    if not s_ib.empty and float(s_ib.iloc[0]) > 0:
+                                        y_ib = ((s_ib / float(s_ib.iloc[0])) - 1.0) * 100.0 if eh_pct_px else 1000.0 * (s_ib / float(s_ib.iloc[0]))
+                                        v_ib_f = float(y_ib.iloc[-1])
+                                        y_vals_all_g1.extend(float(v) for v in y_ib.values)
+                                        end_badges_g1.append((v_ib_f, "#64748b", f"<b>IBOV {fmt_num(v_ib_f, 1)}%</b>" if eh_pct_px else f"<b>IBOV {fmt_num(v_ib_f)}</b>"))
+                                        fig_comp.add_trace(
+                                            go.Scatter(
+                                                x=y_ib.index, y=y_ib.values, mode="lines",
+                                                name=f"IBOV ({v_ib_f:+.1f}%)" if eh_pct_px else f"IBOV (R$ {fmt_num(v_ib_f)})",
+                                                legendgroup="g1_IBOV",
+                                                visible=vis_px_tr,
+                                                line=dict(color="#94a3b8", width=1.7, dash="dash"),
+                                                hovertemplate=f"<b>IBOV</b><br>%{{x|%d/%m/%Y}}: <b>{pref_px}%{{y:,.2f}}{suf_px}</b><extra></extra>",
+                                            )
+                                        )
+                            except Exception:
+                                pass
+
+                        if comp_selic and met_px_comp != "Cotação (R$)":
+                            try:
+                                s_sel_c, _ = buscar_historico_selic_bcb()
+                                if not s_sel_c.empty:
+                                    dt_max_all = max(s.index[-1] for s in series_px_map.values())
+                                    sub_sc = s_sel_c[(s_sel_c.index >= dt_min_all) & (s_sel_c.index < dt_max_all)]
+                                    if not sub_sc.empty:
+                                        fat_sc = (1.0 + (sub_sc / 100.0)).cumprod()
+                                        y_sc = (fat_sc - 1.0) * 100.0 if eh_pct_px else 1000.0 * fat_sc
+                                        v_sc_f = float(y_sc.iloc[-1])
+                                        y_vals_all_g1.extend(float(v) for v in y_sc.values)
+                                        end_badges_g1.append((v_sc_f, "#d97706", f"<b>SELIC {fmt_num(v_sc_f, 1)}%</b>" if eh_pct_px else f"<b>SELIC {fmt_num(v_sc_f)}</b>"))
+                                        fig_comp.add_trace(
+                                            go.Scatter(
+                                                x=y_sc.index, y=y_sc.values, mode="lines",
+                                                name=f"Tesouro Selic ({v_sc_f:+.1f}%)" if eh_pct_px else f"Tesouro Selic (R$ {fmt_num(v_sc_f)})",
+                                                legendgroup="g1_SELIC",
+                                                visible=vis_px_tr,
+                                                line=dict(color="#fbbf24", width=1.7, dash="dot"),
+                                                hovertemplate=f"<b>Tesouro Selic</b><br>%{{x|%d/%m/%Y}}: <b>{pref_px}%{{y:,.2f}}{suf_px}</b><extra></extra>",
+                                            )
+                                        )
+                            except Exception:
+                                pass
+
+                        if eh_pct_px:
+                            fig_comp.add_hline(y=0.0, line_dash="dot", line_width=1.2, line_color="rgba(148,163,184,0.42)")
+                        elif eh_sim_px:
+                            fig_comp.add_hline(y=1000.0, line_dash="dot", line_width=1.2, line_color="rgba(148,163,184,0.42)")
+
+                        annots_g1 = []
+                        if y_vals_all_g1 and end_badges_g1 and px_cmd != "hide_all":
+                            y_min_g1, y_max_g1 = min(y_vals_all_g1), max(y_vals_all_g1)
+                            span_g1 = (y_max_g1 - y_min_g1) if y_max_g1 > y_min_g1 else max(1.0, abs(y_max_g1) * 0.1)
+                            y_lo_g1 = y_min_g1 - span_g1 * 0.08
+                            y_hi_g1 = y_max_g1 + span_g1 * 0.08
+                            min_sep_g1 = (y_hi_g1 - y_lo_g1) * 0.095
+                            end_badges_g1.sort(key=lambda it: it[0])
+                            placed_g1: list[float] = []
+                            for y_b, _, _ in end_badges_g1:
+                                y_p = y_b if not placed_g1 else max(y_b, placed_g1[-1] + min_sep_g1)
+                                placed_g1.append(y_p)
+                            if placed_g1 and placed_g1[-1] > y_hi_g1 - min_sep_g1 * 0.35:
+                                shift_dn = placed_g1[-1] - (y_hi_g1 - min_sep_g1 * 0.35)
+                                placed_g1 = [max(y_lo_g1 + min_sep_g1 * 0.35, py - shift_dn) for py in placed_g1]
+                            for (_, col_b, txt_b), y_pos in zip(end_badges_g1, placed_g1):
+                                annots_g1.append(
+                                    dict(
+                                        xref="paper", x=1.006, y=y_pos, xanchor="left", yanchor="middle",
+                                        text=txt_b, showarrow=False,
+                                        font=dict(color="white", size=10.5), bgcolor=col_b, borderpad=3.5,
                                     )
                                 )
-                            fig_s.update_layout(
-                                height=250, margin=dict(l=12, r=12, t=24, b=20),
-                                paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
-                                separators=",.", hovermode="x unified", dragmode="pan",
-                                showlegend=(ref_ser_sep is not None and tk_r != ref_tk and met_px_comp != "Cotação (R$)"),
-                                legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
-                                yaxis=dict(showgrid=True, gridcolor="rgba(148,163,184,0.14)", tickprefix="" if eh_pct_px else "R$ ", ticksuffix="%" if eh_pct_px else ""),
-                                xaxis=dict(showgrid=False),
-                            )
-                            st.plotly_chart(
-                                fig_s, use_container_width=True,
-                                config={"scrollZoom": True, "displaylogo": False, "modeBarButtonsToRemove": ["zoom2d", "zoomIn2d", "zoomOut2d", "lasso2d", "select2d"]},
-                                key=f"comp_px_sep_{tk_r}",
-                            )
-            st.caption("💡 DEXTools: Segure **Shift + Botão Esquerdo e arraste** (ou clique em **📏 Medir**) para medir a variação (%) · Role o mouse para zoom · Arraste para mover.")
+                            y_range_g1 = [y_lo_g1, y_hi_g1]
+                        else:
+                            y_range_g1 = None
+
+                        yaxis_g1_cfg = dict(
+                            side="left", showgrid=True, gridcolor="rgba(255,255,255,0.08)", gridwidth=1,
+                            zeroline=False,
+                            tickprefix="" if eh_pct_px else "R$ ", ticksuffix="%" if eh_pct_px else "",
+                            tickformat=",.2f", tickfont=dict(size=11, color="#cbd5e1"),
+                            showspikes=True, spikemode="across", spikesnap="cursor", spikethickness=1,
+                            spikecolor="rgba(148,163,184,0.55)", spikedash="dash",
+                        )
+                        if y_range_g1 is not None:
+                            yaxis_g1_cfg["range"] = y_range_g1
+
+                        fig_comp.update_layout(
+                            height=365,
+                            margin=dict(l=72, r=104, t=34, b=36),
+                            paper_bgcolor="rgba(0,0,0,0)",
+                            plot_bgcolor="rgba(0,0,0,0)",
+                            separators=",.",
+                            hovermode="x unified",
+                            dragmode="pan",
+                            yaxis=yaxis_g1_cfg,
+                            xaxis=dict(
+                                showgrid=False, zeroline=False,
+                                showline=True, linecolor="rgba(148,163,184,0.32)", linewidth=1,
+                                ticks="outside", ticklen=4, tickcolor="rgba(148,163,184,0.32)",
+                                tickformat=tick_fmt_x_g1, nticks=10,
+                                tickfont=dict(size=11, color="#cbd5e1"),
+                                showspikes=True, spikemode="across", spikesnap="cursor", spikethickness=1,
+                                spikecolor="rgba(148,163,184,0.55)", spikedash="dash",
+                            ),
+                            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
+                            annotations=annots_g1,
+                        )
+                        st.plotly_chart(
+                            fig_comp,
+                            use_container_width=True,
+                            config={"scrollZoom": True, "displaylogo": False, "modeBarButtonsToRemove": ["zoom2d", "zoomIn2d", "zoomOut2d", "lasso2d", "select2d"]},
+                            key=f"comp_px_juntos_{px_cmd_id}",
+                        )
+                    else:
+                        cols_sep_px = st.columns(2, gap="medium")
+                        ref_ser_sep = _converter_serie_px(series_px_map[ref_tk]) if (ref_tk and ref_tk in series_px_map) else None
+                        for i_sep, r in enumerate(itens_vis):
+                            tk_r = r["ticker"]
+                            if tk_r not in series_px_map:
+                                continue
+                            s_val = _converter_serie_px(series_px_map[tk_r])
+                            cor_s = cor_por_tk.get(tk_r, "#3b82f6")
+                            v_fim = float(s_val.iloc[-1])
+                            with cols_sep_px[i_sep % 2]:
+                                with st.container(border=True):
+                                    sub_diff_sep = ""
+                                    if ref_ser_sep is not None and tk_r != ref_tk:
+                                        v_rf_f = float(ref_ser_sep.iloc[-1])
+                                        d_s, c_s, _ = _calc_diff_cmp(v_fim, v_rf_f, "pct2" if eh_pct_px else "rs", "maior")
+                                        sub_diff_sep = f" · <span style='color:{c_s};font-weight:700;'>vs. {html.escape(ref_tk)}: {html.escape(d_s)}</span>"
+                                    elif tk_r == ref_tk:
+                                        sub_diff_sep = " · <span style='color:#93c5fd;font-weight:700;'>🎯 Referência</span>"
+                                    v_tit_s = f"{v_fim:+.2f}%" if eh_pct_px else f"R$ {fmt_num(v_fim)}"
+                                    st.markdown(
+                                        f"<div style='font-size:14.5px;font-weight:800;color:#f8fafc;'>{html.escape(tk_r)} — {v_tit_s}{sub_diff_sep}</div>",
+                                        unsafe_allow_html=True,
+                                    )
+                                    fig_s = go.Figure()
+                                    fig_s.add_trace(
+                                        go.Scatter(
+                                            x=s_val.index, y=s_val.values, mode="lines", name=tk_r,
+                                            line=dict(color=cor_s, width=2.2), fill="tozeroy",
+                                            fillcolor="rgba(59,130,246,0.12)" if tk_r == ref_tk else "rgba(34,197,94,0.10)",
+                                            hovertemplate=f"<b>{html.escape(tk_r)}</b><br>%{{x|%d/%m/%Y}}: <b>{pref_px}%{{y:,.2f}}{suf_px}</b><extra></extra>",
+                                        )
+                                    )
+                                    fig_s.add_trace(
+                                        go.Scatter(
+                                            x=[s_val.index[-1]], y=[v_fim], mode="markers",
+                                            marker=dict(color=cor_s, size=7, line=dict(color="#ffffff", width=1.6)),
+                                            hoverinfo="skip", showlegend=False,
+                                        )
+                                    )
+                                    if ref_ser_sep is not None and tk_r != ref_tk and met_px_comp != "Cotação (R$)":
+                                        fig_s.add_trace(
+                                            go.Scatter(
+                                                x=ref_ser_sep.index, y=ref_ser_sep.values, mode="lines",
+                                                name=f"{ref_tk} (Ref)", line=dict(color="#94a3b8", width=1.4, dash="dot"),
+                                                hovertemplate=f"<b>{html.escape(ref_tk)}</b><br>%{{x|%d/%m/%Y}}: <b>{pref_px}%{{y:,.2f}}{suf_px}</b><extra></extra>",
+                                            )
+                                        )
+                                    if eh_pct_px:
+                                        fig_s.add_hline(y=0.0, line_dash="dot", line_width=1.1, line_color="rgba(148,163,184,0.40)")
+                                    elif eh_sim_px:
+                                        fig_s.add_hline(y=1000.0, line_dash="dot", line_width=1.1, line_color="rgba(148,163,184,0.40)")
+                                    pill_s_txt = f"<b>{fmt_num(v_fim, 1)}%</b>" if eh_pct_px else f"<b>{fmt_num(v_fim)}</b>"
+                                    fig_s.update_layout(
+                                        height=250, margin=dict(l=64, r=66, t=24, b=28),
+                                        paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
+                                        separators=",.", hovermode="x unified", dragmode="pan",
+                                        showlegend=(ref_ser_sep is not None and tk_r != ref_tk and met_px_comp != "Cotação (R$)"),
+                                        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
+                                        yaxis=dict(
+                                            showgrid=True, gridcolor="rgba(255,255,255,0.08)", zeroline=False,
+                                            tickprefix="" if eh_pct_px else "R$ ", ticksuffix="%" if eh_pct_px else "",
+                                            tickfont=dict(size=10.5, color="#cbd5e1"),
+                                            showspikes=True, spikemode="across", spikesnap="cursor", spikethickness=1,
+                                            spikecolor="rgba(148,163,184,0.55)", spikedash="dash",
+                                        ),
+                                        xaxis=dict(
+                                            showgrid=False, zeroline=False,
+                                            showline=True, linecolor="rgba(148,163,184,0.32)",
+                                            ticks="outside", ticklen=4, tickcolor="rgba(148,163,184,0.32)",
+                                            tickformat=tick_fmt_x_g1, nticks=6,
+                                            tickfont=dict(size=10.5, color="#cbd5e1"),
+                                            showspikes=True, spikemode="across", spikesnap="cursor", spikethickness=1,
+                                            spikecolor="rgba(148,163,184,0.55)", spikedash="dash",
+                                        ),
+                                        annotations=[
+                                            dict(
+                                                xref="paper", x=1.01, y=v_fim, xanchor="left", yanchor="middle",
+                                                text=pill_s_txt, showarrow=False,
+                                                font=dict(color="white", size=10.5), bgcolor=cor_s, borderpad=3.5,
+                                            )
+                                        ],
+                                    )
+                                    st.plotly_chart(
+                                        fig_s, use_container_width=True,
+                                        config={"scrollZoom": True, "displaylogo": False, "modeBarButtonsToRemove": ["zoom2d", "zoomIn2d", "zoomOut2d", "lasso2d", "select2d"]},
+                                        key=f"comp_px_sep_{tk_r}",
+                                    )
+                    st.caption("💡 DEXTools: Segure **Shift + Botão Esquerdo e arraste** (ou clique em **📏 Medir**) para medir a variação (%) · Role o mouse para zoom · Arraste para mover.")
 
             # --- 4) GRÁFICO 2: PILARES DO SCORE (JUNTOS OU SEPARADOS) ---
             st.markdown("### 🎯 Gráfico 2 — Pilares do Score Lado a Lado")

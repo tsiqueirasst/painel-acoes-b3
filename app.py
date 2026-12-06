@@ -20595,6 +20595,7 @@ with tab2:
                 "graham",
                 "pt_mult_justo",
             }
+            _SWEET_KEYS = {"ifr_14", "dist_mm200_pct", "dist_max_52s_pct", "_payout_pct"}
 
             def _val_spec(r: dict, ch: str, fn):
                 return fn(r) if fn is not None else r.get(ch)
@@ -20605,17 +20606,34 @@ with tab2:
                     return None
                 return calc_ms(float(teto_val), float(cot_i))
 
+            def _sweet_score(ch_k: str, val) -> float | None:
+                if not _ok_cmp(val):
+                    return None
+                fv = float(val)
+                if ch_k == "ifr_14":
+                    return _interp(fv, ((18.5, 14.0), (30.0, 22.5), (38.0, 28.5), (44.0, 30.0), (50.0, 28.5), (68.0, 9.15), (72.0, 4.5), (85.0, 0.0)))
+                if ch_k == "dist_mm200_pct":
+                    return _interp(fv, ((-20.0, 0.0), (-12.0, 1.0), (-8.0, 3.0), (-3.0, 5.5), (1.0, 8.0), (8.0, 8.5), (15.0, 8.0), (30.0, 2.0), (50.0, 0.0)))
+                if ch_k == "dist_max_52s_pct":
+                    return _interp(fv, ((-65.0, 0.0), (-45.0, 3.0), (-25.0, 8.5), (-17.5, 10.0), (-10.0, 8.5), (-2.0, 6.0), (0.0, 5.0)))
+                if ch_k == "_payout_pct":
+                    return _interp(fv, ((0.0, 0.0), (20.0, 5.0), (50.0, 9.0), (75.0, 10.0), (95.0, 8.5), (110.0, 4.0), (150.0, 1.0)))
+                return fv
+
             vitorias_tot: dict[str, int] = {r["ticker"]: 0 for r in itens_vis}
             vence_ref_tot: dict[str, int] = {r["ticker"]: 0 for r in itens_vis}
             total_criterios_comp = 0
             total_criterios_vs_ref: dict[str, int] = {r["ticker"]: 0 for r in itens_vis}
             for _, _, ch_s, fmt_s, dir_s, fn_s in spec_indicadores:
-                if dir_s == "neutro":
+                if dir_s == "neutro" and ch_s not in _SWEET_KEYS:
                     continue
                 vals_row = {r["ticker"]: _val_spec(r, ch_s, fn_s) for r in itens_vis}
                 if ch_s in _CEILING_KEYS:
                     cmp_row = {r["ticker"]: _ms_teto_item(r, vals_row[r["ticker"]]) for r in itens_vis}
                     dir_cmp, fmt_cmp = "maior", "pct1"
+                elif ch_s in _SWEET_KEYS:
+                    cmp_row = {r["ticker"]: _sweet_score(ch_s, vals_row[r["ticker"]]) for r in itens_vis}
+                    dir_cmp, fmt_cmp = "maior", "num1"
                 else:
                     cmp_row = vals_row
                     dir_cmp, fmt_cmp = dir_s, fmt_s
@@ -20676,8 +20694,14 @@ with tab2:
                 if apenas_preenchidos and not any(_ok_cmp(v) for v in vals_row.values()):
                     continue
                 eh_teto_row = ch_s in _CEILING_KEYS
-                cmp_row = {r["ticker"]: _ms_teto_item(r, vals_row[r["ticker"]]) for r in itens_vis} if eh_teto_row else vals_row
-                melhores = _melhores_linha(cmp_row, "maior" if eh_teto_row else dir_s)
+                eh_sweet_row = ch_s in _SWEET_KEYS
+                if eh_teto_row:
+                    cmp_row = {r["ticker"]: _ms_teto_item(r, vals_row[r["ticker"]]) for r in itens_vis}
+                elif eh_sweet_row:
+                    cmp_row = {r["ticker"]: _sweet_score(ch_s, vals_row[r["ticker"]]) for r in itens_vis}
+                else:
+                    cmp_row = vals_row
+                melhores = _melhores_linha(cmp_row, "maior" if (eh_teto_row or eh_sweet_row) else dir_s)
                 if cat_s not in cats_idx_map:
                     cats_idx_map[cat_s] = []
                     cats_render.append((cat_s, cats_idx_map[cat_s]))
@@ -20687,6 +20711,7 @@ with tab2:
                     "fmt": fmt_s,
                     "dir": dir_s,
                     "eh_teto": eh_teto_row,
+                    "eh_sweet": eh_sweet_row,
                     "vals": vals_row,
                     "cmp": cmp_row,
                     "melhores": melhores,
@@ -20817,7 +20842,15 @@ with tab2:
                                 elif ref_item is not None:
                                     det_lines.append("<div style='font-size:10px;line-height:1.3;visibility:hidden;user-select:none;'>&nbsp;</div>")
                             if ref_item is not None and not eh_ref_c:
-                                d_txt, d_cor, _ = _calc_diff_cmp(cmp_c, v_ref_row, fmt_s, dir_s)
+                                if row_spec["eh_sweet"]:
+                                    d_txt, _, _ = _calc_diff_cmp(v_c, row_spec["vals"].get(ref_tk), fmt_s, "neutro")
+                                    if _ok_cmp(cmp_c) and _ok_cmp(v_ref_row):
+                                        d_sc_sw = float(cmp_c) - float(v_ref_row)
+                                        d_cor = "#4ade80" if d_sc_sw > 1e-6 else ("#f87171" if d_sc_sw < -1e-6 else "#94a3b8")
+                                    else:
+                                        d_cor = "#94a3b8"
+                                else:
+                                    d_txt, d_cor, _ = _calc_diff_cmp(cmp_c, v_ref_row, fmt_s, dir_s)
                                 if d_txt != "—":
                                     det_lines.append(f"<div style='font-size:10.5px;line-height:1.3;color:{d_cor};font-weight:600;white-space:nowrap;'>{html.escape(d_txt)}</div>")
                                 else:

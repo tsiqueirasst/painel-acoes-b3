@@ -20307,7 +20307,7 @@ with tab2:
         extra_yf = buscar_yahoo_lote(faltantes) if faltantes else {}
         faltantes_nw = tuple(t for t in selecionados if t not in dados_news)
         if faltantes_nw:
-            dados_news.update(_ler_sentimento_noticias_cache_lote(faltantes_nw))
+            dados_news.update(buscar_sentimento_noticias_lote(faltantes_nw))
         faltantes_i10 = tuple(t for t in selecionados if t not in dados_i10)
         if faltantes_i10:
             dados_i10.update(buscar_investidor10_lote(faltantes_i10))
@@ -20538,11 +20538,21 @@ with tab2:
                     else "linear-gradient(155deg, rgba(255,255,255,0.03) 0%, rgba(12,17,29,0.96) 100%)"
                 )
 
-                def _linha_card(lbl: str, val, fmt_tp: str, dir_m: str, ref_key: str) -> str:
-                    v_s = _fmt_cmp_val(val, fmt_tp)
+                def _linha_card(
+                    lbl: str,
+                    val,
+                    fmt_tp: str,
+                    dir_m: str,
+                    ref_key: str,
+                    custom_val: str | None = None,
+                    ref_val_override=None,
+                    use_ref_override: bool = False,
+                ) -> str:
+                    v_s = custom_val if custom_val is not None else _fmt_cmp_val(val, fmt_tp)
                     diff_s = ""
                     if ref_item is not None and not eh_ref_c:
-                        d_txt, d_cor, _ = _calc_diff_cmp(val, ref_item.get(ref_key), fmt_tp, dir_m)
+                        v_ref_cmp = ref_val_override if use_ref_override else ref_item.get(ref_key)
+                        d_txt, d_cor, _ = _calc_diff_cmp(val, v_ref_cmp, fmt_tp, dir_m)
                         if d_txt != "—":
                             diff_s = f"<div style='font-size:10.5px;line-height:1.3;color:{d_cor};font-weight:600;text-align:right;white-space:nowrap;'>{html.escape(d_txt)}</div>"
                         else:
@@ -20555,6 +20565,33 @@ with tab2:
                         f"<div style='text-align:right;'><div style='font-size:12.5px;line-height:1.3;font-weight:700;color:#f8fafc;white-space:nowrap;'>{html.escape(v_s)}</div>{diff_s}</div>"
                         "</div>"
                     )
+
+                ifr_c = r.get("ifr_14")
+                if _ok_cmp(ifr_c):
+                    fv_i = float(ifr_c)
+                    ic_i = "🎯" if 30.0 <= fv_i <= 48.0 else ("🧊" if fv_i < 30.0 else ("🔥" if fv_i >= 70.0 else "📊"))
+                    ifr_txt_c = f"{ic_i} {fmt_num(fv_i, 1)}"
+                else:
+                    ifr_txt_c = "—"
+
+                nres_c = str(r.get("news_resumo") or "⚪ Neutro")
+                if r.get("news_indisponivel"):
+                    ns_val_c = None
+                    nw_txt_c = "⚠️ Indisponível"
+                elif not r.get("tem_news"):
+                    ns_val_c = None
+                    nw_txt_c = "—"
+                else:
+                    ns_val_c = float(r.get("news_score") or 0.0)
+                    ic_nw = "🚨" if "🚨" in nres_c else ("🔴" if "🔴" in nres_c else ("🟢" if "🟢" in nres_c else "⚪"))
+                    sinal_nw = "+" if ns_val_c >= 0.05 else ""
+                    nw_txt_c = f"{ic_nw} {sinal_nw}{fmt_num(ns_val_c, 1)}"
+
+                ref_nw_val = (
+                    ref_item.get("news_score")
+                    if (ref_item is not None and ref_item.get("tem_news") and not ref_item.get("news_indisponivel"))
+                    else None
+                )
 
                 cot_diff_h = ""
                 if ref_item is not None and not eh_ref_c:
@@ -20590,9 +20627,16 @@ with tab2:
                     + _linha_card("Score Geral", r.get("score_geral"), "pts", "maior", "score_geral")
                     + _linha_card("Longo Prazo (LP)", r.get("score_lp"), "pts", "maior", "score_lp")
                     + _linha_card("Curto Prazo (CP)", r.get("score_cp"), "pts", "maior", "score_cp")
+                    + _linha_card("IFR (14d)", ifr_c, "num1", "neutro", "ifr_14", custom_val=ifr_txt_c)
+                    + _linha_card("Notícias (30d)", ns_val_c, "num1", "maior", "news_score", custom_val=nw_txt_c, ref_val_override=ref_nw_val, use_ref_override=True)
                     + _linha_card("DY 12m", r.get("dy_12m"), "pct2", "maior", "dy_12m")
+                    + _linha_card("DPA 12m", r.get("dpa_12m"), "rs", "maior", "dpa_12m")
+                    + _linha_card("DPA 6a", r.get("dpa_med_6a"), "rs", "maior", "dpa_med_6a")
+                    + _linha_card("DPA Proj.", r.get("dpa_proj"), "rs", "maior", "dpa_proj")
                     + _linha_card("P/L", r.get("pl"), "mult", "menor_pos", "pl")
                     + _linha_card("P/VP", r.get("pvp"), "mult", "menor_pos", "pvp")
+                    + _linha_card("LPA", r.get("lpa"), "rs", "maior", "lpa")
+                    + _linha_card("VPA", r.get("vpa"), "rs", "maior", "vpa")
                     + _linha_card("ROE", r.get("roe"), "pct1", "maior", "roe")
                     + _linha_card("ROIC", r.get("roic"), "pct1", "maior", "roic")
                     + _linha_card("Dív.Líq/EBITDA", r.get("div_liq_ebitda"), "mult", "menor", "div_liq_ebitda")

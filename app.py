@@ -13396,6 +13396,7 @@ def html_card_secao_carteira(
     investido: float = 0.0,
     modo_liquido: bool = True,
     bl: dict | None = None,
+    extra_centro_html: str = "",
 ) -> str:
     """Card recolhível de uma classe de ativo na carteira. Todas as seções usam este mesmo markup.
 
@@ -13521,6 +13522,7 @@ def html_card_secao_carteira(
         f"{bloco_valor_dif}"
         "</div>"
         "</div>"
+        f"{extra_centro_html}"
         "<div class='cart-sec-right'>"
         "<div class='cart-sec-stat'>"
         f"<span class='cart-sec-stat-lbl'>{html.escape(rotulo_qtd)}</span>"
@@ -23952,6 +23954,8 @@ with tab3:
                 ".cart-sec-cmp{display:flex;align-items:center;gap:16px;flex-wrap:wrap;border-left:1px solid rgba(148,163,184,0.22);padding-left:14px;margin-left:4px;}"
                 ".cart-sec-stat-l{display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-width:64px;}"
                 ".cart-sec-right{display:flex;align-items:center;gap:22px;flex-wrap:wrap;margin-left:auto;}"
+                ".cart-sec-mid{margin:0 auto;padding:5px 12px;border-radius:9px;background:rgba(59,130,246,0.08);border:1px solid rgba(59,130,246,0.24);font-size:11.5px;line-height:1.35;color:#cbd5e1;display:flex;flex-direction:column;gap:1px;}"
+                ".cart-sec-mid + .cart-sec-right{margin-left:0!important;}"
                 ".cart-sec-stat{display:flex;flex-direction:column;align-items:flex-end;gap:2px;min-width:64px;}"
                 ".cart-sec-stat-lbl{font-size:11px;color:rgba(203,213,225,0.68);line-height:1.15;white-space:nowrap;}"
                 ".cart-sec-stat-val{font-size:14.5px;font-weight:700;color:#f8fafc;line-height:1.2;white-space:nowrap;}"
@@ -24886,12 +24890,6 @@ with tab3:
                         "</tr>"
                     )
                 _cdi_real_rf = _cdi_real_carteira_rf(itens_tabela_rf, hoje_norm_dt, serie_cdi, cdi_aa)
-                _txt_cdi_real = ""
-                if _cdi_real_rf is not None:
-                    _r_real, _p_real = _cdi_real_rf
-                    _txt_cdi_real = f" &nbsp;|&nbsp; CDI real dos investimentos (bruto): <strong>{fmt_num(_r_real, 2)}% a.a.</strong>"
-                    if _p_real is not None:
-                        _txt_cdi_real += f" equivalente a <strong>{fmt_num(_p_real, 1)}% do CDI</strong>"
                 _n_venc30_rf = sum(
                     1 for _rf in itens_tabela_rf
                     if _rf.get("vencimento")
@@ -24899,14 +24897,36 @@ with tab3:
                     and (pd.to_datetime(_rf["vencimento"], errors="coerce").date() - hoje_norm_dt.date()).days <= 30
                 )
                 _alerta_venc_rod = (
-                    f" &nbsp;|&nbsp; <span style='color:#fbbf24;font-weight:700;'>⏳ {_n_venc30_rf} título(s) vencendo em ≤ 30 dias (ou vencido)</span>"
+                    f"<span style='color:#fbbf24;font-weight:700;'>⏳ {_n_venc30_rf} título(s) vencendo em ≤ 30 dias (ou vencido)</span>"
                     if _n_venc30_rf > 0
                     else ""
                 )
                 cdi_rodape_rf = (
-                    f"<div style='padding:8px 14px; font-size:11.5px; opacity:0.82; border-top:1px solid rgba(148,163,184,0.16);'>CDI atual (BCB): <strong>{fmt_num(cdi_aa, 2)}% a.a.</strong>{_txt_cdi_real}{_alerta_venc_rod}</div>"
-                    if cdi_aa
-                    else (f"<div style='padding:8px 14px; font-size:11.5px; opacity:0.82; border-top:1px solid rgba(148,163,184,0.16);'>{_alerta_venc_rod.lstrip(' &nbsp;|')}</div>" if _alerta_venc_rod else "")
+                    f"<div style='padding:8px 14px; font-size:11.5px; opacity:0.82; border-top:1px solid rgba(148,163,184,0.16);'>{_alerta_venc_rod}</div>"
+                    if _alerta_venc_rod
+                    else ""
+                )
+                _linhas_cdi_hdr = []
+                if cdi_aa:
+                    _linhas_cdi_hdr.append(
+                        f"<div>CDI atual (BCB): <strong style='color:#f8fafc;'>{fmt_num(cdi_aa, 2)}% a.a.</strong></div>"
+                    )
+                if _cdi_real_rf is not None:
+                    _r_real, _p_real = _cdi_real_rf
+                    _eq_cdi_txt = (
+                        f" equivalente a <strong style='color:#4ade80;'>{fmt_num(_p_real, 1)}% do CDI</strong>"
+                        if _p_real is not None
+                        else ""
+                    )
+                    _linhas_cdi_hdr.append(
+                        f"<div>CDI real dos investimentos (bruto): <strong style='color:#60a5fa;'>{fmt_num(_r_real, 2)}% a.a.</strong>{_eq_cdi_txt}</div>"
+                    )
+                cdi_hdr_rf_html = (
+                    "<div class='cart-sec-mid'>"
+                    + "".join(_linhas_cdi_hdr)
+                    + "</div>"
+                    if _linhas_cdi_hdr
+                    else ""
                 )
                 opcs_inst_rf = [("", "Todas as instituições")] + [(i_o, i_o) for i_o in sorted(insts_rf_disp, key=_norm_txt)]
                 if tem_sem_inst_rf:
@@ -24972,6 +24992,7 @@ with tab3:
                         "rent_bruto": ((total_bruto_rf / total_investido_rf) - 1.0) * 100.0 if total_investido_rf > 0 else 0.0,
                         "rent_liq": ((total_rf_liq_pleno / total_investido_rf) - 1.0) * 100.0 if total_investido_rf > 0 else 0.0,
                     },
+                    extra_centro_html=cdi_hdr_rf_html,
                 ),
                 unsafe_allow_html=True,
             )

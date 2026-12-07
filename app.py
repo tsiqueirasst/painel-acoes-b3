@@ -4538,7 +4538,9 @@ def _fetch_yf(ticker: str) -> tuple[str, dict]:
                 div_liq_ebitda_yf = div_liq_brl / ebitda_brl
             if fco_raw is not None and float(fco_raw) > 0:
                 fco_brl = float(fco_raw) * fx_atual_yf
-                div_liq_fco_yf = div_liq_brl / fco_brl
+                _dl_fco_cand = div_liq_brl / fco_brl
+                if abs(_dl_fco_cand) <= 30.0:
+                    div_liq_fco_yf = _dl_fco_cand
             if mktcap_yf is not None and float(mktcap_yf) > 0:
                 div_liq_mktcap_ratio = div_liq_brl / float(mktcap_yf)
         if fcf_raw is not None and mktcap_yf is not None and float(mktcap_yf) > 0:
@@ -8892,18 +8894,33 @@ def gerar_justificativa_detalhada(r: dict, modo: str = "score_geral") -> str:
             else:
                 frase_rent = "Rentabilidade em acompanhamento pelos múltiplos disponíveis"
 
-            if (not eh_banco_seg) and marg_liq is not None and marg_liq > 50.0:
+            _meb_diag = r.get("marg_ebit")
+            _ml_anom = bool(
+                (not eh_banco_seg)
+                and marg_liq is not None
+                and (marg_liq > 35.0 or (_meb_diag is not None and _meb_diag > 0.0 and marg_liq > _meb_diag * 1.15))
+            )
+            if (not eh_banco_seg) and marg_liq is not None and (marg_liq > 50.0 or (_ml_anom and (roic is None or roic <= 5.0))):
                 if roic is not None and roic >= 9.0:
                     frase_rent += f", ROIC de {fmt_num(roic, 1)}%"
-                frase_rent += f", porém com margem líquida atípica/elevada de {fmt_num(marg_liq, 1)}% (checar efeitos não recorrentes ou equivalência patrimonial)"
-            elif (not eh_banco_seg) and roic is not None and roic >= 12.0 and marg_liq is not None and marg_liq >= 10.0:
+                elif roic is not None and roic <= 5.0:
+                    frase_rent += f", ROIC comprimido de {fmt_num(roic, 1)}%"
+                frase_rent += f", porém com margem líquida elevada de {fmt_num(marg_liq, 1)}% (checar possíveis efeitos não recorrentes ou equivalência patrimonial)"
+            elif (not eh_banco_seg) and roic is not None and roic >= 12.0 and marg_liq is not None and marg_liq >= 10.0 and not _ml_anom:
                 frase_rent += f", ROIC de {fmt_num(roic, 1)}% e margem líquida saudável de {fmt_num(marg_liq, 1)}%"
             elif (not eh_banco_seg) and roic is not None and roic >= 9.0:
                 frase_rent += f" e ROIC operacional consistente de {fmt_num(roic, 1)}%"
             elif marg_liq is not None and marg_liq >= 10.0 and not (eh_banco_seg and marg_liq == 0.0):
-                frase_rent += f" e margem líquida saudável de {fmt_num(marg_liq, 1)}%"
+                if (not eh_banco_seg) and ((roic is not None and roic <= 5.0) or _ml_anom):
+                    if roic is not None and roic <= 5.0:
+                        frase_rent += f", ROIC de {fmt_num(roic, 1)}%"
+                    frase_rent += f" e margem líquida elevada de {fmt_num(marg_liq, 1)}% (checar recorrência)"
+                else:
+                    frase_rent += f" e margem líquida saudável de {fmt_num(marg_liq, 1)}%"
             elif marg_liq is not None and 0.0 < marg_liq < 5.0 and not eh_banco_seg:
                 frase_rent += f", porém com margem líquida mais apertada ({fmt_num(marg_liq, 1)}%)"
+            if (not eh_banco_seg) and r.get("ebit_com_equivalencia"):
+                frase_rent += " (Marg.EBIT acima da Marg.Bruta por equivalência patrimonial/receita regulada)"
 
             if (not eh_banco_seg):
                 if div_liq_ebitda is not None:
@@ -8944,13 +8961,21 @@ def gerar_justificativa_detalhada(r: dict, modo: str = "score_geral") -> str:
             frase_val += " (nota: cobertura de apenas 1 método independente, aplicando trava de confiança)"
         elif n_metodos == 2:
             frase_val += " (cobertura de 2 métodos independentes)"
+        if (avg_ms is not None and avg_ms >= 15.0) and (news_score <= -2.0 or news_resumo.startswith("🔴")):
+            frase_val += " (atenção: notícias recentes sinalizam deterioração/prejuízo que pode não estar refletida nos múltiplos de 12m)"
         partes.append(frase_val + ".")
 
         dy_rec_diag = float(detalhes.get("dy_recorrente") or 0.0)
+        _anos_hist_diag = int(r.get("anos_hist") or 0)
         if r.get("alertas"):
             partes.append(f"⚠️ Antes de decidir, confirme: {'; '.join(r['alertas'])}.")
         elif eh_value_trap:
             partes.append(f"DY de {fmt_num(dy_12m, 1)}% em 12 meses, que não compensa o risco apontado pela trava.")
+        elif _anos_hist_diag < MIN_ANOS_DIVIDENDOS and dy_12m >= 3.5:
+            partes.append(
+                f"DY de {fmt_num(dy_12m, 1)}% em 12 meses, porém com histórico curto de dividendos "
+                f"({_anos_hist_diag} {'ano' if _anos_hist_diag == 1 else 'anos'} < {MIN_ANOS_DIVIDENDOS} anos, sem confirmação de recorrência)."
+            )
         elif dy_rec_diag >= 6.0:
             partes.append(f"Excelente perfil para acúmulo e renda passiva com DY recorrente estimado de {fmt_num(dy_rec_diag, 1)}% (DY 12m total: {fmt_num(dy_12m, 1)}%).")
         elif dy_rec_diag >= 3.5 or dy_12m >= 3.5:
@@ -9091,8 +9116,15 @@ def gerar_justificativa_detalhada(r: dict, modo: str = "score_geral") -> str:
     if razao_vol is not None and razao_vol >= 1.25 and not detalhes.get("trava_vol_dist"):
         sinais_pos_cp.append(f"volume em aceleração ({fmt_num(razao_vol, 2)}x)")
 
-    if (not eh_value_trap) and score_lp >= 58.0 and (sinais_alerta_cp or detalhes.get("trava_ifr_mm200")):
-        mot_caut = sinais_alerta_cp if sinais_alerta_cp else [f"preço abaixo da MM200 ({dist_mm200:+.1f}%)" if dist_mm200 is not None else "tendência de curto prazo ainda frágil"]
+    if (not eh_value_trap) and score_lp >= 58.0 and (sinais_alerta_cp or detalhes.get("trava_ifr_mm200") or detalhes.get("trava_momento_cp") or detalhes.get("trava_vol_dist")):
+        if sinais_alerta_cp:
+            mot_caut = sinais_alerta_cp
+        elif detalhes.get("trava_momento_cp"):
+            mot_caut = ["trava de momento no curto prazo (cotação abaixo da MM50/MM200 ou recuo recente de 5d)"]
+        elif detalhes.get("trava_vol_dist"):
+            mot_caut = ["volume elevado em queda recente (trava de distribuição)"]
+        else:
+            mot_caut = [f"preço abaixo da MM200 ({dist_mm200:+.1f}%)" if dist_mm200 is not None else "tendência de curto prazo ainda frágil"]
         texto_fundamentos = f"{base_lp}, mas sinaliza cautela no curto prazo devido a {' e '.join(mot_caut)}."
     elif (
         sinais_pos_cp and (not sinais_alerta_cp) and score_cp >= 65.0 and (not detalhes.get("trava_ifr_mm200"))
@@ -9178,9 +9210,13 @@ def gerar_relatorio_auditoria_ia_v2(itens: list[dict], ctx: dict) -> str:
             if "lucro acima do resultado operacional" in str(al_txt):
                 out.append(("LUCRO_NAO_RECORRENTE", str(al_txt)))
                 break
+        if (not eh_bco) and r.get("ebit_com_equivalencia"):
+            out.append(("EBIT>BRUTA", f"Marg.EBIT ({_f(r.get('marg_ebit'), 1, '%')}) > Marg.Bruta ({_f(r.get('marg_bruta'), 1, '%')})"))
         dle = r.get("div_liq_ebitda")
         if (not eh_bco) and _ok_n(dle) and _num(dle) > 15.0:
-            out.append(("DIVIDA>15x", "Dív.Líq/EBITDA de " + _f(dle, 1, "x")))
+            _dbp_an = r.get("div_brut_patrim")
+            _obs_dle = " (EBITDA contábil distorcido; neutralizado no score)" if (_ok_n(_dbp_an) and _num(_dbp_an) <= 1.0) else ""
+            out.append(("DIVIDA>15x", "Dív.Líq/EBITDA de " + _f(dle, 1, "x") + _obs_dle))
         disp = _num(det.get("dispersao"), 1.0)
         if disp > 5.0:
             out.append(("DISPERSAO>5x", "métodos de preço justo divergem " + _f(disp, 1, "x")))
@@ -12019,9 +12055,12 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
             pts_pvp_m = _concava(max(0.0, 2.2 - pvp), 1.3, 2.5) if (pvp and pvp > 0) else 0.0
             pts_mult = min(12.0, pts_ev + pts_pl_m + pts_pvp_m)
     elif eh_properties_shopping:
-        pts_ev = _concava(max(0.0, 15.0 - ev_ebitda), 7.0, 6.0) if (ev_ebitda and ev_ebitda > 0) else 0.0
-        pts_pvp_m = _concava(max(0.0, 2.2 - pvp), 1.3, 6.0) if (pvp and pvp > 0) else 0.0
-        pts_mult = min(12.0, pts_ev + pts_pvp_m)
+        if ebitda_distorcido:
+            pts_mult = _concava(max(0.0, 2.2 - pvp), 1.3, 12.0) if (pvp and pvp > 0) else 0.0
+        else:
+            pts_ev = _concava(max(0.0, 15.0 - ev_ebitda), 7.0, 6.0) if (ev_ebitda and ev_ebitda > 0) else 0.0
+            pts_pvp_m = _concava(max(0.0, 2.2 - pvp), 1.3, 6.0) if (pvp and pvp > 0) else 0.0
+            pts_mult = min(12.0, pts_ev + pts_pvp_m)
     else:
         pts_pvp_m = (_concava(max(0.0, 2.6 - pvp), 1.4, 3.6) + (1.0 if pvp < 1.0 else 0.0)) if (pvp and pvp > 0) else 0.0
         pl_teto_g = 28.0 if eh_compounder else 20.0
@@ -17454,6 +17493,8 @@ def montar_item_completo(a: dict) -> dict:
     lpa = lpa_i10 if lpa_i10 is not None else (_lpa_f if _lpa_f is not None else yf_info.get("lpa_yf"))
     vpa = vpa_i10 if vpa_i10 is not None else (_vpa_f if _vpa_f is not None else yf_info.get("vpa_yf"))
     roe_yf_val = yf_info.get("roe_yf")
+    if roe_i10 is not None and abs(float(roe_i10)) > 100.0 and any(x is not None and abs(float(x)) <= 65.0 for x in (a.get("roe"), roe_yf_val)):
+        roe_i10 = None
     roe = _reconciliar_roe(roe_i10, a.get("roe"), roe_yf_val, lpa, vpa)
     roe_divergente_fontes = bool(
         roe_i10 is not None and a.get("roe") is not None
@@ -17484,9 +17525,18 @@ def montar_item_completo(a: dict) -> dict:
     if (vpa is not None and float(vpa) <= 0.0) or (lpa is not None and float(lpa) <= 0.0):
         if roe is not None and float(roe) > 0.0:
             roe = None
+    _roe_lv_bdr = (float(lpa) / float(vpa) * 100.0) if (lpa is not None and vpa is not None and float(vpa) > 0.0) else None
     if _eh_bdr_t and roe is not None and float(roe) > 60.0 and cot > 0 and vpa not in (None, 0) and (cot / float(vpa)) > 8.0:
-        roe = None  # paridade USD/BRL não validada entre LPA/VPA e cotação
-        roe_divergente_fontes = True
+        if _roe_lv_bdr is None or float(roe) > 100.0 or abs(float(roe) - _roe_lv_bdr) > 20.0:
+            roe = None  # paridade USD/BRL não validada entre LPA/VPA e cotação
+            roe_divergente_fontes = True
+    if _eh_bdr_t and roe is None and _roe_lv_bdr is not None and 0.0 < _roe_lv_bdr <= 100.0:
+        _pl_bdr_c = (cot / float(lpa)) if (cot > 0 and lpa and float(lpa) > 0) else a.get("pl")
+        _pvp_bdr_c = (cot / float(vpa)) if (cot > 0 and vpa and float(vpa) > 0) else a.get("pvp")
+        if _pl_bdr_c and _pvp_bdr_c and float(_pl_bdr_c) > 0 and float(_pvp_bdr_c) > 0:
+            _roe_mult_bdr = (float(_pvp_bdr_c) / float(_pl_bdr_c)) * 100.0
+            if abs(_roe_lv_bdr - _roe_mult_bdr) <= max(5.0, abs(_roe_lv_bdr) * 0.25):
+                roe = _roe_lv_bdr
     if roe is not None and abs(float(roe)) > 150.0:
         if (
             roe_yf_val is not None
@@ -17659,6 +17709,8 @@ def montar_item_completo(a: dict) -> dict:
         val_i10_k = i10_info.get(k_i10)
         if val_i10_k is not None:
             if k_base == "roic" and abs(float(val_i10_k)) > 80.0 and a.get("roic") is not None and abs(float(a["roic"])) <= 55.0:
+                continue
+            if k_base in ("marg_bruta", "marg_ebit", "marg_liq") and abs(float(val_i10_k)) > 100.0:
                 continue
             a_merged[k_base] = val_i10_k
     if a_merged.get("div_brut_patrim") is not None and float(a_merged["div_brut_patrim"]) < 0.0:

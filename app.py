@@ -834,6 +834,45 @@ def _fgts_no_mes(fgts_hist: dict[str, float], mes_ym: str, fgts_atual: float, me
     return 0.0
 
 
+_ARQ_FGTS_CARTAO_LOCAL = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".painel_fgts_cartao.json")
+
+
+def _salvar_fgts_cartao_local():
+    """Backup local (modo visitante / sem Gist): preserva FGTS, histórico e fatura entre recarregamentos."""
+    try:
+        dados = {
+            "valor_fgts": float(st.session_state.get("cart_valor_fgts", 0.0) or 0.0),
+            "fgts_historico": _normalizar_fgts_historico(st.session_state.get("fgts_historico")),
+            "valor_cartao": float(st.session_state.get("cart_valor_cartao", 0.0) or 0.0),
+        }
+        tmp = _ARQ_FGTS_CARTAO_LOCAL + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f_loc:
+            json.dump(dados, f_loc, ensure_ascii=False, indent=2)
+        os.replace(tmp, _ARQ_FGTS_CARTAO_LOCAL)
+    except Exception:
+        pass
+
+
+def _carregar_fgts_cartao_local():
+    try:
+        with open(_ARQ_FGTS_CARTAO_LOCAL, encoding="utf-8") as f_loc:
+            dados = json.load(f_loc)
+    except Exception:
+        return
+    mes_atual_ym = datetime.now(BRT).strftime("%Y-%m")
+    legado = float(dados.get("valor_fgts", 0.0) or 0.0)
+    hist = _normalizar_fgts_historico(dados.get("fgts_historico"))
+    if not hist and legado > 0.0:
+        hist[mes_atual_ym] = round(legado, 2)
+    val_eff = _resolver_fgts_atual(hist, mes_atual_ym, legado)
+    cartao = float(dados.get("valor_cartao", 0.0) or 0.0)
+    st.session_state["fgts_historico"] = hist
+    st.session_state["cart_valor_fgts"] = val_eff
+    st.session_state["cart_valor_cartao"] = cartao
+    st.session_state["input_fgts_manual"] = val_eff
+    st.session_state["input_cc_manual"] = cartao
+
+
 def carregar_dados_usuario_nuvem(email: str):
     if not gist_configurado() or not email:
         return
@@ -887,7 +926,10 @@ def carregar_dados_usuario_nuvem(email: str):
 
 def salvar_dados_usuario_nuvem():
     email = st.session_state.get("usuario_email")
-    if not gist_configurado() or not email:
+    if not email:
+        _salvar_fgts_cartao_local()
+        return
+    if not gist_configurado():
         return
     try:
         db, filename = ler_db_gist()
@@ -16830,6 +16872,17 @@ try:
             carregar_dados_usuario_nuvem(em_sso)
 except Exception:
     pass
+
+if not st.session_state.get("usuario_email"):
+    _auto_em = str(get_secret("AUTO_LOGIN_EMAIL", "") or "").strip().lower()
+    if _auto_em and gist_configurado():
+        st.session_state["usuario_email"] = _auto_em
+        st.session_state["metodo_auth"] = "auto"
+        if st.session_state.get("nuvem_carregada_para") != _auto_em:
+            carregar_dados_usuario_nuvem(_auto_em)
+    elif not st.session_state.get("_fgts_local_carregado"):
+        _carregar_fgts_cartao_local()
+        st.session_state["_fgts_local_carregado"] = True
 
 usuario_atual = st.session_state.get("usuario_email")
 

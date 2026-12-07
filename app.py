@@ -104,7 +104,7 @@ def _criar_estado_persistente(_v: int = 5) -> dict:
     """
     miss = object()
     limites = {
-        "yf": (600, 900), "yf_leve": (600, 900), "i10": (600, 900), "news": (450, 14400),
+        "yf": (600, 3600), "yf_leve": (600, 3600), "i10": (600, 3600), "news": (800, 14400),
         "fund_det": (60, 3600), "divs_cart": (40, 1800), "divs_at": (50, 1800),
         "cambio": (6, 86400), "setores_id": (50, 86400), "i10_chart": (25, 300),
         "ohlcv": (15, 180), "hist_fund": (12, 900), "selic": (8, 43200),
@@ -444,7 +444,10 @@ class _BackgroundLoader:
                 def _w_yf(tk_f: str, ev: threading.Event):
                     if ev.is_set():
                         return None
-                    res = _fetch_yf(tk_f)
+                    try:
+                        res = _fetch_yf(tk_f)
+                    except Exception:
+                        res = (tk_f, {})
                     return None if ev.is_set() else res
 
                 def _on_yf(res):
@@ -460,7 +463,10 @@ class _BackgroundLoader:
                 def _w_i10(tk_f: str, ev: threading.Event):
                     if ev.is_set():
                         return None
-                    res = _fetch_investidor10(tk_f)
+                    try:
+                        res = _fetch_investidor10(tk_f)
+                    except Exception:
+                        res = (tk_f, {})
                     return None if ev.is_set() else res
 
                 def _on_i10(res):
@@ -474,7 +480,12 @@ class _BackgroundLoader:
                 self._set_etapa("Notícias", self.n_nw)
 
                 def _w_nw(tk_f: str, ev: threading.Event):
-                    return _fetch_noticias_worker(tk_f, ev)
+                    if ev.is_set():
+                        return None
+                    try:
+                        return _fetch_noticias_worker(tk_f, ev)
+                    except Exception:
+                        return tk_f, _NoticiasIndisponiveis()
 
                 def _on_nw(res):
                     tk_r, itens_r = res
@@ -1109,16 +1120,27 @@ _NEWS_FRASES = (
 )
 
 
+_NEWS_PRE_OVERRIDE_REGEX = (
+    (re.compile(r"\b(?:perde|perdem|perdeu|retira|retiram|retirou|corta|cortam|cortou|suspende|suspendem|suspendeu|encerra|encerram|encerrou|rebaixa|rebaixam|rebaixou|tira|tiram|tirou|deixa\s+de\s+ter)\s+(?:\w+\s+){0,2}?(?:recomendacao(?:\s+de\s+compra)?|compra|grau\s+de\s+investimento|nota|rating)\b"), -2.5),
+    (re.compile(r"\b(?:afunda|afundam|afundou|desaba|desabam|desabou|tomba|tombam|tombou|despenca|despencam|despencou|derrete|derretem|derreteu)\s+(?:na\s+b3|em\s+ny|na\s+bolsa|apos|com)\b"), -2.2),
+    (re.compile(r"\b(?:sobe|subiu|salta|saltou|dispara|disparou|avanca|avancou)\s+\d+(?:[.,]\d+)?\s*%.*?\b(?:apos|com|sobre)\b.*?\b(?:acordo(?:\s+com\s+credores)?|reestruturacao(?:\s+de\s+divida)?|venda\b|jcp\b|dividendo\w*)\b"), 1.8),
+    (re.compile(r"\b(?:acerta\w*|fecha\w*|avanca\w*|assina\w*|conclui\w*|aprova\w*)\s+(?:\w+\s+){0,4}?(?:principios|acordo)\s+(?:para\s+|de\s+)?(?:reestruturacao(?:\s+de\s+divida)?|com\s+credores)\b"), 1.4),
+)
+
 _NEWS_POS_REGEX = (
-    (re.compile(r"\b(?:vence|vencem|arremata|arrematam|leva|levam|vitoria)\s+(?:o\s+|no\s+)?leilao\b"), 2.2),
+    (re.compile(r"\b(?:vence|vencem|venceu|arremata|arrematam|arrematou|leva|levam|levou|vitoria)\s+(?:o\s+|no\s+)?leilao\b"), 2.2),
+    (re.compile(r"\b(?:vence|vencem|venceu|vira\s+o\s+jogo|virou\s+o\s+jogo|vitoria\s+(?:na\s+justica|judicial)|decisao\s+judicial\s+favoravel|liminar\s+favoravel|ganho\s+de\s+causa|nega\s+reconhecimento\b.*?\bcontra)\b"), 2.2),
     (re.compile(r"\b(?:receita|contrato)\s+(?:anual\s+)?de\s+r\$\s*\d+"), 1.5),
-    (re.compile(r"\b(?:eleva|elevam|aumenta|aumentam|sobe|sobem|reitera|reiteram)\s+(?:os\s+|a\s+)?(?:precos?\s*alvos?|alvos?|estimativas?|projecoes?|aposta|recomendacao|compra)\b"), 1.8),
+    (re.compile(r"\b(?:eleva|elevam|elevou|aumenta|aumentam|aumentou|sobe|sobem|subiu|reitera|reiteram|reiterou)\s+(?:os?\s+|as?\s+)?(?:precos?\s*alvos?|alvos?|estimativas?|projecoes?|aposta|recomendacao|compra)\b"), 1.8),
+    (re.compile(r"\b(?:vai\s+comprar|compra|comprou|adquire|adquiriu|fecha\s+aquisicao)\b(?:\s+\w+){0,6}?\s+(?:por\s+r\$\s*\d+|\d+\s*%)"), 1.4),
+    (re.compile(r"\b(?:vende|vendeu|venda\s+de)\s+(?:\w+\s+){0,5}?(?:fatia|participacao|ativo|unidade)\b(?:\s+\w+){0,5}?\s+por\s+r\$\s*\d+"), 1.3),
+    (re.compile(r"\b(?:sobe|subiu|salta|saltou|dispara|disparou)\b(?:\s+\w+){0,5}?\b(?:apos|com)\s+(?:venda|acordo|jcp|dividendo\w*|provento\w*|balanco|resultado\w*|lucro\w*)\b"), 1.4),
     (re.compile(r"\bficam?\s+mais\s+atrativas?\b"), 1.5),
     (re.compile(r"\b(?:avancos?\s+operaciona(?:l|is)|melhora\s+operacional)\b"), 1.5),
     (re.compile(r"\b(?:entre\s+as\s+)?(?:preferidas|favoritas|top\s*picks?)\b"), 1.2),
     (re.compile(r"\bjuros\s+sobre\s+(?:o\s+)?capital(?:\s+proprio)?\b"), 1.2),
     (re.compile(r"\b(?:obtem|obteve|consegue|conseguiu|recebe|recebeu)\s+(?:a\s+|o\s+)?(?:aprovacao|autorizacao|licenca|aval)\b"), 1.5),
-    (re.compile(r"\b(?:aprova|aprovam|recebe\s+aval)\b(?:\s+\w+){0,4}\s+\b(?:cade|aquisicao|compra\s+de\s+controle)\b"), 1.6),
+    (re.compile(r"\b(?:aprova|aprovam|aprovou|recebe\s+aval)\b(?:\s+\w+){0,4}\s+\b(?:cade|aquisicao|compra\s+de\s+controle)\b"), 1.6),
     (re.compile(r"\b(?:adquire|adquiriu|incorpora|incorporou|assume\s+controle|compra\s+\d+\s*%)\b"), 1.0),
     (re.compile(r"\b(?:exerce|exercera)\s+opcao\s+de\s+(?:compra|venda)\b"), 1.0),
     (re.compile(r"\b(?:inaugura|entrega)\s+expansao\b"), 1.0),
@@ -1127,21 +1149,22 @@ _NEWS_POS_REGEX = (
 )
 _NEWS_NEG_REGEX = (
     (re.compile(r"\b(?:custos?|despesas?)(?:\s+e\s+despesas?)?\s+pressionam\b"), -1.8),
-    (re.compile(r"\b(?:enfrenta\s+venda\s+bilionaria|despeja|despacha\s+acoes|overhang|venda\s+de\s+participacao\s+relevante)\b"), -2.0),
+    (re.compile(r"\b(?:enfrenta\s+venda\s+bilionaria|despej(?:a|am|ar|ou)|despach(?:a|am|ar|ou)\s+acoes|overhang|venda\s+de\s+participacao\s+relevante)\b"), -2.0),
     (re.compile(r"\b(?:acende\s+alerta|recebem?\s+alertas?|hora\s+de\s+vender)\b"), -1.8),
-    (re.compile(r"\b(?:reduz|reduzem|corta|cortam|rebaixa|rebaixam)\s+(?:[a-z]{4}\d{1,2}|participacao|preco\s*alvo|recomendacao)\b"), -1.8),
-    (re.compile(r"\bsem\s+(?:o\s+)?ganho\s+extraordinario\b"), -1.2),
+    (re.compile(r"\b(?:reduz|reduzem|reduziu|corta|cortam|cortou|rebaixa|rebaixam|rebaixou)\s+(?:[a-z]{4}\d{1,2}|participacao|preco\s*alvo|recomendacao)\b"), -1.8),
+    (re.compile(r"\b(?:sem\s+(?:o\s+)?ganho\s+extraordinario|revela\s+desafios)\b"), -1.2),
+    (re.compile(r"\bsem\s+efeito\s+contabil\b(?!\s+(?:e|foi|fica|sobe|cresce|avanca)\s+de\s+\d+)"), -1.2),
     (re.compile(r"\b(?:mordomias|interferencia\s+politica|promete\s+tesourar)\b"), -1.2),
     (re.compile(r"\b(?:tira|tiram|retira|retiram|exclui|excluem|remove|removem)\b(?:\s+\w+){0,5}\s+\bda\s+carteira\b"), -1.6),
-    (re.compile(r"\b(?:despacha|despacham|desova|zera\s+posicao|reduz\w*\s+(?:participacao|fatia))\b"), -1.6),
+    (re.compile(r"\b(?:despach(?:a|am|ar|ou)|despej(?:a|am|ar|ou)|desova|desovou|zera\s+posicao|reduz\w*\s+(?:participacao|fatia))\b"), -1.6),
     (re.compile(r"\b(?:preco\s*alvo|alvo)\s+(?:cai\w*|recua\w*|desaba\w*|corta\w*|reduz\w*)\b"), -2.2),
     (re.compile(r"\b(?:alavancagem|divida)\s+(?:chega|sobe|salta|dispara|atinge)\s+(?:a\s+)?\d+(?:\s+\d+)?\s*x\b"), -1.5),
     (re.compile(r"(?:;\s*negativo\b|\bvisao\s+negativa\b|\bunderperform\b)"), -2.5),
 )
 
 _OPA_CONTROLE_PAT = re.compile(
-    r"\b(?:aprova|aprovam|recebe\s+aval|anuncia|anunciam|conclui|fecha)\b(?:\s+[\w\d%.,/-]+){0,8}\s+"
-    r"(?:venda\s+(?:de\s+\d+(?:[.,]\d+)?%?\s+do\s+capital|do\s+controle)|aquisicao\s+do\s+controle|\bopa\b|fechamento\s+de\s+capital|tag\s+along)"
+    r"\b(?:aprova|aprovam|aprovou|recebe\s+aval|anuncia|anunciam|anunciou|conclui|concluiu|fecha|fechou)\b(?:\s+[\w\d%.,/-]+){0,8}\s+"
+    r"(?:venda\s+(?:de\s+(?:[3-9]\d|100)(?:[.,]\d+)?%?\s+do\s+capital|do\s+controle)|aquisicao\s+do\s+controle|troca\s+de\s+controle|\bopa\b|fechamento\s+de\s+capital|tag\s+along)"
 )
 
 
@@ -1171,6 +1194,11 @@ def _pontuar_trecho_news(t_span: str) -> tuple[float, bool, bool]:
     if prej_encolhendo:
         sc -= 0.5
         tw = re.sub(prej_red_pat, " ", tw)
+
+    for pat_pre, pts_pre in _NEWS_PRE_OVERRIDE_REGEX:
+        if pat_pre.search(tw):
+            sc += pts_pre
+            tw = pat_pre.sub(" ", tw, count=1)
 
     for frase, pts in _NEWS_FRASES:
         if frase in tw:
@@ -1223,7 +1251,7 @@ def _pontuar_trecho_news(t_span: str) -> tuple[float, bool, bool]:
         if alvo is not None:
             peso, inv = _NEWS_SUBJ[toks[alvo]]
             usados.add(alvo)
-        elif abs(direcao) >= 2.5 and any(0 <= j < len(toks) and toks[j] in ("acao", "acoes", "papel", "papeis") for j in range(max(0, i - 3), min(len(toks), i + 4))):
+        elif abs(direcao) >= 2.5 and any(0 <= j < len(toks) and toks[j] in ("acao", "acoes", "papel", "papeis", "b3", "ny", "bolsa") for j in range(max(0, i - 3), min(len(toks), i + 4))):
             peso, inv, fator_prox = 0.75, False, 1.0
         else:
             peso, inv, fator_prox = 0.25, False, 1.0
@@ -1253,7 +1281,7 @@ def _classificar_sentimento_noticia(
             continue
         pn = _norm_txt(ps)
         if ps.endswith("?"):
-            if re.search(r"\b(?:alerta|alertas|eleva|corta|rebaixa|recomenda|alvo|banco|xp|btg|itau|safra|hora de vender)\b|\d+\s*%", pn):
+            if re.search(r"\b(?:alerta|alertas|eleva|corta|rebaixa|recomenda|alvo|banco|xp|btg|itau|safra|hora de vender|ganho extraordinario|efeito contabil|sem efeito|nao recorrente|despach|despej|vence|vitoria)\b|\d+\s*%", pn):
                 fatos.append(ps.rstrip("?"))
             continue
         if "vale a pena" in pn and not re.search(r"\b(?:ganho extraordinario|sem o? ?ganho|efeito contabil)\b|\d+\s*%", pn):
@@ -1304,7 +1332,16 @@ def _classificar_sentimento_noticia(
         p_pre, p_pos = re.split(r"\b(?:mas|porem|contudo|entretanto|todavia)\b", t_work, maxsplit=1)
         s_pre, pe1, pa1 = _pontuar_trecho_news(f" {p_pre.strip()} ")
         s_pos, pe2, pa2 = _pontuar_trecho_news(f" {p_pos.strip()} ")
-        score = bonus_cap + (0.25 * s_pre) + (0.75 * s_pos)
+        if abs(s_pos) < 0.8 and re.search(r"\b(?:alta|avanco|crescimento|melhora|sobe|subiu|cresce|cresceu)\b", p_pos) and re.search(r"\b(?:lucro|receita|ebitda|margem)\b", p_pre):
+            s_pos = max(s_pos, 1.2)
+        if abs(s_pos) < 0.05 and re.search(r"\b(?:historia\s+nao\s+termina|nao\s+termina\s+ai)\b", p_pos):
+            s_pos = -0.4
+        if (s_pre > 0 and s_pos > 0) or (s_pre < 0 and s_pos < 0):
+            score = bonus_cap + (0.55 * s_pre) + (0.75 * s_pos)
+        elif abs(s_pre) >= 1.5 and -0.6 <= s_pos <= 0.0:
+            score = bonus_cap + (0.60 * s_pre) + s_pos
+        else:
+            score = bonus_cap + (0.25 * s_pre) + (0.75 * s_pos)
         prej_encolhendo = pe1 or pe2
         tem_prej_abs = pa1 or pa2
     else:
@@ -1312,9 +1349,15 @@ def _classificar_sentimento_noticia(
         score = bonus_cap + s_main
 
     # Override explícito de casas de análise no final da manchete (ex: "; negativo (InvesTalk)")
-    if re.search(r";\s*negativo\b|\bvisao\s+negativa\b|\brecomendacao\s+de\s+venda\b|\bunderperform\b", t_orig_norm):
+    if re.search(
+        r";\s*negativo\b|\bvisao\s+negativa\b|\brecomendacao\s+de\s+venda\b|\bunderperform\b|"
+        r"\b(?:perde|retira|corta|suspende|encerra|rebaixa)\w*\s+(?:\w+\s+){0,2}?(?:recomendacao(?:\s+de\s+compra)?|compra)\b",
+        t_orig_norm,
+    ):
         score = min(score, -2.5)
-    elif re.search(r";\s*positivo\b|\bvisao\s+positiva\b|\brecomendacao\s+de\s+compra\b|\boutperform\b", t_orig_norm):
+    elif re.search(r";\s*positivo\b|\bvisao\s+positiva\b|\brecomendacao\s+de\s+compra\b|\boutperform\b", t_orig_norm) and not re.search(
+        r"\b(?:afunda|desaba|tomba|despenca|derrete)\b", t_orig_norm
+    ):
         score = max(score, 2.2)
 
     if re.search(r"\b(?:mesmo com|apesar d[eoa]s?)\b", t_work) and score > 0.0:
@@ -9262,6 +9305,15 @@ def gerar_relatorio_auditoria_ia_v2(itens: list[dict], ctx: dict) -> str:
         f"- Cobertura nos {n} ativos: Yahoo completo={cov_full} | Yahoo leve={cov_leve} | Yahoo ausente={cov_aus} | Investidor10={cov_i10} | Notícias OK={cov_news} | Notícias com falha={news_fail} | Notícias NÃO coletadas={news_nao_coletada} | Rankeados={n_rank}",
         f"- Cobertura por campo: {cov_campos_txt}",
         f"- Sem setor identificado ({len(sem_setor)}): " + (", ".join(sem_setor[:30]) + (" ..." if len(sem_setor) > 30 else "") if sem_setor else "nenhum"),
+        *(
+            [
+                f"- Não rankeados no filtro ({len(ctx['nao_rankeados_motivos'])}): "
+                + ", ".join(ctx["nao_rankeados_motivos"][:50])
+                + (f" ... (+{len(ctx['nao_rankeados_motivos']) - 50})" if len(ctx["nao_rankeados_motivos"]) > 50 else "")
+            ]
+            if ctx.get("nao_rankeados_motivos")
+            else []
+        ),
         "",
         "## 2. FILTROS ATIVOS E CONTEXTO",
         f"- Modo de Análise: {ctx.get('modo_ativo', 'Geral')}",
@@ -11753,6 +11805,7 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
     news_score = float(d.get("news_score") or 0.0)
     news_resumo = str(d.get("news_resumo") or "⚪ Neutro")
     news_tem_rj = bool(d.get("news_tem_rj", False)) or ("/ RJ" in news_resumo)
+    news_tem_opa = bool(d.get("news_tem_opa", False))
 
     # Transmissoras elétricas: prioriza FCO/EBITDA regulatório para endividamento
     div_liq_efetiva = div_liq_ebitda
@@ -11941,6 +11994,8 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
     split_susp = bool(d.get("split_suspeito"))
     if split_susp:
         alertas_graves.append("cotação divergente entre fontes (provável grupamento/desdobramento): múltiplos não confiáveis")
+    if news_tem_opa:
+        alertas_graves.append("possível troca de controle / OPA nas notícias recentes")
 
     # === 3) SCORE LONGO PRAZO (100 pts exatos, curvas côncavas): Val(45) + Rent(28) + Saúde(27) ===
     if eh_banco_seg:
@@ -12378,6 +12433,8 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         veredito = "🟠 Indeciso (Aguardar Estabilização Técnica)"
     elif score_lp < 50.0 and (not cp_indisponivel) and score_cp >= 70.0:
         veredito = "🟠 Indeciso (Rali Sem Fundamento)"
+    elif news_tem_opa:
+        veredito = "🟠 Indeciso (Troca de Controle / OPA)"
     elif news_score <= -4.0:
         veredito = "🟠 Indeciso (Pressão de Notícias Negativas)"
     elif alertas_graves and score_geral >= 50.0 and score_lp >= 50.0:
@@ -20237,6 +20294,21 @@ with tab1:
             resultados_tab = [r for r in resultados_tab if str(r.get("veredito", "")).startswith(ver_prefixos)]
 
         resultados_rankeados_tab = [r for r in resultados_tab if r.get("_rankeado")]
+        _sem_nw_aud = st.session_state.get("rankear_sem_news_tickers", set())
+        _nao_rank_motivos: list[str] = []
+        for _r_nr in resultados_tab:
+            if _r_nr.get("_rankeado"):
+                continue
+            _tk_nr = _r_nr["ticker"]
+            _m_nr: list[str] = []
+            if _tk_nr not in rankear_tickers:
+                _m_nr.append("fora do limite Exibir ao rankear")
+            else:
+                if _tk_nr not in dados_yf:
+                    _m_nr.append("Yahoo pendente/expirado")
+                if (_CACHE_NEWS.get(_tk_nr) is _CACHE_MISS) and (_tk_nr not in _sem_nw_aud):
+                    _m_nr.append("notícias pendentes/expiradas")
+            _nao_rank_motivos.append(f"{_tk_nr} ({', '.join(_m_nr) or 'pendente'})")
         itens_ia_aud = resultados_rankeados_tab if resultados_rankeados_tab else resultados_tab[:30]
         _job_rel = st.session_state.get("_bg_job")
         relatorio_ia_txt = gerar_relatorio_auditoria_ia_v2(
@@ -20251,6 +20323,7 @@ with tab1:
                 "universo_total": len(todos_ativos),
                 "filtrados_total": len(resultados_tab),
                 "rankeados_total": len(resultados_rankeados_tab),
+                "nao_rankeados_motivos": _nao_rank_motivos,
                 "bg_estado": st.session_state.get("bg_estado", "idle"),
                 "bg_snap": _job_rel.snapshot() if _job_rel is not None else None,
                 "yield_bazin": yield_bazin_din * 100.0,

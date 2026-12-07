@@ -912,6 +912,12 @@ def _eh_pagina_seo_ou_irrelevante(titulo: str, fonte: str = "", link: str = "") 
     if not t:
         return True
 
+    if re.match(r"^(?:rapidas|noticia da|agenda do dia|agenda da semana|giro do mercado|mercados nesta|o que mexe)\b", t):
+        return True
+    empresas_t = {tk[:4] for tk in re.findall(r"\b[A-Z]{4}\d{1,2}\b", (titulo or "").upper())}
+    if len(empresas_t) >= 3:
+        return True
+
     padroes_seo_exatos = (
         "resultados, dividendos", "dividendos, cotacao", "cotacao e indicadores",
         "cotacao, dividendos", "indicadores, dividendos", "cotacao, graficos",
@@ -1087,84 +1093,102 @@ _NEWS_FRASES = (
 )
 
 
-def _classificar_sentimento_noticia(titulo: str, fonte: str = "", link: str = "") -> tuple[str, str, float]:
-    if _eh_pagina_seo_ou_irrelevante(titulo, fonte=fonte, link=link):
-        return "🚫 SEO/Ficha", "seo", 0.0
+_NEWS_REGEX_EXTRA = (
+    (re.compile(r"\b(?:vence|vencem|arremata|arrematam|leva|levam|vitoria)\s+(?:no\s+|o\s+)?leilao\b"), 2.2),
+    (re.compile(r"\b(?:receita|contrato)\s+(?:anual\s+)?de\s+r\$\s*\d+"), 1.5),
+    (re.compile(r"\b(?:eleva|elevam|aumenta|aumentam|sobe|sobem)\s+(?:os\s+)?(?:precos?\s*alvos?|alvos?|estimativas?|projecoes?)\b"), 1.8),
+    (re.compile(r"\b(?:entre\s+as\s+)?(?:preferidas|favoritas|top\s*picks?)\b"), 1.2),
+    (re.compile(r"\bjuros\s+sobre\s+(?:o\s+)?capital(?:\s+proprio)?\b"), 1.2),
+    (re.compile(r"\b(?:obtem|obtiveram|consegue|conseguem|recebe|recebem)\s+(?:a\s+)?(?:aprovacao|autorizacao|licenca)\b"), 1.5),
+    (re.compile(r"\b(?:adquire|adquirem|incorpora|incorporam|assume\s+controle|compra\s+\d+%)\b"), 1.0),
+    (re.compile(r"\b(?:inaugura|inauguram|entrega|entregam)\s+expansao\b"), 1.0),
+    (re.compile(r"\b(?:tira|tiram|retira|retiram|exclui|excluem|remove|removem)\b(?:\s+\w+){0,6}?\s+da\s+carteira\b"), -1.6),
+    (re.compile(r"\b(?:despacha|despacham|desova|desovam|zera\s+posicao|reduz\s+(?:participacao|fatia))\b"), -1.6),
+    (re.compile(r"\b(?:preco\s*alvo|alvo)\s+(?:cai|caiu|recua|recuou|desaba|desabou|corta|reduz)\b"), -2.2),
+    (re.compile(r"\b(?:alavancagem|divida)\s+(?:chega|sobe|subiu|salta|saltou|dispara|atinge)\s+(?:a\s+)?\d+(?:[.,]\d+)?x\b"), -1.5),
+)
 
-    tit_orig = (titulo or "").strip()
-    tem_interrogacao = "?" in tit_orig
 
-    # 1) Descarta sentenças em forma de pergunta/opinião, mantendo os fatos da manchete
-    partes = re.split(r"(?<=\?)\s+|;\s+|\s+[-–|]\s+", tit_orig)
-    fatos = [p for p in partes if p.strip() and not p.strip().endswith("?") and "vale a pena" not in _norm_txt(p)]
-    if not fatos:
-        return "❓ Pergunta/Opinião", "neutro", 0.0
-    texto = " ".join(fatos)
+def _isolar_clausula_empresa(texto: str, rz_set: set[str] | None, al_set: set[str] | None) -> str:
+    """Quando uma manchete cita 2 empresas em cláusulas separadas, isola apenas a cláusula do ativo-alvo."""
+    if not rz_set and not al_set:
+        return texto
+    tks_all = [m[:4] for m in re.findall(r"\b[A-Z]{4}\d{1,2}\b", texto.upper())]
+    rz_alvo = {r.upper() for r in (rz_set or set())}
+    if len(set(tks_all)) != 2 or not (set(tks_all) & rz_alvo):
+        return texto
+    clausulas = re.split(r"\s+(?:e|;|\|)\s+", texto)
+    if len(clausulas) < 2:
+        return texto
+    mantidas = []
+    for cl in clausulas:
+        cl_up = cl.upper()
+        tks_cl = {m[:4] for m in re.findall(r"\b[A-Z]{4}\d{1,2}\b", cl_up)}
+        tem_alvo = bool(tks_cl & rz_alvo)
+        if not tem_alvo and al_set:
+            cl_norm = _norm_txt(cl)
+            tem_alvo = any(re.search(rf"\b{re.escape(al)}\b", cl_norm) for al in al_set)
+        tem_outro = bool(tks_cl - rz_alvo)
+        if tem_alvo or not tem_outro:
+            mantidas.append(cl)
+    return " ".join(mantidas) if mantidas else texto
 
-    empresas = {tk[:4] for tk in re.findall(r"\b[A-Z]{4}\d{1,2}\b", texto)}
-    if len(empresas) >= 3:
-        return "📰 Notícia", "neutro", 0.0
 
-    t = _norm_txt(texto)
-    t_work = f" {' '.join(re.sub(r'[^a-z0-9%$]+', ' ', t).split())} "
-
-    critico_kw = (
-        "recuperacao judicial", "pedido de falencia", "falencia", "fraude",
-        "calote", "default", "cvm investiga", "investigada pela cvm",
-        "investigacao da cvm", "pf investiga", "mpf investiga",
-        "rombo", "intervencao", "liquidacao extrajudicial", "recuperacao extrajudicial",
-    )
-    if any(k in t_work for k in critico_kw) and not _RJ_SAIDA.search(t_work):
-        return "🚨 Risco Crítico", "critico", -7.0
-    # OPA/oferta pública é evento societário de preço (não fundamento): não pontua como notícia positiva/negativa
-    if re.search(r"\bopa\b|oferta publica", t_work):
-        return "🏛️ Fato/Corporativo", "corporativo", 0.0
-    # Resumos de pregão, rankings de altas/baixas e spam de mercado não são fatos da empresa
-    if re.search(
-        r"maiores (?:altas|baixas)|giro semanal|analise de fechamento|resumo da semana|"
-        r"\bibovespa\b|\bibov\b|\bdolar\b|na bolsa hoje|nas acoes hoje|na abertura|"
-        r"\bfii\b|\bfiis\b|fundos? imobiliarios?|\bbitcoin\b|comparacao de pares|forum",
-        t_work,
-    ):
-        return "📰 Notícia", "neutro", 0.0
-
+def _pontuar_trecho_news(t_seg: str) -> tuple[float, bool]:
     score = 0.0
+    t_work = f" {' '.join(t_seg.split())} "
 
-    # 1.1) Redução de capital com restituição/distribuição aos acionistas é retorno de caixa (positivo)
+    # Pré-limpeza de expressões idiomáticas positivas/neutras que contêm termos negativos ("cai", "corte")
+    if re.search(r"\b(?:quanto|quando|dinheiro|dividendos?|proventos?|jcp|valor)\s+cai\s+na\s+conta\b", t_work):
+        score += 1.2
+        t_work = re.sub(r"\bcai\s+na\s+conta\b", " ", t_work)
+    t_work = re.sub(r"\bdata\s+de\s+corte\b|\bdata\s+com\b", " ", t_work)
+
+    prej_encolhendo = False
+    pat_red_prej = (
+        r"\bprejuizos?\b(?:\s+\w+){0,8}?\s+(?:cai|caiu|cairam|caem|queda|recua|recuou|reduz|reduziu|diminui|diminuiu|encolh\w*|menor)\b"
+        r"|\b(?:reduz\w*|corta\w*|diminu\w*|encolh\w*|menor)\s+(?:\w+\s+){0,3}prejuizos?\b"
+    )
+    if re.search(pat_red_prej, t_work):
+        prej_encolhendo = True
+        score += 0.8
+        t_work = re.sub(r"\b(?:prejuizos?|cai|caiu|cairam|caem|queda|recua|recuou|reduz\w*|corta\w*|diminu\w*|encolh\w*)\b", " ", t_work)
+
+    # Redução de capital com restituição/distribuição aos acionistas é retorno de caixa (positivo)
     if re.search(r"\breducao de capital\b", t_work) and re.search(r"\b(?:distribu|restitui|devolv|acionista|caixa cheio)\b", t_work):
         score += 1.2
         t_work = re.sub(r"\breducao\s+(?:de|do)\s+capital\b", " ", t_work)
 
-    # 2) Frases/eventos com peso próprio
+    # Frases/eventos com peso próprio
     for frase, pts in _NEWS_FRASES:
         if frase in t_work:
             score += pts
             t_work = t_work.replace(frase, " ")
 
-    # 2.1) Evento de provento com verbo no meio da frase (inclui R$/valores no meio) ou pagamento por ação
-    if re.search(r"\b(?:aprova|aprovam|anuncia|anunciam|declara|declaram|distribui|distribuem|paga|pagam|vai pagar|vao pagar|pagara|pode pagar|podem pagar)\b(?:\s+[\w$.,]+){0,7}?\s+(?:dividendos?|jcp|proventos|juros sobre capital)\b", t_work):
+    # Novos padrões regex estruturais
+    for pat_rx, pts_rx in _NEWS_REGEX_EXTRA:
+        if pat_rx.search(t_work):
+            score += pts_rx
+            t_work = pat_rx.sub(" ", t_work, count=1)
+
+    # Evento de provento com verbo no meio da frase ou pagamento por ação
+    if re.search(r"\b(?:aprova|aprovam|anuncia|anunciam|declara|declaram|distribui|distribuem|paga|pagam|vai pagar|vao pagar|pagara|pode pagar|podem pagar|confirma|confirmam)\b(?:\s+[\w$.,]+){0,7}?\s+(?:dividendos?|jcp|proventos|juros sobre (?:o )?capital)\b", t_work):
         score += 1.2
         t_work = re.sub(r"\b(?:dividendos?|jcp|proventos)\b", " ", t_work, count=1)
     elif re.search(r"\b(?:vai pagar|vao pagar|pagara|pode pagar|podem pagar|paga|pagam|distribui|distribuira)\b(?:\s+[\w$.,]+){0,6}?\s+(?:r\$\s*)?\d+(?:\s+\d+)?(?:\s*(?:bi|mi|mil))?\s+por acao\b", t_work):
         score += 1.2
 
-    # 2.2) Prejuízo declarado sem verbo de variação explícito (ignora redução/menor apenas quando modifica o próprio prejuízo)
+    # Prejuízo declarado sem verbo de variação explícito
     if (
-        re.search(r"\b(?:registra|registrou|teve|apresenta|apresentou|fecha|fechou|tem|reporta|reportou|amarga|amargou|acumula|acumulou|sofre|sofreu|apura|apurou|anota|anotou|marca|marcou)\s+(?:\w+\s+){0,3}prejuizo\b", t_work)
-        and not re.search(r"\b(?:encolh\w*|diminu\w*|reduz\w*|menor|recu\w*|sem)\s+(?:\w+\s+){0,2}prejuizo\b|\bprejuizo\s+(?:\w+\s+){0,2}(?:encolh|diminu|reduz|recu)", t_work)
+        re.search(r"\b(?:registra|registrou|teve|apresenta|apresentou|fecha|fechou|tem|reporta|reportou|amarga|amargou|acumula|acumulou|sofre|sofreu|apura|apurou|anota|anotou|marca|marcou)\s+(?:\w+\s+){0,3}prejuizos?\b", t_work)
+        and not prej_encolhendo
     ):
         score -= 2.6
-        t_work = re.sub(r"\bprejuizo\b", " ", t_work, count=1)
+        t_work = re.sub(r"\bprejuizos?\b", " ", t_work, count=1)
 
-    prej_encolhendo = bool(re.search(r"\bprejuizo\b(?:\s+\w+){0,5}\s+(?:encolh|diminu|reduz|recu)|\b(?:menor|reduz\w*|encolh\w*)\s+prejuizo\b", t_work))
-
-    # 3) Direção (subiu/caiu) aplicada ao assunto mais próximo (considera cláusula adversativa se positivo -> ressalva)
-    m_adv = re.search(r"\b(?:mas|porem|contudo|entretanto|todavia)\b", t_work)
-    idx_adv_tok = len(t_work[:m_adv.start()].split()) if m_adv else None
+    # Direção (subiu/caiu) aplicada ao assunto mais próximo
     toks = t_work.split()
     usados: set[int] = set()
-    score_dir_antes = 0.0
-    score_dir_depois = 0.0
     for i, w in enumerate(toks):
         if w not in _NEWS_DIR:
             continue
@@ -1190,24 +1214,80 @@ def _classificar_sentimento_noticia(titulo: str, fonte: str = "", link: str = ""
             peso, inv, fator_prox = 0.75, False, 1.0
         else:
             peso, inv, fator_prox = 0.25, False, 1.0
-        delta_d = direcao * peso * fator_prox * (-1.0 if inv else 1.0)
-        if idx_adv_tok is not None and i >= idx_adv_tok:
-            score_dir_depois += delta_d
-        else:
-            score_dir_antes += delta_d
-
-    if idx_adv_tok is not None and (score + score_dir_antes) > 0.0 and score_dir_depois < 0.0:
-        score = (score + score_dir_antes) * 0.50 + score_dir_depois * 1.25
-    else:
-        score += score_dir_antes + score_dir_depois
-    if re.search(r"\b(?:mesmo com|apesar d[eoa]s?)\b", t_work) and score > 0.0:
-        score *= 0.45
+        score += direcao * peso * fator_prox * (-1.0 if inv else 1.0)
 
     if abs(score) < 0.05 and re.search(r"\b(?:registra|registrou|teve|apresenta|apresentou|fecha|fechou|tem|reporta|reportou|lucra|lucrou)\s+(?:\w+\s+){0,3}lucro\b", t_work) and not re.search(r"\b(?:abaixo|frustra|decepciona|queda|cai|caiu|recua|recuou|menor|prejuizo)\b", t_work):
         score += 1.0
 
-    if prej_encolhendo and score > 0.8:
-        score = 0.8
+    return score, prej_encolhendo
+
+
+def _classificar_sentimento_noticia(
+    titulo: str,
+    fonte: str = "",
+    link: str = "",
+    rz_set: set[str] | None = None,
+    al_set: set[str] | None = None,
+) -> tuple[str, str, float]:
+    if _eh_pagina_seo_ou_irrelevante(titulo, fonte=fonte, link=link):
+        return "🚫 SEO/Ficha", "seo", 0.0
+
+    tit_orig = (titulo or "").strip()
+    tem_interrogacao = "?" in tit_orig
+
+    # 1) Descarta sentenças em forma de pergunta/opinião, mantendo os fatos da manchete
+    partes = re.split(r"(?<=\?)\s+|;\s+|\s+[-–|]\s+", tit_orig)
+    fatos = [p for p in partes if p.strip() and not p.strip().endswith("?") and "vale a pena" not in _norm_txt(p)]
+    if not fatos:
+        return "❓ Pergunta/Opinião", "neutro", 0.0
+    texto = _isolar_clausula_empresa(" ".join(fatos), rz_set, al_set)
+
+    empresas = {tk[:4] for tk in re.findall(r"\b[A-Z]{4}\d{1,2}\b", texto.upper())}
+    if len(empresas) >= 3:
+        return "📰 Notícia", "neutro", 0.0
+
+    t = _norm_txt(texto)
+    t_work = f" {' '.join(re.sub(r'[^a-z0-9%$]+', ' ', t).split())} "
+
+    critico_kw = (
+        "recuperacao judicial", "pedido de falencia", "falencia", "fraude",
+        "calote", "default", "cvm investiga", "investigada pela cvm",
+        "investigacao da cvm", "pf investiga", "mpf investiga",
+        "rombo", "intervencao", "liquidacao extrajudicial", "recuperacao extrajudicial",
+    )
+    if any(k in t_work for k in critico_kw) and not _RJ_SAIDA.search(t_work):
+        return "🚨 Risco Crítico", "critico", -7.0
+    if re.search(r"\bopa\b|oferta publica", t_work):
+        return "🏛️ Fato/Corporativo", "corporativo", 0.0
+    if re.search(
+        r"maiores (?:altas|baixas)|giro semanal|analise de fechamento|resumo da semana|"
+        r"\bibovespa\b|\bibov\b|\bdolar\b|na bolsa hoje|nas acoes hoje|na abertura|"
+        r"\bfii\b|\bfiis\b|fundos? imobiliarios?|\bbitcoin\b|comparacao de pares|forum",
+        t_work,
+    ):
+        return "📰 Notícia", "neutro", 0.0
+
+    # 2) Cláusulas adversativas (25% pré-conectivo / 75% pós-conectivo)
+    m_adv = re.search(r"\b(?:mas|porem|contudo|entretanto|todavia)\b", t_work)
+    if m_adv:
+        pre_txt = t_work[:m_adv.start()]
+        pos_txt = t_work[m_adv.end():]
+        s_pre, pj_pre = _pontuar_trecho_news(pre_txt)
+        s_pos, pj_pos = _pontuar_trecho_news(pos_txt)
+        prej_encolhendo = pj_pre or pj_pos
+        if abs(s_pre) >= 0.05 and abs(s_pos) >= 0.05:
+            score = (0.25 * s_pre) + (0.75 * s_pos)
+        elif abs(s_pos) >= 0.05:
+            score = 0.75 * s_pos
+        else:
+            score = s_pre
+    else:
+        score, prej_encolhendo = _pontuar_trecho_news(t_work)
+
+    if re.search(r"\b(?:mesmo com|apesar d[eoa]s?)\b", t_work) and score > 0.0:
+        score *= 0.45
+    if prej_encolhendo and score > 0.9:
+        score = 0.9
 
     if abs(score) < 0.05:
         corp_kw = (
@@ -1228,9 +1308,9 @@ def _classificar_sentimento_noticia(titulo: str, fonte: str = "", link: str = ""
     pct_max = max(pcts) if pcts else 0.0
     score *= 1.5 if pct_max >= 30.0 else (1.25 if pct_max >= 15.0 else (1.1 if pct_max >= 8.0 else 1.0))
 
-    # 5) Ajustes de contexto: múltiplas empresas, especulação, efeito contábil/ajustado e perguntas
+    # 5) Ajustes de contexto
     if len(empresas) == 2:
-        score *= 0.8
+        score *= 0.85
     if tem_interrogacao:
         score *= 0.6
     if re.search(r"\b(?:pode|podem|poderia|poderiam|devera|deverao)\b", t_work):
@@ -1258,7 +1338,25 @@ def _classificar_sentimento_noticia(titulo: str, fonte: str = "", link: str = ""
         return "🔴 Negativo", "negativo", s_final
     return "🟠 Levemente Negativo", "negativo", s_final
 
-def analisar_sentimento_noticias(itens: list[dict], agora_ts: float | None = None) -> dict:
+
+def _tema_canonico_noticia(t_norm: str) -> str:
+    if re.search(r"\b(?:[1-4]t\d{2}|trimestre|balanco|resultado|lucro|prejuizo|ebitda|receita)\b", t_norm):
+        return "BALANCO"
+    if re.search(r"\b(?:preco[- ]alvo|alvo|recomendacao|rating|upgrade|downgrade|rebaixa|eleva|corta|carteira|preferidas|favoritas|top pick)\b", t_norm):
+        return "RATING_BANCO"
+    if re.search(r"\b(?:dividendo|provento|jcp|juros sobre (?:o )?capital|payout)\b", t_norm):
+        return "PROVENTOS"
+    if re.search(r"\b(?:leilao|aquisicao|adquire|fusao|recompra|venda|compra)\b", t_norm):
+        return "CORPORATIVO"
+    return "GERAL"
+
+
+def analisar_sentimento_noticias(
+    itens: list[dict],
+    agora_ts: float | None = None,
+    rz_set: set[str] | None = None,
+    al_set: set[str] | None = None,
+) -> dict:
     if not itens:
         return {
             "news_score": 0.0,
@@ -1274,7 +1372,7 @@ def analisar_sentimento_noticias(itens: list[dict], agora_ts: float | None = Non
     limite_30d = agora - (30 * 86400)
     limite_7d = agora - (7 * 86400)
 
-    # Lista de eventos: [ts_mais_antigo, set_tokens, set_nums, best_pts_abs_signed, fator_trim_usado]
+    # Lista de clusters semânticos: [ts_min, set_tokens, set_nums, lista_pts, fator_trim_max, tema_canonico]
     eventos_vistos: list[list] = []
     _stop_ev = {
         "para", "como", "sobre", "apos", "mais", "acao", "acoes", "trimestre",
@@ -1297,7 +1395,6 @@ def analisar_sentimento_noticias(itens: list[dict], agora_ts: float | None = Non
     top_pos = None
     best_pos_key = (-1.0, 0.0)
 
-    # Ordena do mais antigo para o mais recente para que a data original do evento defina a janela de 7d
     itens_30d_ord = sorted(
         [it for it in itens if float(it.get("ts") or 0.0) >= limite_30d],
         key=lambda x: float(x.get("ts") or 0.0),
@@ -1323,12 +1420,15 @@ def analisar_sentimento_noticias(itens: list[dict], agora_ts: float | None = Non
         if ts >= limite_7d:
             qtd_7d += 1
 
-        t_norm = _norm_txt(titulo)
-        _, cat, saldo_manchete = _classificar_sentimento_noticia(titulo, fonte=fonte, link=link)
+        t_norm = re.sub(r"\bj\.?\s*p\.?\s*morgan\b", "jpmorgan", _norm_txt(titulo))
+        _, cat, saldo_manchete = _classificar_sentimento_noticia(
+            titulo, fonte=fonte, link=link, rz_set=rz_set, al_set=al_set
+        )
         pts = float(saldo_manchete)
 
         impacto = abs(pts) * peso_tempo
         if abs(pts) > 0.0:
+            tema_c = _tema_canonico_noticia(t_norm)
             toks_ev = {
                 w for w in re.findall(r"[a-z]{4,}|[1-4]t2\d", t_norm)
                 if w not in _stop_ev and not re.match(r"^[a-z]{4}\d", w)
@@ -1336,25 +1436,26 @@ def analisar_sentimento_noticias(itens: list[dict], agora_ts: float | None = Non
             nums_ev = {n for n in re.findall(r"\d+(?:[.,]\d+)?%?", t_norm) if len(n) >= 3 or "%" in n}
             mesmo_ev = False
             for ev in eventos_vistos:
-                ts_ev, set_ev, set_nm, best_pts_ev, f_tr_ev = ev
-                if abs(ts - ts_ev) <= 1814400.0 and ((pts > 0) == (best_pts_ev > 0)):
+                ts_ev, set_ev, set_nm, pts_list, f_tr_ev, ev_tema = ev
+                pts_ref = pts_list[0]
+                if ((pts > 0) == (pts_ref > 0)):
+                    mesmo_tema_jan = (tema_c != "GERAL" and tema_c == ev_tema and abs(ts - ts_ev) <= 10 * 86400.0)
                     uniao_t = len(toks_ev | set_ev)
                     jacc_t = (len(toks_ev & set_ev) / uniao_t) if uniao_t > 0 else 0.0
-                    if (
-                        len(toks_ev & set_ev) >= 2
-                        or jacc_t >= 0.30
-                        or bool(nums_ev & set_nm)
-                    ):
+                    mesmo_token_21d = (
+                        abs(ts - ts_ev) <= 1814400.0
+                        and (len(toks_ev & set_ev) >= 2 or jacc_t >= 0.30 or bool(nums_ev & set_nm))
+                    )
+                    if mesmo_tema_jan or mesmo_token_21d:
                         mesmo_ev = True
                         ev[0] = min(ts_ev, ts)
                         ev[1] = set_ev | toks_ev
                         ev[2] = set_nm | nums_ev
-                        if abs(pts) > abs(best_pts_ev):
-                            ev[3] = pts
-                            ev[4] = max(f_tr_ev, fator_trim)
+                        pts_list.append(pts)
+                        ev[4] = max(f_tr_ev, fator_trim)
                         break
             if not mesmo_ev:
-                eventos_vistos.append([ts, toks_ev, nums_ev, pts, fator_trim])
+                eventos_vistos.append([ts, toks_ev, nums_ev, [pts], fator_trim, tema_c])
         if _titulo_sinaliza_rj(t_norm):
             tem_rj = True
         if cat in ("critico", "negativo") and saldo_manchete < 0.0:
@@ -1384,15 +1485,18 @@ def analisar_sentimento_noticias(itens: list[dict], agora_ts: float | None = Non
                     "data_str": it.get("data_str", ""),
                     "link": link,
                 }
-            if any(k in t_norm for k in ("dividendo", "jcp", "juros sobre capital", "provento")):
+            if any(k in t_norm for k in ("dividendo", "jcp", "juros sobre capital", "juros sobre o capital", "provento")):
                 tem_provento = True
-            if any(k in t_norm for k in ("lucro", "resultado", "supera", "recorde", "reverte prejuizo")):
+            if any(k in t_norm for k in ("lucro", "resultado", "supera", "recorde", "reverte prejuizo", "leilao")):
                 tem_balanco_pos = True
 
-    contribs_news = [
-        ev_pts * (2.0 if ev_ts >= limite_7d else 1.0) * ev_ft
-        for ev_ts, _, _, ev_pts, ev_ft in eventos_vistos
-    ]
+    contribs_news = []
+    for ev_ts, _, _, pts_list, ev_ft, _ in eventos_vistos:
+        pts_ord = sorted(pts_list)
+        m_i = len(pts_ord) // 2
+        ev_med_pts = pts_ord[m_i] if (len(pts_ord) % 2 == 1) else ((pts_ord[m_i - 1] + pts_ord[m_i]) / 2.0)
+        contribs_news.append(ev_med_pts * (2.0 if ev_ts >= limite_7d else 1.0) * ev_ft)
+
     pos_c = sorted([c for c in contribs_news if c > 0.0], reverse=True)
     neg_c = sorted([-c for c in contribs_news if c < 0.0], reverse=True)
     soma_pts = sum(c * (0.7 ** i) for i, c in enumerate(pos_c)) - sum(c * (0.7 ** i) for i, c in enumerate(neg_c))
@@ -1590,7 +1694,7 @@ def _fetch_noticias_worker(ticker: str, cancel_ev: threading.Event | None = None
                         dt_str = dt_obj.astimezone(BRT).strftime("%d/%m/%Y %H:%M")
                     except Exception:
                         dt_str = pub
-                tag, cat, pts_s = _classificar_sentimento_noticia(titulo, fonte=fonte, link=link)
+                tag, cat, pts_s = _classificar_sentimento_noticia(titulo, fonte=fonte, link=link, rz_set=rz_set, al_set=al_set)
                 fator_trim = _fator_idade_trimestre_noticia(titulo, agora_ts=agora)
                 if fator_trim <= 0.0:
                     tag = "⏳ Trimestre Antigo"
@@ -2021,7 +2125,7 @@ def _ler_sentimento_noticias_cache_lote(tickers_tuple: tuple[str, ...]) -> dict[
             if not _titulo_pertence_empresa(tit_orig, rz_set, al_set):
                 continue
             tag_n, cat_n, pts_n = _classificar_sentimento_noticia(
-                tit_orig, fonte=it.get("fonte", ""), link=it.get("link", "")
+                tit_orig, fonte=it.get("fonte", ""), link=it.get("link", ""), rz_set=rz_set, al_set=al_set
             )
             if _fator_idade_trimestre_noticia(tit_orig, agora_ts=agora_ts) <= 0.0:
                 tag_n = "⏳ Trimestre Antigo"
@@ -2034,7 +2138,7 @@ def _ler_sentimento_noticias_cache_lote(tickers_tuple: tuple[str, ...]) -> dict[
                 "saldo_manchete": pts_n,
             }
         itens_emp = _selecionar_noticias(list(vistos_tit.values()), MAX_NOTICIAS_ATIVO, agora_ts)
-        analise = analisar_sentimento_noticias(itens_emp, agora_ts=agora_ts)
+        analise = analisar_sentimento_noticias(itens_emp, agora_ts=agora_ts, rz_set=rz_set, al_set=al_set)
         if not ok_emp.get(emp_k) and falhou_emp.get(emp_k):
             analise = {**analise, "news_resumo": "⚠️ Notícias indisponíveis", "indisponivel": True}
         analise_emp[emp_k] = (analise, itens_emp)
@@ -17016,15 +17120,43 @@ def montar_item_completo(a: dict) -> dict:
     )
     graham = calcular_graham(lpa_val, vpa, roe, eh_ciclica)
 
+    roic_m = a_merged.get("roic")
+    cresc_r_m = a_merged.get("cresc_rec_5a")
+    dbp_m = a_merged.get("div_brut_patrim")
+    eh_compounder = bool(
+        (not eh_banco_seg)
+        and (not eh_ciclica)
+        and (not eh_utilities)
+        and roe is not None and float(roe) >= 18.0
+        and roic_m is not None and float(roic_m) >= 15.0
+        and cresc_r_m is not None and float(cresc_r_m) >= 10.0
+        and (dbp_m is None or float(dbp_m) <= 1.0)
+    )
+
     # Método C: Múltiplo Justo Operacional Setorial
     pt_mult_justo = None
-    if eh_banco_seg:
+    if eh_fin_asset_light:
+        if lpa_val is not None and float(lpa_val) > 0:
+            cresc_f = float(cresc_lucro_5a) if cresc_lucro_5a is not None else (float(cresc_r_m) * 0.6 if cresc_r_m is not None else 5.0)
+            cresc_f = max(-5.0, min(15.0, cresc_f))
+            roe_f = float(roe) if roe is not None else 15.0
+            pl_justo_fal = max(7.0, min(18.0, 9.0 + 0.22 * min(max(0.0, roe_f), 35.0) + 0.25 * cresc_f))
+            pt_mult_justo = float(lpa_val) * pl_justo_fal
+        elif vpa is not None and float(vpa) > 0:
+            pvp_justo_gordon = max(0.40, min(2.00, (float(roe) - 5.0) / 9.0)) if roe is not None else 1.0
+            pt_mult_justo = float(vpa) * pvp_justo_gordon
+    elif eh_banco_seg:
         if vpa is not None and float(vpa) > 0:
             pvp_justo_gordon = max(0.40, min(2.00, (float(roe) - 5.0) / 9.0)) if roe is not None else 1.0
             pt_mult_justo = float(vpa) * pvp_justo_gordon
-    elif trilha_t in ("CONCESSOES_UTILITIES", "COMMODITIES_CICLICAS"):
+    elif trilha_t in ("CONCESSOES_UTILITIES", "COMMODITIES_CICLICAS") or (eh_properties and ev_eb_val is not None and float(ev_eb_val) > 0):
         if cot > 0 and ev_eb_val is not None and float(ev_eb_val) > 0:
-            mult_alvo = (9.0 if eh_transmissora else 7.0) if eh_utilities else 4.5
+            if eh_properties:
+                mult_alvo = 10.0
+            elif eh_utilities:
+                mult_alvo = 9.0 if eh_transmissora else 7.0
+            else:
+                mult_alvo = 4.5
             div_liq_acao = None
             if div_liq_mkt_ratio is not None:
                 cand_div = cot * float(div_liq_mkt_ratio)
@@ -17048,25 +17180,31 @@ def montar_item_completo(a: dict) -> dict:
                 pt_mult_justo = cot * (mult_alvo / float(ev_eb_val))
         if pt_mult_justo is None and lpa_val is not None and float(lpa_val) > 0:
             f_roe_uc = max(0.50, min(1.0, float(roe) / 14.0)) if roe is not None else 1.0
-            pl_alvo_uc = (10.0 if eh_utilities else 7.0) * f_roe_uc
+            pl_alvo_uc = (10.0 if eh_utilities else (12.0 if eh_properties else 7.0)) * f_roe_uc
             pt_mult_justo = float(lpa_val) * pl_alvo_uc
     else:
         if lpa_val is not None and float(lpa_val) > 0:
-            if cresc_lucro_5a is not None:
-                cresc_peg = float(cresc_lucro_5a)
-            elif a_merged.get("cresc_rec_5a") is not None:
-                cresc_peg = float(a_merged["cresc_rec_5a"]) * 0.6  # CAGR nominal de receita: desconta inflação
+            if eh_compounder:
+                cresc_cmp = float(cresc_lucro_5a) if cresc_lucro_5a is not None else (float(cresc_r_m) * 0.7 if cresc_r_m is not None else 10.0)
+                cresc_cmp = max(0.0, min(20.0, cresc_cmp))
+                pl_justo_cmp = min(28.0, 8.5 + 0.35 * min(float(roe), 35.0) + 0.45 * cresc_cmp)
+                pt_mult_justo = float(lpa_val) * pl_justo_cmp
             else:
-                cresc_peg = 5.0
-            # Crescimento extremo de lucro (base deprimida) não pode inflar o P/L justo
-            cresc_peg = max(-10.0, min(15.0, float(cresc_peg)))
-            f_roe_pl = max(0.50, min(1.0, float(roe) / 14.0)) if roe is not None else 1.0
-            if trilha_t == "REAL_ESTATE":
-                teto_pl_justo = 8.0 if "constru" in _norm_txt(setor_oficial_t) else 12.0
-            else:
-                teto_pl_justo = 14.0
-            pl_justo_peg = max(5.0, min(teto_pl_justo, (8.0 + (0.5 * cresc_peg)) * f_roe_pl))
-            pt_mult_justo = float(lpa_val) * pl_justo_peg
+                if cresc_lucro_5a is not None:
+                    cresc_peg = float(cresc_lucro_5a)
+                elif cresc_r_m is not None:
+                    cresc_peg = float(cresc_r_m) * 0.6  # CAGR nominal de receita: desconta inflação
+                else:
+                    cresc_peg = 5.0
+                # Crescimento extremo de lucro (base deprimida) não pode inflar o P/L justo
+                cresc_peg = max(-10.0, min(15.0, float(cresc_peg)))
+                f_roe_pl = max(0.50, min(1.0, float(roe) / 14.0)) if roe is not None else 1.0
+                if trilha_t == "REAL_ESTATE":
+                    teto_pl_justo = 8.0 if "constru" in _norm_txt(setor_oficial_t) else 12.0
+                else:
+                    teto_pl_justo = 14.0
+                pl_justo_peg = max(5.0, min(teto_pl_justo, (8.0 + (0.5 * cresc_peg)) * f_roe_pl))
+                pt_mult_justo = float(lpa_val) * pl_justo_peg
 
     ret_30d_a = yf_info.get("ret_30d_pct")
     forca_rel_ibov_30d = (
@@ -17081,6 +17219,7 @@ def montar_item_completo(a: dict) -> dict:
         "trilha": trilha_t, "eh_banco_seg": eh_banco_seg, "eh_utilities": eh_utilities,
         "eh_ciclica": eh_ciclica, "eh_transmissora": eh_transmissora,
         "eh_properties": eh_properties, "eh_fin_asset_light": eh_fin_asset_light,
+        "eh_compounder": eh_compounder,
         "pl": pl, "pvp": pvp, "lpa": lpa, "vpa": vpa, "roe": roe,
         "split_suspeito": split_suspeito,
         "marg_bruta": marg_bruta,

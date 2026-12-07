@@ -4383,27 +4383,41 @@ def _fetch_yf(ticker: str) -> tuple[str, dict]:
         earn_g_raw = info.get("earningsGrowth")
         gross_m_raw = info.get("grossMargins")
 
-        # Fallback em demonstrações financeiras do Yahoo quando tk.info omitir dívida/caixa/EBITDA/FCF
+        def _sum_ttm_q(df_q: pd.DataFrame | None, cands: list[str]) -> float | None:
+            if df_q is None or df_q.empty:
+                return None
+            cols_q = sorted(list(df_q.columns), key=lambda c: pd.to_datetime(c))[-4:]
+            vals_q = [v for c in cols_q if (v := _pick_row(df_q, cands, c)) is not None]
+            if len(vals_q) == 4:
+                return float(sum(vals_q))
+            if len(vals_q) == 3:
+                return float(sum(vals_q)) * (4.0 / 3.0)
+            return None
+
+        # Fallback em demonstrações anuais e trimestrais (TTM) do Yahoo
         if any(v is None for v in (tot_debt_raw, tot_cash_raw, ebitda_raw, fco_raw, fcf_raw)):
-            try:
-                bal_yf = tk.balance_sheet
-                if bal_yf is not None and not bal_yf.empty:
-                    col_b0 = sorted(list(bal_yf.columns), key=lambda c: pd.to_datetime(c))[-1]
-                    if tot_debt_raw is None:
-                        tot_debt_raw = _pick_row(bal_yf, ["Total Debt"], col_b0)
+            for bal_src in ("balance_sheet", "quarterly_balance_sheet"):
+                if tot_debt_raw is not None and tot_cash_raw is not None:
+                    break
+                try:
+                    bal_yf = getattr(tk, bal_src)
+                    if bal_yf is not None and not bal_yf.empty:
+                        col_b0 = sorted(list(bal_yf.columns), key=lambda c: pd.to_datetime(c))[-1]
                         if tot_debt_raw is None:
-                            d_cp_y = _pick_row(bal_yf, ["Current Debt And Capital Lease Obligation", "Current Debt"], col_b0)
-                            d_lp_y = _pick_row(bal_yf, ["Long Term Debt And Capital Lease Obligation", "Long Term Debt"], col_b0)
-                            if d_cp_y is not None or d_lp_y is not None:
-                                tot_debt_raw = (d_cp_y or 0.0) + (d_lp_y or 0.0)
-                    if tot_cash_raw is None:
-                        tot_cash_raw = _pick_row(
-                            bal_yf,
-                            ["Cash Cash Equivalents And Short Term Investments", "Cash And Cash Equivalents", "Cash Financial"],
-                            col_b0,
-                        )
-            except Exception:
-                pass
+                            tot_debt_raw = _pick_row(bal_yf, ["Total Debt"], col_b0)
+                            if tot_debt_raw is None:
+                                d_cp_y = _pick_row(bal_yf, ["Current Debt And Capital Lease Obligation", "Current Debt"], col_b0)
+                                d_lp_y = _pick_row(bal_yf, ["Long Term Debt And Capital Lease Obligation", "Long Term Debt"], col_b0)
+                                if d_cp_y is not None or d_lp_y is not None:
+                                    tot_debt_raw = (d_cp_y or 0.0) + (d_lp_y or 0.0)
+                        if tot_cash_raw is None:
+                            tot_cash_raw = _pick_row(
+                                bal_yf,
+                                ["Cash Cash Equivalents And Short Term Investments", "Cash And Cash Equivalents", "Cash Financial"],
+                                col_b0,
+                            )
+                except Exception:
+                    pass
 
             if ebitda_raw is None:
                 try:
@@ -4418,22 +4432,52 @@ def _fetch_yf(ticker: str) -> tuple[str, dict]:
                                 ebitda_raw = ebit_y + abs(dep_y)
                 except Exception:
                     pass
+                if ebitda_raw is None:
+                    try:
+                        qfin_yf = tk.quarterly_financials
+                        ebitda_raw = _sum_ttm_q(qfin_yf, ["EBITDA", "Normalized EBITDA"])
+                        if ebitda_raw is None:
+                            eb_q = _sum_ttm_q(qfin_yf, ["EBIT", "Operating Income"])
+                            dp_q = _sum_ttm_q(qfin_yf, ["Reconciled Depreciation", "Depreciation And Amortization"])
+                            if eb_q is not None and dp_q is not None:
+                                ebitda_raw = eb_q + abs(dp_q)
+                    except Exception:
+                        pass
 
+            _fco_cands = [
+                "Operating Cash Flow", "Cash Flow From Continuing Operating Activities",
+                "Net Cash Provided By Operating Activities", "Total Cash From Operating Activities",
+            ]
+            _capex_cands = ["Capital Expenditure", "Purchase Of PPE", "Capital Expenditures"]
             if fco_raw is None or fcf_raw is None:
                 try:
-                    cf_yf = tk.cashflow
-                    if cf_yf is not None and not cf_yf.empty:
-                        col_c0 = sorted(list(cf_yf.columns), key=lambda c: pd.to_datetime(c))[-1]
+                    qcf_yf = tk.quarterly_cashflow
+                    if qcf_yf is not None and not qcf_yf.empty:
                         if fco_raw is None:
-                            fco_raw = _pick_row(cf_yf, ["Operating Cash Flow", "Cash Flow From Continuing Operating Activities"], col_c0)
+                            fco_raw = _sum_ttm_q(qcf_yf, _fco_cands)
                         if fcf_raw is None:
-                            fcf_raw = _pick_row(cf_yf, ["Free Cash Flow"], col_c0)
+                            fcf_raw = _sum_ttm_q(qcf_yf, ["Free Cash Flow"])
                             if fcf_raw is None and fco_raw is not None:
-                                capex_y = _pick_row(cf_yf, ["Capital Expenditure", "Purchase Of PPE"], col_c0)
-                                if capex_y is not None:
-                                    fcf_raw = float(fco_raw) - abs(float(capex_y))
+                                capex_q = _sum_ttm_q(qcf_yf, _capex_cands)
+                                if capex_q is not None:
+                                    fcf_raw = float(fco_raw) - abs(float(capex_q))
                 except Exception:
                     pass
+                if fco_raw is None or fcf_raw is None:
+                    try:
+                        cf_yf = tk.cashflow
+                        if cf_yf is not None and not cf_yf.empty:
+                            col_c0 = sorted(list(cf_yf.columns), key=lambda c: pd.to_datetime(c))[-1]
+                            if fco_raw is None:
+                                fco_raw = _pick_row(cf_yf, _fco_cands, col_c0)
+                            if fcf_raw is None:
+                                fcf_raw = _pick_row(cf_yf, ["Free Cash Flow"], col_c0)
+                                if fcf_raw is None and fco_raw is not None:
+                                    capex_y = _pick_row(cf_yf, _capex_cands, col_c0)
+                                    if capex_y is not None:
+                                        fcf_raw = float(fco_raw) - abs(float(capex_y))
+                    except Exception:
+                        pass
 
         div_liq_ebitda_yf = None
         div_liq_fco_yf = None
@@ -4493,6 +4537,19 @@ def _fetch_yf(ticker: str) -> tuple[str, dict]:
         anos_divs_consec = 0
         meses_dividendos: list[int] = []
 
+        dist_max_52s_adj_pct = dist_max_52s_pct
+        if dist_max_52s_pct is not None and dist_max_52s_pct <= -25.0 and cot_yf:
+            try:
+                _h_adj_52 = tk.history(period="1y", interval="1d", auto_adjust=True)
+                if _h_adj_52 is not None and not _h_adj_52.empty and "Close" in _h_adj_52.columns:
+                    _c_adj_52 = _h_adj_52["Close"].dropna()
+                    if not _c_adj_52.empty:
+                        _max_adj_52 = float(_h_adj_52["High"].dropna().max()) if "High" in _h_adj_52.columns else float(_c_adj_52.max())
+                        if _max_adj_52 > 0:
+                            dist_max_52s_adj_pct = ((float(cot_yf) / _max_adj_52) - 1.0) * 100.0
+            except Exception:
+                pass
+
         if divs is not None and not divs.empty:
             divs.index = pd.to_datetime(divs.index).tz_localize(None)
             hoje = pd.Timestamp.now().tz_localize(None)
@@ -4506,8 +4563,12 @@ def _fetch_yf(ticker: str) -> tuple[str, dict]:
                 ano_min_div = int(por_ano.index.min())
                 serie_anos = sorted([float(por_ano.get(a, 0.0)) for a in anos_validos_5a if a >= ano_min_div])
                 if len(serie_anos) >= 3:
-                    aparados = serie_anos[1:-1]
-                    dpa_med_6a = float(sum(aparados) / len(aparados))
+                    med_5a = float(pd.Series(serie_anos).median())
+                    if max(serie_anos) > 2.2 * med_5a:
+                        dpa_med_6a = med_5a
+                    else:
+                        aparados = serie_anos[1:-1]
+                        dpa_med_6a = float(sum(aparados) / len(aparados))
                 elif serie_anos:
                     dpa_med_6a = float(sum(serie_anos) / len(serie_anos))
                 else:
@@ -4565,6 +4626,7 @@ def _fetch_yf(ticker: str) -> tuple[str, dict]:
             "dist_mm50_pct": float(dist_mm50_pct) if dist_mm50_pct is not None else None,
             "dist_mm200_pct": float(dist_mm200_pct) if dist_mm200_pct is not None else None,
             "dist_max_52s_pct": float(dist_max_52s_pct) if dist_max_52s_pct is not None else None,
+            "dist_max_52s_adj_pct": float(dist_max_52s_adj_pct) if dist_max_52s_adj_pct is not None else None,
             "razao_volume": float(razao_volume) if razao_volume is not None else None,
         }
     except Exception:
@@ -17047,8 +17109,9 @@ def _ler_cache_lote(cache: _BoundedTTLCache, chaves: list[str]) -> dict:
 
 
 def _reconciliar_roe(roe_i10, roe_fund, roe_yf, lpa, vpa):
-    """Escolhe o ROE mais coerente com LPA/VPA quando as fontes divergem.
-    Sem conflito, mantém a prioridade Investidor10 > Fundamentus > Yahoo."""
+    """Escolhe o ROE mais coerente com LPA/VPA quando as fontes divergem e rejeita valores extremos (>100%) do I10 se outra fonte estiver normal."""
+    if roe_i10 is not None and abs(float(roe_i10)) > 100.0 and any(x is not None and abs(float(x)) <= 65.0 for x in (roe_fund, roe_yf)):
+        roe_i10 = None
     cands = [float(v) for v in (roe_i10, roe_fund, roe_yf) if v is not None]
     if not cands:
         return None
@@ -17056,7 +17119,7 @@ def _reconciliar_roe(roe_i10, roe_fund, roe_yf, lpa, vpa):
         return cands[0]
     if max(cands) - min(cands) <= 8.0 and (min(cands) > 0) == (max(cands) > 0):
         return cands[0]
-    plausiveis = [v for v in cands if abs(v) <= 150.0]
+    plausiveis = [v for v in cands if abs(v) <= 100.0]
     if plausiveis:
         cands = plausiveis
     if lpa is not None and float(lpa) != 0.0:
@@ -17173,22 +17236,31 @@ def montar_item_completo(a: dict) -> dict:
     vpa_i10 = i10_info.get("vpa_i10")
     roe_i10 = i10_info.get("roe_i10")
     dy_i10 = i10_info.get("dy_i10")
-    # LPA/VPA do Investidor10 muito distantes do Fundamentus indicam dado quebrado (unidade/ações): descarta
+    # Reconciliação estrita (1,6x) de LPA/VPA entre I10 e Fundamentus + proteção BDR (32/33/34/35)
+    _eh_bdr_t = t.endswith(("32", "33", "34", "35"))
     _lpa_f = a.get("lpa")
-    if lpa_i10 is not None and _lpa_f not in (None, 0) and float(lpa_i10) * float(_lpa_f) > 0:
-        _r_lpa = float(lpa_i10) / float(_lpa_f)
-        if _r_lpa > 3.0 or _r_lpa < (1.0 / 3.0):
-            lpa_i10 = None
     _vpa_f = a.get("vpa")
-    if vpa_i10 is not None and _vpa_f not in (None, 0) and float(vpa_i10) * float(_vpa_f) > 0:
-        _r_vpa = float(vpa_i10) / float(_vpa_f)
-        if _r_vpa > 3.0 or _r_vpa < (1.0 / 3.0):
+    if lpa_i10 is not None and _lpa_f not in (None, 0):
+        _r_lpa = abs(float(lpa_i10) / float(_lpa_f))
+        if (float(lpa_i10) * float(_lpa_f) <= 0) or _r_lpa > 1.6 or _r_lpa < (1.0 / 1.6):
+            lpa_i10 = None
+    if vpa_i10 is not None and _vpa_f not in (None, 0):
+        _r_vpa = abs(float(vpa_i10) / float(_vpa_f))
+        if (float(vpa_i10) * float(_vpa_f) <= 0) or _r_vpa > 1.6 or _r_vpa < (1.0 / 1.6):
             vpa_i10 = None
+    if _eh_bdr_t and cot > 0 and _vpa_f not in (None, 0) and vpa_i10 not in (None, 0):
+        if (cot / float(vpa_i10)) > 10.0 and (cot / float(_vpa_f)) <= 8.0:
+            vpa_i10 = None
+            lpa_i10 = None
 
-    lpa = lpa_i10 if lpa_i10 is not None else (a.get("lpa") if a.get("lpa") is not None else yf_info.get("lpa_yf"))
-    vpa = vpa_i10 if vpa_i10 is not None else (a.get("vpa") if a.get("vpa") is not None else yf_info.get("vpa_yf"))
+    lpa = lpa_i10 if lpa_i10 is not None else (_lpa_f if _lpa_f is not None else yf_info.get("lpa_yf"))
+    vpa = vpa_i10 if vpa_i10 is not None else (_vpa_f if _vpa_f is not None else yf_info.get("vpa_yf"))
     roe_yf_val = yf_info.get("roe_yf")
     roe = _reconciliar_roe(roe_i10, a.get("roe"), roe_yf_val, lpa, vpa)
+    roe_divergente_fontes = bool(
+        roe_i10 is not None and a.get("roe") is not None
+        and (abs(float(roe_i10) - float(a["roe"])) > 10.0 or (float(roe_i10) * float(a["roe"]) < 0))
+    )
     # Guarda contra duplo negativo (-Lucro / -PL > 0) e ROE explosivo com patrimônio mínimo
     if (vpa is not None and float(vpa) <= 0.0) or (lpa is not None and float(lpa) <= 0.0):
         if roe is not None and float(roe) > 0.0:
@@ -17270,10 +17342,19 @@ def montar_item_completo(a: dict) -> dict:
                 dpa_med_6a = float(ref_dpa6) * (cot / ref_cot)
 
     trilha_div_chk = mapear_trilha(mapa_setores_ativos.get(t, "") or mapa_fin_seg.get(t, ""), ticker=t)
-    dpa_base = min(float(dpa_12m), float(dpa_med_6a) * 1.25) if (dpa_12m and dpa_12m > 0 and dpa_med_6a and dpa_med_6a > 0) else float(dpa_12m or 0.0)
-    # Dividendo sustentável não passa do lucro por ação (cíclicas ficam de fora: LPA pode estar deprimido no ciclo)
-    if lpa is not None and float(lpa) > 0.0 and dpa_base > float(lpa) and trilha_div_chk != "COMMODITIES_CICLICAS":
-        dpa_base = float(lpa)
+    dpa_base = min(float(dpa_12m), float(dpa_med_6a) * 1.15) if (dpa_12m and dpa_12m > 0 and dpa_med_6a and dpa_med_6a > 0) else float(dpa_12m or 0.0)
+    # Expurgo de lucro não recorrente (Marg.Líq > 80% fora de bancos) antes de travar dividendo sustentável
+    _ml_div_chk = i10_info.get("marg_liq_i10") if i10_info.get("marg_liq_i10") is not None else a.get("marg_liq")
+    _lpa_sust = (
+        float(lpa) * min(1.0, 60.0 / float(_ml_div_chk))
+        if (lpa is not None and float(lpa) > 0.0 and trilha_div_chk != "FINANCEIRO" and _ml_div_chk is not None and float(_ml_div_chk) > 80.0)
+        else lpa
+    )
+    if _lpa_sust is not None and float(_lpa_sust) > 0.0 and trilha_div_chk != "COMMODITIES_CICLICAS":
+        if (dpa_12m and float(dpa_12m) > float(_lpa_sust)) or (_ml_div_chk is not None and float(_ml_div_chk) > 80.0):
+            dpa_base = min(dpa_base, float(_lpa_sust) * 0.85)
+        elif dpa_base > float(_lpa_sust):
+            dpa_base = float(_lpa_sust)
 
     dy_ref_proj = dy_12m if dy_12m > 0 else dy_fund
     dpa_ref_proj = dpa_base if dpa_base > 0 else (dpa_12m if dpa_12m > 0 else dpa_confiavel)
@@ -17325,8 +17406,11 @@ def montar_item_completo(a: dict) -> dict:
         ("cresc_lucro_5a", "cresc_lucro_5a_i10"),
         ("div_liq_ebitda", "div_liq_ebitda_i10"),
     ):
-        if i10_info.get(k_i10) is not None:
-            a_merged[k_base] = i10_info[k_i10]
+        val_i10_k = i10_info.get(k_i10)
+        if val_i10_k is not None:
+            if k_base == "roic" and abs(float(val_i10_k)) > 80.0 and a.get("roic") is not None and abs(float(a["roic"])) <= 55.0:
+                continue
+            a_merged[k_base] = val_i10_k
     if a_merged.get("div_brut_patrim") is not None and float(a_merged["div_brut_patrim"]) < 0.0:
         a_merged["div_brut_patrim"] = 0.0 if (vpa is not None and float(vpa) > 0.0) else None
 
@@ -17375,15 +17459,25 @@ def montar_item_completo(a: dict) -> dict:
         and roe is not None and float(roe) >= 18.0
         and (_roic_mt is not None and float(_roic_mt) >= 15.0)
         and (_cr_mt is not None and float(_cr_mt) >= 10.0)
-        and (_dbp_mt is None or float(_dbp_mt) <= 1.0)
+        and (cresc_lucro_5a is not None and float(cresc_lucro_5a) >= 10.0)
+        and (ml_val_chk is not None and float(ml_val_chk) >= 8.0)
+        and (_dbp_mt is not None and float(_dbp_mt) <= 1.0)
+        and (div_liq_ebitda is None or float(div_liq_ebitda) <= 2.0)
+    )
+    ebit_com_equivalencia = bool(
+        a_merged.get("marg_ebit") is not None and marg_bruta is not None
+        and float(a_merged["marg_ebit"]) > float(marg_bruta) * 1.02
     )
 
     graham = calcular_graham(lpa_val, vpa, roe, eh_ciclica)
     pt_compounder = None
     if eh_compounder and lpa_val is not None and float(lpa_val) > 0.0:
-        _cresc_cp_m = float(cresc_lucro_5a) if cresc_lucro_5a is not None else float(_cr_mt or 10.0)
-        _pl_comp = max(12.0, min(28.0, 8.5 + 0.35 * min(float(roe), 35.0) + 0.45 * min(max(0.0, _cresc_cp_m), 20.0)))
+        _roe_mod_cp = min(float(roe), 28.0)
+        _g_mod_cp = min(max(0.0, float(cresc_lucro_5a)), 15.0)
+        _pl_comp = max(12.0, min(24.0, 8.5 + 0.30 * _roe_mod_cp + 0.40 * _g_mod_cp))
         pt_compounder = float(lpa_val) * _pl_comp
+        if graham is not None and float(graham) > 0 and cot > 0:
+            pt_compounder = min(pt_compounder, 2.0 * max(float(graham), cot))
     pt_pvp_ciclico = None
     if eh_ciclica and vpa is not None and float(vpa) > 0.0:
         _roe_cic_ref = max(float(roe or 0.0), float(_roic_mt or 0.0), 6.0)
@@ -17416,12 +17510,12 @@ def montar_item_completo(a: dict) -> dict:
             return cot * (mult_alvo_ev / float(ev_eb_val))
         return None
 
-    # Método C: Múltiplo Justo Operacional Setorial
+    # Método C: Múltiplo Justo Operacional Setorial (com teto de sanidade por trilha)
     pt_mult_justo = None
     if eh_banco_seg:
         if eh_fin_asset_light and lpa_val is not None and float(lpa_val) > 0:
             _cresc_fal = float(cresc_lucro_5a) if cresc_lucro_5a is not None else float(_cr_mt or 5.0)
-            _pl_fal = max(7.0, min(18.0, 8.0 + 0.12 * min(float(roe or 15.0), 40.0) + 0.25 * max(-5.0, min(15.0, _cresc_fal))))
+            _pl_fal = max(7.0, min(18.0, 8.0 + 0.12 * min(float(roe or 15.0), 28.0) + 0.25 * max(-5.0, min(15.0, _cresc_fal))))
             pt_mult_justo = float(lpa_val) * _pl_fal
         elif vpa is not None and float(vpa) > 0:
             pvp_justo_gordon = max(0.40, min(2.00, (float(roe) - 5.0) / 9.0)) if roe is not None else 1.0
@@ -17434,12 +17528,18 @@ def montar_item_completo(a: dict) -> dict:
             pl_alvo_uc = (10.0 if eh_utilities else 7.0) * f_roe_uc
             pt_mult_justo = float(lpa_val) * pl_alvo_uc
     elif eh_properties_shopping:
-        pt_mult_justo = _calc_pt_ev_ebitda(10.0)
-        if pt_mult_justo is None and vpa is not None and float(vpa) > 0:
-            pt_mult_justo = float(vpa) * 0.85
+        # Properties com EBITDA distorcido não usa EV/EBITDA
+        if div_liq_ebitda is not None and float(div_liq_ebitda) > 4.5 and _dbp_mt is not None and float(_dbp_mt) < 0.8:
+            pt_mult_justo = float(vpa) * 0.85 if (vpa is not None and float(vpa) > 0) else None
+        else:
+            pt_mult_justo = _calc_pt_ev_ebitda(10.0)
+            if pt_mult_justo is None and vpa is not None and float(vpa) > 0:
+                pt_mult_justo = float(vpa) * 0.85
     elif eh_compounder:
-        mult_comp_ev = min(22.0, 8.0 + 0.35 * min(float(_roic_mt), 30.0))
+        mult_comp_ev = min(12.0, 8.0 + 0.16 * min(float(_roic_mt), 25.0))
         pt_mult_justo = _calc_pt_ev_ebitda(mult_comp_ev)
+        if pt_mult_justo is not None and lpa_val is not None and float(lpa_val) > 0.0:
+            pt_mult_justo = min(pt_mult_justo, 24.0 * float(lpa_val))
         if pt_mult_justo is None and pt_compounder is not None:
             pt_mult_justo = float(pt_compounder) * 0.92
     else:
@@ -17447,10 +17547,9 @@ def montar_item_completo(a: dict) -> dict:
             if cresc_lucro_5a is not None:
                 cresc_peg = float(cresc_lucro_5a)
             elif a_merged.get("cresc_rec_5a") is not None:
-                cresc_peg = float(a_merged["cresc_rec_5a"]) * 0.6  # CAGR nominal de receita: desconta inflação
+                cresc_peg = float(a_merged["cresc_rec_5a"]) * 0.6
             else:
                 cresc_peg = 5.0
-            # Crescimento extremo de lucro (base deprimida) não pode inflar o P/L justo
             cresc_peg = max(-10.0, min(15.0, float(cresc_peg)))
             f_roe_pl = max(0.50, min(1.0, float(roe) / 14.0)) if roe is not None else 1.0
             if trilha_t == "REAL_ESTATE":
@@ -17506,6 +17605,9 @@ def montar_item_completo(a: dict) -> dict:
         "dist_mm50_pct": yf_info.get("dist_mm50_pct"),
         "dist_mm200_pct": yf_info.get("dist_mm200_pct"),
         "dist_max_52s_pct": yf_info.get("dist_max_52s_pct"),
+        "dist_max_52s_adj_pct": yf_info.get("dist_max_52s_adj_pct"),
+        "roe_divergente_fontes": roe_divergente_fontes,
+        "ebit_com_equivalencia": ebit_com_equivalencia,
         "razao_volume": yf_info.get("razao_volume"),
         "anos_divs_consec": yf_info.get("anos_divs_consec", 0),
         "meses_dividendos": yf_info.get("meses_dividendos", []),

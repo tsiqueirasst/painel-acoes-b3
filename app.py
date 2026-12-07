@@ -1399,7 +1399,7 @@ def _classificar_sentimento_noticia(
 
     if len(empresas) == 2:
         score *= 0.8
-    if tem_interrogacao and not re.search(r"\b(?:alerta|alertas|eleva|corta|rebaixa|hora de vender)\b", t_orig_norm):
+    if tem_interrogacao and not re.search(r"\b(?:alerta|alertas|eleva|corta|rebaixa|hora de vender)\b", t):
         score *= 0.6
     if re.search(r"\b(?:pode|podem|poderia|poderiam|devera|deverao)\b", t_work):
         score *= 0.6

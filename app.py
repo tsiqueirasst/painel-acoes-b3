@@ -9323,15 +9323,15 @@ def gerar_relatorio_auditoria_ia_v2(itens: list[dict], ctx: dict) -> str:
         f"- Filtro de vereditos: {', '.join(ctx.get('vereditos') or []) or 'Todos'}",
         f"- Busca código/tabela: {ctx.get('busca') or 'Nenhuma'}",
         "",
-        "## 3. METODOLOGIA, FÓRMULAS E REGRAS VIGENTES (modelo v5.0)",
-        "- Score Geral = 0,80 × LP + 0,20 × CP (ajuste gradual até ×0,95 se cot/MM200 ≤ 0,88; limite `Geral ≤ LP + interp(LP, 55→8, 60→20)`; se ValueTrap: `Geral ≤ LP`; se sem cobertura técnica: `Geral ≤ 0,90×LP`). Tetos contínuos por selo (`_teto_suave`): Crítico 45, Esticado 64, Regular Acima do Justo 64..74,5, Regular Sem Cobertura 69,5, Indeciso 71, Bom com MS < -5% 74..82.",
+        "## 3. METODOLOGIA, FÓRMULAS E REGRAS VIGENTES (modelo v5.1)",
+        "- Score Geral = 0,80 × LP + 0,20 × CP (limite `Geral ≤ LP + interp(LP, 55→8, 60→20)`; se ValueTrap: `Geral ≤ LP`; se sem cobertura técnica: `Geral ≤ 0,90×LP`). Tetos contínuos por selo (`_teto_suave`): Crítico 45, Esticado 64, Regular Acima do Justo 64..74,5, Regular Sem Cobertura 69,5, Indeciso 71; em `🔵 Bom`: mapeamento linear estritamente monotônico `[60, 95] → [60, 77,9]`.",
         "- LP (0–100 exato, sem compressão 15/35 e sem NewsLP): Valuation 45 [MS 0–26 × confiança + Múltiplos 12 (curva côncava) × fROE + Div/FCF 7] + Rentabilidade 28 (curvas côncavas por trilha) + Saúde 27 (curvas côncavas; teto 20,5/27 se Dív.Líq/EBITDA=N/D). Identidade auditável: `LP = round(lp_pos_teto × FatorAlerta × FatorCobertura × FatorLiquidez × FatorQueda52s, 1)`.",
-        "- Tripé de Valuation por perfil: Cíclicas usam EV/EBITDA normalizado + P/VP ajustado por ROE/ROIC + Bazin (teto 1,5× Bazin só no pico ROE ≥ 14%); Compounders (ROE≥18%, ROIC≥15%, Cresc≥10%, Dív/PL≤1,0) usam P/L Justo ROE+Crescimento + EV/EBITDA Justo sem Bazin (se payout<45%/DY<4%) e sem Graham-VPA; Financeiro Asset-Light usa P/L Justo Setorial; VPA≤0 ou RJ zera preço justo.",
-        "- Rentabilidade (28 pts) e Saúde (27 pts) pelas 5 Trilhas + sub-perfis Properties/Shoppings (EV/EBITDA + Dív.Líq/EBITDA) e Financeiro Asset-Light.",
-        "- Travas LP: Value Trap (teto LP 50) se Marg.Líq < 0 ou LPA ≤ 0 (não-bancos), VPA ≤ 0, ROE ≤ 0, Dív.Líq/EBITDA > 4,5x (exceções IFRS16 e transmissoras FCO), Real Estate crítico, Dív/PL > 3x não desmentida ou RJ/falência. Cíclicas baratas (EV/EBITDA≤5,5x e ROIC≥8%) ficam isentas da trava ROE<5%. Lucro não recorrente não penaliza caixa líquido (Dív/PL≤0,25 e Marg.Líq≤35%).",
-        "- CP (0–100): Médias 30 (MM200 12, MM50 9, MM20 9 exigindo MM20[-1]>MM20[-3] e Close≥MM20×0,99) + IFR 14d 25 (pico 44–48; reduz 40% em queda < -3% abaixo da MM20; trava MM200 até 10 pts) + Volume direcional 15 + Força rel. IBOV 30d 15 (crescente: -10p.p.=1,5; 0=7,5; +8..+18=15,0) + News CP 15. Cobertura × Liquidez multiplicam LP e CP.",
+        "- Tripé de Valuation por perfil: Cíclicas usam EV/EBITDA normalizado + P/VP ajustado por ROE/ROIC + Bazin (teto 1,5× Bazin só no pico ROE ≥ 14%; quando `P/L > 40x` por vale de ciclo, múltiplos usam só EV/EBITDA + P/VP); Compounders usam P/L Justo (ROE≤25%, teto 18x) + EV/EBITDA Justo sem Bazin/Graham-VPA; Financeiro Asset-Light usa P/L Justo Setorial; `lpa_val` atenua lucro não recorrente (`Marg.Líq > 25% & > 1,35×Marg.EBIT` ou `ROIC ≤ 2% & ROE > 15%`); VPA≤0 ou RJ zera preço justo.",
+        "- Rentabilidade (28 pts) e Saúde (27 pts) pelas 5 Trilhas + sub-perfis Properties/Shoppings e Financeiro Asset-Light. Em Commodities Cíclicas, Rentabilidade pondera ~60% ROIC+Marg.EBIT e ~40% ROE normalizado pelo ciclo.",
+        "- Travas LP: Value Trap (teto LP 50) se Marg.Líq < 0 ou LPA ≤ 0 (não-bancos), VPA ≤ 0, ROE ≤ 0, Dív.Líq/EBITDA > 4,5x (exceções IFRS16 e transmissoras FCO), Real Estate crítico, Dív/PL > 3x não desmentida ou RJ/falência. Cíclicas baratas (EV/EBITDA≤5,5x, Dív.Líq/EBITDA≤1,5x e FCF>0 ou ROIC≥8%) ficam isentas da trava ROE<5%. ROIC≤0 fora de bancos/properties limita LP a 68.",
+        "- CP (0–100): Médias 30 + IFR 14d 25 (trava MM200 até 10 pts, aliviada até 16 pts em rompimento acima da MM20 com Vol≥1,5x e Ret5d≥+3%) + Volume direcional 15 (zerado se Ret5d/IFR=N/D) + Força rel. IBOV 30d 15 + News CP 15. `Esticado` limita CP≤62; `LP<40` aplica ×0,85 no CP.",
         "- Faixa de preço: Teto = 0,85 × Justo; Sobrepreço = 1,15 × Justo (cíclicas: 0,75 e 1,05).",
-        "- Vereditos (ordem): Crítico → Esticado (IFR ≥ 70 ou sobrepreço com IFR ≥ 58 próximo da máx 52s) → Regular 'Acima do Valor Justo' → Indeciso (LP≥70 e [CP<40 ou trava MM200 com CP<50] | LP<50 e CP≥70 | News ≤ -4 | alertas graves) → Excelente (Geral≥72, LP≥70, CP≥50, sem travas IFR/Vol, News > -1,5 e não 🔴, 3 métodos com dispersão ≤ 4x, ROE≥10%, cotação ≤ Teto) → Bom → Regular.",
+        "- Vereditos (ordem): Crítico → Esticado (IFR ≥ 70 ou sobrepreço com IFR ≥ 58 próximo da máx 52s) → Regular 'Acima do Valor Justo' → Indeciso (LP≥70 e [CP<40 ou trava MM200 com CP<50] | LP<50 e CP≥70 | Troca de Controle/OPA | News ≤ -4 | alertas graves) → Excelente (Geral≥74, LP≥74, CP≥50 ou ≥46,5 com LP≥82 sem trava MM200, 3 métodos ou Compounder/Asset-Light com 2 métodos e dispersão ≤ 2x, ROE≥12%, MS≥10%, cotação ≤ Teto) → Bom → Regular.",
         "- Notícias: Google News RSS 30d, filtro de atribuição ao ticker/empresa, descarte SEO/ficha e trimestre > 150d, léxico (assunto×direção×intensidade + frases + adversativas), deduplicação de evento em janela 21d, peso 2x para 7d, decaimento `0,7^i` por evento, shrinkage `n/(n+1,5)`.",
         "- LIMITAÇÃO CONHECIDA: o modelo NÃO possui backtest histórico de retornos.",
         "",
@@ -11920,7 +11920,7 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
     dispersao = (max(pts_tripe) / min(pts_tripe)) if n_metodos >= 2 else 1.0
     fator_confianca = min(
         fator_confianca,
-        _interp(dispersao, ((2.5, 1.0), (3.5, 0.70), (4.5, 0.70), (5.5, 0.55), (7.5, 0.55), (8.5, 0.40))),
+        _interp(dispersao, ((2.5, 1.0), (3.5, 0.70), (4.5, 0.70), (5.5, 0.55), (7.5, 0.55), (8.5, 0.35))),
     )
 
     if pts_tripe and cot > 0:
@@ -11937,6 +11937,8 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
                 pt_justo_consolidado = min((1.0 - peso_hi) * m_lo + peso_hi * m_hi, 1.50 * m_lo)
         else:
             pt_justo_consolidado = pts_ord[0]
+        if dispersao > 8.0 and bazin_no_tripe and pt_mult_no_tripe and float(bazin_no_tripe) < 0.25 * float(pt_mult_no_tripe):
+            pt_justo_consolidado = min(pt_justo_consolidado, 2.5 * pts_ord[0])
         if eh_ciclica and bazin_no_tripe and (roe is not None and float(roe) >= 14.0):
             # Apenas no pico de ciclo (ROE >= 14%) trava em 1,5x o que os dividendos sustentam
             pt_justo_consolidado = min(pt_justo_consolidado, 1.5 * float(bazin_no_tripe))
@@ -12007,10 +12009,15 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
             pts_pl_m = _concava(max(0.0, 16.0 - pl), 10.0, 6.0) if (pl and pl > 0) else 0.0
         pts_mult = min(12.0, pts_pvp_m + pts_pl_m)
     elif eh_ciclica:
-        pts_ev = _concava(max(0.0, 8.5 - ev_ebitda), 4.5, 6.0) if (ev_ebitda and ev_ebitda > 0) else 0.0
-        pts_pl_m = _concava(max(0.0, 16.0 - pl), 10.0, 3.5) if (pl and pl > 0) else 0.0
-        pts_pvp_m = _concava(max(0.0, 2.2 - pvp), 1.3, 2.5) if (pvp and pvp > 0) else 0.0
-        pts_mult = min(12.0, pts_ev + pts_pl_m + pts_pvp_m)
+        if (pl is None or float(pl) > 40.0) and ev_ebitda and float(ev_ebitda) > 0:
+            pts_ev = _concava(max(0.0, 8.5 - ev_ebitda), 4.5, 8.0)
+            pts_pvp_m = _concava(max(0.0, 2.2 - pvp), 1.3, 4.0) if (pvp and pvp > 0) else 0.0
+            pts_mult = min(12.0, pts_ev + pts_pvp_m)
+        else:
+            pts_ev = _concava(max(0.0, 8.5 - ev_ebitda), 4.5, 6.0) if (ev_ebitda and ev_ebitda > 0) else 0.0
+            pts_pl_m = _concava(max(0.0, 16.0 - pl), 10.0, 3.5) if (pl and pl > 0) else 0.0
+            pts_pvp_m = _concava(max(0.0, 2.2 - pvp), 1.3, 2.5) if (pvp and pvp > 0) else 0.0
+            pts_mult = min(12.0, pts_ev + pts_pl_m + pts_pvp_m)
     elif eh_properties_shopping:
         pts_ev = _concava(max(0.0, 15.0 - ev_ebitda), 7.0, 6.0) if (ev_ebitda and ev_ebitda > 0) else 0.0
         pts_pvp_m = _concava(max(0.0, 2.2 - pvp), 1.3, 6.0) if (pvp and pvp > 0) else 0.0
@@ -12042,8 +12049,17 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
     if roic is not None and not eh_banco_seg and (roe_ref_val is None or roic > roe_ref_val):
         roe_ref_val = roic
     fator_roe_val = 1.0 if (roe_ref_val is None or roe_ref_val >= 12.0) else max(0.50, roe_ref_val / 12.0)
-    if eh_ciclica and ev_ebitda is not None and 0.0 < float(ev_ebitda) <= 5.0 and roic is not None and float(roic) >= 8.0:
-        fator_roe_val = 1.0  # baixa do ciclo: ROE TTM deprimido não reduz múltiplos de cíclica barata e rentável
+    isenta_ciclica_vale = bool(
+        eh_ciclica
+        and ev_ebitda is not None and 0.0 < float(ev_ebitda) <= 5.5
+        and (div_liq_efetiva is None or float(div_liq_efetiva) <= 1.5)
+        and (
+            (fcf_yield is not None and float(fcf_yield) > 0.0)
+            or (roic is not None and float(roic) >= 8.0)
+        )
+    )
+    if isenta_ciclica_vale:
+        fator_roe_val = max(fator_roe_val, 0.90 if (roe_ref_val is not None and roe_ref_val < 8.0) else 1.0)
     pts_val_lp = min(45.0, pts_ms + pts_mult * fator_roe_val + pts_div)
 
     # 3.2 Rentabilidade (28 pts) pelas 5 Trilhas com curvas côncavas
@@ -12063,12 +12079,12 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         pts_me_lp = _concava(marg_ebit, 26.0, 7.5) if (marg_ebit and marg_ebit > 0) else (_concava(marg_liq, 18.0, 7.5) if (marg_liq and marg_liq > 0) else 0.0)
         pts_rent_lp = min(28.0, pts_roic_lp + pts_roe_lp + pts_me_lp)
     elif eh_ciclica:
-        pts_roic_lp = _concava(roic, 20.0, 15.0) if (roic and roic > 0) else (_concava(roe, 22.0, 15.0) if (roe and roe > 0) else 0.0)
-        pts_meb_lp = _concava(marg_ebit, 28.0, 7.5) if (marg_ebit and marg_ebit > 0) else (_concava(marg_liq, 20.0, 7.5) if (marg_liq and marg_liq > 0) else 0.0)
+        pts_roic_lp = _concava(roic, 18.0, 10.0) if (roic and roic > 0) else (_concava(roe, 20.0, 10.0) if (roe and roe > 0) else 0.0)
+        pts_meb_lp = _concava(marg_ebit, 26.0, 7.0) if (marg_ebit and marg_ebit > 0) else (_concava(marg_liq, 18.0, 7.0) if (marg_liq and marg_liq > 0) else 0.0)
         roe_ciclo = roe
-        if roic is not None and float(roic) > 6.0 and roe is not None and float(roe) > 0.0:
-            roe_ciclo = max(float(roe), float(roic) * 0.85)  # ROE normalizado pelo ciclo
-        pts_roe_lp = _concava(roe_ciclo, 22.0, 5.5) if (roe_ciclo and roe_ciclo > 0) else 0.0
+        if roic is not None and float(roic) > 0.0:
+            roe_ciclo = max(float(roe or 0.0), min(float(roic) * 0.90, 15.0))  # ROE normalizado pelo ciclo
+        pts_roe_lp = _concava(roe_ciclo, 18.0, 11.0) if (roe_ciclo and roe_ciclo > 0) else 0.0
         pts_rent_lp = min(28.0, pts_roic_lp + pts_meb_lp + pts_roe_lp)
     elif eh_real_estate:
         pts_roe_lp = _concava(roe, 18.0, 13.0) if (roe and roe > 0) else 0.0
@@ -12226,12 +12242,9 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         teto_lp_instavel = 45.0 if teto_lp_instavel is None else min(teto_lp_instavel, 45.0)
     if len(alertas_graves) >= 2:
         teto_lp_instavel = 70.0 if teto_lp_instavel is None else min(teto_lp_instavel, 70.0)
-    # Retorno sobre o patrimônio abaixo de 5%: isenta cíclicas baratas (EV/EBITDA <= 5,5x e ROIC >= 8%)
-    isenta_ciclica_vale = bool(
-        eh_ciclica
-        and ev_ebitda is not None and 0.0 < float(ev_ebitda) <= 5.5
-        and roic is not None and float(roic) >= 8.0
-    )
+    if (not eh_banco_seg) and (not eh_properties_shopping) and roic is not None and float(roic) <= 0.0:
+        teto_lp_instavel = 68.0 if teto_lp_instavel is None else min(teto_lp_instavel, 68.0)
+    # Retorno sobre o patrimônio abaixo de 5%: isenta cíclicas baratas (EV/EBITDA <= 5,5x, Dív.Líq/EBITDA <= 1,5x e FCF > 0 ou ROIC >= 8%)
     if roe is not None and 0.0 < float(roe) < 5.0 and not isenta_ciclica_vale:
         teto_lp_instavel = 62.0 if teto_lp_instavel is None else min(teto_lp_instavel, 62.0)
     if teto_lp_instavel is not None and score_lp_bruto > teto_lp_instavel - 8.0:
@@ -12275,9 +12288,16 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
             if mm50 is not None and mm50 > 0 and cot < mm50:
                 ratio_m200 = min(ratio_m200, (cot / mm50) + 0.04)
             teto_ifr_raw = 10.0 if ratio_m200 <= 0.85 else (10.0 + ((ratio_m200 - 0.85) / 0.10) * 15.0)
+            rompimento_mm20_forte = bool(
+                mm20 is not None and mm20 > 0 and cot > mm20 and mm20_incl_pos
+                and razao_volume is not None and float(razao_volume) >= 1.5
+                and ret_5d_pct is not None and float(ret_5d_pct) >= 3.0
+            )
+            if rompimento_mm20_forte:
+                teto_ifr_raw = max(teto_ifr_raw, 16.0)
             if pts_ifr > teto_ifr_raw:
                 pts_ifr = teto_ifr_raw
-            if ratio_m200 < 0.90:
+            if ratio_m200 < 0.90 and not rompimento_mm20_forte:
                 trava_ifr_mm200 = True
         if ret_5d_pct is not None and float(ret_5d_pct) < -3.0 and mm20 is not None and mm20 > 0 and cot > 0 and cot < mm20:
             # Proteção contra "faca caindo" em queda forte abaixo da MM20
@@ -12290,7 +12310,7 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
 
     trava_vol_dist = False
     intensidade_dist = 0.0
-    if razao_volume is not None:
+    if razao_volume is not None and ret_5d_pct is not None and ifr_14 is not None:
         sinais = [0.0]
         if ret_5d_pct is not None:
             sinais.append(_interp(razao_volume, ((1.1, 0.0), (1.3, 1.0))) * _interp(-ret_5d_pct, ((1.0, 0.0), (3.0, 1.0))))
@@ -12390,9 +12410,17 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
     cp_indisponivel = (ifr_14 is None)
     score_lp = round(score_lp * fator_ajuste * fator_queda, 1)
     score_cp = round(score_cp * fator_ajuste, 1)
+    _eh_esticado_cp = (ifr_14 is not None and ifr_14 >= 70.0) or (
+        ifr_14 is not None
+        and preco_sobrepreco is not None and cot > 0.0 and cot > float(preco_sobrepreco)
+        and ifr_14 >= 58.0
+        and not (dist_max_52s_pct is not None and dist_max_52s_pct <= -10.0)
+    )
+    if _eh_esticado_cp:
+        score_cp = min(score_cp, 62.0)
+    if score_lp < 40.0:
+        score_cp = round(score_cp * 0.85, 1)
     score_geral_bruto = (0.80 * score_lp) + (0.20 * score_cp)
-    if mm200 is not None and mm200 > 0 and cot > 0 and ifr_14 is not None:
-        score_geral_bruto *= _interp(cot / mm200, ((0.88, 0.95), (0.92, 1.0)))
     # Fundamento fraco limita o Geral; o limite se abre gradualmente entre LP 55 e 60
     score_geral = min(100.0, score_geral_bruto, score_lp + _interp(score_lp, ((55.0, 8.0), (60.0, 20.0))))
     if eh_value_trap:
@@ -12420,12 +12448,7 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         veredito = "🔴 Crítico (Risco de Falência/RJ)"
     elif split_susp:
         veredito = "🟠 Indeciso (Dados Atípicos: Verificar)"
-    elif (ifr_14 is not None and ifr_14 >= 70.0) or (
-        ifr_14 is not None
-        and preco_sobrepreco is not None and cot > 0.0 and cot > float(preco_sobrepreco)
-        and ifr_14 >= 58.0
-        and not (dist_max_52s_pct is not None and dist_max_52s_pct <= -10.0)
-    ):
+    elif _eh_esticado_cp:
         veredito = "🟣 Esticado (Alerta Topo/Sobrepreço)"
     elif preco_sobrepreco is not None and cot > 0.0 and cot > float(preco_sobrepreco):
         veredito = "🟡 Regular (Acima do Valor Justo do Modelo)"
@@ -12442,14 +12465,17 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
     elif cp_indisponivel:
         veredito = "🟡 Regular (Sem Cobertura Técnica)"
     elif (
-        score_geral >= 78.0
-        and score_lp >= 78.0
-        and score_cp >= 55.0
+        score_geral >= 74.0
+        and score_lp >= 74.0
+        and (score_cp >= 50.0 or (score_cp >= 46.5 and score_lp >= 82.0 and not trava_ifr_mm200))
         and not trava_ifr_mm200
         and not trava_vol_dist
         and news_score > -1.5
         and not news_resumo.startswith("🔴")
-        and (n_metodos == 3 or (n_metodos == 2 and eh_compounder and dispersao <= 2.0 and anos_hist >= MIN_ANOS_DIVIDENDOS))
+        and (
+            n_metodos == 3
+            or (n_metodos == 2 and (eh_compounder or eh_fin_asset_light) and dispersao <= 2.0 and anos_hist >= MIN_ANOS_DIVIDENDOS)
+        )
         and dispersao <= 3.5
         and ((roe is not None and roe >= 12.0) or (eh_utilities and roic is not None and roic >= 10.0))
         and (cresc_rec_5a is None or float(cresc_rec_5a) >= 0.0)
@@ -12495,9 +12521,9 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
     elif veredito.startswith("🟠 Indeciso"):
         score_geral = _teto_suave(score_geral, 71.0, faixa=8.0, topo_in=88.0)
     elif veredito.startswith("🔵 Bom"):
-        # Mapeamento linear estritamente monotônico [60, 92] -> [60, 79.9]: preserva a ordem do score base dentro do selo
+        # Mapeamento linear estritamente monotônico [60, 95] -> [60, 77.9]: preserva a dominância de Pareto dentro do selo
         if score_geral > 60.0:
-            score_geral = 60.0 + (min(score_geral, 92.0) - 60.0) * (19.9 / 32.0)
+            score_geral = min(score_geral, 60.0 + (min(score_geral, 95.0) - 60.0) * (17.9 / 35.0))
     score_geral = round(score_geral, 1)
 
     # === 7) MOTIVOS EXPLICATIVOS ===
@@ -17552,13 +17578,28 @@ def montar_item_completo(a: dict) -> dict:
         dpa_base = float(dpa_med_6a)
         if lpa is not None and float(lpa) > 0.0:
             dpa_base = min(dpa_base, float(lpa) * 0.75)
-    # Expurgo de lucro não recorrente (Marg.Líq > 80% fora de bancos) antes de travar dividendo sustentável
+    # Expurgo de lucro não recorrente (Marg.Líq > 80%, Marg.Líq > 1,35×Marg.EBIT ou ROIC ≤ 2% com ROE > 15%) antes de travar dividendo sustentável
     _ml_div_chk = i10_info.get("marg_liq_i10") if i10_info.get("marg_liq_i10") is not None else a.get("marg_liq")
-    _lpa_sust = (
-        float(lpa) * min(1.0, 60.0 / float(_ml_div_chk))
-        if (lpa is not None and float(lpa) > 0.0 and trilha_div_chk != "FINANCEIRO" and _ml_div_chk is not None and float(_ml_div_chk) > 80.0)
-        else lpa
-    )
+    _meb_div_chk = i10_info.get("marg_ebit_i10") if i10_info.get("marg_ebit_i10") is not None else a.get("marg_ebit")
+    _roic_div_chk = i10_info.get("roic_i10") if i10_info.get("roic_i10") is not None else a.get("roic")
+    _dbp_div_chk = i10_info.get("div_brut_patrim_i10") if i10_info.get("div_brut_patrim_i10") is not None else a.get("div_brut_patrim")
+    _cx_liq_div_chk = (_dbp_div_chk is not None and float(_dbp_div_chk) <= 0.25 and _ml_div_chk is not None and float(_ml_div_chk) <= 35.0)
+    if lpa is not None and float(lpa) > 0.0 and trilha_div_chk != "FINANCEIRO":
+        if _ml_div_chk is not None and float(_ml_div_chk) > 80.0:
+            _lpa_sust = float(lpa) * min(1.0, 60.0 / float(_ml_div_chk))
+        elif (
+            not _cx_liq_div_chk
+            and _ml_div_chk is not None and float(_ml_div_chk) > 25.0
+            and _meb_div_chk is not None and float(_meb_div_chk) > 0.0
+            and float(_ml_div_chk) > float(_meb_div_chk) * 1.35
+        ):
+            _lpa_sust = min(float(lpa), max(float(lpa) * (float(_meb_div_chk) / float(_ml_div_chk)) * 0.75, 0.01))
+        elif _roic_div_chk is not None and float(_roic_div_chk) <= 2.0 and roe is not None and float(roe) > 15.0:
+            _lpa_sust = float(lpa) * 0.40
+        else:
+            _lpa_sust = lpa
+    else:
+        _lpa_sust = lpa
     if _lpa_sust is not None and float(_lpa_sust) > 0.0 and trilha_div_chk != "COMMODITIES_CICLICAS":
         if (dpa_12m and float(dpa_12m) > float(_lpa_sust)) or (_ml_div_chk is not None and float(_ml_div_chk) > 80.0):
             dpa_base = min(dpa_base, float(_lpa_sust) * 0.85)
@@ -17650,19 +17691,32 @@ def montar_item_completo(a: dict) -> dict:
             if div_liq_mkt_ratio is None and _dl_c is not None and _vm_c and _vm_c > 0:
                 div_liq_mkt_ratio = _dl_c / _vm_c
 
-    # Lucro inflado por ganho não recorrente (Marg.Líq > 80% fora de bancos) é atenuado no cálculo de Graham e Múltiplo Justo
+    # Lucro inflado por ganho não recorrente (Marg.Líq > 80%, > 1,35×Marg.EBIT ou ROIC ≤ 2% com ROE > 15%) é atenuado no Valuation
     ml_val_chk = a_merged.get("marg_liq")
-    lpa_val = (
-        float(lpa) * min(1.0, 60.0 / float(ml_val_chk))
-        if (lpa is not None and float(lpa) > 0.0 and not eh_banco_seg and ml_val_chk is not None and float(ml_val_chk) > 80.0)
-        else lpa
-    )
+    meb_val_chk = a_merged.get("marg_ebit")
+    _dbp_mt = a_merged.get("div_brut_patrim")
+    _roic_mt = a_merged.get("roic")
+    _cx_liq_lv = (_dbp_mt is not None and float(_dbp_mt) <= 0.25 and ml_val_chk is not None and float(ml_val_chk) <= 35.0)
+    if lpa is not None and float(lpa) > 0.0 and not eh_banco_seg:
+        if ml_val_chk is not None and float(ml_val_chk) > 80.0:
+            lpa_val = float(lpa) * min(1.0, 60.0 / float(ml_val_chk))
+        elif (
+            not _cx_liq_lv
+            and ml_val_chk is not None and float(ml_val_chk) > 25.0
+            and meb_val_chk is not None and float(meb_val_chk) > 0.0
+            and float(ml_val_chk) > float(meb_val_chk) * 1.35
+        ):
+            lpa_val = min(float(lpa), max(float(lpa) * (float(meb_val_chk) / float(ml_val_chk)) * 0.75, 0.01))
+        elif _roic_mt is not None and float(_roic_mt) <= 2.0 and roe is not None and float(roe) > 15.0:
+            lpa_val = float(lpa) * 0.40
+        else:
+            lpa_val = lpa
+    else:
+        lpa_val = lpa
     _tk4_mt = t[:4].upper()
     eh_properties_shopping = (_tk4_mt in _PROPERTIES_SHOPPINGS_RAIZ) or ("exploracao de imoveis" in _norm_txt(setor_oficial_t))
     eh_fin_asset_light = (_tk4_mt in _FINANCEIRO_ASSET_LIGHT_RAIZ) or ("segur" in _norm_txt(setor_oficial_t) or "previd" in _norm_txt(setor_oficial_t))
-    _dbp_mt = a_merged.get("div_brut_patrim")
     _cr_mt = a_merged.get("cresc_rec_5a")
-    _roic_mt = a_merged.get("roic")
     eh_compounder = bool(
         trilha_t == "GERAL_VAREJO_TECH_IND"
         and roe is not None and float(roe) >= 18.0
@@ -17681,12 +17735,12 @@ def montar_item_completo(a: dict) -> dict:
     graham = calcular_graham(lpa_val, vpa, roe, eh_ciclica)
     pt_compounder = None
     if eh_compounder and lpa_val is not None and float(lpa_val) > 0.0:
-        _roe_mod_cp = min(float(roe), 28.0)
-        _g_mod_cp = min(max(0.0, float(cresc_lucro_5a)), 15.0)
-        _pl_comp = max(12.0, min(24.0, 8.5 + 0.30 * _roe_mod_cp + 0.40 * _g_mod_cp))
+        _roe_mod_cp = min(float(roe), 25.0)
+        _g_mod_cp = min(max(0.0, float(cresc_lucro_5a)), 12.0)
+        _pl_comp = max(11.0, min(18.0, 8.0 + 0.25 * _roe_mod_cp + 0.30 * _g_mod_cp))
         pt_compounder = float(lpa_val) * _pl_comp
         if graham is not None and float(graham) > 0 and cot > 0:
-            pt_compounder = min(pt_compounder, 2.0 * max(float(graham), cot))
+            pt_compounder = min(pt_compounder, 1.85 * max(float(graham), cot))
     pt_pvp_ciclico = None
     if eh_ciclica and vpa is not None and float(vpa) > 0.0:
         _roe_cic_ref = max(float(roe or 0.0), float(_roic_mt or 0.0), 6.0)
@@ -17745,10 +17799,10 @@ def montar_item_completo(a: dict) -> dict:
             if pt_mult_justo is None and vpa is not None and float(vpa) > 0:
                 pt_mult_justo = float(vpa) * 0.85
     elif eh_compounder:
-        mult_comp_ev = min(12.0, 8.0 + 0.16 * min(float(_roic_mt), 25.0))
+        mult_comp_ev = min(10.5, 7.5 + 0.12 * min(float(_roic_mt), 25.0))
         pt_mult_justo = _calc_pt_ev_ebitda(mult_comp_ev)
         if pt_mult_justo is not None and lpa_val is not None and float(lpa_val) > 0.0:
-            pt_mult_justo = min(pt_mult_justo, 24.0 * float(lpa_val))
+            pt_mult_justo = min(pt_mult_justo, 18.0 * float(lpa_val))
         if pt_mult_justo is None and pt_compounder is not None:
             pt_mult_justo = float(pt_compounder) * 0.92
     else:

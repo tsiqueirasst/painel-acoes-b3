@@ -2307,20 +2307,26 @@ def _parse_i10_num(val: str | None) -> float | None:
 _I10_NUM_RE = re.compile(r"^[-+]?\d{1,3}(?:\.\d{3})*(?:,\d+)?\s*%?$|^[-+]?\d+(?:,\d+)?\s*%?$")
 
 
+def _norm_lbl_i10(txt: str) -> str:
+    s = _norm_txt(str(txt or "")).rstrip("?").replace(".", " ")
+    s = re.sub(r"\s*/\s*", "/", s)
+    return " ".join(s.split())
+
+
 def _extrair_indicadores_i10_texto(soup, mapa_campos: dict, dados: dict):
     """Preenche o que faltar em `dados` procurando 'rótulo' seguido de valor numérico nos textos da página."""
     textos = [" ".join(s.split()) for s in soup.stripped_strings]
     textos = [t for t in textos if t]
     n_txt = len(textos)
     for i, t in enumerate(textos):
-        if len(t) > 40:
+        if len(t) > 45:
             continue
-        chave = mapa_campos.get(_norm_txt(t.rstrip("?").strip()))
+        chave = mapa_campos.get(_norm_lbl_i10(t))
         if not chave or chave in dados:
             continue
         for j in range(i + 1, min(i + 4, n_txt)):
             cand = textos[j]
-            if mapa_campos.get(_norm_txt(cand.rstrip("?").strip())):
+            if mapa_campos.get(_norm_lbl_i10(cand)):
                 break
             cand_limpo = cand.replace("R$", "").strip()
             if _I10_NUM_RE.match(cand_limpo):
@@ -2340,6 +2346,9 @@ def _fetch_investidor10(ticker: str) -> tuple[str, dict]:
             "Accept-Language": "pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7",
             "Referer": "https://investidor10.com.br/",
         }
+        i10_ck = str(get_secret("INVESTIDOR10_COOKIE", "") or "").strip()
+        if i10_ck:
+            i10_headers["Cookie"] = i10_ck
         with _get_http_session().get(url, headers=i10_headers, timeout=10) as resp:
             if resp.status_code != 200 or f"/{ticker.lower()}" not in resp.url.lower():
                 return ticker, {}
@@ -2414,13 +2423,23 @@ def _fetch_investidor10(ticker: str) -> tuple[str, dict]:
             "ev/ebitda": "ev_ebitda_i10",
             "ev/ebit": "ev_ebit_i10",
             "liquidez corrente": "liq_corr_i10",
-            "divida bruta / patrimonio": "div_brut_patrim_i10",
-            "div. bruta / patrimonio": "div_brut_patrim_i10",
-            "divida liquida / ebitda": "div_liq_ebitda_i10",
-            "div. liquida / ebitda": "div_liq_ebitda_i10",
-            "divida liquida / patrimonio": "div_liq_pl_i10",
-            "div. liquida / patrimonio": "div_liq_pl_i10",
-            "div. liquida / pl": "div_liq_pl_i10",
+            "divida bruta/patrimonio": "div_brut_patrim_i10",
+            "div bruta/patrimonio": "div_brut_patrim_i10",
+            "div bruta/pl": "div_brut_patrim_i10",
+            "divida bruta/pl": "div_brut_patrim_i10",
+            "divida liquida/ebitda": "div_liq_ebitda_i10",
+            "div liquida/ebitda": "div_liq_ebitda_i10",
+            "div liq/ebitda": "div_liq_ebitda_i10",
+            "divida liq/ebitda": "div_liq_ebitda_i10",
+            "divida liquida/ebit": "div_liq_ebit_i10",
+            "div liquida/ebit": "div_liq_ebit_i10",
+            "div liq/ebit": "div_liq_ebit_i10",
+            "divida liquida/patrimonio": "div_liq_pl_i10",
+            "div liquida/patrimonio": "div_liq_pl_i10",
+            "div liq/patrimonio": "div_liq_pl_i10",
+            "div liquida/pl": "div_liq_pl_i10",
+            "div liq/pl": "div_liq_pl_i10",
+            "divida liquida/pl": "div_liq_pl_i10",
             "cagr receitas 5 anos": "cresc_rec_5a_i10",
             "cagr receita 5 anos": "cresc_rec_5a_i10",
             "cagr lucros 5 anos": "cresc_lucro_5a_i10",
@@ -2444,7 +2463,7 @@ def _fetch_investidor10(ticker: str) -> tuple[str, dict]:
                 if sp_first and (not val_div or sp_first not in val_div.descendants):
                     lbl_raw = " ".join(sp_first.get_text(" ", strip=True).split()).rstrip("?").strip()
 
-            lbl_norm = _norm_txt(lbl_raw)
+            lbl_norm = _norm_lbl_i10(lbl_raw)
             chave_dst = mapa_campos.get(lbl_norm)
             if not chave_dst:
                 continue
@@ -3158,7 +3177,7 @@ def _mapear_setor_cvm_para_fund(setor_ativ: str, denom_ref: str = "") -> str:
         return "Siderurgia e Metalurgia"
     if "papel e celulose" in s or "madeira" in s:
         return "Madeira e Papel"
-    if "construcao civil" in s:
+    if "construcao civil" in s or "const. civil" in s or "const civil" in s:
         return "Construção Civil"
     if "imobiliari" in s or "exploracao de imoveis" in s or "shopping" in s:
         return "Exploração de Imóveis"
@@ -3905,11 +3924,73 @@ def _var_i10_valida(v_i10: float | None, v_yf: float | None) -> float | None:
     return v_i10
 
 
+def _fetch_yf_chart_v8(ticker: str, rng: str = "1y", interval: str = "1d") -> tuple[pd.DataFrame, pd.Series, dict]:
+    """Fallback direto na API v8/finance/chart do Yahoo Finance quando yfinance (crumb/quoteSummary) falha."""
+    hdrs_y = {**HEADERS, "Accept": "application/json, text/plain, */*"}
+    for host in ("query1.finance.yahoo.com", "query2.finance.yahoo.com"):
+        url = f"https://{host}/v8/finance/chart/{ticker}.SA?range={rng}&interval={interval}&events=div%2Csplits"
+        try:
+            with _get_http_session().get(url, headers=hdrs_y, timeout=8) as resp:
+                if resp.status_code != 200:
+                    continue
+                js = resp.json()
+            res_l = ((js or {}).get("chart") or {}).get("result") or []
+            if not res_l:
+                continue
+            r0 = res_l[0]
+            meta = r0.get("meta") or {}
+            ts_l = r0.get("timestamp") or []
+            q_l = ((r0.get("indicators") or {}).get("quote") or [{}])[0]
+            df = pd.DataFrame()
+            if ts_l and q_l.get("close"):
+                idx = pd.to_datetime(ts_l, unit="s", utc=True).tz_convert(BRT).tz_localize(None)
+                closes_v8 = q_l.get("close")
+                adj_l = ((r0.get("indicators") or {}).get("adjclose") or [{}])[0].get("adjclose")
+                df_raw = pd.DataFrame({
+                    "Open": q_l.get("open"),
+                    "High": q_l.get("high"),
+                    "Low": q_l.get("low"),
+                    "Close": closes_v8,
+                    "Volume": q_l.get("volume"),
+                }, index=idx).dropna(subset=["Close"])
+                if not df_raw.empty and adj_l and len(adj_l) == len(ts_l):
+                    _c_v8 = df_raw["Close"]
+                    _r_v8 = (_c_v8 / _c_v8.shift(1)).dropna()
+                    if len(_r_v8) and (float(_r_v8.max()) > 2.5 or float(_r_v8.min()) < 0.4):
+                        s_adj = pd.Series(adj_l, index=idx).reindex(df_raw.index)
+                        ratio_adj = (s_adj / df_raw["Close"]).replace([float("inf"), float("-inf")], pd.NA).dropna()
+                        if len(ratio_adj) == len(df_raw):
+                            for col_p in ("Open", "High", "Low", "Close"):
+                                df_raw[col_p] = df_raw[col_p] * ratio_adj
+                df = df_raw
+            divs_ev = ((r0.get("events") or {}).get("dividends") or {})
+            divs_s = pd.Series(dtype=float)
+            if isinstance(divs_ev, dict) and divs_ev:
+                d_idx, d_vals = [], []
+                for ev in divs_ev.values():
+                    dt_e = ev.get("date")
+                    vl_e = ev.get("amount")
+                    if dt_e is not None and vl_e is not None:
+                        fv_e = float(vl_e)
+                        if fv_e > 0:
+                            d_idx.append(pd.to_datetime(dt_e, unit="s", utc=True).tz_convert(BRT).tz_localize(None))
+                            d_vals.append(fv_e)
+                if d_idx:
+                    divs_s = pd.Series(d_vals, index=pd.DatetimeIndex(d_idx)).sort_index()
+            return df, divs_s, meta
+        except Exception:
+            continue
+    return pd.DataFrame(), pd.Series(dtype=float), {}
+
+
 def _fetch_yf(ticker: str) -> tuple[str, dict]:
     try:
         tk = yf.Ticker(f"{ticker}.SA")
-        info = tk.info or {}
-        nome = limpar_nome_empresa(info.get("shortName", ""), info.get("longName", ""), ticker)
+        info = {}
+        try:
+            info = tk.info or {}
+        except Exception:
+            info = {}
 
         cot_yf = None
         fi = None
@@ -3939,17 +4020,38 @@ def _fetch_yf(ticker: str) -> tuple[str, dict]:
         var_dia_pct = None
         ret_5d_pct = None
         ret_30d_pct = None
+        meta_v8: dict = {}
+        divs_v8 = pd.Series(dtype=float)
 
         try:
-            hist_1y = tk.history(period="1y", interval="1d", auto_adjust=False)
+            hist_1y = pd.DataFrame()
+            for _tent_h in range(2):
+                try:
+                    hist_1y = tk.history(period="1y", interval="1d", auto_adjust=False)
+                    if hist_1y is not None and not hist_1y.empty and "Close" in hist_1y.columns:
+                        break
+                except Exception:
+                    hist_1y = pd.DataFrame()
+                if _tent_h == 0:
+                    time.sleep(0.45)
             # Split/grupamento no último ano distorce MMs, retornos e força relativa: refaz com preço ajustado
             if hist_1y is not None and not hist_1y.empty and "Close" in hist_1y.columns:
                 _c_chk = hist_1y["Close"].dropna()
                 _r_chk = (_c_chk / _c_chk.shift(1)).dropna()
                 if len(_r_chk) and (float(_r_chk.max()) > 2.5 or float(_r_chk.min()) < 0.4):
-                    _hist_adj = tk.history(period="1y", interval="1d", auto_adjust=True)
-                    if _hist_adj is not None and not _hist_adj.empty and "Close" in _hist_adj.columns:
-                        hist_1y = _hist_adj
+                    try:
+                        _hist_adj = tk.history(period="1y", interval="1d", auto_adjust=True)
+                        if _hist_adj is not None and not _hist_adj.empty and "Close" in _hist_adj.columns:
+                            hist_1y = _hist_adj
+                    except Exception:
+                        pass
+            if hist_1y is None or hist_1y.empty or "Close" not in hist_1y.columns:
+                hist_1y, divs_v8, meta_v8 = _fetch_yf_chart_v8(ticker, rng="1y", interval="1d")
+                if not cot_yf and meta_v8:
+                    cot_yf = meta_v8.get("regularMarketPrice")
+                if not fi_pc and meta_v8:
+                    fi_pc = meta_v8.get("chartPreviousClose") or meta_v8.get("previousClose")
+
             if hist_1y is not None and not hist_1y.empty and "Close" in hist_1y.columns:
                 close_s = hist_1y["Close"].dropna()
                 # Se ainda restou salto espúrio >3x na série ajustada (split não ajustado pelo Yahoo), descarta históricos técnicos
@@ -4012,9 +4114,9 @@ def _fetch_yf(ticker: str) -> tuple[str, dict]:
                     mm20 = float(close_s.tail(20).mean())
                     if px_ref and mm20 > 0:
                         dist_mm20_pct = ((px_ref / mm20) - 1.0) * 100.0
-                    if len(close_s) >= 25:
-                        mm20_prev = float(close_s.iloc[-25:-5].mean())
-                        mm20_incl_pos = mm20 > mm20_prev
+                    if len(close_s) >= 23:
+                        mm20_prev_3 = float(close_s.iloc[-23:-3].mean())
+                        mm20_incl_pos = (mm20 > mm20_prev_3) and (px_ref is not None and px_ref >= mm20 * 0.99)
                 if len(close_s) >= 50:
                     mm50 = float(close_s.tail(50).mean())
                     if px_ref and mm50 > 0:
@@ -4044,6 +4146,12 @@ def _fetch_yf(ticker: str) -> tuple[str, dict]:
         except Exception:
             pass
 
+        nome = limpar_nome_empresa(
+            info.get("shortName") or meta_v8.get("shortName", ""),
+            info.get("longName") or meta_v8.get("longName", ""),
+            ticker,
+        )
+
         fin_curr = (info.get("financialCurrency") or "BRL").upper()
         fx_atual_yf = 1.0
         if fin_curr != "BRL":
@@ -4065,6 +4173,46 @@ def _fetch_yf(ticker: str) -> tuple[str, dict]:
         earn_g_raw = info.get("earningsGrowth")
         gross_m_raw = info.get("grossMargins")
 
+        if tot_debt_raw is None or tot_cash_raw is None or ebitda_raw is None or fcf_raw is None:
+            try:
+                bal_df = tk.balance_sheet
+                if bal_df is not None and not bal_df.empty:
+                    col_b0 = sorted(list(bal_df.columns), key=lambda c: pd.to_datetime(c), reverse=True)[0]
+                    if tot_debt_raw is None:
+                        tot_debt_raw = _pick_row(bal_df, ["Total Debt", "Total Debt And Capital Lease Obligation"], col_b0)
+                    if tot_cash_raw is None:
+                        tot_cash_raw = _pick_row(bal_df, ["Cash And Cash Equivalents", "Cash Cash Equivalents And Short Term Investments"], col_b0)
+            except Exception:
+                pass
+            if ebitda_raw is None:
+                try:
+                    fin_df = tk.financials
+                    if fin_df is not None and not fin_df.empty:
+                        col_f0 = sorted(list(fin_df.columns), key=lambda c: pd.to_datetime(c), reverse=True)[0]
+                        ebitda_raw = _pick_row(fin_df, ["EBITDA", "Normalized EBITDA"], col_f0)
+                        if ebitda_raw is None:
+                            ebit_r = _pick_row(fin_df, ["Operating Income", "EBIT"], col_f0)
+                            dep_r = _pick_row(fin_df, ["Reconciled Depreciation", "Depreciation And Amortization"], col_f0)
+                            if ebit_r is not None and dep_r is not None:
+                                ebitda_raw = ebit_r + dep_r
+                except Exception:
+                    pass
+            if fcf_raw is None or fco_raw is None:
+                try:
+                    cf_df = tk.cashflow
+                    if cf_df is not None and not cf_df.empty:
+                        col_c0 = sorted(list(cf_df.columns), key=lambda c: pd.to_datetime(c), reverse=True)[0]
+                        if fco_raw is None:
+                            fco_raw = _pick_row(cf_df, ["Operating Cash Flow", "Cash Flow From Continuing Operating Activities"], col_c0)
+                        if fcf_raw is None:
+                            fcf_raw = _pick_row(cf_df, ["Free Cash Flow"], col_c0)
+                            if fcf_raw is None and fco_raw is not None:
+                                capex_r = _pick_row(cf_df, ["Capital Expenditure", "Purchase Of PPE"], col_c0)
+                                if capex_r is not None:
+                                    fcf_raw = fco_raw - abs(capex_r)
+                except Exception:
+                    pass
+
         div_liq_ebitda_yf = None
         div_liq_fco_yf = None
         div_liq_mktcap_ratio = None
@@ -4081,10 +4229,41 @@ def _fetch_yf(ticker: str) -> tuple[str, dict]:
                 div_liq_mktcap_ratio = div_liq_brl / float(mktcap_yf)
         if fcf_raw is not None and mktcap_yf is not None and float(mktcap_yf) > 0:
             fcf_yield_yf = ((float(fcf_raw) * fx_atual_yf) / float(mktcap_yf)) * 100.0
+
+        # Fallback algébrico para Dív.Líq/EBITDA e EV via Fundamentus detalhes.php (no worker, sem travar UI)
+        if div_liq_ebitda_yf is None:
+            try:
+                det_fd_y = buscar_detalhes_fundamentus(ticker)
+                if det_fd_y:
+                    vf_fd = parse_br_num(det_fd_y.get("Valor da firma"))
+                    vm_fd = parse_br_num(det_fd_y.get("Valor de mercado"))
+                    ev_eb_fd = parse_br_num(det_fd_y.get("EV / EBITDA"))
+                    dl_fd = parse_br_num(det_fd_y.get("Dív. Líquida"))
+                    if dl_fd is None and vf_fd is not None and vm_fd is not None:
+                        dl_fd = vf_fd - vm_fd
+                    if dl_fd is not None and vf_fd is not None and ev_eb_fd is not None and ev_eb_fd > 0:
+                        eb_fd = vf_fd / ev_eb_fd
+                        if eb_fd > 0:
+                            div_liq_ebitda_yf = dl_fd / eb_fd
+                    if div_liq_mktcap_ratio is None and dl_fd is not None and vm_fd is not None and vm_fd > 0:
+                        div_liq_mktcap_ratio = dl_fd / vm_fd
+            except Exception:
+                pass
+
         cresc_lucro_yf = (float(earn_g_raw) * 100.0) if earn_g_raw is not None else None
         marg_bruta_yf = (float(gross_m_raw) * 100.0) if gross_m_raw is not None else None
 
-        divs = tk.dividends
+        divs = pd.Series(dtype=float)
+        try:
+            divs = tk.dividends
+        except Exception:
+            divs = pd.Series(dtype=float)
+        if divs is None or divs.empty:
+            _, divs_6y_v8, _ = _fetch_yf_chart_v8(ticker, rng="6y", interval="1mo")
+            if not divs_6y_v8.empty:
+                divs = divs_6y_v8
+            elif not divs_v8.empty:
+                divs = divs_v8
         dpa_12m = None
         dpa_med_6a = None
         anos_hist = 0
@@ -4195,7 +4374,7 @@ def buscar_yahoo_lote(tickers_tuple: tuple[str, ...], _v: int = 2, on_step=None)
 
         def _on_item_yf(res):
             ticker, dados = res
-            _CACHE_YF.set(ticker, dados)
+            _CACHE_YF.set(ticker, dados, ttl=None if dados else TTL_FALHA_YAHOO)
             resultados[ticker] = dados
             if on_step:
                 on_step()
@@ -8712,6 +8891,7 @@ def gerar_relatorio_auditoria_ia_v2(itens: list[dict], ctx: dict) -> str:
 
     L: list[str] = [
         "# INSTRUÇÃO PARA AUDITORIA RIGOROSA (META: NOTA 10/10) — PAINEL VALUATION B3",
+        "**REGRA OBRIGATÓRIA DE FORMATO:** A **PRIMEIRA LINHA** da sua resposta deve ser exclusivamente a nota geral de 0,0 a 10,0 de como está a análise hoje, exatamente neste formato: `NOTA GERAL DA ANÁLISE: X,X / 10,0` (só depois pule uma linha e inicie a auditoria completa).",
         "Você está recebendo este dossiê em uma **conversa nova (sem contexto prévio)**.",
         "**Seu papel:** atue como auditor quantitativo sênior, analista CNPI fundamentalista/técnico da B3 e engenheiro de dados financeiros, com **rigor máximo e zero complacência** (não dê elogios vazios nem suavize problemas).",
         "**Meu objetivo:** identificar **TODAS as melhorias necessárias** (no modelo matemático, reconciliação de dados, trilhas setoriais, análise técnica, motor de notícias, travas e vereditos) para elevar esta análise e este ranking a uma **nota 10/10 real**. Depois da sua auditoria, vou colar sua resposta no meu editor para implementar tudo.",
@@ -11139,22 +11319,48 @@ def html_preco_ms(preco_calc: float | None, cotacao: float, sufixo: str = "") ->
 
 _CONCESSOES_TRANSP_RAIZ = {"ECOR", "RAIL", "MOTV", "CCRO", "STBP", "TPIS", "HBSA"}
 _DISTRIB_COMBUSTIVEIS_RAIZ = {"UGPA", "VBBR", "CSAN"}
+_REAL_ESTATE_RAIZ = {
+    "MULT", "IGTI", "ALOS", "LOGG", "JHSF", "SYNE", "HBRE", "SCAR",
+    "CYRE", "EZTC", "TRIS", "MELK", "MRVE", "DIRR", "CURY", "PLPL",
+    "MDNE", "LAVV", "MTRE", "TEND", "EVEN", "HBOR", "GFSA", "TCSA",
+    "PDGR", "VIVR", "LPSB", "BRPR", "ALSO",
+}
+_PROPERTIES_SHOPPINGS_RAIZ = {"MULT", "IGTI", "ALOS", "LOGG", "JHSF", "SYNE", "HBRE", "SCAR", "BRPR", "ALSO"}
+_FINANCEIRO_ASSET_LIGHT_RAIZ = {"BBSE", "CXSE", "PSSA", "WIZC", "B3SA", "IRBR"}
+_UTILITIES_RAIZ = {
+    "TAEE", "ISAE", "TRPL", "ALUP", "CMIG", "CPLE", "CPFE", "EGIE", "ELET", "AXIA",
+    "ENGI", "EQTL", "EQPA", "CLSC", "COCE", "SBSP", "SAPR", "CSMG", "AURE", "ENEV",
+    "LIGT", "NEOE", "AESB", "CEEB", "EMAE", "CEBR", "CEPE", "REDE", "CEED", "MEGA",
+}
+_COMMODITIES_RAIZ = {
+    "VALE", "PETR", "PRIO", "BRAV", "RECV", "GGBR", "GOAU", "CSNA", "CMIN", "USIM",
+    "FESA", "SUZB", "KLBN", "RANI", "SLCE", "SMTO", "AGRO", "SOJA", "TTEN", "JALL",
+    "AURA", "BRKM", "UNIP", "DEXP", "JBSS", "BRFS", "BEEF", "MBRF", "BRAP",
+}
 
 
 def mapear_trilha(setor: str, subsetor: str = "", segmento: str = "", ticker: str = "") -> str:
     s = _norm_txt(f"{setor} {subsetor} {segmento}")
     tk4 = str(ticker or "").strip().upper()[:4]
+    if tk4 in _DISTRIB_COMBUSTIVEIS_RAIZ:
+        return "GERAL_VAREJO_TECH_IND"
+    if tk4 in _CONCESSOES_TRANSP_RAIZ or tk4 in _UTILITIES_RAIZ:
+        return "CONCESSOES_UTILITIES"
+    if tk4 in _REAL_ESTATE_RAIZ:
+        return "REAL_ESTATE"
+    if tk4 in _FINANCEIRO_ASSET_LIGHT_RAIZ:
+        return "FINANCEIRO"
+    if tk4 in _COMMODITIES_RAIZ:
+        return "COMMODITIES_CICLICAS"
     if any(b in s for b in ("banco", "intermediarios financeiros", "previdencia", "seguro", "servicos financeiros")):
         return "FINANCEIRO"
     if any(u in s for u in ("utilidade publica", "energia", "eletric", "saneamento", "agua", "transmiss", "rodovia", "porto", "ferrovia", "concess")) or (re.search(r"\bgas\b", s) and "petroleo" not in s):
         return "CONCESSOES_UTILITIES"
     if "transporte" in s:
-        return "CONCESSOES_UTILITIES" if tk4 in _CONCESSOES_TRANSP_RAIZ else "GERAL_VAREJO_TECH_IND"
-    if tk4 in _DISTRIB_COMBUSTIVEIS_RAIZ:
         return "GERAL_VAREJO_TECH_IND"
     if any(c in s for c in ("petroleo", "biocombustiveis", "mineracao", "siderurgia", "metalurgia", "madeira e papel", "papel e celulose", "celulose", "agropecuaria", "commodit")):
         return "COMMODITIES_CICLICAS"
-    if any(r in s for r in ("construcao civil", "incorporac", "exploracao de imoveis", "imobiliari")):
+    if any(r in s for r in ("construcao civil", "const civil", "const. civil", "incorporac", "exploracao de imoveis", "imobiliari", "shopping")):
         return "REAL_ESTATE"
     return "GERAL_VAREJO_TECH_IND"
 
@@ -16681,6 +16887,18 @@ def montar_item_completo(a: dict) -> dict:
     dy_fund = float(a.get("dy_12m") or 0.0)
     dpa_confiavel = (cot * (dy_fund / 100.0)) if (cot > 0 and dy_fund > 0) else 0.0
 
+    setor_oficial_t = mapa_setores_ativos.get(t, "") or mapa_fin_seg.get(t, "")
+    setor_exib_t = SETOR_CURTO.get(setor_oficial_t, setor_oficial_t)
+    trilha_t = mapear_trilha(setor_oficial_t, ticker=t)
+    if t in mapa_fin_seg and trilha_t not in ("REAL_ESTATE", "CONCESSOES_UTILITIES"):
+        trilha_t = "FINANCEIRO"
+    eh_banco_seg = (trilha_t == "FINANCEIRO")
+    eh_utilities = (trilha_t == "CONCESSOES_UTILITIES")
+    eh_ciclica = (trilha_t == "COMMODITIES_CICLICAS")
+    eh_transmissora = (t in TRANSMISSORAS_B3) or ("transmiss" in _norm_txt(setor_oficial_t))
+    eh_properties = (t[:4] in _PROPERTIES_SHOPPINGS_RAIZ) or ("imoveis" in _norm_txt(setor_oficial_t)) or ("shopping" in _norm_txt(setor_oficial_t))
+    eh_fin_asset_light = eh_banco_seg and (t[:4] in _FINANCEIRO_ASSET_LIGHT_RAIZ or any(k in _norm_txt(setor_oficial_t) for k in ("segur", "previd", "servicos financeiros")))
+
     if dy_i10 is not None and dy_i10 > 0 and cot > 0 and cot_i10 and cot_i10 > 0:
         dpa_12m = float(cot_i10) * (float(dy_i10) / 100.0)
         dy_12m = (dpa_12m / cot) * 100.0
@@ -16688,6 +16906,15 @@ def montar_item_completo(a: dict) -> dict:
         if dy_fund > 0.0 and dy_12m > dy_fund * 1.40:
             dpa_12m = dpa_confiavel
             dy_12m = dy_fund
+        elif dy_fund == 0.0 and dy_12m > 5.0:
+            _dpa_yf_chk = yf_info.get("dpa_12m_yf")
+            if _dpa_yf_chk and float(_dpa_yf_chk) > 0.0:
+                if not (0.65 <= (dpa_12m / float(_dpa_yf_chk)) <= 1.35):
+                    dpa_12m = float(_dpa_yf_chk)
+                    dy_12m = (dpa_12m / cot) * 100.0
+            else:
+                dpa_12m = 0.0
+                dy_12m = 0.0
     else:
         dpa_12m_yf = yf_info.get("dpa_12m_yf")
         if dpa_12m_yf is not None and cot > 0:
@@ -16716,10 +16943,7 @@ def montar_item_completo(a: dict) -> dict:
 
     dpa_base = min(float(dpa_12m), float(dpa_med_6a) * 1.25) if (dpa_12m and dpa_12m > 0 and dpa_med_6a and dpa_med_6a > 0) else float(dpa_12m or 0.0)
     # Dividendo sustentável não passa do lucro por ação (cíclicas ficam de fora: LPA pode estar deprimido no ciclo)
-    if (
-        lpa is not None and float(lpa) > 0.0 and dpa_base > float(lpa)
-        and mapear_trilha(mapa_setores_ativos.get(t, "") or mapa_fin_seg.get(t, ""), ticker=t) != "COMMODITIES_CICLICAS"
-    ):
+    if lpa is not None and float(lpa) > 0.0 and dpa_base > float(lpa) and not eh_ciclica:
         dpa_base = float(lpa)
 
     dy_ref_proj = dy_12m if dy_12m > 0 else dy_fund
@@ -16727,10 +16951,7 @@ def montar_item_completo(a: dict) -> dict:
     if (lpa is not None and float(lpa) <= 0.0) or (roe is not None and float(roe) <= 0.0):
         dpa_proj = None
     else:
-        if (
-            lpa is not None and float(lpa) > 0.0 and dpa_ref_proj > float(lpa) * 1.25
-            and mapear_trilha(mapa_setores_ativos.get(t, "") or mapa_fin_seg.get(t, ""), ticker=t) != "COMMODITIES_CICLICAS"
-        ):
+        if lpa is not None and float(lpa) > 0.0 and dpa_ref_proj > float(lpa) * 1.25 and not eh_ciclica:
             dpa_ref_proj = float(lpa)
         dpa_proj_yf = yf_info.get("dpa_proj")
         if dpa_proj_yf is not None and cot > 0:
@@ -16742,20 +16963,16 @@ def montar_item_completo(a: dict) -> dict:
         else:
             dpa_proj = dpa_ref_proj if dpa_ref_proj > 0 else None
 
+        if dpa_proj is not None and float(dpa_proj) > 0.0:
+            if anos_hist >= 3 and dpa_med_6a and float(dpa_med_6a) > 0.0:
+                dpa_proj = min(float(dpa_proj), float(dpa_med_6a) * 1.35)
+            if lpa is not None and float(lpa) > 0.0 and not eh_ciclica:
+                dpa_proj = min(float(dpa_proj), float(lpa) * 1.15)
+
     # Bazin Dinâmico (Yield exigido entre 6% e 7,5%)
     pt_med = (dpa_med_6a / yield_bazin_din) if (dpa_med_6a and dpa_med_6a > 0) else None
     pt_proj = (dpa_proj / yield_bazin_din) if (dpa_proj and dpa_proj > 0) else None
     pt_bazin = (dpa_base / yield_bazin_din) if dpa_base > 0 else None
-
-    setor_oficial_t = mapa_setores_ativos.get(t, "") or mapa_fin_seg.get(t, "")
-    setor_exib_t = SETOR_CURTO.get(setor_oficial_t, setor_oficial_t)
-    trilha_t = mapear_trilha(setor_oficial_t, ticker=t)
-    if t in mapa_fin_seg:
-        trilha_t = "FINANCEIRO"
-    eh_banco_seg = (trilha_t == "FINANCEIRO")
-    eh_utilities = (trilha_t == "CONCESSOES_UTILITIES")
-    eh_ciclica = (trilha_t == "COMMODITIES_CICLICAS")
-    eh_transmissora = (t in TRANSMISSORAS_B3) or ("transmiss" in _norm_txt(setor_oficial_t))
 
     a_merged = dict(a)
     for k_base, k_i10 in (
@@ -16782,6 +16999,8 @@ def montar_item_completo(a: dict) -> dict:
                 a_merged[k_nd] = None
 
     div_liq_ebitda = a_merged.get("div_liq_ebitda") if a_merged.get("div_liq_ebitda") is not None else yf_info.get("div_liq_ebitda_yf")
+    if div_liq_ebitda is None and (not eh_banco_seg) and i10_info.get("div_liq_ebit_i10") is not None:
+        div_liq_ebitda = float(i10_info["div_liq_ebit_i10"]) * 0.85
     div_liq_fco = yf_info.get("div_liq_fco_yf")
     cresc_lucro_5a = a_merged.get("cresc_lucro_5a") if a_merged.get("cresc_lucro_5a") is not None else yf_info.get("cresc_lucro_yf")
     marg_bruta = a_merged.get("marg_bruta") if a_merged.get("marg_bruta") is not None else yf_info.get("marg_bruta_yf")
@@ -16861,6 +17080,7 @@ def montar_item_completo(a: dict) -> dict:
         "cotacao": cot, "nome": nome, "setor_nome": setor_exib_t, "setor_oficial": setor_oficial_t,
         "trilha": trilha_t, "eh_banco_seg": eh_banco_seg, "eh_utilities": eh_utilities,
         "eh_ciclica": eh_ciclica, "eh_transmissora": eh_transmissora,
+        "eh_properties": eh_properties, "eh_fin_asset_light": eh_fin_asset_light,
         "pl": pl, "pvp": pvp, "lpa": lpa, "vpa": vpa, "roe": roe,
         "split_suspeito": split_suspeito,
         "marg_bruta": marg_bruta,

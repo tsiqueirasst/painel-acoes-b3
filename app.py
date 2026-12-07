@@ -919,6 +919,19 @@ def _eh_pagina_seo_ou_irrelevante(titulo: str, fonte: str = "", link: str = "") 
     if t.count(",") >= 4 and len(t) > 70:
         return True
 
+    # Descarta manchetes em inglês (ex: General Mills, Hormel, etc.)
+    _en_stops = {
+        "the", "and", "for", "with", "from", "into", "that", "this", "stock", "stocks",
+        "dividend", "yield", "retirees", "better", "outlook", "profit", "sank", "rose",
+        "fell", "earnings", "quarter", "shares", "why", "how", "should", "buy", "sell",
+        "which", "its", "are", "more", "than", "after", "before",
+    }
+    _pal_t = re.findall(r"[a-z]+", t)
+    if len(_pal_t) >= 3:
+        _en_hits = sum(1 for w in _pal_t if w in _en_stops)
+        if _en_hits >= 2 and (_en_hits / len(_pal_t)) >= 0.20 and not re.search(r"\b[A-Z]{4}\d{1,2}\b", str(titulo or "").upper()):
+            return True
+
     padroes_seo_exatos = (
         "resultados, dividendos", "dividendos, cotacao", "cotacao e indicadores",
         "cotacao, dividendos", "indicadores, dividendos", "cotacao, graficos",
@@ -1097,29 +1110,41 @@ _NEWS_FRASES = (
 _NEWS_POS_REGEX = (
     (re.compile(r"\b(?:vence|vencem|arremata|arrematam|leva|levam|vitoria)\s+(?:o\s+|no\s+)?leilao\b"), 2.2),
     (re.compile(r"\b(?:receita|contrato)\s+(?:anual\s+)?de\s+r\$\s*\d+"), 1.5),
-    (re.compile(r"\b(?:eleva|elevam|aumenta|aumentam|sobe|sobem)\s+(?:os\s+)?(?:precos?\s*alvos?|alvos?|estimativas?|projecoes?)\b"), 1.8),
+    (re.compile(r"\b(?:eleva|elevam|aumenta|aumentam|sobe|sobem|reitera|reiteram)\s+(?:os\s+|a\s+)?(?:precos?\s*alvos?|alvos?|estimativas?|projecoes?|aposta|recomendacao|compra)\b"), 1.8),
+    (re.compile(r"\bficam?\s+mais\s+atrativas?\b"), 1.5),
+    (re.compile(r"\b(?:avancos?\s+operaciona(?:l|is)|melhora\s+operacional)\b"), 1.5),
     (re.compile(r"\b(?:entre\s+as\s+)?(?:preferidas|favoritas|top\s*picks?)\b"), 1.2),
     (re.compile(r"\bjuros\s+sobre\s+(?:o\s+)?capital(?:\s+proprio)?\b"), 1.2),
-    (re.compile(r"\b(?:obtem|obteve|consegue|conseguiu|recebe|recebeu)\s+(?:a\s+)?(?:aprovacao|autorizacao|licenca)\b"), 1.5),
+    (re.compile(r"\b(?:obtem|obteve|consegue|conseguiu|recebe|recebeu)\s+(?:a\s+|o\s+)?(?:aprovacao|autorizacao|licenca|aval)\b"), 1.5),
+    (re.compile(r"\b(?:aprova|aprovam|recebe\s+aval)\b(?:\s+\w+){0,4}\s+\b(?:cade|aquisicao|compra\s+de\s+controle)\b"), 1.6),
     (re.compile(r"\b(?:adquire|adquiriu|incorpora|incorporou|assume\s+controle|compra\s+\d+\s*%)\b"), 1.0),
+    (re.compile(r"\b(?:exerce|exercera)\s+opcao\s+de\s+(?:compra|venda)\b"), 1.0),
     (re.compile(r"\b(?:inaugura|entrega)\s+expansao\b"), 1.0),
 )
 _NEWS_NEG_REGEX = (
+    (re.compile(r"\b(?:custos?|despesas?)(?:\s+e\s+despesas?)?\s+pressionam\b"), -1.8),
+    (re.compile(r"\b(?:enfrenta\s+venda\s+bilionaria|despeja|despacha\s+acoes|overhang|venda\s+de\s+participacao\s+relevante)\b"), -2.0),
+    (re.compile(r"\b(?:acende\s+alerta|recebem?\s+alertas?|hora\s+de\s+vender)\b"), -1.8),
+    (re.compile(r"\b(?:reduz|reduzem|corta|cortam|rebaixa|rebaixam)\s+(?:[a-z]{4}\d{1,2}|participacao|preco\s*alvo|recomendacao)\b"), -1.8),
+    (re.compile(r"\bsem\s+(?:o\s+)?ganho\s+extraordinario\b"), -1.2),
+    (re.compile(r"\b(?:mordomias|interferencia\s+politica|promete\s+tesourar)\b"), -1.2),
     (re.compile(r"\b(?:tira|tiram|retira|retiram|exclui|excluem|remove|removem)\b(?:\s+\w+){0,5}\s+\bda\s+carteira\b"), -1.6),
     (re.compile(r"\b(?:despacha|despacham|desova|zera\s+posicao|reduz\w*\s+(?:participacao|fatia))\b"), -1.6),
     (re.compile(r"\b(?:preco\s*alvo|alvo)\s+(?:cai\w*|recua\w*|desaba\w*|corta\w*|reduz\w*)\b"), -2.2),
     (re.compile(r"\b(?:alavancagem|divida)\s+(?:chega|sobe|salta|dispara|atinge)\s+(?:a\s+)?\d+(?:\s+\d+)?\s*x\b"), -1.5),
 )
 
+_OPA_CONTROLE_PAT = re.compile(
+    r"\b(?:aprova|aprovam|recebe\s+aval|anuncia|anunciam|conclui|fecha)\b(?:\s+[\w\d%.,/-]+){0,8}\s+"
+    r"(?:venda\s+(?:de\s+\d+(?:[.,]\d+)?%?\s+do\s+capital|do\s+controle)|aquisicao\s+do\s+controle|\bopa\b|fechamento\s+de\s+capital|tag\s+along)"
+)
+
 
 def _extrair_trecho_empresa_noticia(texto: str, rz_set: set[str] | None, al_set: set[str] | None) -> str:
-    """Quando há 2 empresas na mesma manchete (ex: ISAE4 ... e BBAS3 ...), isola a cláusula da empresa alvo."""
+    """Quando há 2+ empresas na mesma manchete (ex: ISAE4 ... e BBAS3 ..., ou Cogna ... enquanto Ser Educacional cai), isola a cláusula alvo."""
     if not rz_set and not al_set:
         return texto
-    tks_no_txt = {m[:4] for m in re.findall(r"\b[A-Z]{4}\d{1,2}\b", texto.upper())}
-    if len(tks_no_txt) < 2:
-        return texto
-    clausulas = re.split(r"\s*;\s*|\s+\|\s+|\s+[–—]\s+|\s+e\s+(?=[A-ZÀ-Ú])", texto)
+    clausulas = re.split(r"\s*(?:;|\||\benquanto\b|[–—])\s*|\s+e\s+(?=[A-ZÀ-Ú])|,\s+(?=[A-ZÀ-Ú])", texto)
     if len(clausulas) < 2:
         return texto
     da_empresa = [c.strip() for c in clausulas if c.strip() and _titulo_pertence_empresa(c, rz_set or set(), al_set or set())]
@@ -1128,18 +1153,18 @@ def _extrair_trecho_empresa_noticia(texto: str, rz_set: set[str] | None, al_set:
     return texto
 
 
-def _pontuar_trecho_news(t_span: str) -> tuple[float, bool]:
+def _pontuar_trecho_news(t_span: str) -> tuple[float, bool, bool]:
     sc = 0.0
     tw = t_span
 
-    # Redução de prejuízo: evita punir "prejuízo" + "queda" como duplo negativo
     prej_red_pat = (
         r"\bprejuizo(?:\s+[\w$.,%]+){0,8}?\s+(?:cai\w*|queda|recu\w*|reduz\w*|diminu\w*|encolh\w*|despenca\w*|menor)\b"
         r"|\b(?:reduz\w*|corta\w*|diminu\w*|encolh\w*|menor)\s+(?:o\s+)?prejuizo\b"
     )
     prej_encolhendo = bool(re.search(prej_red_pat, tw))
+    tem_prejuizo_abs = ("prejuizo" in tw) and not re.search(r"\b(?:reverte|reverteu|sai|saiu|supera|superou|sem)\s+(?:o\s+)?prejuizo\b", tw)
     if prej_encolhendo:
-        sc += 0.9
+        sc -= 0.5
         tw = re.sub(prej_red_pat, " ", tw)
 
     for frase, pts in _NEWS_FRASES:
@@ -1157,10 +1182,10 @@ def _pontuar_trecho_news(t_span: str) -> tuple[float, bool]:
             sc += pts_n
             tw = pat_n.sub(" ", tw, count=1)
 
-    if re.search(r"\b(?:aprova|aprovam|anuncia|anunciam|declara|declaram|distribui|distribuem|paga|pagam|vai pagar|vao pagar|pagara|pode pagar|podem pagar)\b(?:\s+[\w$.,]+){0,7}?\s+(?:dividendos?|jcp|proventos|juros sobre capital)\b", tw):
+    if re.search(r"\b(?:aprova|aprovam|anuncia|anunciam|declara|declaram|distribui|distribuem|distribuira|vai\s+distribuir|paga|pagam|paga\s+hoje|vai\s+pagar|vao\s+pagar|pagara|pode\s+pagar|podem\s+pagar)\b(?:\s+[\w$.,]+){0,7}?\s+(?:dividendos?|jcp|proventos|juros sobre capital)\b", tw):
         sc += 1.2
         tw = re.sub(r"\b(?:dividendos?|jcp|proventos)\b", " ", tw, count=1)
-    elif re.search(r"\b(?:vai pagar|vao pagar|pagara|pode pagar|podem pagar|paga|pagam|distribui|distribuira)\b(?:\s+[\w$.,]+){0,6}?\s+(?:r\$\s*)?\d+(?:\s+\d+)?(?:\s*(?:bi|mi|mil))?\s+por acao\b", tw):
+    elif re.search(r"\b(?:vai pagar|vao pagar|pagara|pode pagar|podem pagar|paga|pagam|distribui|distribuira|vai\s+distribuir)\b(?:\s+[\w$.,]+){0,6}?\s+(?:r\$\s*)?\d+(?:\s+\d+)?(?:\s*(?:bi|mi|mil))?\s+por acao\b", tw):
         sc += 1.2
 
     if (
@@ -1202,7 +1227,7 @@ def _pontuar_trecho_news(t_span: str) -> tuple[float, bool]:
     if abs(sc) < 0.05 and re.search(r"\b(?:registra|registrou|teve|apresenta|apresentou|fecha|fechou|tem|reporta|reportou|lucra|lucrou)\s+(?:\w+\s+){0,3}lucro\b", tw) and not re.search(r"\b(?:abaixo|frustra|decepciona|queda|cai|caiu|recua|recuou|menor|prejuizo)\b", tw):
         sc += 1.0
 
-    return sc, prej_encolhendo
+    return sc, prej_encolhendo, tem_prejuizo_abs
 
 
 def _classificar_sentimento_noticia(
@@ -1214,9 +1239,21 @@ def _classificar_sentimento_noticia(
     tit_orig = (titulo or "").strip()
     tem_interrogacao = "?" in tit_orig
 
-    # 1) Descarta sentenças em forma de pergunta/opinião, mantendo os fatos da manchete
+    # 1) Mantém perguntas com recomendação/alerta factual de bancos ou dados numéricos; descarta opiniões vazias
     partes = re.split(r"(?<=\?)\s+|;\s+|\s+[-–|]\s+", tit_orig)
-    fatos = [p for p in partes if p.strip() and not p.strip().endswith("?") and "vale a pena" not in _norm_txt(p)]
+    fatos = []
+    for p in partes:
+        ps = p.strip()
+        if not ps:
+            continue
+        pn = _norm_txt(ps)
+        if ps.endswith("?"):
+            if re.search(r"\b(?:alerta|alertas|eleva|corta|rebaixa|recomenda|alvo|banco|xp|btg|itau|safra|hora de vender)\b|\d+\s*%", pn):
+                fatos.append(ps.rstrip("?"))
+            continue
+        if "vale a pena" in pn and not re.search(r"\b(?:ganho extraordinario|sem o? ?ganho|efeito contabil)\b|\d+\s*%", pn):
+            continue
+        fatos.append(ps)
     if not fatos:
         return "❓ Pergunta/Opinião", "neutro", 0.0
     texto = _extrair_trecho_empresa_noticia(" ".join(fatos), rz_set, al_set)
@@ -1226,6 +1263,7 @@ def _classificar_sentimento_noticia(
         return "📰 Notícia", "neutro", 0.0
 
     t = _norm_txt(texto)
+    t_orig_norm = _norm_txt(tit_orig)
     t_work = f" {' '.join(re.sub(r'[^a-z0-9%$]+', ' ', t).split())} "
 
     critico_kw = (
@@ -1259,19 +1297,26 @@ def _classificar_sentimento_noticia(
     # Regra real de adversativa: 25% pré-conectivo + 75% pós-conectivo
     if re.search(r"\b(?:mas|porem|contudo|entretanto|todavia)\b", t_work):
         p_pre, p_pos = re.split(r"\b(?:mas|porem|contudo|entretanto|todavia)\b", t_work, maxsplit=1)
-        s_pre, pe1 = _pontuar_trecho_news(f" {p_pre.strip()} ")
-        s_pos, pe2 = _pontuar_trecho_news(f" {p_pos.strip()} ")
+        s_pre, pe1, pa1 = _pontuar_trecho_news(f" {p_pre.strip()} ")
+        s_pos, pe2, pa2 = _pontuar_trecho_news(f" {p_pos.strip()} ")
         score = bonus_cap + (0.25 * s_pre) + (0.75 * s_pos)
         prej_encolhendo = pe1 or pe2
+        tem_prej_abs = pa1 or pa2
     else:
-        s_main, prej_encolhendo = _pontuar_trecho_news(t_work)
+        s_main, prej_encolhendo, tem_prej_abs = _pontuar_trecho_news(t_work)
         score = bonus_cap + s_main
+
+    # Override explícito de casas de análise no final da manchete (ex: "; negativo (InvesTalk)")
+    if re.search(r";\s*negativo\b|\bvisao\s+negativa\b|\brecomendacao\s+de\s+venda\b|\bunderperform\b", t_orig_norm):
+        score = min(score, -2.5)
+    elif re.search(r";\s*positivo\b|\bvisao\s+positiva\b|\brecomendacao\s+de\s+compra\b|\boutperform\b", t_orig_norm):
+        score = max(score, 2.2)
 
     if re.search(r"\b(?:mesmo com|apesar d[eoa]s?)\b", t_work) and score > 0.0:
         score *= 0.45
 
-    if prej_encolhendo and score > 0.9:
-        score = 0.9
+    if tem_prej_abs:
+        score = min(score, -0.7 if prej_encolhendo else -2.0)
 
     if abs(score) < 0.05:
         corp_kw = (
@@ -1294,7 +1339,7 @@ def _classificar_sentimento_noticia(
 
     if len(empresas) == 2:
         score *= 0.8
-    if tem_interrogacao:
+    if tem_interrogacao and not re.search(r"\b(?:alerta|alertas|eleva|corta|rebaixa|hora de vender)\b", t_orig_norm):
         score *= 0.6
     if re.search(r"\b(?:pode|podem|poderia|poderiam|devera|deverao)\b", t_work):
         score *= 0.6
@@ -1330,13 +1375,13 @@ def _extrair_tema_cluster_noticia(t_norm: str) -> tuple[str | None, str]:
     t_cl = re.sub(r"\bbank\s+of\s+america\b|\bbofa\b", "bofa", t_cl)
     bancos = ("jpmorgan", "santander", "citi", "citigroup", "safra", "itaubba", "bradesco", "btgpactual", "btg", "xp", "goldman", "morganstanley", "bofa", "ubs", "genial")
     banco_hit = next((b for b in bancos if re.search(rf"\b{b}\b", t_cl)), "")
-    if banco_hit and re.search(r"\b(?:rebaix\w*|downgrade|upgrade|preco\s*alvo|alvo|recomend\w*|eleva|corta|reduz|carteira|preferidas|top\s*pick)\b", t_cl):
+    if banco_hit and re.search(r"\b(?:rebaix\w*|downgrade|upgrade|preco\s*alvo|alvo|recomend\w*|eleva|corta|reduz|carteira|preferidas|top\s*pick|alerta)\b", t_cl):
         return "RATING_BANCO", banco_hit
     if re.search(r"\b(?:[1-4]t2\d|[1-4]o?\s*trimestre|lucro|prejuizo|resultado|balanco|ebitda)\b", t_cl):
         return "BALANCO", ""
     if re.search(r"\b(?:dividendo|dividendos|jcp|juros sobre o? ?capital|provento|proventos)\b", t_cl):
         return "PROVENTOS", ""
-    if re.search(r"\b(?:leilao|aquisicao|adquire|fusao|contrato)\b", t_cl):
+    if re.search(r"\b(?:leilao|aquisicao|adquire|fusao|contrato|cade|controle)\b", t_cl):
         return "CORPORATIVO", ""
     return None, ""
 
@@ -1349,6 +1394,7 @@ def analisar_sentimento_noticias(itens: list[dict], agora_ts: float | None = Non
             "qtd_30d": 0,
             "qtd_7d": 0,
             "tem_rj": False,
+            "tem_opa_controle": False,
             "top_noticia_neg": None,
             "top_noticia_pos": None,
         }
@@ -1370,6 +1416,7 @@ def analisar_sentimento_noticias(itens: list[dict], agora_ts: float | None = Non
     cnt_neg = 0
     cnt_pos = 0
     tem_rj = False
+    tem_opa_controle = False
     tem_prej_ou_frustra = False
     tem_provento = False
     tem_balanco_pos = False
@@ -1405,6 +1452,9 @@ def analisar_sentimento_noticias(itens: list[dict], agora_ts: float | None = Non
             qtd_7d += 1
 
         t_norm = _norm_txt(titulo)
+        if _OPA_CONTROLE_PAT.search(t_norm):
+            tem_opa_controle = True
+
         _, cat, saldo_manchete = _classificar_sentimento_noticia(titulo, fonte=fonte, link=link, rz_set=rz_set, al_set=al_set)
         pts = float(saldo_manchete)
 
@@ -1512,6 +1562,7 @@ def analisar_sentimento_noticias(itens: list[dict], agora_ts: float | None = Non
         "qtd_30d": qtd_30d,
         "qtd_7d": qtd_7d,
         "tem_rj": tem_rj,
+        "tem_opa_controle": tem_opa_controle,
         "top_noticia_neg": top_neg,
         "top_noticia_pos": top_pos,
     }
@@ -1601,20 +1652,33 @@ MAX_NOTICIAS_ATIVO = 30
 
 
 def _selecionar_noticias(itens: list[dict], limite: int, agora_ts: float | None = None) -> list[dict]:
-    """Manchetes com fato pontuável têm prioridade; as demais completam por data.
-    Sem isso, em ações muito noticiadas o balanço do mês some atrás de manchetes de pregão dos últimos dias."""
-    # O Google News nem sempre respeita o "when:30d": a janela é conferida aqui, antes da prioridade por pontuação
+    """Manchetes com fato pontuável têm prioridade, limitando a 2 por cluster semântico para não saturar com reedições."""
     limite_30d = (agora_ts if agora_ts is not None else time.time()) - 30 * 86400
-    ordem = sorted(
+    candidatas = sorted(
         itens,
         key=lambda x: (
             float(x.get("ts") or 0.0) >= limite_30d,
             abs(float(x.get("sentimento_pts") or 0.0)) > 0.0 or x.get("sentimento_cat") == "critico",
+            abs(float(x.get("sentimento_pts") or 0.0)),
             float(x.get("ts") or 0.0),
         ),
         reverse=True,
-    )[:limite]
-    return sorted(ordem, key=lambda x: float(x.get("ts") or 0.0), reverse=True)
+    )
+    escolhidas: list[dict] = []
+    cont_cluster: dict[tuple, int] = {}
+    for x in candidatas:
+        ts_x = float(x.get("ts") or 0.0)
+        tema_x, banco_x = _extrair_tema_cluster_noticia(_norm_txt(str(x.get("titulo") or "")))
+        if tema_x and abs(float(x.get("sentimento_pts") or 0.0)) > 0.0:
+            pol_x = 1 if float(x.get("sentimento_pts") or 0.0) > 0 else -1
+            ck = (tema_x, banco_x, pol_x, int(ts_x // (7 * 86400)))
+            if cont_cluster.get(ck, 0) >= 2:
+                continue
+            cont_cluster[ck] = cont_cluster.get(ck, 0) + 1
+        escolhidas.append(x)
+        if len(escolhidas) >= limite:
+            break
+    return sorted(escolhidas, key=lambda x: float(x.get("ts") or 0.0), reverse=True)
 
 
 def _fetch_noticias_worker(ticker: str, cancel_ev: threading.Event | None = None, agora_ts: float | None = None):
@@ -2043,23 +2107,45 @@ def _obter_identidade_empresa_noticias(ticker: str) -> tuple[set[str], set[str],
     return rz_set, al_set, q_nome
 
 
+_BLACKLIST_HOMONIMO_NEWS: dict[str, tuple[str, ...]] = {
+    "MILS": ("general mills", "hormel", "mccormick", "oneok", "altria", "energy transfer"),
+    "MOTV": ("montesinhos", "infias", "valega", "sofascore", "radio vizela", "aroes", "loureiro", "campeonato", "em direto", "vitoria frente", "tres pontos", "futebol"),
+    "CCRO": ("montesinhos", "infias", "valega", "sofascore", "radio vizela", "aroes", "loureiro", "campeonato", "em direto", "vitoria frente", "tres pontos", "futebol"),
+    "AURA": ("aura soma", "feng shui"),
+}
+_ALIASES_AMBIGUOS_NEWS = {"mills", "ccr", "gol", "azul", "aura", "vale", "motiva", "viver", "plano", "leve", "ouro", "tim", "bb", "vivo"}
+_ANCORA_FIN_B3_NEWS = re.compile(
+    r"\b(?:b3|ibovespa|ibov|acao|acoes|lucro|prejuizo|ebitda|receita|dividendo|dividendos|jcp|"
+    r"provento|proventos|balanco|trimestre|[1-4]t2\d|cvm|cade|bndes|btg|itaubba|itau|safra|genial|xp|bolsa)\b|r\$\s*\d"
+)
+
+
 def _titulo_pertence_empresa(titulo: str, rz_set: set[str], al_set: set[str]) -> bool:
     tit_orig = (titulo or "").strip()
     if not tit_orig:
         return False
     tit_up = tit_orig.upper()
+    tit_k = _norm_txt(tit_orig)
+    for rz in rz_set:
+        if any(bad in tit_k for bad in _BLACKLIST_HOMONIMO_NEWS.get(rz, ())):
+            return False
+
     tks_no_tit = {m[:4] for m in re.findall(r"\b[A-Z]{4}\d{1,2}\b", tit_up)}
     if tks_no_tit & rz_set:
         return True
-    tit_k = _norm_txt(tit_orig)
+
     tit_k_limpo = re.sub(r"\bvale\s+a\s+pena\b|\bao\s+vivo\b", " ", tit_k)
-    if any(re.search(rf"\b{re.escape(al)}\b", tit_k_limpo) for al in al_set):
+    tem_ancora_fin = bool(_ANCORA_FIN_B3_NEWS.search(tit_k))
+    for al in al_set:
+        if re.search(rf"\b{re.escape(al)}\b", tit_k_limpo):
+            if (al in _ALIASES_AMBIGUOS_NEWS or len(al) <= 4) and not tem_ancora_fin:
+                continue
+            return True
+    if "VALE" in rz_set and re.search(r"\bVale\b(?!\s+a\s+pena)", tit_orig) and tem_ancora_fin:
         return True
-    if "VALE" in rz_set and re.search(r"\bVale\b(?!\s+a\s+pena)", tit_orig):
+    if "BBAS" in rz_set and re.search(r"\bBB\b", tit_orig) and tem_ancora_fin:
         return True
-    if "BBAS" in rz_set and re.search(r"\bBB\b", tit_orig):
-        return True
-    if "TIMS" in rz_set and re.search(r"\bTIM\b", tit_orig):
+    if "TIMS" in rz_set and re.search(r"\bTIM\b", tit_orig) and tem_ancora_fin:
         return True
     return False
 
@@ -9295,7 +9381,12 @@ def gerar_relatorio_auditoria_ia_v2(itens: list[dict], ctx: dict) -> str:
             + (f" | Top+: '{top_p.get('titulo', '')}'" if top_p else "")
             + (f" | Top-: '{top_n.get('titulo', '')}'" if top_n else ""),
         ])
-        for nt in (r.get("noticias_itens") or [])[:10]:
+        _nts_all = r.get("noticias_itens") or []
+        _nts_pos = sorted([n_ for n_ in _nts_all if _num(n_.get("sentimento_pts")) > 0], key=lambda n_: (_num(n_.get("sentimento_pts")), float(n_.get("ts") or 0.0)), reverse=True)[:5]
+        _nts_neg = sorted([n_ for n_ in _nts_all if _num(n_.get("sentimento_pts")) < 0], key=lambda n_: (_num(n_.get("sentimento_pts")), -float(n_.get("ts") or 0.0)))[:5]
+        _nts_seen = {id(n_) for n_ in (_nts_pos + _nts_neg)}
+        _nts_rest = [n_ for n_ in _nts_all if id(n_) not in _nts_seen][:max(0, 10 - len(_nts_pos) - len(_nts_neg))]
+        for nt in (_nts_pos + _nts_neg + _nts_rest):
             L.append(
                 f"    · [{nt.get('tag', '')}] {_num(nt.get('sentimento_pts')):+.1f} | {nt.get('data_str', '')} | "
                 f"{str(nt.get('titulo', ''))[:135]} ({nt.get('fonte', '')})"
@@ -17423,6 +17514,7 @@ def montar_item_completo(a: dict) -> dict:
         "news_qtd_30d": news_info.get("qtd_30d", 0),
         "news_qtd_7d": news_info.get("qtd_7d", 0),
         "news_tem_rj": news_info.get("tem_rj", False),
+        "news_tem_opa": news_info.get("tem_opa_controle", False),
         "news_indisponivel": news_info.get("indisponivel", False),
         "top_noticia_neg": news_info.get("top_noticia_neg"),
         "top_noticia_pos": news_info.get("top_noticia_pos"),

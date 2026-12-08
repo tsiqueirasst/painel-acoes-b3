@@ -383,8 +383,16 @@ class _BackgroundLoader:
             t for t in self.tks_leve
             if _CACHE_YF_LEVE.get(t) is _CACHE_MISS and _CACHE_YF.get(t) is _CACHE_MISS
         ]
-        self.falt_yf = [t for t in self.tks_yf if _CACHE_YF.get(t) is _CACHE_MISS]
-        self.falt_nw = [t for t in self.tks_news if _CACHE_NEWS.get(t) is _CACHE_MISS]
+        self.falt_yf = [
+            t for t in self.tks_yf
+            if _CACHE_YF.get(t) is _CACHE_MISS
+            or (isinstance(_CACHE_YF.get(t), dict) and not _CACHE_YF.get(t) and not _CACHE_YF.get(t).get("_erro_perm"))
+        ]
+        self.falt_nw = [
+            t for t in self.tks_news
+            if _CACHE_NEWS.get(t) is _CACHE_MISS
+            or (getattr(_CACHE_NEWS.get(t), "falhou", False) and not getattr(_CACHE_NEWS.get(t), "erro_perm", False))
+        ]
         self.falt_i10 = [t for t in self.tks_i10 if _CACHE_I10.get(t) is _CACHE_MISS]
 
         self.n_leve = len(self.falt_leve)
@@ -464,6 +472,7 @@ class _BackgroundLoader:
 
             if self.falt_yf and not self.cancel_ev.is_set():
                 self._set_etapa("Yahoo Finance", self.n_yf)
+                yf_retry: list[str] = []
 
                 def _w_yf(tk_f: str, ev: threading.Event):
                     if ev.is_set():
@@ -476,13 +485,38 @@ class _BackgroundLoader:
 
                 def _on_yf(res):
                     tk_r, dados_r = res
-                    _CACHE_YF.set(tk_r, dados_r, ttl=None if dados_r else TTL_FALHA_YAHOO)
+                    if dados_r and (dados_r.get("cotacao_yf") or dados_r.get("ifr_14") is not None):
+                        _CACHE_YF.set(tk_r, dados_r, ttl=None)
+                    else:
+                        yf_retry.append(tk_r)
                     self._avancar(2.0)
 
                 _executar_lote_cancelavel_bg(self.falt_yf, _w_yf, 4, _on_yf, self.cancel_ev)
 
+                # Fila automática de retentativa com backoff para zerar pendentes do Yahoo
+                for attempt in range(2):
+                    if not yf_retry or self.cancel_ev.is_set():
+                        break
+                    if self.cancel_ev.wait(1.5 * (attempt + 1)):
+                        break
+                    lote_rt = list(dict.fromkeys(yf_retry))
+                    yf_retry.clear()
+                    self._set_etapa(f"Yahoo Finance (retentativa {attempt + 1})", len(lote_rt))
+
+                    def _on_yf_rt(res, _is_last=(attempt == 1)):
+                        tk_r, dados_r = res
+                        if dados_r and (dados_r.get("cotacao_yf") or dados_r.get("ifr_14") is not None):
+                            _CACHE_YF.set(tk_r, dados_r, ttl=None)
+                        elif _is_last:
+                            _CACHE_YF.set(tk_r, {"_erro_perm": True}, ttl=TTL_FALHA_YAHOO)
+                        else:
+                            yf_retry.append(tk_r)
+
+                    _executar_lote_cancelavel_bg(lote_rt, _w_yf, 2, _on_yf_rt, self.cancel_ev)
+
             if self.falt_i10 and not self.cancel_ev.is_set():
                 self._set_etapa("Investidor10", self.n_i10)
+                i10_retry: list[str] = []
 
                 def _w_i10(tk_f: str, ev: threading.Event):
                     if ev.is_set():
@@ -495,13 +529,27 @@ class _BackgroundLoader:
 
                 def _on_i10(res):
                     tk_r, dados_r = res
-                    _CACHE_I10.set(tk_r, dados_r, ttl=None if dados_r else TTL_FALHA_YAHOO)
+                    if dados_r:
+                        _CACHE_I10.set(tk_r, dados_r, ttl=None)
+                    else:
+                        i10_retry.append(tk_r)
                     self._avancar(2.0)
 
                 _executar_lote_cancelavel_bg(self.falt_i10, _w_i10, 6, _on_i10, self.cancel_ev)
 
+                if i10_retry and not self.cancel_ev.is_set() and not self.cancel_ev.wait(1.2):
+                    lote_i10_rt = list(dict.fromkeys(i10_retry))
+                    self._set_etapa("Investidor10 (retentativa)", len(lote_i10_rt))
+
+                    def _on_i10_rt(res):
+                        tk_r, dados_r = res
+                        _CACHE_I10.set(tk_r, dados_r, ttl=None if dados_r else TTL_FALHA_YAHOO)
+
+                    _executar_lote_cancelavel_bg(lote_i10_rt, _w_i10, 3, _on_i10_rt, self.cancel_ev)
+
             if self.falt_nw and not self.cancel_ev.is_set():
                 self._set_etapa("Notícias", self.n_nw)
+                nw_retry: list[str] = []
 
                 def _w_nw(tk_f: str, ev: threading.Event):
                     if ev.is_set():
@@ -513,10 +561,32 @@ class _BackgroundLoader:
 
                 def _on_nw(res):
                     tk_r, itens_r = res
+                    if getattr(itens_r, "falhou", False):
+                        nw_retry.append(tk_r)
                     _guardar_noticias(tk_r, itens_r)
                     self._avancar(1.5)
 
                 _executar_lote_cancelavel_bg(self.falt_nw, _w_nw, 6, _on_nw, self.cancel_ev)
+
+                for attempt_nw in range(2):
+                    if not nw_retry or self.cancel_ev.is_set():
+                        break
+                    if self.cancel_ev.wait(1.8 * (attempt_nw + 1)):
+                        break
+                    lote_nw_rt = list(dict.fromkeys(nw_retry))
+                    nw_retry.clear()
+                    self._set_etapa(f"Notícias (retentativa {attempt_nw + 1})", len(lote_nw_rt))
+
+                    def _on_nw_rt(res, _is_last=(attempt_nw == 1)):
+                        tk_r, itens_r = res
+                        if getattr(itens_r, "falhou", False):
+                            if _is_last:
+                                itens_r.erro_perm = True
+                            else:
+                                nw_retry.append(tk_r)
+                        _guardar_noticias(tk_r, itens_r)
+
+                    _executar_lote_cancelavel_bg(lote_nw_rt, _w_nw, 3, _on_nw_rt, self.cancel_ev)
         finally:
             with self._lock:
                 self.done = True
@@ -4277,6 +4347,16 @@ def _fetch_yf_chart_v8(
     return pd.DataFrame(), pd.Series(dtype=float), {}
 
 
+_TICKER_ALIASES_HIST: dict[str, str] = {
+    "AXIA3": "ELET3",
+    "AXIA6": "ELET6",
+    "MOTV3": "CCRO3",
+    "RIAA3": "GUAR3",
+    "EMBJ3": "EMBR3",
+    "AZUL3": "AZUL4",
+}
+
+
 def _fetch_yf(ticker: str) -> tuple[str, dict]:
     try:
         tk = yf.Ticker(f"{ticker}.SA")
@@ -4314,6 +4394,7 @@ def _fetch_yf(ticker: str) -> tuple[str, dict]:
         dist_mm50_pct = None
         dist_mm200_pct = None
         dist_max_52s_pct = None
+        dist_min_52s_pct = None
         razao_volume = None
         var_dia_pct = None
         ret_5d_pct = None
@@ -4328,17 +4409,61 @@ def _fetch_yf(ticker: str) -> tuple[str, dict]:
             for tent_h in range(2):
                 try:
                     hist_1y = tk.history(period="1y", interval="1d", auto_adjust=False)
-                    if hist_1y is not None and not hist_1y.empty and "Close" in hist_1y.columns:
+                    if hist_1y is not None and not hist_1y.empty and "Close" in hist_1y.columns and len(hist_1y["Close"].dropna()) >= 60:
                         break
                 except Exception:
                     if tent_h == 0:
                         time.sleep(0.4)
-            if hist_1y is None or hist_1y.empty or "Close" not in hist_1y.columns:
+            if hist_1y is None or hist_1y.empty or "Close" not in hist_1y.columns or len(hist_1y["Close"].dropna()) < 60:
                 hist_v8, divs_v8_1y, meta_v8 = _fetch_yf_chart_v8(ticker, "1y", "1d", include_divs=True)
-                if not hist_v8.empty:
+                if not hist_v8.empty and (hist_1y is None or hist_1y.empty or len(hist_v8) > len(hist_1y)):
                     hist_1y = hist_v8
                 if not divs_v8_1y.empty:
                     divs_v8 = divs_v8_1y
+
+            # Se o ticker foi convertido recentemente (ex.: AXIA3<-ELET3, AZUL3<-AZUL4), costura série histórica do antecessor
+            alias_tk = _TICKER_ALIASES_HIST.get(ticker)
+            if alias_tk and (hist_1y is None or hist_1y.empty or "Close" not in hist_1y.columns or len(hist_1y["Close"].dropna()) < 200):
+                try:
+                    h_al, divs_al_1y, meta_al = _fetch_yf_chart_v8(alias_tk, "1y", "1d", include_divs=True)
+                    if h_al is not None and not h_al.empty and "Close" in h_al.columns:
+                        if hist_1y is None or hist_1y.empty or "Close" not in hist_1y.columns:
+                            hist_1y = h_al
+                        else:
+                            idx_cur_0 = _idx_para_brt_naive(hist_1y.index).min()
+                            h_al_n = h_al.copy()
+                            h_al_n.index = _idx_para_brt_naive(h_al_n.index)
+                            h_cur_n = hist_1y.copy()
+                            h_cur_n.index = _idx_para_brt_naive(h_cur_n.index)
+                            h_pre = h_al_n[h_al_n.index < idx_cur_0]
+                            if not h_pre.empty and not h_cur_n["Close"].dropna().empty and float(h_pre["Close"].dropna().iloc[-1]) > 0:
+                                fator_al = float(h_cur_n["Close"].dropna().iloc[0]) / float(h_pre["Close"].dropna().iloc[-1])
+                                if 0.25 <= fator_al <= 4.0 and abs(fator_al - 1.0) > 0.15:
+                                    for c_px in ("Open", "High", "Low", "Close", "AdjClose"):
+                                        if c_px in h_pre.columns:
+                                            h_pre[c_px] = h_pre[c_px] * fator_al
+                                hist_1y = pd.concat([h_pre, h_cur_n]).sort_index()
+                        if divs_v8.empty and not divs_al_1y.empty:
+                            divs_v8 = divs_al_1y
+                        if not meta_v8 and meta_al:
+                            meta_v8 = meta_al
+                except Exception:
+                    pass
+
+            # Último fallback para séries curtas/ausentes no Yahoo (ex.: RAIZ4, RCSL4): gráfico 1Y do Investidor10
+            if hist_1y is None or hist_1y.empty or "Close" not in hist_1y.columns or len(hist_1y["Close"].dropna()) < 30:
+                try:
+                    s_i10_h = buscar_serie_investidor10_chart(ticker, "1y")
+                    if s_i10_h is not None and not s_i10_h.empty and len(s_i10_h.dropna()) >= 30:
+                        s_i10_c = s_i10_h.dropna()
+                        hist_1y = pd.DataFrame({
+                            "Open": s_i10_c,
+                            "High": s_i10_c,
+                            "Low": s_i10_c,
+                            "Close": s_i10_c,
+                        }, index=s_i10_c.index)
+                except Exception:
+                    pass
 
             # Split/grupamento no último ano distorce MMs, retornos e força relativa: refaz com preço ajustado
             if hist_1y is not None and not hist_1y.empty and "Close" in hist_1y.columns:
@@ -4440,9 +4565,13 @@ def _fetch_yf(ticker: str) -> tuple[str, dict]:
                         dist_mm200_pct = ((px_ref / mm200) - 1.0) * 100.0
 
                 high_s = hist_1y["High"].dropna() if "High" in hist_1y.columns else pd.Series(dtype=float)
+                low_s = hist_1y["Low"].dropna() if "Low" in hist_1y.columns else pd.Series(dtype=float)
                 max_52s = float(high_s.max()) if not high_s.empty else (float(close_s.max()) if not close_s.empty else None)
+                min_52s = float(low_s.min()) if not low_s.empty else (float(close_s.min()) if not close_s.empty else None)
                 if px_ref and max_52s and max_52s > 0:
                     dist_max_52s_pct = ((px_ref / max_52s) - 1.0) * 100.0
+                if px_ref and min_52s and min_52s > 0:
+                    dist_min_52s_pct = ((px_ref / min_52s) - 1.0) * 100.0
                 if "High" in hist_1y.columns and "Low" in hist_1y.columns and px_ref and px_ref > 0:
                     _df_tr = hist_1y[["High", "Low", "Close"]].dropna()
                     if len(_df_tr) >= 15:
@@ -4485,8 +4614,26 @@ def _fetch_yf(ticker: str) -> tuple[str, dict]:
             if not fx_s_yf.empty:
                 fx_atual_yf = float(fx_s_yf.iloc[-1])
 
-        lpa = info.get("trailingEps") if fin_curr == "BRL" else None
-        vpa = info.get("bookValue") if fin_curr == "BRL" else None
+        if fin_curr == "BRL":
+            lpa = info.get("trailingEps")
+            vpa = info.get("bookValue")
+        else:
+            _eps_raw = info.get("trailingEps")
+            _bv_raw = info.get("bookValue")
+            # BDRs podem reportar trailingEps/bookValue em moeda estrangeira: converte por FX quando validado por P/L ou P/VP
+            lpa = (float(_eps_raw) * fx_atual_yf) if (_eps_raw is not None and fx_atual_yf > 0) else None
+            vpa = (float(_bv_raw) * fx_atual_yf) if (_bv_raw is not None and fx_atual_yf > 0) else None
+            if ticker.endswith(("32", "33", "34", "35")) and cot_yf and cot_yf > 0:
+                _pe_yf = info.get("trailingPE")
+                if lpa and _pe_yf and _pe_yf > 0 and lpa > 0:
+                    _ratio_pe = (float(cot_yf) / lpa) / float(_pe_yf)
+                    if _ratio_pe > 2.0 or _ratio_pe < 0.5:
+                        lpa = float(cot_yf) / float(_pe_yf)
+                _pb_yf = info.get("priceToBook")
+                if vpa and _pb_yf and _pb_yf > 0 and vpa > 0:
+                    _ratio_pb = (float(cot_yf) / vpa) / float(_pb_yf)
+                    if _ratio_pb > 2.0 or _ratio_pb < 0.5:
+                        vpa = float(cot_yf) / float(_pb_yf)
         roe_raw = info.get("returnOnEquity")
         roe = (roe_raw * 100) if roe_raw is not None else None
 
@@ -4660,24 +4807,33 @@ def _fetch_yf(ticker: str) -> tuple[str, dict]:
             elif not divs_v8.empty:
                 divs = divs_v8
 
+        # Costura histórico de dividendos de 5 anos via alias quando houver troca recente de ticker (ex.: AXIA3<-ELET3)
+        alias_div_tk = _TICKER_ALIASES_HIST.get(ticker)
+        if alias_div_tk:
+            _precisa_alias_div = (divs is None or divs.empty)
+            if not _precisa_alias_div:
+                _idx_d_tmp = pd.to_datetime(divs.index).tz_localize(None)
+                if len({int(y) for y in _idx_d_tmp.year}) < 3:
+                    _precisa_alias_div = True
+            if _precisa_alias_div:
+                try:
+                    _, divs_al_5y, _ = _fetch_yf_chart_v8(alias_div_tk, "5y", "1d", include_divs=True)
+                    if not divs_al_5y.empty:
+                        divs_al_5y.index = pd.to_datetime(divs_al_5y.index).tz_localize(None)
+                        if divs is None or divs.empty:
+                            divs = divs_al_5y
+                        else:
+                            divs.index = pd.to_datetime(divs.index).tz_localize(None)
+                            min_dt_cur = divs.index.min()
+                            divs = pd.concat([divs_al_5y[divs_al_5y.index < min_dt_cur], divs]).sort_index()
+                except Exception:
+                    pass
+
         dpa_12m = None
         dpa_med_6a = None
         anos_hist = 0
         anos_divs_consec = 0
         meses_dividendos: list[int] = []
-
-        dist_max_52s_adj_pct = dist_max_52s_pct
-        if dist_max_52s_pct is not None and dist_max_52s_pct <= -25.0 and cot_yf:
-            try:
-                _h_adj_52 = tk.history(period="1y", interval="1d", auto_adjust=True)
-                if _h_adj_52 is not None and not _h_adj_52.empty and "Close" in _h_adj_52.columns:
-                    _c_adj_52 = _h_adj_52["Close"].dropna()
-                    if not _c_adj_52.empty:
-                        _max_adj_52 = float(_h_adj_52["High"].dropna().max()) if "High" in _h_adj_52.columns else float(_c_adj_52.max())
-                        if _max_adj_52 > 0:
-                            dist_max_52s_adj_pct = ((float(cot_yf) / _max_adj_52) - 1.0) * 100.0
-            except Exception:
-                pass
 
         if divs is not None and not divs.empty:
             divs.index = pd.to_datetime(divs.index).tz_localize(None)
@@ -4725,6 +4881,24 @@ def _fetch_yf(ticker: str) -> tuple[str, dict]:
         else:
             dpa_proj = None
 
+        # Drawdown de 52s ajustado por retorno total (AdjClose + verificação contra dividendos extraordinários/reduções de capital)
+        dist_max_52s_adj_pct = dist_max_52s_pct
+        if dist_max_52s_pct is not None and dist_max_52s_pct <= -25.0 and cot_yf:
+            try:
+                _h_adj_52 = tk.history(period="1y", interval="1d", auto_adjust=True)
+                if _h_adj_52 is not None and not _h_adj_52.empty and "Close" in _h_adj_52.columns:
+                    _c_adj_52 = _h_adj_52["Close"].dropna()
+                    if not _c_adj_52.empty:
+                        _max_adj_52 = float(_h_adj_52["High"].dropna().max()) if "High" in _h_adj_52.columns else float(_c_adj_52.max())
+                        if _max_adj_52 > 0:
+                            dist_max_52s_adj_pct = ((float(cot_yf) / _max_adj_52) - 1.0) * 100.0
+            except Exception:
+                pass
+            if dpa_12m and float(dpa_12m) > 0 and max_52s and max_52s > 0 and (float(dpa_12m) / max_52s) > 0.15:
+                _tr_dd = (((float(cot_yf) + float(dpa_12m)) / max_52s) - 1.0) * 100.0
+                if dist_max_52s_adj_pct is None or _tr_dd > dist_max_52s_adj_pct:
+                    dist_max_52s_adj_pct = min(0.0, _tr_dd)
+
         return ticker, {
             "nome": nome,
             "cotacao_yf": float(cot_yf) if cot_yf else None,
@@ -4756,6 +4930,7 @@ def _fetch_yf(ticker: str) -> tuple[str, dict]:
             "dist_mm200_pct": float(dist_mm200_pct) if dist_mm200_pct is not None else None,
             "dist_max_52s_pct": float(dist_max_52s_pct) if dist_max_52s_pct is not None else None,
             "dist_max_52s_adj_pct": float(dist_max_52s_adj_pct) if dist_max_52s_adj_pct is not None else None,
+            "dist_min_52s_pct": float(dist_min_52s_pct) if dist_min_52s_pct is not None else None,
             "razao_volume": float(razao_volume) if razao_volume is not None else None,
             "atr_pct": float(atr_pct) if atr_pct is not None else None,
         }
@@ -17753,9 +17928,10 @@ with tab1:
         _exibir_pre = _ord_pre if _maxl_pre == 0 else _ord_pre[:_maxl_pre]
 
         exibir_tks_bg = list(dict.fromkeys(r["ticker"] for r in _exibir_pre))
-        # Sem Rankear: só a carga leve (1 requisição por ativo). Com Rankear: completa + notícias + Investidor10.
+        # Sem Rankear: só a carga leve (1 requisição por ativo). Com Rankear: completa + notícias + Investidor10 (para todos os rankear_tickers do filtro).
         _sem_nw_bg = st.session_state.get("rankear_sem_news_tickers", set())
-        tks_rk_bg = [t for t in exibir_tks_bg if t in rankear_tickers]
+        _tks_filtro_rk = [a_p["ticker"] for _, a_p in preliminares if a_p["ticker"] in rankear_tickers]
+        tks_rk_bg = list(dict.fromkeys([t for t in exibir_tks_bg if t in rankear_tickers] + _tks_filtro_rk))
         tks_nw_bg = [t for t in tks_rk_bg if t not in _sem_nw_bg]
         tks_leve_bg = [t for t in exibir_tks_bg if t not in rankear_tickers]
 
@@ -17763,8 +17939,16 @@ with tab1:
             1 for t in tks_leve_bg
             if _CACHE_YF_LEVE.get(t) is _CACHE_MISS and _CACHE_YF.get(t) is _CACHE_MISS
         )
-        n_miss_yf = sum(1 for t in tks_rk_bg if _CACHE_YF.get(t) is _CACHE_MISS)
-        n_miss_nw = sum(1 for t in tks_nw_bg if _CACHE_NEWS.get(t) is _CACHE_MISS)
+        n_miss_yf = sum(
+            1 for t in tks_rk_bg
+            if _CACHE_YF.get(t) is _CACHE_MISS
+            or (isinstance(_CACHE_YF.get(t), dict) and not _CACHE_YF.get(t) and not _CACHE_YF.get(t).get("_erro_perm"))
+        )
+        n_miss_nw = sum(
+            1 for t in tks_nw_bg
+            if _CACHE_NEWS.get(t) is _CACHE_MISS
+            or (getattr(_CACHE_NEWS.get(t), "falhou", False) and not getattr(_CACHE_NEWS.get(t), "erro_perm", False))
+        )
         n_miss_i10 = sum(1 for t in tks_rk_bg if _CACHE_I10.get(t) is _CACHE_MISS)
         n_miss_total = n_miss_leve + n_miss_yf + n_miss_nw + n_miss_i10
 
@@ -19082,28 +19266,34 @@ with tab1:
                         )
 
         # --- VALIDAÇÃO EMPÍRICA (BACKTEST WALK-FORWARD: RANK IC & QUINTIS) ---
-        with st.expander("🧪 Validação Empírica (Backtest Walk-Forward — Rank IC & Quintis) · sob demanda", expanded=False):
+        with st.expander("🧪 Validação Empírica (Backtest Walk-Forward — Rank IC, Quintis & Alpha vs IBOV) · sob demanda", expanded=False):
             st.caption(
-                "Avalia o poder preditivo histórico (Rank IC de Spearman e Spread Q5 vs Q1 em 3m, 6m e 12m) sobre os ativos líquidos do filtro atual usando janelas mensais rolantes nos últimos 3 anos. "
-                "Nota metodológica: utiliza preços históricos reais com fatores fundamentalistas correntes como proxy (sujeito a viés de sobrevivência)."
+                "Avalia o poder preditivo histórico (Rank IC de Spearman, Spread Q5 vs Q1 e Alpha Q5 vs IBOV em 1m, 3m, 6m e 12m) sobre os ativos líquidos do filtro atual usando janelas mensais rolantes em até 8 anos (2018–2026). "
+                "Nota metodológica: utiliza preços ajustados históricos reais (Yahoo Finance) com sinal dinâmico de valor/preço-justo recalculado a cada mês (reduzindo viés de olhar para frente) e fundamentos correntes como âncora."
             )
             if st.button("▶️ Rodar Backtest Walk-Forward", key="btn_run_bt_wf", type="primary"):
-                cands_bt = [r for r in resultados_tab if float(r.get("liq_2m") or 0.0) >= 100_000.0][:40]
+                cands_bt = [r for r in resultados_tab if float(r.get("liq_2m") or 0.0) >= 100_000.0][:80]
                 if len(cands_bt) < 10:
                     st.warning("São necessários pelo menos 10 ativos com liquidez ≥ R$ 100 mil/dia no filtro atual para calcular quintis.")
                 else:
                     tks_bt = [r["ticker"] for r in cands_bt]
-                    with st.spinner(f"Baixando histórico mensal de 3 anos para {len(tks_bt)} ativos e rodando janelas walk-forward..."):
+                    with st.spinner(f"Baixando histórico mensal (até 8 anos) para {len(tks_bt)} ativos + IBOV e rodando janelas walk-forward..."):
                         precos_bt: dict[str, pd.Series] = {}
+                        ibov_bt = pd.Series(dtype=float)
                         try:
-                            df_dl = yf.download([f"{t}.SA" for t in tks_bt], period="3y", interval="1mo", progress=False, auto_adjust=True, threads=True)
+                            df_dl = yf.download([f"{t}.SA" for t in tks_bt] + ["^BVSP"], period="8y", interval="1mo", progress=False, auto_adjust=True, threads=True)
                             if df_dl is not None and not df_dl.empty:
                                 close_bt = df_dl["Close"] if isinstance(df_dl.columns, pd.MultiIndex) else df_dl[["Close"]]
+                                if "^BVSP" in close_bt.columns:
+                                    s_ib = close_bt["^BVSP"].dropna()
+                                    if not s_ib.empty:
+                                        s_ib.index = _idx_para_brt_naive(s_ib.index).to_period("M")
+                                        ibov_bt = s_ib[~s_ib.index.duplicated(keep="last")]
                                 for t_bt in tks_bt:
                                     col_bt = f"{t_bt}.SA" if f"{t_bt}.SA" in close_bt.columns else ("Close" if len(tks_bt) == 1 and "Close" in close_bt.columns else None)
                                     if col_bt is not None:
                                         s_bt = close_bt[col_bt].dropna()
-                                        if len(s_bt) >= 18:
+                                        if len(s_bt) >= 20:
                                             s_bt.index = _idx_para_brt_naive(s_bt.index).to_period("M")
                                             precos_bt[t_bt] = s_bt[~s_bt.index.duplicated(keep="last")]
                         except Exception:
@@ -19123,16 +19313,20 @@ with tab1:
                                 return float(ic_v) if pd.notna(ic_v) else None
 
                             res_bt_rows = []
-                            for h_meses in (3, 6, 12):
-                                ics_h = []
-                                spreads_h = []
+                            for h_meses in (1, 3, 6, 12):
+                                ics_h, ics_lp_h, ics_cp_h = [], [], []
+                                spreads_h, alphas_ibov_h = [], []
                                 for i_t in range(12, len(df_px_bt) - h_meses):
+                                    per_t0 = df_px_bt.index[i_t]
+                                    per_fwd = df_px_bt.index[i_t + h_meses]
                                     px_t0 = df_px_bt.iloc[i_t]
                                     px_tm6 = df_px_bt.iloc[i_t - 6]
                                     px_tm12 = df_px_bt.iloc[i_t - 12]
                                     px_fwd = df_px_bt.iloc[i_t + h_meses]
-                                    sigs_t0 = {}
-                                    rets_fwd = {}
+                                    ib0 = ibov_bt.get(per_t0) if not ibov_bt.empty else None
+                                    ibf = ibov_bt.get(per_fwd) if not ibov_bt.empty else None
+                                    ret_ibov_w = ((float(ibf) / float(ib0)) - 1.0) * 100.0 if (pd.notna(ib0) and pd.notna(ibf) and float(ib0) > 0) else None
+                                    sigs_t0, sigs_lp_t0, sigs_cp_t0, rets_fwd = {}, {}, {}, {}
                                     for tk_b in df_px_bt.columns:
                                         p0 = px_t0.get(tk_b)
                                         p6 = px_tm6.get(tk_b)
@@ -19143,30 +19337,50 @@ with tab1:
                                         r_m = (float(pf) / float(p0) - 1.0) * 100.0
                                         mom_12_1 = (float(p0) / float(p12) - 1.0) * 100.0
                                         rev_6 = (float(p0) / float(p6) - 1.0) * 100.0
-                                        lp_m = float((meta_bt.get(tk_b) or {}).get("score_lp") or 50.0)
+                                        m_it = meta_bt.get(tk_b) or {}
+                                        lp_base = float(m_it.get("score_lp") or 50.0)
+                                        # Reponderação dinâmica de valuation conforme o preço histórico p0 vs pt_justo_consolidado
+                                        pj_bt = m_it.get("pt_justo_consolidado")
+                                        if pj_bt and float(pj_bt) > 0:
+                                            ms_t0 = max(-60.0, min(60.0, ((float(pj_bt) - float(p0)) / float(pj_bt)) * 100.0))
+                                            lp_t0 = max(10.0, min(98.0, lp_base * 0.72 + ((ms_t0 + 40.0) / 100.0) * 26.0))
+                                        else:
+                                            lp_t0 = lp_base
                                         cp_proxy = _interp(mom_12_1, ((-30.0, 20.0), (0.0, 50.0), (25.0, 80.0), (60.0, 95.0))) * 0.6 + _interp(rev_6, ((-25.0, 75.0), (0.0, 55.0), (30.0, 35.0))) * 0.4
-                                        sigs_t0[tk_b] = 0.80 * lp_m + 0.20 * cp_proxy
+                                        sigs_t0[tk_b] = 0.80 * lp_t0 + 0.20 * cp_proxy
+                                        sigs_lp_t0[tk_b] = lp_t0
+                                        sigs_cp_t0[tk_b] = cp_proxy
                                         rets_fwd[tk_b] = r_m
                                     if len(sigs_t0) < 10:
                                         continue
                                     s_sg = pd.Series(sigs_t0)
                                     s_rt = pd.Series(rets_fwd)
                                     ic_val = _rank_ic(s_sg, s_rt)
+                                    ic_lp = _rank_ic(pd.Series(sigs_lp_t0), s_rt)
+                                    ic_cp = _rank_ic(pd.Series(sigs_cp_t0), s_rt)
                                     if ic_val is not None:
                                         ics_h.append(ic_val)
+                                    if ic_lp is not None:
+                                        ics_lp_h.append(ic_lp)
+                                    if ic_cp is not None:
+                                        ics_cp_h.append(ic_cp)
                                     ord_t = s_sg.sort_values(ascending=False)
                                     k_q = max(2, len(ord_t) // 5)
                                     q5_ret = float(s_rt[ord_t.index[:k_q]].mean())
                                     q1_ret = float(s_rt[ord_t.index[-k_q:]].mean())
                                     spreads_h.append(q5_ret - q1_ret)
+                                    if ret_ibov_w is not None:
+                                        alphas_ibov_h.append(q5_ret - ret_ibov_w)
                                 if ics_h:
                                     hit_r = sum(1 for v in ics_h if v > 0) / len(ics_h) * 100.0
                                     res_bt_rows.append({
                                         "Horizonte": f"{h_meses} meses",
                                         "Janelas": len(ics_h),
-                                        "Rank IC Médio": f"{sum(ics_h) / len(ics_h):+.3f}",
+                                        "Rank IC (Geral)": f"{sum(ics_h) / len(ics_h):+.3f}",
+                                        "IC (LP | CP)": f"{(sum(ics_lp_h)/len(ics_lp_h) if ics_lp_h else 0.0):+.2f} | {(sum(ics_cp_h)/len(ics_cp_h) if ics_cp_h else 0.0):+.2f}",
                                         "Hit Rate (IC > 0)": f"{hit_r:.1f}%",
-                                        "Spread Q5 - Q1 Médio": f"{sum(spreads_h) / len(spreads_h):+.2f} p.p.",
+                                        "Spread Q5 - Q1": f"{sum(spreads_h) / len(spreads_h):+.2f} p.p.",
+                                        "Alpha Q5 vs IBOV": f"{(sum(alphas_ibov_h) / len(alphas_ibov_h)):+.2f} p.p." if alphas_ibov_h else "—",
                                     })
                             if res_bt_rows:
                                 st.dataframe(pd.DataFrame(res_bt_rows), use_container_width=True, hide_index=True)

@@ -28299,6 +28299,30 @@ with tab3:
                         it_u["vencimento"] = nova_dt
                         break
 
+            st.markdown(
+                "<span class='cdb-css-host' style='display:none;'></span>"
+                "<style>"
+                "div[data-testid='stElementContainer']:has(.cdb-css-host),"
+                "div.element-container:has(.cdb-css-host),"
+                "div[data-testid='stElementContainer']:has(.cdb-one-line-host),"
+                "div.element-container:has(.cdb-one-line-host){display:none!important;margin:0!important;padding:0!important;height:0!important;}"
+                "div[data-testid='stHorizontalBlock']:has(.cdb-one-line-host){gap:8px!important;column-gap:8px!important;flex-wrap:nowrap!important;align-items:flex-end!important;}"
+                "@media(max-width:1180px){div[data-testid='stHorizontalBlock']:has(.cdb-one-line-host){flex-wrap:wrap!important;}}"
+                "div[data-testid='stHorizontalBlock']:has(.cdb-one-line-host) label p{white-space:nowrap!important;font-size:12px!important;}"
+                "div[data-testid='stHorizontalBlock']:has(.cdb-one-line-host) [data-testid='stCheckbox']{min-height:40px!important;display:flex!important;align-items:center!important;margin-bottom:0!important;}"
+                "div[data-testid='stHorizontalBlock']:has(.cdb-one-line-host) div[data-testid='stNumberInput']:has(input[aria-label='Anos:']) button[data-testid='stNumberInputStepDown'],"
+                "div[data-testid='stHorizontalBlock']:has(.cdb-one-line-host) div[data-testid='stNumberInput']:has(input[aria-label='Anos:']) button[data-testid='stNumberInputStepUp'],"
+                "div[data-testid='stHorizontalBlock']:has(.cdb-one-line-host) div[data-testid='stNumberInput']:has(input[aria-label='Meses:']) button[data-testid='stNumberInputStepDown'],"
+                "div[data-testid='stHorizontalBlock']:has(.cdb-one-line-host) div[data-testid='stNumberInput']:has(input[aria-label='Meses:']) button[data-testid='stNumberInputStepUp'],"
+                "div[data-testid='stHorizontalBlock']:has(.cdb-one-line-host) div[data-testid='stNumberInput']:has(input[aria-label='Dias:']) button[data-testid='stNumberInputStepDown'],"
+                "div[data-testid='stHorizontalBlock']:has(.cdb-one-line-host) div[data-testid='stNumberInput']:has(input[aria-label='Dias:']) button[data-testid='stNumberInputStepUp']{display:none!important;}"
+                "div[data-testid='stHorizontalBlock']:has(.cdb-one-line-host) div[data-testid='stNumberInput']:has(input[aria-label='Anos:']) input,"
+                "div[data-testid='stHorizontalBlock']:has(.cdb-one-line-host) div[data-testid='stNumberInput']:has(input[aria-label='Meses:']) input,"
+                "div[data-testid='stHorizontalBlock']:has(.cdb-one-line-host) div[data-testid='stNumberInput']:has(input[aria-label='Dias:']) input{text-align:center!important;padding-left:4px!important;padding-right:4px!important;}"
+                "</style>",
+                unsafe_allow_html=True,
+            )
+
             lista_cdbs_cfg = st.session_state["cdb_cmp_lista"]
             remover_cid = None
 
@@ -28316,9 +28340,14 @@ with tab3:
                     st.session_state[f"cdb_cmp_p_dias_{cid}"] = d_init
 
                 with st.container(border=True):
-                    c_n, c_tx, c_vl, c_lq, c_rv, c_rm = st.columns([1.35, 0.85, 1.0, 1.55, 1.15, 0.38], vertical_alignment="bottom")
+                    c_n, c_tx, c_vl, c_pa, c_pm, c_pd, c_vc, c_lq, c_rv, c_rm = st.columns(
+                        [1.05, 0.80, 0.90, 0.44, 0.44, 0.44, 0.92, 1.38, 0.92, 0.34],
+                        gap="small",
+                        vertical_alignment="bottom",
+                    )
 
                     with c_n:
+                        st.markdown("<span class='cdb-one-line-host' style='display:none;'></span>", unsafe_allow_html=True)
                         nome_c = st.text_input(
                             "Nome do CDB:",
                             value=item_c["nome"],
@@ -28346,32 +28375,9 @@ with tab3:
                             key=f"cdb_cmp_val_{cid}",
                         )
                         item_c["valor"] = float(val_c)
-                    with c_lq:
-                        opcs_liq_c = ["A qualquer momento (Liquidez diária)", "Somente no vencimento"]
-                        idx_lq = 0 if item_c.get("liquidez", "").startswith("A qualquer") else 1
-                        liq_c = st.selectbox(
-                            "Resgate / Liquidez:",
-                            options=opcs_liq_c,
-                            index=idx_lq,
-                            key=f"cdb_cmp_liq_{cid}",
-                        )
-                        item_c["liquidez"] = liq_c
-                    with c_rv:
-                        reinv_c = st.toggle(
-                            "Reinvestir ao vencer",
-                            value=bool(item_c.get("reinvestir", True)),
-                            key=f"cdb_cmp_reinv_{cid}",
-                            help="Se ativado, ao vencer o CDB o valor líquido (já descontado o IR do ciclo) é reaplicado em um novo ciclo igual.",
-                        )
-                        item_c["reinvestir"] = bool(reinv_c)
-                    with c_rm:
-                        if st.button("🗑️", key=f"cdb_cmp_del_{cid}", disabled=len(lista_cdbs_cfg) <= 1, help="Remover este CDB", use_container_width=True):
-                            remover_cid = cid
-
-                    c_pa, c_pm, c_pd, c_vc = st.columns([0.9, 0.9, 0.9, 1.25], vertical_alignment="bottom")
                     with c_pa:
                         p_anos_v = int(st.number_input(
-                            "Anos até o vencimento:",
+                            "Anos:",
                             min_value=0,
                             max_value=50,
                             step=1,
@@ -28401,7 +28407,7 @@ with tab3:
                         ))
                     with c_vc:
                         venc_c = st.date_input(
-                            "Vencimento (data):",
+                            "Vencimento:",
                             min_value=dt_ini_cdb + timedelta(days=1),
                             format="DD/MM/YYYY",
                             key=f"cdb_cmp_venc_{cid}",
@@ -28409,6 +28415,27 @@ with tab3:
                             args=(cid, dt_ini_cdb),
                         )
                         item_c["vencimento"] = venc_c
+                    with c_lq:
+                        opcs_liq_c = ["A qualquer momento (Liquidez diária)", "Somente no vencimento"]
+                        idx_lq = 0 if item_c.get("liquidez", "").startswith("A qualquer") else 1
+                        liq_c = st.selectbox(
+                            "Resgate / Liquidez:",
+                            options=opcs_liq_c,
+                            index=idx_lq,
+                            key=f"cdb_cmp_liq_{cid}",
+                        )
+                        item_c["liquidez"] = liq_c
+                    with c_rv:
+                        reinv_c = st.toggle(
+                            "Reinvestir ao vencer",
+                            value=bool(item_c.get("reinvestir", True)),
+                            key=f"cdb_cmp_reinv_{cid}",
+                            help="Se ativado, ao vencer o CDB o valor líquido (já descontado o IR do ciclo) é reaplicado em um novo ciclo igual.",
+                        )
+                        item_c["reinvestir"] = bool(reinv_c)
+                    with c_rm:
+                        if st.button("🗑️", key=f"cdb_cmp_del_{cid}", disabled=len(lista_cdbs_cfg) <= 1, help="Remover este CDB", use_container_width=True):
+                            remover_cid = cid
 
                     dur_d = max(1, (venc_c - dt_ini_cdb).days)
                     _, _, al_iof_d, al_ir_d, _ = _calc_impostos_renda_fixa(100.0, dur_d)
@@ -28899,11 +28926,13 @@ with tab3:
                     sit_txt = f"⏹️ Venceu em {sim_r['dt_venc_1'].strftime('%d/%m/%Y')}"
                 else:
                     sit_txt = f"✅ {sim_r['ciclos_concluidos']} ciclo(s) concluído(s)" if sim_r["ciclos_concluidos"] > 0 else "⏳ Ciclo em andamento"
+                liq_tbl_txt = "A qualquer momento (Liquidez diária)" if sim_r["liquidez_diaria"] else "Somente no vencimento"
                 row_d = {
                     "CDB": sim_r["nome"],
                     "Taxa": f"{fmt_num(sim_r['pct_cdi'], 1)}% CDI",
                     "Aplicado": f"R$ {fmt_num(sim_r['valor_inicial'])}",
                     "Ciclo": f"{sim_r['dur_ciclo_dias']}d ({'Diária' if sim_r['liquidez_diaria'] else 'Venc.'})",
+                    "Resgate / Liquidez": liq_tbl_txt,
                     "Reinveste?": "Sim" if sim_r["reinvestir"] else "Não",
                     "Valor Bruto": f"R$ {fmt_num(sim_r['valor_final_bru'])}",
                     "IOF + IR": f"R$ {fmt_num(sim_r['impostos_totais'])}",
@@ -28923,7 +28952,15 @@ with tab3:
                     row_d[f"Dif. vs {ref_sim['nome']}"] = dif_ref_txt
                 row_d["Situação no Horizonte"] = sit_txt
                 rows_cdb_tbl.append(row_d)
-            st.dataframe(pd.DataFrame(rows_cdb_tbl), use_container_width=True, hide_index=True)
+            df_cdb_tbl = pd.DataFrame(rows_cdb_tbl)
+            try:
+                def _estilo_linha_cdb(row):
+                    if str(row.get("Resgate / Liquidez") or "") == "Somente no vencimento":
+                        return ["background-color: rgba(220, 38, 38, 0.34); color: #fecaca; font-weight: 600;" for _ in row]
+                    return ["" for _ in row]
+                st.dataframe(df_cdb_tbl.style.apply(_estilo_linha_cdb, axis=1), use_container_width=True, hide_index=True)
+            except Exception:
+                st.dataframe(df_cdb_tbl, use_container_width=True, hide_index=True)
 
         with st.expander("🏦 Comparador de CDB — Simule Taxas, Vencimentos, Liquidez e Reinvestimento", expanded=False):
             _frag_comparador_cdb()

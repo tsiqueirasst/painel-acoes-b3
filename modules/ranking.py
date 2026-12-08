@@ -551,8 +551,8 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         pts_roe_lp = _concava(roe_ciclo, 20.0, 11.0, k=1.8) if (roe_ciclo and roe_ciclo > 0) else 0.0
         pts_rent_lp = min(28.0, pts_roic_lp + pts_meb_lp + pts_roe_lp)
     elif eh_real_estate:
-        _roe_re_cap = float(roe) if (eh_properties_shopping or roe is None) else min(float(roe), 22.0)
-        pts_roe_lp = _concava(_roe_re_cap, 22.0, 11.5, k=1.8) if (roe and _roe_re_cap > 0) else 0.0
+        _roe_re_cap = 0.0 if roe is None else (float(roe) if eh_properties_shopping else min(float(roe), 22.0))
+        pts_roe_lp = _concava(_roe_re_cap, 22.0, 11.5, k=1.8) if (roe is not None and _roe_re_cap > 0) else 0.0
         mb_ref = marg_bruta if marg_bruta is not None else marg_ebit
         pts_mb_lp = _concava(mb_ref, 40.0, 7.0, k=1.8) if (mb_ref and mb_ref > 0) else 0.0
         if roic is not None and roic > 0:
@@ -1821,7 +1821,7 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
         "dy_fund": dy_fund,
         "dy_i10": dy_i10,
         "dpa_12m_yf": yf_info.get("dpa_12m_yf"),
-        "fonte_yf": "completo" if dados_yf.get(t) else ("leve" if dados_yf_leve.get(t) else "ausente"),
+        "fonte_yf": "completo" if (dados_yf.get(t) and not dados_yf[t].get("_erro_perm")) else ("leve" if dados_yf_leve.get(t) else "ausente"),
         "tem_i10": bool(i10_info),
         "tem_news": t in dados_news,
     }

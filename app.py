@@ -1080,10 +1080,25 @@ def _eh_pagina_seo_ou_irrelevante(titulo: str, fonte: str = "", link: str = "") 
     if "investingpro" in t or "investingpro" in f or "previsao para as acoes" in t or re.search(r"\bforum\b\s*\||\|\s*\bforum\b", t):
         return True
 
+    if re.search(
+        r"(?:imagem do grafico|tradingview|\bos \d+ melhores\b|\bmelhores\b.*\bem 20\d{2}\b|"
+        r"apos sinal de preco[- ]justo|investing\.com.*preco[- ]justo|"
+        r"este pode ser um sinal|deu um novo passo|o que muda na tese)",
+        t,
+    ):
+        return True
+
     return False
 
 def _fator_idade_trimestre_noticia(titulo: str, agora_ts: float | None = None) -> float:
     t = _norm_txt(titulo)
+    for _p_ext, _rep_ext in (
+        (r"\bprimeiro\s+trimestre(?:\s+de)?\s*(20\d{2}|2\d)\b", r"1T\1"),
+        (r"\bsegundo\s+trimestre(?:\s+de)?\s*(20\d{2}|2\d)\b", r"2T\1"),
+        (r"\bterceiro\s+trimestre(?:\s+de)?\s*(20\d{2}|2\d)\b", r"3T\1"),
+        (r"\bquarto\s+trimestre(?:\s+de)?\s*(20\d{2}|2\d)\b", r"4T\1"),
+    ):
+        t = re.sub(_p_ext, _rep_ext, t)
     agora_dt = datetime.fromtimestamp(agora_ts if agora_ts is not None else time.time(), tz=BRT).date()
     matches = re.findall(r"\b([1-4])\s*(?:t|tri)\s*(20\d{2}|2\d)\b", t)
     matches += re.findall(r"\b([1-4])[o°]?\s*trimestre(?:\s+de)?\s*(20\d{2}|2\d)\b", t)
@@ -1236,8 +1251,7 @@ _NEWS_FRASES = (
 _NEWS_PRE_OVERRIDE_REGEX = (
     (re.compile(r"\b(?:perde|perdem|perdeu|retira|retiram|retirou|corta|cortam|cortou|suspende|suspendem|suspendeu|encerra|encerram|encerrou|rebaixa|rebaixam|rebaixou|tira|tiram|tirou|deixa\s+de\s+ter)\s+(?:\w+\s+){0,2}?(?:recomendacao(?:\s+de\s+compra)?|compra|grau\s+de\s+investimento|nota|rating)\b"), -2.5),
     (re.compile(r"\b(?:afunda|afundam|afundou|desaba|desabam|desabou|tomba|tombam|tombou|despenca|despencam|despencou|derrete|derretem|derreteu)\s+(?:na\s+b3|em\s+ny|na\s+bolsa|apos|com)\b"), -2.2),
-    (re.compile(r"\b(?:sobe|subiu|salta|saltou|dispara|disparou|avanca|avancou)\s+\d+(?:[.,]\d+)?\s*%.*?\b(?:apos|com|sobre)\b.*?\b(?:acordo(?:\s+com\s+credores)?|reestruturacao(?:\s+de\s+divida)?|venda\b|jcp\b|dividendo\w*)\b"), 1.8),
-    (re.compile(r"\b(?:acerta\w*|fecha\w*|avanca\w*|assina\w*|conclui\w*|aprova\w*)\s+(?:\w+\s+){0,4}?(?:principios|acordo)\s+(?:para\s+|de\s+)?(?:reestruturacao(?:\s+de\s+divida)?|com\s+credores)\b"), 1.4),
+    (re.compile(r"\b(?:sobe|subiu|salta|saltou|dispara|disparou|avanca|avancou)\s+\d+(?:[.,]\d+)?\s*%.*?\b(?:apos|com|sobre)\b.*?\b(?:venda\b|jcp\b|dividendo\w*)\b"), 1.8),
 )
 
 _NEWS_POS_REGEX = (
@@ -1260,7 +1274,7 @@ _NEWS_POS_REGEX = (
     (re.compile(r"\b(?:obtem|obteve|consegue|conseguiu|recebe|recebeu)\s+(?:a\s+|o\s+)?(?:aprovacao|autorizacao|licenca|aval)\b"), 1.5),
     (re.compile(r"\b(?:aprova|aprovam|aprovou|recebe\s+aval)\b(?:\s+\w+){0,4}\s+\b(?:cade|aquisicao|compra\s+de\s+controle)\b"), 1.6),
     (re.compile(r"\b(?:adquire|adquiriu|incorpora|incorporou|assume\s+controle|compra\s+\d+\s*%)\b"), 1.0),
-    (re.compile(r"\b(?:exerce|exercera)\s+opcao\s+de\s+(?:compra|venda)\b"), 1.0),
+    (re.compile(r"\b(?:fecha\w*\s+parceria|cria[mr]?\s+rede|vai\s+exercer\s+opcao|exercera\s+opcao\s+de\s+compra|exerce\w*\s+opcao\s+de\s+(?:compra|venda))\b"), 1.5),
     (re.compile(r"\b(?:inaugura|entrega)\s+expansao\b"), 1.0),
     (re.compile(r"(?:;\s*positivo\b|\bvisao\s+positiva\b|\boutperform\b)"), 2.0),
     (re.compile(r"\b(?:reverte|reverteu|sai\s+do|saiu\s+do)\s+(?:o\s+)?prejuizo\b"), 2.5),
@@ -1270,13 +1284,14 @@ _NEWS_NEG_REGEX = (
     (re.compile(r"\b(?:enfrenta\s+venda\s+bilionaria|despej(?:a|am|ar|ou)|despach(?:a|am|ar|ou)\s+acoes|overhang|venda\s+de\s+participacao\s+relevante)\b"), -2.0),
     (re.compile(r"\b(?:acende\s+alerta|recebem?\s+alertas?|hora\s+de\s+vender|sinal\s+de\s+perigo|risco\s+de\s+continuidade)\b"), -2.0),
     (re.compile(r"\bvpl\b.*?\bperto\s+de\s+zero\b|\bgerar\s+pouco\s+valor\b"), -1.8),
-    (re.compile(r"\b(?:vendas?|receita|demanda|fluxo|resultados?)\b(?:\s+\w+){0,3}?\s+(?:esfria\w*|desacelera\w*|fraqueja\w*)\b"), -1.5),
+    (re.compile(r"\b(?:vendas?|receita|demanda|fluxo|resultados?)\b(?:\s+\w+){0,3}?\s+(?:esfria\w*|desacelera\w*|fraqueja\w*|perde[mr]?\s+folego)\b|\bperde[mr]?\s+folego\b"), -1.5),
     (re.compile(r"\b(?:perde|perdem|perdeu)\s+(?:a\s+)?preferencia\b|\bpostura\s+(?:mais\s+)?defensiva\b|\bretira\s+d[ae]s\s+(?:favoritas|preferidas|recomendadas)\b"), -1.6),
     (re.compile(r"\b(?:reduz|reduzem|reduziu|corta|cortam|cortou|rebaixa|rebaixam|rebaixou)\s+(?:os?\s+|as?\s+|a\s+)?(?:[a-z]{4}\d{1,2}|participacao|precos?\s*alvos?|recomendacao|projecoes)\b"), -1.9),
     (re.compile(r"\bcorta\s+[a-z]{4,14}\b(?!\s+(?:juros|selic|gastos|custos|despesas|emissoes|energia|agua))"), -1.6),
     (re.compile(r"\b(?:sem\s+(?:o\s+)?ganho\s+extraordinario|revela\s+desafios)\b"), -1.2),
     (re.compile(r"\bsem\s+efeito\s+contabil\b(?!\s+(?:e|foi|fica|sobe|cresce|avanca)\s+de\s+\d+)"), -1.2),
-    (re.compile(r"\b(?:mordomias|interferencia\s+politica|promete\s+tesourar)\b"), -1.2),
+    (re.compile(r"\binterferencia\s+politica\b"), -1.2),
+    (re.compile(r"\b(?:vendedores\s+no\s+controle|testando\s+(?:o\s+)?suporte|perde[u]?\s+(?:o\s+)?suporte)\b"), -1.2),
     (re.compile(r"\b(?:tira|tiram|retira|retiram|exclui|excluem|remove|removem)\b(?:\s+\w+){0,5}\s+\bda\s+carteira\b"), -1.6),
     (re.compile(r"\b(?:despach(?:a|am|ar|ou)|despej(?:a|am|ar|ou)|desova|desovou|zera\s+posicao|reduz\w*\s+(?:participacao|fatia))\b"), -1.6),
     (re.compile(r"\b(?:preco\s*alvo|alvo)\s+(?:cai\w*|recua\w*|desaba\w*|corta\w*|reduz\w*)\b"), -2.2),
@@ -1303,9 +1318,13 @@ def _extrair_trecho_empresa_noticia(texto: str, rz_set: set[str] | None, al_set:
     return texto
 
 
-def _pontuar_trecho_news(t_span: str) -> tuple[float, bool, bool]:
+def _pontuar_trecho_news(t_span: str, clausula_isolada: bool = False) -> tuple[float, bool, bool]:
     sc = 0.0
     tw = t_span
+
+    # Neutraliza ruído político puro (promessas de políticos sobre cortes de mordomias) sem fatos financeiros
+    if re.search(r"\b(?:promete|deputado|senador|governador|vereador|prefeito)\b", tw) and re.search(r"\b(?:mordomia|mordomias|tesourar)\b", tw):
+        return 0.0, False, False
 
     prej_red_pat = (
         r"\bprejuizo(?:\s+[\w$.,%]+){0,8}?\s+(?:cai\w*|queda|recu\w*|reduz\w*|diminu\w*|encolh\w*|despenca\w*|menor)\b"
@@ -1343,6 +1362,13 @@ def _pontuar_trecho_news(t_span: str) -> tuple[float, bool, bool]:
     elif re.search(r"\b(?:vai pagar|vao pagar|pagara|pode pagar|podem pagar|paga|pagam|distribui|distribuira|vai\s+distribuir)\b(?:\s+[\w$.,]+){0,6}?\s+(?:r\$\s*)?\d+(?:\s+\d+)?(?:\s*(?:bi|mi|mil))?\s+por acao\b", tw):
         sc += 1.2
 
+    # Lucro líquido absoluto em R$ (sem palavra de queda na cláusula): evita viés negativo quando manchetes positivas citam R$ em vez de %
+    if (
+        not re.search(r"\b(?:queda|recuo|cai|caiu|menor|abaixo|desaba|despenca)\b", tw)
+        and re.search(r"\b(?:lucra|lucrou|lucram|lucro(?:\s+liquido)?(?:\s+de)?)\s+(?:\w+\s+){0,2}?r\$\s*\d+", tw)
+    ):
+        sc += 1.0
+
     if (
         not prej_encolhendo
         and re.search(r"\b(?:registra|registrou|teve|apresenta|apresentou|fecha|fechou|tem|reporta|reportou|amarga|amargou|acumula|acumulou|sofre|sofreu|apura|apurou|anota|anotou|marca|marcou)\s+(?:\w+\s+){0,3}prejuizo\b", tw)
@@ -1373,7 +1399,7 @@ def _pontuar_trecho_news(t_span: str) -> tuple[float, bool, bool]:
         if alvo is not None:
             peso, inv = _NEWS_SUBJ[toks[alvo]]
             usados.add(alvo)
-        elif abs(direcao) >= 2.5 and any(0 <= j < len(toks) and toks[j] in ("acao", "acoes", "papel", "papeis", "b3", "ny", "bolsa") for j in range(max(0, i - 3), min(len(toks), i + 4))):
+        elif clausula_isolada or (abs(direcao) >= 2.5 and any(0 <= j < len(toks) and toks[j] in ("acao", "acoes", "papel", "papeis", "b3", "ny", "bolsa") for j in range(max(0, i - 3), min(len(toks), i + 4)))):
             peso, inv, fator_prox = 0.75, False, 1.0
         else:
             peso, inv, fator_prox = 0.25, False, 1.0
@@ -1412,14 +1438,17 @@ def _classificar_sentimento_noticia(
         fatos.append(ps)
     if not fatos:
         return "❓ Pergunta/Opinião", "neutro", 0.0
-    texto = _extrair_trecho_empresa_noticia(" ".join(fatos), rz_set, al_set)
+    texto_orig_in = " ".join(fatos)
+    texto = _extrair_trecho_empresa_noticia(texto_orig_in, rz_set, al_set)
+    clausula_isolada = (texto != texto_orig_in)
 
     empresas = {tk[:4] for tk in re.findall(r"\b[A-Z]{4}(?:3|4|5|6|11|32|33|34|35)\b", texto)}
     if len(empresas) >= 3 and not re.search(r"\beleva\b|\bsobe|\bcai|\brebaixa", _norm_txt(texto)):
         return "📰 Notícia", "neutro", 0.0
 
     t = _norm_txt(texto)
-    t_work = f" {' '.join(re.sub(r'[^a-z0-9%$]+', ' ', t).split())} "
+    t_work = f" {' '.join(re.sub(r'[^a-z0-9%$.,]+', ' ', t).split())} "
+    t_work = re.sub(r"(?<!\d)[.,]+|[.,]+(?!\d)", " ", t_work)
 
     critico_kw = (
         "recuperacao judicial", "pedido de falencia", "falencia", "fraude",
@@ -1429,6 +1458,10 @@ def _classificar_sentimento_noticia(
     )
     if any(k in t_work for k in critico_kw) and not _RJ_SAIDA.search(t_work):
         return "🚨 Risco Crítico", "critico", -7.0
+    if re.search(r"\bdebentures?\b.*?\bjuros\s+de\s+(?:2\d|[3-9]\d)(?:[.,]\d+)?\s*%\s*ao\s+ano\b", t_work):
+        return "🚨 Risco Crédito", "critico", -4.5
+    if re.search(r"\b(?:adia|adiou|adiam|posterga|postergou)\s+(?:\w+\s+){0,3}?(?:divulgacao\s+de\s+)?(?:balanco|balancos|resultados?)\b", t_work):
+        return "🚨 Risco Governança", "critico", -4.5
     if re.search(r"\bopa\b|oferta publica", t_work):
         return "🏛️ Fato/Corporativo", "corporativo", 0.0
     if re.search(
@@ -1449,17 +1482,26 @@ def _classificar_sentimento_noticia(
         bonus_cap = 1.2
         t_work = re.sub(r"\breducao\s+(?:de|do)\s+capital\b", " ", t_work)
 
-    # Regra real de adversativa assimétrica (diferencia corte + mantém compra vs lucro + revela desafios)
-    if re.search(r"\b(?:mas|porem|contudo|entretanto|todavia)\b", t_work):
+    # Parseamento ponderado de orações adversativas (preserva lucro alto apesar de receita menor)
+    if re.search(r"\b(?:apesar\s+d[eoa]s?|embora|mesmo\s+com)\b", t_work) and not re.search(r"\b(?:mas|porem|contudo|entretanto|todavia)\b", t_work):
+        p_pre, p_pos = re.split(r"\b(?:apesar\s+d[eoa]s?|embora|mesmo\s+com)\b", t_work, maxsplit=1)
+        s_pre, pe1, pa1 = _pontuar_trecho_news(f" {p_pre.strip()} ", clausula_isolada=clausula_isolada)
+        s_pos, pe2, pa2 = _pontuar_trecho_news(f" {p_pos.strip()} ", clausula_isolada=clausula_isolada)
+        score = bonus_cap + (1.0 * s_pre) + (0.35 * s_pos)
+        prej_encolhendo = pe1 or pe2
+        tem_prej_abs = pa1 or pa2
+    elif re.search(r"\b(?:mas|porem|contudo|entretanto|todavia)\b", t_work):
         p_pre, p_pos = re.split(r"\b(?:mas|porem|contudo|entretanto|todavia)\b", t_work, maxsplit=1)
-        s_pre, pe1, pa1 = _pontuar_trecho_news(f" {p_pre.strip()} ")
-        s_pos, pe2, pa2 = _pontuar_trecho_news(f" {p_pos.strip()} ")
+        s_pre, pe1, pa1 = _pontuar_trecho_news(f" {p_pre.strip()} ", clausula_isolada=clausula_isolada)
+        s_pos, pe2, pa2 = _pontuar_trecho_news(f" {p_pos.strip()} ", clausula_isolada=clausula_isolada)
         if abs(s_pos) < 0.8 and re.search(r"\b(?:alta|avanco|crescimento|melhora|sobe|subiu|cresce|cresceu)\b", p_pos) and re.search(r"\b(?:lucro|receita|ebitda|margem)\b", p_pre):
             s_pos = max(s_pos, 1.2)
         if abs(s_pos) < 0.05 and re.search(r"\b(?:historia\s+nao\s+termina|nao\s+termina\s+ai)\b", p_pos):
             s_pos = -0.4
         if (s_pre > 0 and s_pos > 0) or (s_pre < 0 and s_pos < 0):
             score = bonus_cap + (0.55 * s_pre) + (0.75 * s_pos)
+        elif s_pre > 0 and s_pos < 0 and re.search(r"\b(?:lucro|ebitda|resultado)\b", p_pre) and re.search(r"\b(?:receita|vendas|faturamento)\b", p_pos):
+            score = bonus_cap + (0.80 * s_pre) + (0.45 * s_pos)
         elif s_pre > 0 and -1.5 <= s_pos <= 0.0:
             score = bonus_cap + (0.55 * s_pre) + (0.75 * s_pos)
         else:
@@ -1467,7 +1509,7 @@ def _classificar_sentimento_noticia(
         prej_encolhendo = pe1 or pe2
         tem_prej_abs = pa1 or pa2
     else:
-        s_main, prej_encolhendo, tem_prej_abs = _pontuar_trecho_news(t_work)
+        s_main, prej_encolhendo, tem_prej_abs = _pontuar_trecho_news(t_work, clausula_isolada=clausula_isolada)
         score = bonus_cap + s_main
 
     # Override explícito apenas de casas de análise no final da manchete ou perda de recomendação
@@ -1482,16 +1524,13 @@ def _classificar_sentimento_noticia(
     ):
         score = max(score, 2.2)
 
-    if re.search(r"\b(?:mesmo com|apesar d[eoa]s?)\b", t_work) and score > 0.0:
-        score *= 0.45
-
     if tem_prej_abs:
         score = min(score, -0.7 if prej_encolhendo else -2.0)
 
     if abs(score) < 0.05:
         corp_kw = (
             "privatiz", "leilao", "fusao", "aquisicao", "permuta", " compra ", " venda ",
-            "fato relevante", "estatiz", "governo", "desestatiz", "bonificacao",
+            "fato relevante", "estatiz", "governo", "desestatiz", "bonificacao", "reestruturacao de divida",
         )
         if any(k in t_work for k in corp_kw):
             return "🏛️ Fato/Corporativo", "corporativo", 0.0
@@ -1507,7 +1546,7 @@ def _classificar_sentimento_noticia(
     pct_max = max(pcts) if pcts else 0.0
     score *= 1.5 if pct_max >= 30.0 else (1.25 if pct_max >= 15.0 else (1.1 if pct_max >= 8.0 else 1.0))
 
-    if len(empresas) == 2:
+    if len(empresas) == 2 and not clausula_isolada:
         score *= 0.8
     if tem_interrogacao and not re.search(r"\b(?:alerta|alertas|eleva|corta|rebaixa|hora de vender)\b", t):
         score *= 0.6
@@ -1547,13 +1586,17 @@ def _extrair_tema_cluster_noticia(t_norm: str) -> tuple[str | None, str]:
     banco_hit = next((b for b in bancos if re.search(rf"\b{b}\b", t_cl)), "")
     if banco_hit and re.search(r"\b(?:rebaix\w*|downgrade|upgrade|preco\s*alvo|alvo|recomend\w*|eleva\w*|corta\w*|reduz\w*|carteira|preferidas|top\s*pick|alerta)\b", t_cl):
         return "RATING_BANCO", banco_hit
+    if re.search(r"\b(?:despach\w*|despej\w*|desova\w*|overhang|venda\s+bilionaria|vende\s+acoes|venda\s+de\s+participacao|vende\s+fatia)\b", t_cl):
+        return "OVERHANG_VENDA", ""
+    if re.search(r"\b(?:debenture\w*|calote|default|reestruturacao|adia\w*\s+(?:divulgacao\s+de\s+)?balanco|rating|fitch|moodys)\b", t_cl):
+        return "CREDITO_GOV", ""
     if re.search(r"\b(?:[1-4]t2\d|[1-4][o°]?\s*trimestre|lucro|prejuizo|resultado|balanco|ebitda)\b", t_cl):
         return "BALANCO", ""
     if re.search(r"\b(?:dividendo|dividendos|jcp|juros sobre o? ?capital|provento|proventos)\b", t_cl):
         return "PROVENTOS", ""
     if re.search(r"\b(?:justica|judicial|processo|tribunal|liminar|casino|stj|stf|cade)\b", t_cl):
         return "JUDICIAL", ""
-    if re.search(r"\b(?:leilao|aquisicao|adquire|fusao|contrato|venda\s+d[aeo]|vende\s+fatia|controle)\b", t_cl):
+    if re.search(r"\b(?:leilao|aquisicao|adquire|fusao|contrato|parceria|criam\s+rede|opcao\s+de\s+compra|controle)\b", t_cl):
         return "CORPORATIVO", ""
     return None, ""
 
@@ -1656,11 +1699,11 @@ def analisar_sentimento_noticias(itens: list[dict], agora_ts: float | None = Non
                 if (pts > 0) != (ev["med_pts"] > 0):
                     continue
                 if tema_can and ev["tema"] == tema_can:
-                    jan_lim = 1814400.0 if tema_can == "BALANCO" else 1209600.0
+                    jan_lim = 1209600.0 if tema_can == "BALANCO" else 604800.0
                     banco_ok = (not banco_can) or (not ev["banco"]) or (banco_can == ev["banco"])
                     if abs(ts - ev["ts"]) <= jan_lim and banco_ok:
                         mesmo_ev = True
-                if not mesmo_ev and abs(ts - ev["ts"]) <= 1209600.0:
+                if not mesmo_ev and abs(ts - ev["ts"]) <= 604800.0:
                     uniao_t = len(toks_ev | ev["toks"])
                     jacc_t = (len(toks_ev & ev["toks"]) / uniao_t) if uniao_t > 0 else 0.0
                     if len(toks_ev & ev["toks"]) >= 2 or jacc_t >= 0.30 or bool(nums_ev & ev["nums"]):
@@ -1680,7 +1723,7 @@ def analisar_sentimento_noticias(itens: list[dict], agora_ts: float | None = Non
                     "toks": toks_ev, "nums": nums_ev,
                     "pts_list": [pts], "med_pts": pts, "ft": fator_trim, "pf": peso_fonte,
                 })
-        if _titulo_sinaliza_rj(t_norm):
+        if _titulo_sinaliza_rj(t_norm) or re.search(r"\b(?:fitch|moody|s&p|sp)\b.*?\b(?:calote|default)\b", t_norm):
             tem_rj = True
         if cat in ("critico", "negativo") and saldo_manchete < 0.0:
             cand_n = (impacto, ts)
@@ -8870,6 +8913,7 @@ def html_logo_ativo(
 def badge_veredito_html(veredito: str) -> str:
     estilos = {
         "🟢 Excelente": ("rgba(34,197,94,0.18)", "#22c55e", "rgba(34,197,94,0.45)", "🟢 Excelente"),
+        "🔵 Bom (Acumular": ("rgba(59,130,246,0.18)", "#60a5fa", "rgba(59,130,246,0.45)", "🔵 Bom (Timing)"),
         "🔵 Bom (Desconto": ("rgba(59,130,246,0.18)", "#60a5fa", "rgba(59,130,246,0.45)", "🔵 Desc. Patr."),
         "🔵 Bom (Foco": ("rgba(59,130,246,0.18)", "#60a5fa", "rgba(59,130,246,0.45)", "🔵 Renda Passiva"),
         "🔵 Bom (Empresa": ("rgba(59,130,246,0.18)", "#60a5fa", "rgba(59,130,246,0.45)", "🔵 Alta Eficiência"),
@@ -8879,6 +8923,7 @@ def badge_veredito_html(veredito: str) -> str:
         "🟠 Indeciso": ("rgba(249,115,22,0.18)", "#fb923c", "rgba(249,115,22,0.45)", "🟠 Indeciso"),
         "🟡 Regular (Yield": ("rgba(234,179,8,0.18)", "#facc15", "rgba(234,179,8,0.45)", "🟡 Yield Baixo"),
         "🟡 Regular": ("rgba(234,179,8,0.18)", "#facc15", "rgba(234,179,8,0.45)", "🟡 Regular"),
+        "⚪ Fraco": ("rgba(148,163,184,0.18)", "#cbd5e1", "rgba(148,163,184,0.45)", "⚪ Fraco"),
         "🔴 Crítico": ("rgba(239,68,68,0.18)", "#f87171", "rgba(239,68,68,0.45)", "🔴 Crítico"),
     }
     bg, fg, bd, lbl = ("rgba(148,163,184,0.18)", "#94a3b8", "rgba(148,163,184,0.4)", veredito)
@@ -8919,6 +8964,11 @@ def _estilo_linha_veredito(veredito: str) -> tuple[str, str]:
         return (
             "linear-gradient(135deg, rgba(234,179,8,0.19) 0%, rgba(28,22,10,0.94) 60%, rgba(20,17,12,0.98) 100%)",
             "rgba(234,179,8,0.46)",
+        )
+    if v.startswith("⚪"):
+        return (
+            "linear-gradient(135deg, rgba(148,163,184,0.16) 0%, rgba(18,24,36,0.94) 60%, rgba(15,20,30,0.98) 100%)",
+            "rgba(148,163,184,0.42)",
         )
     if v.startswith("🔴"):
         return (
@@ -15748,10 +15798,11 @@ MODO_SCORE_OPCOES = {
 }
 VEREDITOS_OPCOES = [
     "🟢 Excelente (Forte Atratividade)",
-    "🔵 Bom (Desc. Patr. / Renda / Eficiência / Equil.)",
-    "🟣 Esticado (Alerta Topo/Sobrepreço)",
-    "🟠 Indeciso (Estabilização / Rali / Notícias)",
+    "🔵 Bom (Desc. Patr. / Renda / Eficiência / Timing)",
+    "🟠 Indeciso (Rali / Notícias / Dados Atípicos)",
     "🟡 Regular (Aguardar Melhor Ponto)",
+    "🟣 Esticado (Alerta Topo/Sobrepreço)",
+    "⚪ Fraco (Sem Margem / Baixo Retorno)",
     "🔴 Crítico (Prejuízo / Capital / Alavancagem / RJ)",
 ]
 _TAB1_ORD_OPCOES = {
@@ -25357,6 +25408,7 @@ with tab3:
                             v = str(ver_txt or "")
                             mapa_v = [
                                 ("🟢 Excelente", "rgba(16,185,129,0.16)", "#4ade80", "rgba(34,197,94,0.55)", "Excelente", "check"),
+                                ("🔵 Bom (Acumular", "rgba(37,99,235,0.20)", "#93c5fd", "rgba(59,130,246,0.58)", "Bom (Timing)", "star"),
                                 ("🔵 Bom (Desconto", "rgba(37,99,235,0.20)", "#93c5fd", "rgba(59,130,246,0.58)", "Desc. Patr.", "star"),
                                 ("🔵 Bom (Foco", "rgba(37,99,235,0.20)", "#93c5fd", "rgba(59,130,246,0.58)", "Renda Passiva", "star"),
                                 ("🔵 Bom (Empresa", "rgba(37,99,235,0.20)", "#93c5fd", "rgba(59,130,246,0.58)", "Alta Eficiência", "star"),
@@ -25366,6 +25418,7 @@ with tab3:
                                 ("🟠 Indeciso", "rgba(249,115,22,0.18)", "#fdba74", "rgba(249,115,22,0.52)", "Indeciso", "dot"),
                                 ("🟡 Regular (Yield", "rgba(234,179,8,0.18)", "#fde047", "rgba(234,179,8,0.52)", "Yield Baixo", "dot"),
                                 ("🟡 Regular", "rgba(234,179,8,0.18)", "#fde047", "rgba(234,179,8,0.52)", "Regular", "dot"),
+                                ("⚪ Fraco", "rgba(148,163,184,0.18)", "#cbd5e1", "rgba(148,163,184,0.52)", "Fraco", "dot"),
                                 ("🔴 Crítico", "rgba(239,68,68,0.18)", "#fca5a5", "rgba(239,68,68,0.52)", "Crítico", "dot"),
                             ]
                             bg_v, fg_v, bd_v, lbl_v, ico_t = ("rgba(148,163,184,0.16)", "#cbd5e1", "rgba(148,163,184,0.42)", v or "—", "dot")

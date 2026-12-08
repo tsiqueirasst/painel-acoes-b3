@@ -28283,22 +28283,6 @@ with tab3:
                         it_u["vencimento"] = nova_dt
                         break
 
-            def _sync_venc_para_prazo(cid_s: int, dt_base: date):
-                nova_dt = st.session_state.get(f"cdb_cmp_venc_{cid_s}")
-                if not isinstance(nova_dt, date):
-                    return
-                if nova_dt <= dt_base:
-                    nova_dt = dt_base + timedelta(days=1)
-                    st.session_state[f"cdb_cmp_venc_{cid_s}"] = nova_dt
-                a_v, m_v, d_v = _decompor_prazo_cdb(dt_base, nova_dt)
-                st.session_state[f"cdb_cmp_p_anos_{cid_s}"] = a_v
-                st.session_state[f"cdb_cmp_p_meses_{cid_s}"] = m_v
-                st.session_state[f"cdb_cmp_p_dias_{cid_s}"] = d_v
-                for it_u in st.session_state.get("cdb_cmp_lista", []):
-                    if it_u["id"] == cid_s:
-                        it_u["vencimento"] = nova_dt
-                        break
-
             st.markdown(
                 "<span class='cdb-css-host' style='display:none;'></span>"
                 "<style>"
@@ -28310,15 +28294,15 @@ with tab3:
                 "@media(max-width:1180px){div[data-testid='stHorizontalBlock']:has(.cdb-one-line-host){flex-wrap:wrap!important;}}"
                 "div[data-testid='stHorizontalBlock']:has(.cdb-one-line-host) label p{white-space:nowrap!important;font-size:12px!important;}"
                 "div[data-testid='stHorizontalBlock']:has(.cdb-one-line-host) [data-testid='stCheckbox']{min-height:40px!important;display:flex!important;align-items:center!important;margin-bottom:0!important;}"
-                "div[data-testid='stHorizontalBlock']:has(.cdb-one-line-host) div[data-testid='stNumberInput']:has(input[aria-label='Anos:']) button[data-testid='stNumberInputStepDown'],"
-                "div[data-testid='stHorizontalBlock']:has(.cdb-one-line-host) div[data-testid='stNumberInput']:has(input[aria-label='Anos:']) button[data-testid='stNumberInputStepUp'],"
-                "div[data-testid='stHorizontalBlock']:has(.cdb-one-line-host) div[data-testid='stNumberInput']:has(input[aria-label='Meses:']) button[data-testid='stNumberInputStepDown'],"
-                "div[data-testid='stHorizontalBlock']:has(.cdb-one-line-host) div[data-testid='stNumberInput']:has(input[aria-label='Meses:']) button[data-testid='stNumberInputStepUp'],"
-                "div[data-testid='stHorizontalBlock']:has(.cdb-one-line-host) div[data-testid='stNumberInput']:has(input[aria-label='Dias:']) button[data-testid='stNumberInputStepDown'],"
-                "div[data-testid='stHorizontalBlock']:has(.cdb-one-line-host) div[data-testid='stNumberInput']:has(input[aria-label='Dias:']) button[data-testid='stNumberInputStepUp']{display:none!important;}"
-                "div[data-testid='stHorizontalBlock']:has(.cdb-one-line-host) div[data-testid='stNumberInput']:has(input[aria-label='Anos:']) input,"
-                "div[data-testid='stHorizontalBlock']:has(.cdb-one-line-host) div[data-testid='stNumberInput']:has(input[aria-label='Meses:']) input,"
-                "div[data-testid='stHorizontalBlock']:has(.cdb-one-line-host) div[data-testid='stNumberInput']:has(input[aria-label='Dias:']) input{text-align:center!important;padding-left:4px!important;padding-right:4px!important;}"
+                "div[data-testid='stHorizontalBlock']:has(.cdb-one-line-host) div[data-testid='stNumberInput']:has(input[aria-label='Anos (venc.):']) button[data-testid='stNumberInputStepDown'],"
+                "div[data-testid='stHorizontalBlock']:has(.cdb-one-line-host) div[data-testid='stNumberInput']:has(input[aria-label='Anos (venc.):']) button[data-testid='stNumberInputStepUp'],"
+                "div[data-testid='stHorizontalBlock']:has(.cdb-one-line-host) div[data-testid='stNumberInput']:has(input[aria-label='Meses (venc.):']) button[data-testid='stNumberInputStepDown'],"
+                "div[data-testid='stHorizontalBlock']:has(.cdb-one-line-host) div[data-testid='stNumberInput']:has(input[aria-label='Meses (venc.):']) button[data-testid='stNumberInputStepUp'],"
+                "div[data-testid='stHorizontalBlock']:has(.cdb-one-line-host) div[data-testid='stNumberInput']:has(input[aria-label='Dias (venc.):']) button[data-testid='stNumberInputStepDown'],"
+                "div[data-testid='stHorizontalBlock']:has(.cdb-one-line-host) div[data-testid='stNumberInput']:has(input[aria-label='Dias (venc.):']) button[data-testid='stNumberInputStepUp']{display:none!important;}"
+                "div[data-testid='stHorizontalBlock']:has(.cdb-one-line-host) div[data-testid='stNumberInput']:has(input[aria-label='Anos (venc.):']) input,"
+                "div[data-testid='stHorizontalBlock']:has(.cdb-one-line-host) div[data-testid='stNumberInput']:has(input[aria-label='Meses (venc.):']) input,"
+                "div[data-testid='stHorizontalBlock']:has(.cdb-one-line-host) div[data-testid='stNumberInput']:has(input[aria-label='Dias (venc.):']) input{text-align:center!important;padding-left:4px!important;padding-right:4px!important;}"
                 "</style>",
                 unsafe_allow_html=True,
             )
@@ -28340,8 +28324,8 @@ with tab3:
                     st.session_state[f"cdb_cmp_p_dias_{cid}"] = d_init
 
                 with st.container(border=True):
-                    c_n, c_tx, c_vl, c_pa, c_pm, c_pd, c_vc, c_lq, c_rv, c_rm = st.columns(
-                        [1.05, 0.80, 0.90, 0.44, 0.44, 0.44, 0.92, 1.38, 0.92, 0.34],
+                    c_n, c_tx, c_vl, c_pa, c_pm, c_pd, c_lq, c_rv, c_rm = st.columns(
+                        [1.15, 0.85, 0.95, 0.62, 0.62, 0.62, 1.48, 0.98, 0.36],
                         gap="small",
                         vertical_alignment="bottom",
                     )
@@ -28377,44 +28361,40 @@ with tab3:
                         item_c["valor"] = float(val_c)
                     with c_pa:
                         p_anos_v = int(st.number_input(
-                            "Anos:",
+                            "Anos (venc.):",
                             min_value=0,
                             max_value=50,
                             step=1,
                             key=f"cdb_cmp_p_anos_{cid}",
                             on_change=_sync_prazo_para_venc,
                             args=(cid, dt_ini_cdb),
+                            help="Informe quantos anos faltam para o vencimento do CDB.",
                         ))
                     with c_pm:
                         p_meses_v = int(st.number_input(
-                            "Meses:",
+                            "Meses (venc.):",
                             min_value=0,
                             max_value=600,
                             step=1,
                             key=f"cdb_cmp_p_meses_{cid}",
                             on_change=_sync_prazo_para_venc,
                             args=(cid, dt_ini_cdb),
+                            help="Informe quantos meses faltam para o vencimento do CDB.",
                         ))
                     with c_pd:
                         p_dias_v = int(st.number_input(
-                            "Dias:",
+                            "Dias (venc.):",
                             min_value=0,
                             max_value=18250,
                             step=1,
                             key=f"cdb_cmp_p_dias_{cid}",
                             on_change=_sync_prazo_para_venc,
                             args=(cid, dt_ini_cdb),
+                            help="Informe quantos dias faltam para o vencimento do CDB.",
                         ))
-                    with c_vc:
-                        venc_c = st.date_input(
-                            "Vencimento:",
-                            min_value=dt_ini_cdb + timedelta(days=1),
-                            format="DD/MM/YYYY",
-                            key=f"cdb_cmp_venc_{cid}",
-                            on_change=_sync_venc_para_prazo,
-                            args=(cid, dt_ini_cdb),
-                        )
-                        item_c["vencimento"] = venc_c
+                    venc_c = _somar_prazo_cdb(dt_ini_cdb, p_anos_v, p_meses_v, p_dias_v)
+                    st.session_state[f"cdb_cmp_venc_{cid}"] = venc_c
+                    item_c["vencimento"] = venc_c
                     with c_lq:
                         opcs_liq_c = ["A qualquer momento (Liquidez diária)", "Somente no vencimento"]
                         idx_lq = 0 if item_c.get("liquidez", "").startswith("A qualquer") else 1

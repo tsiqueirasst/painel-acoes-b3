@@ -5443,18 +5443,48 @@ def _fetch_google_finance_fx(codigo: str) -> dict | None:
     if not cod:
         return None
     soup = None
+    html_gf = ""
     try:
-        url_gf = f"https://www.google.com/finance/quote/{cod}-BRL?hl=en"
-        hdrs_gf = {
-            **HEADERS,
-            "Accept-Language": "en-US,en;q=0.9,pt-BR;q=0.8",
-            "Cookie": "CONSENT=YES+cb.20210328-17-p0.en+FX+299; SOCS=CAISHAgBEhJnd3NfMjAyMzA4MTAtMF9SQzIaAmVuIAEaBgiAo_CmBg",
-        }
-        with _get_http_session().get(url_gf, headers=hdrs_gf, timeout=5) as resp:
-            if resp.status_code != 200 or "consent.google" in str(resp.url or "").lower():
-                return None
-            html_gf = resp.text
-        if "before you continue" in html_gf[:6000].lower():
+        tentativas_gf = (
+            (
+                f"https://www.google.com/finance/quote/{cod}-BRL?hl=en",
+                {
+                    **HEADERS,
+                    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+                    "Accept-Language": "en-US,en;q=0.9,pt-BR;q=0.8,pt;q=0.7",
+                    "Cache-Control": "no-cache",
+                    "Pragma": "no-cache",
+                    "Upgrade-Insecure-Requests": "1",
+                    "Cookie": "CONSENT=YES+cb.20210328-17-p0.en+FX+299; SOCS=CAISHAgBEhJnd3NfMjAyMzA4MTAtMF9SQzIaAmVuIAEaBgiAo_CmBg",
+                },
+            ),
+            (
+                f"https://www.google.com/finance/quote/{cod}-BRL?hl=pt",
+                {
+                    **HEADERS,
+                    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+                    "Accept-Language": "pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7",
+                    "Cache-Control": "no-cache",
+                    "Pragma": "no-cache",
+                    "Upgrade-Insecure-Requests": "1",
+                },
+            ),
+        )
+        for url_gf, hdrs_gf in tentativas_gf:
+            try:
+                with requests.Session() as sess_gf:
+                    with sess_gf.get(url_gf, headers=hdrs_gf, timeout=7) as resp:
+                        if resp.status_code != 200 or "consent.google" in str(resp.url or "").lower():
+                            continue
+                        cand_html = resp.text or ""
+                if "before you continue" in cand_html[:8000].lower():
+                    continue
+                if cand_html:
+                    html_gf = cand_html
+                    break
+            except Exception:
+                continue
+        if not html_gf:
             return None
         soup = BeautifulSoup(html_gf, "lxml")
         main_el = soup.select_one("main") or soup
@@ -5532,8 +5562,9 @@ def _fetch_google_finance_fx(codigo: str) -> dict | None:
 
         if last_price is None or (prev_close is None and pct_direct is None):
             m_af = re.search(
-                rf'\["{re.escape(cod)}"\s*,\s*"BRL"\].{{0,260}}?\[(\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)',
+                rf'\["{re.escape(cod)}"\s*,\s*"BRL"\].{{0,600}}?\[(\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)',
                 html_gf,
+                re.DOTALL,
             )
             if m_af:
                 try:
@@ -5724,13 +5755,36 @@ def _fetch_yahoo_fx_fallback(codigo: str) -> dict | None:
     return None
 
 
-@st.cache_data(ttl=300, show_spinner=False, max_entries=24)
-def buscar_cotacao_fx_painel(codigo: str, _v: int = 3) -> dict | None:
-    """Cotação MOEDA/BRL com variação do dia (%). Google Finance, DolarApi, ExchangeRate-API, Currency-API; AwesomeAPI e Yahoo como reserva."""
+@st.cache_data(ttl=60, show_spinner=False, max_entries=24)
+def buscar_cotacao_fx_painel(codigo: str, _v: int = 4) -> dict | None:
+    """Cotação MOEDA/BRL com variação do dia (%). Prioriza Google Finance (Morningstar) com Yahoo 24/5, AwesomeAPI e DolarApi como reservas."""
     cod = str(codigo or "").strip().upper()
     out = _fetch_google_finance_fx(cod)
     if out is not None and out.get("valor") and out.get("var_pct") is not None:
         return out
+
+    if out is None or out.get("var_pct") is None:
+        yf_fb = _fetch_yahoo_fx_fallback(cod)
+        if yf_fb:
+            if out is None:
+                out = yf_fb
+            elif out.get("var_pct") is None and yf_fb.get("var_pct") is not None:
+                out["var_pct"] = yf_fb["var_pct"]
+
+    if out is None or out.get("var_pct") is None:
+        try:
+            with _get_http_session().get(f"https://economia.awesomeapi.com.br/json/last/{cod}-BRL", headers=HEADERS, timeout=6) as resp:
+                if resp.status_code == 200:
+                    d = resp.json().get(f"{cod}BRL")
+                    if isinstance(d, dict):
+                        v = float(d.get("bid") or 0.0)
+                        pct = float(d.get("pctChange") or 0.0)
+                        if out is None and v > 0.0:
+                            out = {"valor": v, "var_pct": pct}
+                        elif out is not None and out.get("var_pct") is None:
+                            out["var_pct"] = pct
+        except Exception:
+            pass
 
     if out is None or out.get("var_pct") is None:
         da = _fetch_dolarapi_fx_lote().get(cod)
@@ -5749,43 +5803,93 @@ def buscar_cotacao_fx_painel(codigo: str, _v: int = 3) -> dict | None:
             out = fw_d
         elif out is not None and out.get("var_pct") is None and fw_d and fw_d.get("var_pct") is not None:
             out["var_pct"] = fw_d["var_pct"]
-
-    if out is None or out.get("var_pct") is None:
-        try:
-            with _get_http_session().get(f"https://economia.awesomeapi.com.br/json/last/{cod}-BRL", headers=HEADERS, timeout=6) as resp:
-                if resp.status_code == 200:
-                    d = resp.json().get(f"{cod}BRL")
-                    if isinstance(d, dict):
-                        v = float(d.get("bid") or 0.0)
-                        pct = float(d.get("pctChange") or 0.0)
-                        if out is None and v > 0.0:
-                            out = {"valor": v, "var_pct": pct}
-                        elif out is not None and out.get("var_pct") is None:
-                            out["var_pct"] = pct
-        except Exception:
-            pass
-
-    if out is None or out.get("var_pct") is None:
-        yf_fb = _fetch_yahoo_fx_fallback(cod)
-        if yf_fb:
-            if out is None:
-                out = yf_fb
-            elif out.get("var_pct") is None and yf_fb.get("var_pct") is not None:
-                out["var_pct"] = yf_fb["var_pct"]
     return out
 
 
-def _fetch_historico_fx_lote(codigos: tuple[str, ...]) -> dict[str, list[list]]:
-    """Série histórica diária (até 1 ano) em BRL para o mini-gráfico do card Moeda hoje."""
-    out: dict[str, list[list]] = {c: [] for c in codigos}
+def _fetch_historico_fx_lote(codigos: tuple[str, ...]) -> tuple[dict[str, list[list]], dict[str, list[list]]]:
+    """Séries históricas diária (1 ano) e intradiária (5 dias, 1h) em BRL para o mini-gráfico do card Moeda hoje."""
+    out_1y: dict[str, list[list]] = {c: [] for c in codigos}
+    out_5d: dict[str, list[list]] = {c: [] for c in codigos}
     if not codigos:
-        return out
-    hoje_d = datetime.now(BRT).date()
-    d_ini = hoje_d - timedelta(days=375)
+        return out_1y, out_5d
+
+    def _hist_yf_one(cod_h: str):
+        pts_1y: list[list] = []
+        pts_5d: list[list] = []
+        syms = ["BRL=X", "USDBRL=X"] if cod_h == "USD" else [f"{cod_h}BRL=X"]
+        for sym in syms:
+            try:
+                tk = yf.Ticker(sym)
+                if len(pts_1y) < 10:
+                    h_1y = tk.history(period="1y", interval="1d")
+                    if h_1y is not None and not h_1y.empty and "Close" in h_1y.columns:
+                        s_1y = h_1y["Close"].dropna()
+                        if not s_1y.empty:
+                            idx_b = _idx_para_brt_naive(s_1y.index)
+                            por_dia: dict[str, float] = {}
+                            for dt_i, v_i in zip(idx_b, s_1y.values):
+                                fv = float(v_i)
+                                if fv > 0.0 and math.isfinite(fv):
+                                    por_dia[dt_i.strftime("%Y-%m-%d")] = round(fv, 6)
+                            if len(por_dia) > len(pts_1y):
+                                pts_1y = [[k, por_dia[k]] for k in sorted(por_dia.keys())]
+                if len(pts_5d) < 6:
+                    h_5d = tk.history(period="5d", interval="1h")
+                    if h_5d is not None and not h_5d.empty and "Close" in h_5d.columns:
+                        s_5d = h_5d["Close"].dropna()
+                        if not s_5d.empty:
+                            idx_5d = _idx_para_brt_naive(s_5d.index)
+                            por_hr: dict[str, float] = {}
+                            for dt_i, v_i in zip(idx_5d, s_5d.values):
+                                fv = float(v_i)
+                                if fv > 0.0 and math.isfinite(fv):
+                                    por_hr[dt_i.strftime("%Y-%m-%d %H:%M")] = round(fv, 6)
+                            if len(por_hr) > len(pts_5d):
+                                pts_5d = [[k, por_hr[k]] for k in sorted(por_hr.keys())]
+                if len(pts_1y) >= 10 and len(pts_5d) >= 6:
+                    break
+            except Exception:
+                continue
+
+        if len(pts_1y) < 10:
+            try:
+                with _get_http_session().get(f"https://economia.awesomeapi.com.br/json/daily/{cod_h}-BRL/90", headers=HEADERS, timeout=5) as r_aw:
+                    if r_aw.status_code == 200:
+                        arr = r_aw.json()
+                        if isinstance(arr, list):
+                            por_dia_a: dict[str, float] = {}
+                            for it_a in arr:
+                                if not isinstance(it_a, dict):
+                                    continue
+                                ts_a = it_a.get("timestamp")
+                                bid_a = it_a.get("bid")
+                                try:
+                                    fv_a = float(bid_a)
+                                    if ts_a and fv_a > 0.0:
+                                        d_a = datetime.fromtimestamp(float(ts_a), tz=BRT).strftime("%Y-%m-%d")
+                                        por_dia_a[d_a] = round(fv_a, 6)
+                                except (TypeError, ValueError):
+                                    pass
+                            if len(por_dia_a) > len(pts_1y):
+                                pts_1y = [[k, por_dia_a[k]] for k in sorted(por_dia_a.keys())]
+            except Exception:
+                pass
+        return cod_h, pts_1y, pts_5d
+
+    with ThreadPoolExecutor(max_workers=min(5, len(codigos))) as ex_hf:
+        for c_h, p1y, p5d in ex_hf.map(_hist_yf_one, codigos):
+            if p1y:
+                out_1y[c_h] = p1y
+            if p5d:
+                out_5d[c_h] = p5d
+
+    falt_fr = [c for c in codigos if len(out_1y.get(c) or []) < 10]
     frank_suportadas = {"USD", "EUR", "CNY", "GBP", "JPY", "CHF", "CAD", "AUD", "MXN"}
-    alvos_frank = [c for c in codigos if c in frank_suportadas]
+    alvos_frank = [c for c in falt_fr if c in frank_suportadas]
     if alvos_frank:
         try:
+            hoje_d = datetime.now(BRT).date()
+            d_ini = hoje_d - timedelta(days=375)
             url_fr = f"https://api.frankfurter.app/{d_ini.isoformat()}..{hoje_d.isoformat()}?from=BRL&to={','.join(alvos_frank)}"
             with _get_http_session().get(url_fr, headers=HEADERS, timeout=6) as resp:
                 if resp.status_code == 200:
@@ -5800,110 +5904,55 @@ def _fetch_historico_fx_lote(codigos: tuple[str, ...]) -> dict[str, list[list]]:
                                 try:
                                     frv = float(rv)
                                     if frv > 0.0:
-                                        out[c].append([dt_s[:10], round(1.0 / frv, 6)])
+                                        out_1y[c].append([dt_s[:10], round(1.0 / frv, 6)])
                                 except (TypeError, ValueError):
                                     pass
         except Exception:
             pass
-
-    falt_h = [c for c in codigos if len(out.get(c) or []) < 10]
-    if falt_h:
-        def _hist_fb_one(cod_h: str):
-            pts: list[list] = []
-            try:
-                sym = "BRL=X" if cod_h == "USD" else f"{cod_h}BRL=X"
-                h = yf.Ticker(sym).history(period="1y", interval="1d")
-                if h is not None and not h.empty and "Close" in h.columns:
-                    s = h["Close"].dropna()
-                    if not s.empty:
-                        idx_b = _idx_para_brt_naive(s.index)
-                        por_dia: dict[str, float] = {}
-                        for dt_i, v_i in zip(idx_b, s.values):
-                            fv = float(v_i)
-                            if fv > 0.0 and math.isfinite(fv):
-                                por_dia[dt_i.strftime("%Y-%m-%d")] = round(fv, 6)
-                        pts = [[k, por_dia[k]] for k in sorted(por_dia.keys())]
-            except Exception:
-                pass
-            if len(pts) < 10:
-                try:
-                    with _get_http_session().get(f"https://economia.awesomeapi.com.br/json/daily/{cod_h}-BRL/90", headers=HEADERS, timeout=5) as r_aw:
-                        if r_aw.status_code == 200:
-                            arr = r_aw.json()
-                            if isinstance(arr, list):
-                                por_dia_a: dict[str, float] = {}
-                                for it_a in arr:
-                                    if not isinstance(it_a, dict):
-                                        continue
-                                    ts_a = it_a.get("timestamp")
-                                    bid_a = it_a.get("bid")
-                                    try:
-                                        fv_a = float(bid_a)
-                                        if ts_a and fv_a > 0.0:
-                                            d_a = datetime.fromtimestamp(float(ts_a), tz=BRT).strftime("%Y-%m-%d")
-                                            por_dia_a[d_a] = round(fv_a, 6)
-                                    except (TypeError, ValueError):
-                                        pass
-                                if len(por_dia_a) > len(pts):
-                                    pts = [[k, por_dia_a[k]] for k in sorted(por_dia_a.keys())]
-                except Exception:
-                    pass
-            return cod_h, pts
-
-        with ThreadPoolExecutor(max_workers=min(4, len(falt_h))) as ex_hf:
-            for c_h, pts_h in ex_hf.map(_hist_fb_one, falt_h):
-                if pts_h:
-                    out[c_h] = pts_h
-    return out
+    return out_1y, out_5d
 
 
-@st.cache_data(ttl=300, show_spinner=False, max_entries=4)
-def buscar_cotacoes_fx_lote(codigos: tuple, _v: int = 4) -> dict:
-    """Cotações MOEDA/BRL, variação do dia e série histórica (Google Finance, DolarApi, ExchangeRate-API, Currency-API, Frankfurter)."""
+@st.cache_data(ttl=60, show_spinner=False, max_entries=4)
+def buscar_cotacoes_fx_lote(codigos: tuple, _v: int = 5) -> dict:
+    """Cotações MOEDA/BRL, variação do dia e série histórica sincronizadas com o Google Finance (Morningstar)."""
     out: dict = {c: None for c in codigos}
     if not codigos:
         return out
 
-    with ThreadPoolExecutor(max_workers=9) as ex_fx:
-        fut_da = ex_fx.submit(_fetch_dolarapi_fx_lote)
-        fut_er = ex_fx.submit(_fetch_open_er_brl)
-        fut_fw = ex_fx.submit(_fetch_fawaz_brl_com_var)
-        fut_hist = ex_fx.submit(_fetch_historico_fx_lote, codigos)
-        fut_gfs = {c: ex_fx.submit(_fetch_google_finance_fx, c) for c in codigos}
-
-        dolarapi_map = fut_da.result()
-        open_er_map = fut_er.result()
-        fawaz_map = fut_fw.result()
-        hist_map = fut_hist.result()
+    with ThreadPoolExecutor(max_workers=4) as ex_gf, ThreadPoolExecutor(max_workers=1) as ex_hist:
+        fut_hist = ex_hist.submit(_fetch_historico_fx_lote, codigos)
+        fut_gfs = {c: ex_gf.submit(_fetch_google_finance_fx, c) for c in codigos}
         gf_map = {c: f.result() for c, f in fut_gfs.items()}
+        hist_1y_map, hist_5d_map = fut_hist.result()
 
-    falt_fb: list[str] = []
+    falt_yf: list[str] = []
     for c in codigos:
         item = gf_map.get(c)
-        da = dolarapi_map.get(c)
-        er_v = open_er_map.get(c)
-        fw = fawaz_map.get(c)
-
-        if item is None or not item.get("valor"):
-            if da and da.get("valor"):
-                item = dict(da)
-            elif er_v:
-                item = {"valor": float(er_v), "var_pct": fw.get("var_pct") if fw else None}
-            elif fw and fw.get("valor"):
-                item = dict(fw)
-
-        if item is not None and item.get("var_pct") is None:
-            if da and da.get("var_pct") is not None:
-                item["var_pct"] = da["var_pct"]
-            elif fw and fw.get("var_pct") is not None:
-                item["var_pct"] = fw["var_pct"]
-
         out[c] = item
-        if item is None or item.get("var_pct") is None:
-            falt_fb.append(c)
+        if item is None or not item.get("valor") or item.get("var_pct") is None:
+            falt_yf.append(c)
 
+    if falt_yf:
+        with ThreadPoolExecutor(max_workers=min(4, len(falt_yf))) as ex_yf:
+            for c_y, d_yf in zip(falt_yf, ex_yf.map(_fetch_yahoo_fx_fallback, falt_yf)):
+                if d_yf and d_yf.get("valor"):
+                    cur = out.get(c_y)
+                    if cur is None or not cur.get("valor"):
+                        out[c_y] = dict(d_yf)
+                    elif cur.get("var_pct") is None and d_yf.get("var_pct") is not None:
+                        cur["var_pct"] = d_yf["var_pct"]
+
+    falt_fb = [c for c in codigos if out.get(c) is None or not out[c].get("valor") or out[c].get("var_pct") is None]
     if falt_fb:
-        def _fb_one(cod_f: str):
+        with ThreadPoolExecutor(max_workers=3) as ex_fb:
+            fut_da = ex_fb.submit(_fetch_dolarapi_fx_lote)
+            fut_er = ex_fb.submit(_fetch_open_er_brl)
+            fut_fw = ex_fb.submit(_fetch_fawaz_brl_com_var)
+            dolarapi_map = fut_da.result()
+            open_er_map = fut_er.result()
+            fawaz_map = fut_fw.result()
+
+        def _fb_rest(cod_f: str):
             res = out.get(cod_f)
             if res is None or res.get("var_pct") is None:
                 try:
@@ -5919,26 +5968,41 @@ def buscar_cotacoes_fx_lote(codigos: tuple, _v: int = 4) -> dict:
                                     res["var_pct"] = pct
                 except Exception:
                     pass
-            if res is None or res.get("var_pct") is None:
-                yf_fb = _fetch_yahoo_fx_fallback(cod_f)
-                if yf_fb:
-                    if res is None:
-                        res = yf_fb
-                    elif res.get("var_pct") is None and yf_fb.get("var_pct") is not None:
-                        res["var_pct"] = yf_fb["var_pct"]
+            da = dolarapi_map.get(cod_f)
+            er_v = open_er_map.get(cod_f)
+            fw = fawaz_map.get(cod_f)
+            if res is None or not res.get("valor"):
+                if da and da.get("valor"):
+                    res = dict(da)
+                elif er_v:
+                    res = {"valor": float(er_v), "var_pct": fw.get("var_pct") if fw else None}
+                elif fw and fw.get("valor"):
+                    res = dict(fw)
+            if res is not None and res.get("var_pct") is None:
+                if da and da.get("var_pct") is not None:
+                    res["var_pct"] = da["var_pct"]
+                elif fw and fw.get("var_pct") is not None:
+                    res["var_pct"] = fw["var_pct"]
             return cod_f, res
 
-        with ThreadPoolExecutor(max_workers=min(4, len(falt_fb))) as ex_fb:
-            for c_f, d_fb in ex_fb.map(_fb_one, falt_fb):
+        with ThreadPoolExecutor(max_workers=min(4, len(falt_fb))) as ex_fr:
+            for c_f, d_fb in ex_fr.map(_fb_rest, falt_fb):
                 out[c_f] = d_fb
 
-    hoje_brt = datetime.now(BRT).date()
-    dt_live_iso = hoje_brt.isoformat() if hoje_brt.weekday() < 5 else (hoje_brt - timedelta(days=hoje_brt.weekday() - 4)).isoformat()
+    agora_brt = datetime.now(BRT)
+    hoje_brt = agora_brt.date()
+    if hoje_brt.weekday() < 5 or (hoje_brt.weekday() == 6 and agora_brt.hour >= 19):
+        dt_live_iso = hoje_brt.isoformat()
+    else:
+        dt_live_iso = (hoje_brt - timedelta(days=hoje_brt.weekday() - 4)).isoformat()
+    dt_live_hm = agora_brt.strftime("%Y-%m-%d %H:%M")
+
     for c in codigos:
         it_fx = out.get(c)
         if it_fx is None:
             continue
-        hist_c = [list(pt) for pt in (hist_map.get(c) or [])]
+        hist_c = [list(pt) for pt in (hist_1y_map.get(c) or [])]
+        hist_5d_c = [list(pt) for pt in (hist_5d_map.get(c) or [])]
         val_cur = float(it_fx.get("valor") or 0.0)
         if val_cur > 0.0:
             val_rnd = round(val_cur, 6)
@@ -5946,7 +6010,12 @@ def buscar_cotacoes_fx_lote(codigos: tuple, _v: int = 4) -> dict:
                 hist_c[-1][1] = val_rnd
             else:
                 hist_c.append([dt_live_iso, val_rnd])
+            if hist_5d_c and hist_5d_c[-1][0] >= dt_live_hm:
+                hist_5d_c[-1][1] = val_rnd
+            else:
+                hist_5d_c.append([dt_live_hm, val_rnd])
         it_fx["hist"] = hist_c
+        it_fx["hist_5d"] = hist_5d_c
 
     return out
 
@@ -14113,8 +14182,9 @@ def html_faixa_macro_iframe(macro: dict, g: dict | None, modo_liquido: bool, fx_
         {"id": "gn", "key": "ganho", "opts": [[k, k] for k in ("Diário", "Mensal", "Anual")]},
     ]
     fx_hist = {c: (fx_todas.get(c) or {}).get("hist") or [] for c in _MOEDAS_PAINEL}
+    fx_hist_5d = {c: (fx_todas.get(c) or {}).get("hist_5d") or [] for c in _MOEDAS_PAINEL}
     fx_casas = {c: _MOEDAS_PAINEL[c][2] for c in _MOEDAS_PAINEL}
-    js_dados = json.dumps({"D": dados, "C": cartoes, "FH": fx_hist, "FC": fx_casas}, ensure_ascii=False).replace("</", "<\\/")
+    js_dados = json.dumps({"D": dados, "C": cartoes, "FH": fx_hist, "FH5": fx_hist_5d, "FC": fx_casas}, ensure_ascii=False).replace("</", "<\\/")
     css_extra = (
         "<style>"
         "html,body{margin:0;padding:0;background:transparent;color:#e8e8e8;font-size:14px;}"
@@ -14133,28 +14203,38 @@ def html_faixa_macro_iframe(macro: dict, g: dict | None, modo_liquido: bool, fx_
     )
     js = (
         "<script>"
-        "const P=" + js_dados + ";const D=P.D,C=P.C,FH=P.FH||{},FC=P.FC||{};"
+        "const P=" + js_dados + ";const D=P.D,C=P.C,FH=P.FH||{},FH5=P.FH5||{},FC=P.FC||{};"
         "try{document.body.style.fontFamily=getComputedStyle(window.parent.document.body).fontFamily;}catch(e){}"
         "const cards=document.getElementById('cards');"
         "function fit(){try{const h=document.getElementById('wrap').offsetHeight+6;"
         "window.frameElement.style.height=h+'px';window.frameElement.height=h;}catch(e){}}"
         "function fmtFx(v,casas){return Number(v).toLocaleString('pt-BR',{minimumFractionDigits:casas,maximumFractionDigits:casas});}"
-        "function fmtDtBr(iso){const p=String(iso||'').split('-');return p.length===3?(p[2]+'/'+p[1]):iso;}"
+        "function fmtDtBr(iso){const sp=String(iso||'').split(' ');const p=sp[0].split('-');return p.length===3?(p[2]+'/'+p[1]+(sp[1]?(' '+sp[1].slice(0,5)):'')):String(iso||'');}"
+        "function parseFxMs(s){const st=String(s||'').trim();if(!st)return NaN;return Date.parse(st.indexOf(' ')!==-1?(st.replace(' ','T')+':00-03:00'):(st+'T00:00:00Z'));}"
         "function drawFxChart(container,cod){"
         " const box=container.querySelector('.pc-fx-chart');"
         " if(!box)return;"
-        " const hist=FH[cod]||[];"
+        " const histDaily=FH[cod]||[];"
+        " const hist5d=FH5[cod]||[];"
         " const casas=Number(box.getAttribute('data-fx-casas')||FC[cod]||2);"
-        " if(hist.length<2){box.innerHTML='';return;}"
+        " if(histDaily.length<2&&hist5d.length<2){box.innerHTML='';return;}"
         " let per='1M';"
         " try{const sp=localStorage.getItem('pcm_fx_per');if(sp==='5D'||sp==='1M'||sp==='1A')per=sp;}catch(e){}"
         " function renderPer(){"
-        "  const lastMs=Date.parse(hist[hist.length-1][0]+'T00:00:00Z');"
-        "  const days=per==='5D'?6:(per==='1M'?30:370);"
-        "  let pts=hist.filter(function(p){return Date.parse(p[0]+'T00:00:00Z')>=lastMs-days*86400000;});"
-        "  if(per==='5D'&&pts.length<4)pts=hist.slice(-5);"
-        "  if(per==='1M'&&pts.length<6)pts=hist.slice(-22);"
-        "  if(pts.length<2)pts=hist.slice(-2);"
+        "  let pts=[];"
+        "  if(per==='5D'&&hist5d.length>=4){"
+        "   const lastMs5=parseFxMs(hist5d[hist5d.length-1][0]);"
+        "   pts=hist5d.filter(function(p){return parseFxMs(p[0])>=lastMs5-5*86400000;});"
+        "   if(pts.length<4)pts=hist5d;"
+        "  }else{"
+        "   const hist=histDaily.length>=2?histDaily:hist5d;"
+        "   const lastMs=parseFxMs(hist[hist.length-1][0]);"
+        "   const days=per==='5D'?6:(per==='1M'?30:370);"
+        "   pts=hist.filter(function(p){return parseFxMs(p[0])>=lastMs-days*86400000;});"
+        "   if(per==='5D'&&pts.length<4)pts=hist.slice(-5);"
+        "   if(per==='1M'&&pts.length<6)pts=hist.slice(-22);"
+        "   if(pts.length<2)pts=hist.slice(-2);"
+        "  }"
         "  const vals=pts.map(function(p){return Number(p[1]);});"
         "  const v0=vals[0],vN=vals[vals.length-1];"
         "  const pct=v0>0?((vN/v0-1)*100):0;"

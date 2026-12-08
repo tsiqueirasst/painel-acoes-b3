@@ -1066,7 +1066,8 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
     if fator_ajuste < 0.97:
         motivos.append(f"ajuste de confiança ×{fmt_num(fator_ajuste, 2)} (cobertura de dados {fmt_num(cobertura_dados * 100.0, 0)}% / liquidez)")
     if eh_value_trap:
-        motivos.append(f"⚠️ Trava Anti-Armadilha (teto LP 50): {', '.join(armadilha_motivos)}")
+        _obs_teto_vt = " (teto LP 50)" if lp_soma_raw > 50.0 else ""
+        motivos.append(f"⚠️ Trava Anti-Armadilha{_obs_teto_vt}: {', '.join(armadilha_motivos)}")
     if ms_consolidada is not None:
         if ms_consolidada >= 20:
             motivos.append(f"forte desconto consolidado ({ms_consolidada:+.1f}%)")
@@ -1082,7 +1083,6 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
     if dispersao > 5.0:
         motivos.append(f"métodos de preço justo divergem {fmt_num(dispersao, 1)}x entre si (baixa confiança)")
     if teto_lp_instavel is not None and teto_lp_instavel > 80.0:
-        # Faixa de transição da divergência entre métodos: o valor está na escala bruta (0 a 120), não na do Score LP
         motivos.append(f"Score LP com redução gradual: métodos de preço justo divergem {fmt_num(dispersao, 1)}x")
     elif teto_lp_instavel is not None:
         motivos.append(f"Score LP limitado a {fmt_num(teto_lp_instavel, 0)} pts (valuation instável, ROE < 5% ou múltiplos alertas graves)")
@@ -1096,10 +1096,10 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         motivos.append("cobertura parcial (2 métodos independentes)")
     if dy_12m <= 0.0 and dpa_med_5a <= 0.0 and anos_hist <= 0:
         motivos.append("sem histórico de dividendos (DY 0%)")
-    elif dy_12m > 25.0:
-        motivos.append(f"DY extraordinário ({fmt_num(dy_12m, 1)}%)")
-    elif dy_12m >= 7.5:
-        motivos.append(f"DY atrativo ({fmt_num(dy_12m, 1)}%)")
+    elif eh_provento_extra or dy_12m > 18.0:
+        motivos.append(f"DY extraordinário/não recorrente ({fmt_num(dy_12m, 1)}%; recorrente est. {fmt_num(dy_rec, 1)}%)")
+    elif dy_rec >= 7.5:
+        motivos.append(f"DY recorrente atrativo ({fmt_num(dy_rec, 1)}%)")
     if pvp is not None:
         if pvp <= 0.95:
             motivos.append(f"P/VP descontado ({fmt_num(pvp)})")
@@ -1113,18 +1113,18 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
     if ifr_14 is not None:
         if trava_ifr_mm200:
             motivos.append(f"IFR {fmt_num(ifr_14, 1)} travado (máx {fmt_num(teto_ifr_aplicado, 0)}/25 pts) abaixo da MM200")
-        elif 38.0 <= ifr_14 <= 50.0:
+        elif 38.0 <= ifr_14 <= 56.0:
             motivos.append(f"IFR em ponto técnico atrativo ({fmt_num(ifr_14, 1)})")
         elif ifr_14 >= 70.0:
             motivos.append(f"IFR sobrecomprado ({fmt_num(ifr_14, 1)})")
     if fator_queda_5d_cp < 1.0 and ret_5d_pct is not None:
-        motivos.append(f"CP ×0,80 por queda aguda em 5d ({fmt_num(float(ret_5d_pct), 1)}%)")
+        motivos.append(f"CP ×{fmt_num(fator_queda_5d_cp, 2)} por queda aguda em 5d ({fmt_num(float(ret_5d_pct), 1)}%)")
     if atr_pct is not None and float(atr_pct) > 6.0:
         motivos.append(f"volatilidade elevada (ATR 14d de {fmt_num(float(atr_pct), 1)}%)")
     if dist_mm200_pct is not None and float(dist_mm200_pct) > 25.0:
         motivos.append(f"Trava Esticamento no CP: preço {fmt_num(float(dist_mm200_pct), 1)}% acima da MM200 reduz os pontos de Médias")
     if trava_momento_cp:
-        motivos.append("Trava de momento no CP: papel abaixo da MM50/MM200 ou em queda de 5d limita IFR/Médias")
+        motivos.append("Trava de momento no CP: papel abaixo da MM50/MM200 limita IFR/Médias")
     if d.get("news_indisponivel") or not d.get("tem_news", True):
         motivos.append("⚠️ notícias não verificadas (coleta indisponível): risco de RJ e fatos recentes não avaliados; CP calculado só com indicadores técnicos")
     elif news_resumo != "⚪ Neutro":
@@ -1522,10 +1522,12 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
     fcf_yield_v = yf_info.get("fcf_yield_yf")
 
     # Holdings puras (GOAU4<-GGBR4, ITSA4<-ITUB4, BRAP4<-VALE3): herdam múltiplos operacionais da controlada
+    _ctrl_pvp_h = None
     if eh_holding_pura and _ctrl_tk_h in todos_ativos_mapa_raw:
         _ctrl_a = todos_ativos_mapa_raw[_ctrl_tk_h]
         _ctrl_i10 = dados_i10.get(_ctrl_tk_h) or {}
         _ctrl_yf = dados_yf.get(_ctrl_tk_h) or dados_yf_leve.get(_ctrl_tk_h) or {}
+        _ctrl_pvp_h = _ctrl_i10.get("pvp_i10") or _ctrl_a.get("pvp")
         for _kc, _ki in (("ev_ebitda", "ev_ebitda_i10"), ("ev_ebit", "ev_ebit_i10"), ("roic", "roic_i10"), ("marg_ebit", "marg_ebit_i10"), ("marg_bruta", "marg_bruta_i10")):
             _vc = _ctrl_i10.get(_ki) if _ctrl_i10.get(_ki) is not None else _ctrl_a.get(_kc)
             if _vc is not None:
@@ -1573,7 +1575,13 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
                 div_liq_ebitda = None
                 ebitda_inconsistente = True
 
-    # Lucro inflado por ganho não recorrente, equivalência/não-caixa ou desinvestimento é atenuado no Valuation
+    _tk4_mt = t[:4].upper()
+    _set_norm_mt = _norm_txt(setor_oficial_t)
+    eh_properties_shopping = (_tk4_mt in _PROPERTIES_SHOPPINGS_RAIZ) or ("exploracao de imoveis" in _set_norm_mt and _tk4_mt not in _REAL_ESTATE_CONSTR_RAIZ)
+    eh_incorporadora = (trilha_t == "REAL_ESTATE") and (not eh_properties_shopping)
+    eh_fin_asset_light = (_tk4_mt in _FINANCEIRO_ASSET_LIGHT_RAIZ) or ("segur" in _set_norm_mt or "previd" in _set_norm_mt or "servicos financeiros" in _set_norm_mt)
+
+    # Lucro inflado por ganho não recorrente, equivalência/não-caixa (CPC 28 em Real Estate) ou desinvestimento é atenuado no Valuation
     ml_val_chk = a_merged.get("marg_liq")
     meb_val_chk = a_merged.get("marg_ebit")
     _dbp_mt = a_merged.get("div_brut_patrim")
@@ -1593,10 +1601,12 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
             lpa_val = float(lpa) * 0.40
         else:
             lpa_val = lpa
-        if (not eh_holding_pura) and fcf_yield_v is not None and float(fcf_yield_v) > 0.0 and cot > 0.0:
+        if (not eh_holding_pura) and fcf_yield_v is not None and cot > 0.0:
             _ey_pct = (float(lpa) / cot) * 100.0
-            if _ey_pct > float(fcf_yield_v) * 4.0 and float(roe or 0.0) >= 14.0:
+            if float(fcf_yield_v) > 0.0 and _ey_pct > float(fcf_yield_v) * 4.0 and float(roe or 0.0) >= 14.0:
                 lpa_val = min(float(lpa_val), float(lpa) * 0.72)
+            elif eh_incorporadora and ml_val_chk is not None and float(ml_val_chk) > 35.0 and float(fcf_yield_v) < 0.5 * _ey_pct:
+                lpa_val = min(float(lpa_val), float(lpa) * 0.70)
     else:
         lpa_val = lpa
     if lpa_val is not None and float(lpa_val) > 0.0 and fcf_yield_v is not None and float(fcf_yield_v) >= 20.0:
@@ -1606,9 +1616,7 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
     if eh_ciclica and lpa_val is not None and float(lpa_val) > 0.0 and vpa is not None and float(vpa) > 0.0 and cot > 0.0:
         if (cot / float(lpa_val)) > 35.0 and ((fcf_yield_v is not None and float(fcf_yield_v) >= 6.0) or (ev_eb_val is not None and 0.0 < float(ev_eb_val) <= 6.0)):
             lpa_val = max(float(lpa_val), float(vpa) * 0.10)
-    _tk4_mt = t[:4].upper()
-    eh_properties_shopping = (_tk4_mt in _PROPERTIES_SHOPPINGS_RAIZ) or ("exploracao de imoveis" in _norm_txt(setor_oficial_t))
-    eh_fin_asset_light = (_tk4_mt in _FINANCEIRO_ASSET_LIGHT_RAIZ) or ("segur" in _norm_txt(setor_oficial_t) or "previd" in _norm_txt(setor_oficial_t))
+
     _cr_mt = a_merged.get("cresc_rec_5a")
     eh_compounder = bool(
         trilha_t == "GERAL_VAREJO_TECH_IND"
@@ -1616,7 +1624,9 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
         and (_roic_mt is not None and float(_roic_mt) >= 15.0)
         and (_cr_mt is not None and float(_cr_mt) >= 10.0)
         and (cresc_lucro_5a is not None and float(cresc_lucro_5a) >= 10.0)
+        and (float(cresc_lucro_5a) <= 2.5 * max(float(_cr_mt), 5.0))
         and (ml_val_chk is not None and float(ml_val_chk) >= 8.0)
+        and (fcf_yield_v is None or float(fcf_yield_v) >= 2.0)
         and (_dbp_mt is not None and float(_dbp_mt) <= 1.0)
         and (div_liq_ebitda is None or float(div_liq_ebitda) <= 2.0)
     )
@@ -1625,7 +1635,7 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
         and float(a_merged["marg_ebit"]) > float(marg_bruta) * 1.02
     )
 
-    graham = calcular_graham(lpa_val, vpa, roe, eh_ciclica)
+    graham = calcular_graham(lpa_val, vpa, roe, eh_ciclica, eh_incorporadora=eh_incorporadora)
     pt_compounder = None
     if eh_compounder and lpa_val is not None and float(lpa_val) > 0.0:
         _roe_mod_cp = min(float(roe), 25.0)
@@ -1636,9 +1646,15 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
             pt_compounder = min(pt_compounder, 1.85 * max(float(graham), cot))
     pt_pvp_ciclico = None
     if eh_ciclica and vpa is not None and float(vpa) > 0.0:
-        _roe_cic_ref = max(float(roe or 0.0), float(_roic_mt or 0.0), 6.0)
-        _pvp_cic = max(0.75, min(1.55, _roe_cic_ref / 12.0))
-        pt_pvp_ciclico = float(vpa) * _pvp_cic
+        if roe is not None and _roic_mt is not None:
+            _roe_cic_ref = 0.5 * float(roe) + 0.5 * max(float(_roic_mt), 8.0)
+        else:
+            _roe_cic_ref = max(float(roe or 0.0), float(_roic_mt or 0.0), 6.0)
+        _pvp_cic = max(0.70, min(2.20, (_roe_cic_ref - 3.0) / 11.0))
+        if eh_holding_pura and _ctrl_pvp_h and float(_ctrl_pvp_h) > 0 and cot > 0:
+            pt_pvp_ciclico = cot * (_pvp_cic / float(_ctrl_pvp_h)) * max(_desc_hold_h, 0.85)
+        else:
+            pt_pvp_ciclico = float(vpa) * _pvp_cic
 
     def _calc_pt_ev_ebitda(mult_alvo_ev: float) -> float | None:
         if cot <= 0 or ev_eb_val is None or float(ev_eb_val) <= 0:
@@ -1666,7 +1682,7 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
             return cot * (mult_alvo_ev / float(ev_eb_val))
         return None
 
-    # Método C: Múltiplo Justo Operacional Setorial (com teto de sanidade por trilha)
+    # Método C: Múltiplo Justo Operacional Setorial (ortogonal ao P/L em Compounders; holdings herdam da controlada)
     pt_mult_justo = None
     if eh_banco_seg:
         if eh_fin_asset_light and lpa_val is not None and float(lpa_val) > 0:
@@ -1675,10 +1691,17 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
             pt_mult_justo = float(lpa_val) * _pl_fal
         elif vpa is not None and float(vpa) > 0:
             pvp_justo_gordon = max(0.40, min(2.00, (float(roe) - 5.0) / 9.0)) if roe is not None else 1.0
-            pt_mult_justo = float(vpa) * pvp_justo_gordon
-    elif eh_holding_pura and vpa is not None and float(vpa) > 0:
-        _pvp_hold = max(0.55, min(1.50, (float(roe or 10.0) / 12.0))) * _desc_hold_h
-        pt_mult_justo = float(vpa) * _pvp_hold
+            if eh_holding_pura and _ctrl_pvp_h and float(_ctrl_pvp_h) > 0 and cot > 0:
+                pt_mult_justo = cot * (pvp_justo_gordon / float(_ctrl_pvp_h)) * max(_desc_hold_h, 0.85)
+            else:
+                pt_mult_justo = float(vpa) * pvp_justo_gordon
+    elif eh_holding_pura:
+        _pt_ev_hold = _calc_pt_ev_ebitda(4.5 if eh_ciclica else 7.0)
+        if _pt_ev_hold is not None:
+            pt_mult_justo = _pt_ev_hold * max(_desc_hold_h, 0.85)
+        elif vpa is not None and float(vpa) > 0:
+            _pvp_hold = max(0.55, min(1.50, (float(roe or 10.0) / 12.0))) * _desc_hold_h
+            pt_mult_justo = float(vpa) * _pvp_hold
     elif trilha_t in ("CONCESSOES_UTILITIES", "COMMODITIES_CICLICAS"):
         mult_alvo = (9.0 if eh_transmissora else 7.0) if eh_utilities else 4.5
         pt_mult_justo = _calc_pt_ev_ebitda(mult_alvo)
@@ -1695,12 +1718,11 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
             if pt_mult_justo is None and vpa is not None and float(vpa) > 0:
                 pt_mult_justo = float(vpa) * 0.85
     elif eh_compounder:
+        # Ortogonalidade estrita: Compounder usa P/L Justo no slot Graham, logo Múltiplo Justo usa EV/EBITDA ou FCF Yield (nunca P/L)
         mult_comp_ev = min(10.5, 7.5 + 0.12 * min(float(_roic_mt), 25.0))
         pt_mult_justo = _calc_pt_ev_ebitda(mult_comp_ev)
-        if pt_mult_justo is not None and lpa_val is not None and float(lpa_val) > 0.0:
-            pt_mult_justo = min(pt_mult_justo, 18.0 * float(lpa_val))
-        if pt_mult_justo is None and pt_compounder is not None:
-            pt_mult_justo = float(pt_compounder) * 0.92
+        if pt_mult_justo is None and fcf_yield_v is not None and float(fcf_yield_v) > 0.0 and cot > 0.0:
+            pt_mult_justo = cot * (min(35.0, float(fcf_yield_v)) / 7.5)
     else:
         if lpa_val is not None and float(lpa_val) > 0:
             if cresc_lucro_5a is not None:
@@ -1710,9 +1732,10 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
             else:
                 cresc_peg = 5.0
             cresc_peg = max(-10.0, min(15.0, float(cresc_peg)))
-            f_roe_pl = max(0.50, min(1.0, float(roe) / 14.0)) if roe is not None else 1.0
+            _roe_peg = min(float(roe), 22.0) if (eh_incorporadora and roe is not None) else roe
+            f_roe_pl = max(0.50, min(1.0, float(_roe_peg) / 14.0)) if _roe_peg is not None else 1.0
             if trilha_t == "REAL_ESTATE":
-                teto_pl_justo = 8.0 if "constru" in _norm_txt(setor_oficial_t) else 12.0
+                teto_pl_justo = 8.0 if eh_incorporadora else 12.0
             else:
                 teto_pl_justo = 14.0
             pl_justo_peg = max(5.0, min(teto_pl_justo, (8.0 + (0.5 * cresc_peg)) * f_roe_pl))
@@ -1768,6 +1791,7 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
         "dist_mm200_pct": None if (split_suspeito or (yf_info.get("dist_max_52s_pct") is not None and float(yf_info["dist_max_52s_pct"]) <= -95.0)) else yf_info.get("dist_mm200_pct"),
         "dist_max_52s_pct": None if (split_suspeito or (yf_info.get("dist_max_52s_pct") is not None and float(yf_info["dist_max_52s_pct"]) <= -95.0)) else yf_info.get("dist_max_52s_pct"),
         "dist_max_52s_adj_pct": None if (split_suspeito or (yf_info.get("dist_max_52s_pct") is not None and float(yf_info["dist_max_52s_pct"]) <= -95.0)) else yf_info.get("dist_max_52s_adj_pct"),
+        "dist_min_52s_pct": None if (split_suspeito or (yf_info.get("dist_max_52s_pct") is not None and float(yf_info["dist_max_52s_pct"]) <= -95.0)) else yf_info.get("dist_min_52s_pct"),
         "atr_pct": None if (split_suspeito or (yf_info.get("dist_max_52s_pct") is not None and float(yf_info["dist_max_52s_pct"]) <= -95.0)) else yf_info.get("atr_pct"),
         "roe_divergente_fontes": roe_divergente_fontes,
         "roe_fontes_corrigido": roe_fontes_corrigido,
@@ -1782,6 +1806,7 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
         "news_qtd_30d": news_info.get("qtd_30d", 0),
         "news_qtd_7d": news_info.get("qtd_7d", 0),
         "news_tem_rj": news_info.get("tem_rj", False),
+        "news_tem_risco_credito": ("Alerta em Notícias" in str(news_info.get("news_resumo") or "")),
         "news_tem_opa": news_info.get("tem_opa_controle", False),
         "news_indisponivel": news_info.get("indisponivel", False),
         "top_noticia_neg": news_info.get("top_noticia_neg"),
@@ -1926,7 +1951,13 @@ def _dados_faixa_preco(r: dict) -> dict:
         k in setor_norm_fp for k in ("banco", "intermediarios financeiros", "seguro", "previdencia")
     )
     eh_ciclica_fp = bool(r.get("eh_ciclica", False))
-    regra_sp_lbl = "Preço Justo Consolidado: teto 75% / sobrepreço 105% (cíclica)" if eh_ciclica_fp else "Preço Justo Consolidado: teto 85% / sobrepreço 115%"
+    _cic_saud_lbl = eh_ciclica_fp and (r.get("div_liq_ebitda") is None or float(r.get("div_liq_ebitda")) <= 1.5) and (r.get("fcf_yield") is not None and float(r.get("fcf_yield")) > 0.0)
+    if eh_ciclica_fp and not _cic_saud_lbl:
+        regra_sp_lbl = "Preço Justo Consolidado: teto 75% / sobrepreço 105% (cíclica)"
+    elif eh_ciclica_fp:
+        regra_sp_lbl = "Preço Justo Consolidado: teto 85% / sobrepreço 115% (cíclica sólida)"
+    else:
+        regra_sp_lbl = "Preço Justo Consolidado: teto 85% / sobrepreço 115%"
 
     return {
         "tem_dados": (teto_f is not None or sobre_f is not None),
@@ -2136,8 +2167,9 @@ def gerar_justificativa_detalhada(r: dict, modo: str = "score_geral", ctx: dict 
     if eh_lp:
         partes = []
         if eh_value_trap and riscos_trap:
+            _obs_lim_vt = " (score de longo prazo limitado a 50 pontos)" if float(detalhes.get("lp_bruto") or 0.0) > 50.0 else ""
             partes.append(
-                "⚠️ Atenção nos fundamentos: o ativo acionou a trava anti-armadilha (score de longo prazo limitado a 50 pontos) "
+                f"⚠️ Atenção nos fundamentos: o ativo acionou a trava anti-armadilha{_obs_lim_vt} "
                 f"em razão de {', '.join(riscos_trap)}."
             )
         else:
@@ -2200,12 +2232,20 @@ def gerar_justificativa_detalhada(r: dict, modo: str = "score_geral", ctx: dict 
                         frase_rent += f", com baixo endividamento bruto (Dív.Brut/PL de {fmt_num(div_brut_patrim)}x; {_obs_eb_d})"
                     else:
                         frase_rent += f", com endividamento avaliado por Dív.Brut/PL ({fmt_num(div_brut_patrim)}x; {_obs_eb_d})"
+            _fcf_lp_d = r.get("fcf_yield")
+            if _fcf_lp_d is not None and float(_fcf_lp_d) < -5.0:
+                frase_rent += f" — atenção: geração de caixa livre negativa de {fmt_num(float(_fcf_lp_d), 1)}%"
             partes.append(frase_rent + ".")
 
-        if avg_ms is not None and avg_ms >= 15.0:
+        _teto_mod_d = r.get("preco_teto_modelo")
+        _acima_teto_d = bool(_teto_mod_d is not None and cot > float(_teto_mod_d))
+        if avg_ms is not None and avg_ms >= 15.0 and not _acima_teto_d:
             frase_val = f"Negocia com ampla margem de segurança consolidada de {avg_ms:+.1f}% abaixo do valor justo"
         elif avg_ms is not None and avg_ms > 0.0:
-            frase_val = f"Negocia com desconto moderado ({avg_ms:+.1f}%) frente aos métodos de valuation"
+            if _acima_teto_d:
+                frase_val = f"Negocia na zona neutra próxima ao preço-teto do modelo ({avg_ms:+.1f}% abaixo do justo consolidado)"
+            else:
+                frase_val = f"Negocia com desconto moderado ({avg_ms:+.1f}%) frente aos métodos de valuation"
         elif tem_desc_patr:
             det_p = [f"P/VP de {fmt_num(pvp)}x"]
             if graham is not None and graham > 0.0 and cot > 0.0 and cot <= float(graham):
@@ -2315,28 +2355,49 @@ def gerar_justificativa_detalhada(r: dict, modo: str = "score_geral", ctx: dict 
         if forca_rel is not None:
             partes.append(f"Força relativa de {forca_rel:+.1f} p.p. frente ao Ibovespa em 30 dias.")
 
+        if ret_5d_diag is not None and float(ret_5d_diag) <= -7.0:
+            partes.append(f"Atenção: queda aguda de {fmt_num(float(ret_5d_diag), 1)}% nos últimos 5 pregões.")
+
+        _atr_cp_d = r.get("atr_pct")
+        if _atr_cp_d is not None:
+            partes.append(f"Volatilidade (ATR 14d) em {fmt_num(float(_atr_cp_d), 1)}%.")
+
         if razao_vol is not None and razao_vol >= 1.25:
+            _vd_cp = r.get("var_dia_pct")
             if detalhes.get("trava_vol_dist"):
                 partes.append(f"Volume elevado ({fmt_num(razao_vol, 2)}x) acompanhado de queda recente, acionando trava de distribuição.")
-            else:
+            elif _vd_cp is not None and float(_vd_cp) > 0.0 and ret_5d_diag is not None and float(ret_5d_diag) > 0.0:
                 partes.append(f"O volume de negócios acelerou ({fmt_num(razao_vol, 2)}x a média de 60 dias) em direção positiva.")
+            elif dist_mm200 is not None and float(dist_mm200) < -15.0 and ret_5d_diag is not None and float(ret_5d_diag) > 0.0:
+                partes.append(f"Volume acelerado ({fmt_num(razao_vol, 2)}x) em repique contra tendência abaixo da MM200.")
+            else:
+                partes.append(f"Volume elevado ({fmt_num(razao_vol, 2)}x a média de 60 dias) com fluxo misto/indefinido.")
+
+        _mms_cands = [float(x) for x in (r.get("mm20"), r.get("mm50"), r.get("mm200")) if x is not None and float(x) > 0.0]
+        if _mms_cands and cot > 0.0 and cot < max(_mms_cands):
+            _gatilho_cp = max(_mms_cands)
+            partes.append(f"Gatilho técnico de reversão completa acima de R$ {fmt_num(_gatilho_cp)}.")
 
         texto_fundamentos = " ".join(partes)
         return f"📝 **Diagnóstico Técnico & Fundamentalista:** {texto_fundamentos}\n\n{bloco_news_linhas}"
 
-    # Modo Geral (Combinado: 70% Longo Prazo + 30% Curto Prazo)
+    # Modo Geral (Combinado: 80% Longo Prazo + 20% Curto Prazo)
     if eh_value_trap and riscos_trap:
         base_lp = (
             "⚠️ A tese exige cautela máxima nos fundamentos: a trava anti-armadilha foi acionada devido a "
             f"{', '.join(riscos_trap)}"
         )
     else:
-        if score_lp >= 72.0:
+        _disp_g = float(detalhes.get("dispersao") or 1.0)
+        _tem_al_g = bool(r.get("alertas"))
+        if score_lp >= 72.0 and not _tem_al_g and _disp_g <= 3.5:
             abertura = "Combina números muito fortes de longo prazo"
-        elif score_lp >= 58.0 and not (roe is not None and roe < 8.0):
+        elif score_lp >= 58.0 and not _tem_al_g and _disp_g <= 3.0 and (roe is None or float(roe) >= 10.0):
             abertura = "Apresenta boa consistência fundamentalista"
+        elif (roe is not None and float(roe) < 5.0) or score_lp < 45.0:
+            abertura = "Mostra fundamentos pressionados nesta leitura"
         else:
-            abertura = "Mostra fundamentos mais moderados nesta leitura"
+            abertura = "Mostra fundamentos moderados com ressalvas nesta leitura"
 
         det_lp = []
         if pl is not None and pl > 0:
@@ -2349,12 +2410,19 @@ def gerar_justificativa_detalhada(r: dict, modo: str = "score_geral", ctx: dict 
             det_lp.append(f"DY de {fmt_num(dy_12m, 1)}%")
 
         base_lp = abertura + (f" com {', '.join(det_lp)}" if det_lp else "")
+        _teto_g_d = r.get("preco_teto_modelo")
         if avg_ms is not None and avg_ms > 5.0:
-            base_lp += f" e margem de segurança consolidada de {avg_ms:+.1f}%"
+            if _teto_g_d is not None and cot > float(_teto_g_d):
+                base_lp += f" (zona neutra, {avg_ms:+.1f}% abaixo do justo consolidado)"
+            else:
+                base_lp += f" e margem de segurança consolidada de {avg_ms:+.1f}%"
         elif tem_desc_patr:
             base_lp += " e negocia com desconto patrimonial"
         elif avg_ms is not None and avg_ms < -5.0:
             base_lp += f", embora negocie {acima_justo_pct:.1f}% acima do valor justo consolidado"
+        _fcf_g_d = r.get("fcf_yield")
+        if _fcf_g_d is not None and float(_fcf_g_d) < -5.0:
+            base_lp += f" (atenção: FCF Yield negativo de {fmt_num(float(_fcf_g_d), 1)}%)"
 
     sinais_alerta_cp = []
     if r.get("news_indisponivel") or not r.get("tem_news", True):
@@ -2374,11 +2442,11 @@ def gerar_justificativa_detalhada(r: dict, modo: str = "score_geral", ctx: dict 
         sinais_alerta_cp.append(f"forte divergência entre LP ({score_lp}) e CP ({score_cp})")
 
     sinais_pos_cp = []
-    if ifr_14 is not None and 35.0 <= ifr_14 <= 48.0 and not detalhes.get("trava_ifr_mm200"):
+    if ifr_14 is not None and 35.0 <= ifr_14 <= 56.0 and not detalhes.get("trava_ifr_mm200"):
         sinais_pos_cp.append(f"IFR em ponto técnico atrativo ({fmt_num(ifr_14, 1)})")
     if news_score >= 2.0:
         sinais_pos_cp.append(f"notícias recentes positivas ({news_score:+.1f} — {news_resumo})")
-    if razao_vol is not None and razao_vol >= 1.25 and not detalhes.get("trava_vol_dist"):
+    if razao_vol is not None and razao_vol >= 1.25 and not detalhes.get("trava_vol_dist") and (r.get("var_dia_pct") is None or float(r["var_dia_pct"]) >= 0.0):
         sinais_pos_cp.append(f"volume em aceleração ({fmt_num(razao_vol, 2)}x)")
 
     if (not eh_value_trap) and score_lp >= 58.0 and (sinais_alerta_cp or detalhes.get("trava_ifr_mm200") or detalhes.get("trava_momento_cp") or detalhes.get("trava_vol_dist")) and not _ver_diag_g.startswith("🟢 Excelente"):
@@ -2477,7 +2545,12 @@ def gerar_relatorio_auditoria_ia_v2(itens: list[dict], ctx: dict) -> str:
                 out.append(("LUCRO_NAO_RECORRENTE", str(al_txt)))
                 break
         if (not eh_bco) and r.get("ebit_com_equivalencia"):
-            out.append(("EBIT>BRUTA", f"Marg.EBIT ({_f(r.get('marg_ebit'), 1, '%')}) > Marg.Bruta ({_f(r.get('marg_bruta'), 1, '%')})"))
+            _diff_eb_mb = _num(r.get("marg_ebit")) - _num(r.get("marg_bruta"))
+            if not (r.get("trilha") == "CONCESSOES_UTILITIES" and _diff_eb_mb <= 15.0):
+                out.append(("EBIT>BRUTA", f"Marg.EBIT ({_f(r.get('marg_ebit'), 1, '%')}) > Marg.Bruta ({_f(r.get('marg_bruta'), 1, '%')})"))
+        _fcf_an = r.get("fcf_yield")
+        if _ok_n(_fcf_an) and (float(_fcf_an) > 30.0 or float(_fcf_an) < -50.0):
+            out.append(("FCF_EXTRAORDINARIO", f"FCF Yield de {_f(_fcf_an, 1, '%')} (winsorizado no score)"))
         dle = r.get("div_liq_ebitda")
         if (not eh_bco) and _ok_n(dle) and _num(dle) > 15.0:
             _dbp_an = r.get("div_brut_patrim")
@@ -2626,17 +2699,15 @@ def gerar_relatorio_auditoria_ia_v2(itens: list[dict], ctx: dict) -> str:
         f"- Filtro de vereditos: {', '.join(ctx.get('vereditos') or []) or 'Todos'}",
         f"- Busca código/tabela: {ctx.get('busca') or 'Nenhuma'}",
         "",
-        "## 3. METODOLOGIA, FÓRMULAS E REGRAS VIGENTES (modelo v5.2)",
-        "- Score Geral = 0,80 × LP + 0,20 × CP (limite `Geral ≤ LP + interp(LP, 55→8, 60→20)`; se ValueTrap: `Geral ≤ LP`; se sem cobertura técnica: `Geral ≤ 0,90×LP`). Tetos contínuos por selo (`_teto_suave`): Crítico 45, Liquidez Insuficiente 59,9, Esticado 64, Indeciso 64,9, Regular Acima do Justo 64..74,5, Regular Sem Cobertura 69,5; em `🔵 Bom`: mapeamento linear estritamente monotônico `[60, 85] → [60, 73,9]`.",
-        "- LP (0–100 exato): Valuation 45 [MS 0–26 × confiança + Múltiplos 12 (curva côncava) × fROE + Div/FCF 7 (histórico < 3 anos usa fator gradual 0,45..0,75 × min(DY,14%))] + Rentabilidade 28 + Saúde 27. `cobertura_dados` não penaliza P/L ou P/VP N/D quando o motivo é prejuízo/PL negativo.",
-        "- Tripé de Valuation por perfil: se `Graham` e `Múltiplo` concordam (`≤ 2,2x`) e `Bazin < 0,35 × min(G, M)` com payout baixo/crescimento alto, `Bazin` sai do tripé por dividendos retidos/turnaround; `MS` limitada a `[-100%, +100%]`. Holdings puras (`GOAU4`, `ITSA4`, `BRAP4`) usam múltiplos operacionais da controlada com desconto estrutural; `lpa_val` atenua lucro não-caixa (`EarningsYield > 4× FCFYield`, `Marg.Líq > 1,35×Marg.EBIT`, `ROIC ≤ 2%`) e normaliza vales de cíclicas (`P/L > 35x` com `FCF ≥ 6%` ou `EV/EBITDA ≤ 6x`).",
-        "- Reconciliação de Dívida: impõe `EV/EBITDA > Dív.Líq/EBITDA` (quando divergente entre fontes, recalcula pela razão `Dív.Líq/MarketCap` ou marca `EBITDA_INCONSISTENTE` e usa `Dív.Brut/PL` / `Dív.Líq/FCO` sem acionar ValueTrap/FatorAlerta).",
-        "- Travas LP: Value Trap (teto LP 50) se Marg.Líq < 0 ou LPA ≤ 0 (não-bancos), VPA ≤ 0, ROE ≤ 0, Dív.Líq/EBITDA > 4,5x (exceções IFRS16 e transmissoras FCO), Real Estate crítico, Dív/PL > 3x não desmentida ou RJ/falência. Cíclicas baratas (EV/EBITDA≤5,5x, Dív.Líq/EBITDA≤1,5x e FCF>0 ou ROIC≥8%) ficam isentas da trava ROE<5%. ROIC≤0 fora de bancos/properties limita LP a 68.",
-        "- CP (0–100): Médias 30 + IFR 14d 25 (trava MM200 até 10 pts, aliviada até 16 pts em rompimento acima da MM20 com Vol≥1,5x e Ret5d≥+3%) + Volume direcional 15 (zerado se Ret5d/IFR=N/D) + Força rel. IBOV 30d 15 + News CP 15. `Esticado` limita CP≤62; `LP<40` aplica ×0,85 no CP.",
-        "- Faixa de preço: Teto = 0,85 × Justo; Sobrepreço = 1,15 × Justo (cíclicas: 0,75/1,05 ou 0,80/1,10 se alavancagem baixa + FCF>0).",
-        "- Vereditos (ordem): Crítico → Esticado (IFR ≥ 70 ou sobrepreço com IFR ≥ 58 próximo da máx 52s) → Regular 'Acima do Valor Justo' → Indeciso (LP≥70 e [CP<40 ou trava MM200 com CP<50] | LP<50 e CP≥70 | Troca de Controle/OPA | News ≤ -4 | alertas graves) → Excelente (Geral≥74, LP≥74, CP≥50 ou ≥46,5 com LP≥82 sem trava MM200, 3 métodos ou 2 métodos com dispersão ≤ 2x se Compounder/Asset-Light/sem Bazin < 3a com FCF≥5% ou ROIC≥12%, ROE≥12%, MS≥10%, cotação ≤ Teto) → Bom → Regular.",
-        "- Notícias: Google News RSS 30d, filtro de atribuição ao ticker/empresa, descarte SEO/ficha e trimestre > 150d, léxico (assunto×direção×intensidade + frases + adversativas), deduplicação de evento em janela 21d, peso 2x para 7d, decaimento `0,7^i` por evento, shrinkage `n/(n+1,5)`.",
-        "- LIMITAÇÃO CONHECIDA: o modelo NÃO possui backtest histórico de retornos.",
+        "## 3. METODOLOGIA, FÓRMULAS E REGRAS VIGENTES (modelo v5.3)",
+        "- Score Geral = 0,80 × LP + 0,20 × CP com **monotonicidade estrita por faixas disjuntas**: `🟢 Excelente [76,0..99,0]`, `🔵 Bom [63,0..75,9]` (inclui `Bom (Acumular/Timing)` `[63,0..65,9]`), `🟠 Indeciso [54,0..62,9]`, `🟡 Regular [42,0..53,9]`, `🟣 Esticado [42,0..52,9]`, `⚪ Fraco [28,0..41,9]`, `🔴 Crítico [0,0..27,9]`. Penalidade de liquidez aplicada apenas para `Liq.2m < R$ 1 MI/dia`.",
+        "- LP (0–100): Valuation 45 [MS 0–26 × confiança + Múltiplos 12 × fROE + Div/FCF 7 (provento extraordinário payout>105%/DY>18% limitado a lucro/mediana)] + Rentabilidade 28 (curvas côncavas estendidas + conversão de caixa FCF/Lucro) + Saúde 27 (incorporadoras com FCF<-5% sofrem redutor de caixa).",
+        "- Tripé de Valuation ortogonal: em `Compounders`, slot Graham usa `P/L Justo` e `Múltiplo Justo` usa obrigatoriamente `EV/EBITDA Justo` ou `FCF Yield Justo` (nunca P/L). Expulsão de `Bazin` exige cumulativamente `payout ≤ 35%`, `DY < 4%`, `FCF ≥ 3%`, `Cresc.Rec ≥ 10%` e `ROE ≥ 15%`. Holdings puras (`GOAU4`, `ITSA4`, `BRAP4`) herdam múltiplos e EV/EBITDA da controlada; `COMMODITIES_CICLICAS` retentoras de caixa (`DY < 3%` ou `payout < 25%`) ficam isentas da trava `1,5× Bazin`; `Incorporadoras` têm teto `ROE ≤ 22%` e atenuação de lucro contábil CPC 28 sem caixa.",
+        "- Reconciliação de Dívida & Travas LP: impõe `EV/EBITDA > Dív.Líq/EBITDA`; `ValueTrap` (teto LP 50) isenta concessões de infraestrutura (`Transporte`/`Energia`/`Saneamento`) até `5,5x` com `Liq.Corr ≥ 1,0`, `ROE ≥ 8%` e `Marg.EBIT ≥ 20%`, e aciona trava preventiva se `ROE < 3%`, `Liq.Corr < 1,0` e `Dív.Líq/EBITDA > 4,0x`. `FatorQueda52s` usa drawdown ajustado por retorno total/proventos (`<= -55%`).",
+        "- CP (0–100): Médias 25 (penaliza 20% se `Vol < 0,85x`) + IFR 14d 25 (platô `[46..56]`; teto suave abaixo da MM200) + Volume 17,5 + Força rel. IBOV 30d 17,5 + News CP 15. `trava_ifr_mm200` só ativa com `dist_MM200 < -5%`, `MM20` não ascendente e `dist_MM50 < -3%`. Fator único de queda 5d (`0,85` em `-7%..-12%`; `0,75` abaixo de `-12%`).",
+        "- Faixa de preço: Teto = `0,85 × Justo`; Sobrepreço = `1,15 × Justo` (cíclicas alavancadas/FCF≤0: `0,75/1,05`; cíclicas sólidas: `0,85/1,15`).",
+        "- Notícias: Google News RSS 30d, filtro anti-spam/reviews/TradingView, conversão de trimestre por extenso (`primeiro..quarto trimestre`), parser ponderado de orações adversativas (`apesar de`, `mas`, `enquanto`), alertas críticos de debêntures caras (`>= 20% a.a.`) e adiamento de balanço, clusterização estrita em janela 7d/14d.",
+        "- Validação Empírica: módulo Backtest Walk-Forward (até 8 anos, 2018–2026) integrado na Aba 1 calculando Rank IC (Geral, LP e CP), Spread Q5–Q1 e Alpha Q5 vs IBOV.",
         "",
     ])
 
@@ -2805,7 +2876,7 @@ def gerar_relatorio_auditoria_ia_v2(itens: list[dict], ctx: dict) -> str:
             f"- Faixa de preço ({dfp['regra_sp_lbl']}): Desconto={dfp['z_desc']} | Neutra={dfp['z_neutro']} | Sobrepreço={dfp['z_sobre']} | {re.sub(r'[*]+', '', dfp['veredito_px'])}",
             f"- Fundamentalistas: P/L={_f(r.get('pl'))} (Fund={_f(r.get('pl_fund'))}) | P/VP={_f(r.get('pvp'))} | ROE={_f(r.get('roe'), 1, '%')} | ROIC={_f(r.get('roic'), 1, '%')} | Marg.Líq={_f(r.get('marg_liq'), 1, '%')} | Marg.EBIT={_f(r.get('marg_ebit'), 1, '%')} | Marg.Bruta={_f(r.get('marg_bruta'), 1, '%')} | EV/EBITDA={_f(r.get('ev_ebitda'))} | Liq.Corr={_f(r.get('liq_corr'))} | Dív.Líq/EBITDA={_f(r.get('div_liq_ebitda'))} | Dív.Líq/FCO={_f(r.get('div_liq_fco'))} | Dív.Brut/PL={_f(r.get('div_brut_patrim'))} | Cresc.Rec.5a={_f(r.get('cresc_rec_5a'), 1, '%')} | Cresc.Lucro.5a={_f(r.get('cresc_lucro_5a'), 1, '%')} | FCF Yield={_f(r.get('fcf_yield'), 1, '%')} | LPA={_rs(r.get('lpa'))} | VPA={_rs(r.get('vpa'))}",
             f"- Dividendos: DY 12m={_f(r.get('dy_12m'), 2, '%')} (recorrente usado no score={_f(det.get('dy_recorrente'), 2, '%')}) | DPA 12m={_rs(r.get('dpa_12m'))} | payout 12m={_f(None if det.get('payout_12m') is None else det.get('payout_12m') * 100.0, 0, '%')} | DPA média aparada 5a={_rs(r.get('dpa_med_6a'))} ({r.get('anos_hist', 0)}a, {r.get('anos_divs_consec', 0)} consec.) | DPA Proj={_rs(r.get('dpa_proj'))} | PT Méd 5a={_rs(r.get('pt_med'))} | PT Proj={_rs(r.get('pt_proj'))} | PT Bazin={_rs(r.get('pt_bazin'))}",
-            f"- Técnicos: IFR(14)={_f(r.get('ifr_14'), 1)} | MM20={_rs(r.get('mm20'))} (incl+={r.get('mm20_incl_pos')}) | MM50={_rs(r.get('mm50'))} (dist {_f(r.get('dist_mm50_pct'), 1, '%')}) | MM200={_rs(r.get('mm200'))} (dist {_f(r.get('dist_mm200_pct'), 1, '%')}) | Máx 52s dist={_f(r.get('dist_max_52s_pct'), 1, '%')} | Ret 5d={_f(r.get('ret_5d_pct'), 1, '%')} | Vol 5d/60d={_f(r.get('razao_volume'), 2, 'x')} | Força rel. IBOV 30d={_f(r.get('forca_rel_ibov_30d'), 1, ' p.p.')}",
+            f"- Técnicos: IFR(14)={_f(r.get('ifr_14'), 1)} | MM20={_rs(r.get('mm20'))} (incl+={r.get('mm20_incl_pos')}) | MM50={_rs(r.get('mm50'))} (dist {_f(r.get('dist_mm50_pct'), 1, '%')}) | MM200={_rs(r.get('mm200'))} (dist {_f(r.get('dist_mm200_pct'), 1, '%')}) | Máx 52s dist={_f(r.get('dist_max_52s_pct'), 1, '%')} | Mín 52s dist={_f(r.get('dist_min_52s_pct'), 1, '%')} | ATR 14d={_f(r.get('atr_pct'), 1, '%')} | Ret 5d={_f(r.get('ret_5d_pct'), 1, '%')} | Vol 5d/60d={_f(r.get('razao_volume'), 2, 'x')} | Força rel. IBOV 30d={_f(r.get('forca_rel_ibov_30d'), 1, ' p.p.')}",
             f"- Fontes e consistência: cotação Yahoo={_rs(r.get('cot_yf'))} | I10={_rs(r.get('cotacao_i10'))} | Fundamentus={_rs(r.get('cot_fund'))} → usada={_rs(r.get('cotacao'))} | ROE Fund={_f(r.get('roe_fund'), 1, '%')} / I10={_f(r.get('roe_i10'), 1, '%')} / Yahoo={_f(r.get('roe_yf'), 1, '%')} → usado={_f(r.get('roe'), 1, '%')} | DY Fund={_f(r.get('dy_fund'), 2, '%')} / I10={_f(r.get('dy_i10'), 2, '%')} / YF={_rs(r.get('dpa_12m_yf'))} → usado={_f(r.get('dy_12m'), 2, '%')} | Yahoo={r.get('fonte_yf')} | I10={'sim' if r.get('tem_i10') else 'não'}",
             f"- Notícias 30d: Score={_num(r.get('news_score')):+.1f} | Resumo={r.get('news_resumo', '') if r.get('tem_news') else 'INDISPONÍVEL (não coletadas)'} | Qtd 7d={r.get('news_qtd_7d', 0)} / 30d={r.get('news_qtd_30d', 0)} | RJ={r.get('news_tem_rj', False)}"
             + (f" | Top+: '{top_p.get('titulo', '')}'" if top_p else "")

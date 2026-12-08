@@ -28246,13 +28246,77 @@ with tab3:
                         )
                         dt_hor_cdb = max(max_v_cdb, hoje_cdb + timedelta(days=1))
 
+            def _somar_prazo_cdb(dt_base: date, anos_v: int, meses_v: int, dias_v: int) -> date:
+                dt_calc = (
+                    pd.Timestamp(dt_base)
+                    + pd.DateOffset(years=max(0, int(anos_v)), months=max(0, int(meses_v)), days=max(0, int(dias_v)))
+                ).date()
+                return max(dt_base + timedelta(days=1), dt_calc)
+
+            def _decompor_prazo_cdb(dt_base: date, dt_alvo: date) -> tuple[int, int, int]:
+                if dt_alvo <= dt_base:
+                    return 0, 0, 1
+                ts_base = pd.Timestamp(dt_base)
+                anos_v = max(0, dt_alvo.year - dt_base.year)
+                while anos_v > 0 and (ts_base + pd.DateOffset(years=anos_v)).date() > dt_alvo:
+                    anos_v -= 1
+                while (ts_base + pd.DateOffset(years=anos_v + 1)).date() <= dt_alvo:
+                    anos_v += 1
+                meses_v = 0
+                while meses_v < 11 and (ts_base + pd.DateOffset(years=anos_v, months=meses_v + 1)).date() <= dt_alvo:
+                    meses_v += 1
+                dt_parcial = (ts_base + pd.DateOffset(years=anos_v, months=meses_v)).date()
+                dias_v = max(0, (dt_alvo - dt_parcial).days)
+                return anos_v, meses_v, dias_v
+
+            def _sync_prazo_para_venc(cid_s: int, dt_base: date):
+                a_v = int(st.session_state.get(f"cdb_cmp_p_anos_{cid_s}", 0) or 0)
+                m_v = int(st.session_state.get(f"cdb_cmp_p_meses_{cid_s}", 0) or 0)
+                d_v = int(st.session_state.get(f"cdb_cmp_p_dias_{cid_s}", 0) or 0)
+                if a_v == 0 and m_v == 0 and d_v == 0:
+                    d_v = 1
+                    st.session_state[f"cdb_cmp_p_dias_{cid_s}"] = 1
+                nova_dt = _somar_prazo_cdb(dt_base, a_v, m_v, d_v)
+                st.session_state[f"cdb_cmp_venc_{cid_s}"] = nova_dt
+                for it_u in st.session_state.get("cdb_cmp_lista", []):
+                    if it_u["id"] == cid_s:
+                        it_u["vencimento"] = nova_dt
+                        break
+
+            def _sync_venc_para_prazo(cid_s: int, dt_base: date):
+                nova_dt = st.session_state.get(f"cdb_cmp_venc_{cid_s}")
+                if not isinstance(nova_dt, date):
+                    return
+                if nova_dt <= dt_base:
+                    nova_dt = dt_base + timedelta(days=1)
+                    st.session_state[f"cdb_cmp_venc_{cid_s}"] = nova_dt
+                a_v, m_v, d_v = _decompor_prazo_cdb(dt_base, nova_dt)
+                st.session_state[f"cdb_cmp_p_anos_{cid_s}"] = a_v
+                st.session_state[f"cdb_cmp_p_meses_{cid_s}"] = m_v
+                st.session_state[f"cdb_cmp_p_dias_{cid_s}"] = d_v
+                for it_u in st.session_state.get("cdb_cmp_lista", []):
+                    if it_u["id"] == cid_s:
+                        it_u["vencimento"] = nova_dt
+                        break
+
             lista_cdbs_cfg = st.session_state["cdb_cmp_lista"]
             remover_cid = None
 
             for idx_c, item_c in enumerate(lista_cdbs_cfg):
                 cid = item_c["id"]
+                venc_def = item_c["vencimento"]
+                if venc_def <= dt_ini_cdb:
+                    venc_def = dt_ini_cdb + timedelta(days=30)
+                if f"cdb_cmp_venc_{cid}" not in st.session_state or st.session_state[f"cdb_cmp_venc_{cid}"] <= dt_ini_cdb:
+                    st.session_state[f"cdb_cmp_venc_{cid}"] = venc_def
+                if any(f"cdb_cmp_p_{un}_{cid}" not in st.session_state for un in ("anos", "meses", "dias")):
+                    a_init, m_init, d_init = _decompor_prazo_cdb(dt_ini_cdb, st.session_state[f"cdb_cmp_venc_{cid}"])
+                    st.session_state[f"cdb_cmp_p_anos_{cid}"] = a_init
+                    st.session_state[f"cdb_cmp_p_meses_{cid}"] = m_init
+                    st.session_state[f"cdb_cmp_p_dias_{cid}"] = d_init
+
                 with st.container(border=True):
-                    c_n, c_tx, c_vl, c_vc, c_lq, c_rv, c_rm = st.columns([1.15, 0.8, 0.95, 1.0, 1.45, 1.05, 0.38], vertical_alignment="bottom")
+                    c_n, c_tx, c_vl, c_lq, c_rv, c_rm = st.columns([1.35, 0.85, 1.0, 1.55, 1.15, 0.38], vertical_alignment="bottom")
 
                     with c_n:
                         nome_c = st.text_input(
@@ -28282,18 +28346,6 @@ with tab3:
                             key=f"cdb_cmp_val_{cid}",
                         )
                         item_c["valor"] = float(val_c)
-                    with c_vc:
-                        venc_def = item_c["vencimento"]
-                        if venc_def <= dt_ini_cdb:
-                            venc_def = dt_ini_cdb + timedelta(days=30)
-                        venc_c = st.date_input(
-                            "Vencimento:",
-                            value=venc_def,
-                            min_value=dt_ini_cdb + timedelta(days=1),
-                            format="DD/MM/YYYY",
-                            key=f"cdb_cmp_venc_{cid}",
-                        )
-                        item_c["vencimento"] = venc_c
                     with c_lq:
                         opcs_liq_c = ["A qualquer momento (Liquidez diária)", "Somente no vencimento"]
                         idx_lq = 0 if item_c.get("liquidez", "").startswith("A qualquer") else 1
@@ -28316,16 +28368,72 @@ with tab3:
                         if st.button("🗑️", key=f"cdb_cmp_del_{cid}", disabled=len(lista_cdbs_cfg) <= 1, help="Remover este CDB", use_container_width=True):
                             remover_cid = cid
 
+                    c_pa, c_pm, c_pd, c_vc = st.columns([0.9, 0.9, 0.9, 1.25], vertical_alignment="bottom")
+                    with c_pa:
+                        p_anos_v = int(st.number_input(
+                            "Anos até o vencimento:",
+                            min_value=0,
+                            max_value=50,
+                            step=1,
+                            key=f"cdb_cmp_p_anos_{cid}",
+                            on_change=_sync_prazo_para_venc,
+                            args=(cid, dt_ini_cdb),
+                        ))
+                    with c_pm:
+                        p_meses_v = int(st.number_input(
+                            "Meses:",
+                            min_value=0,
+                            max_value=600,
+                            step=1,
+                            key=f"cdb_cmp_p_meses_{cid}",
+                            on_change=_sync_prazo_para_venc,
+                            args=(cid, dt_ini_cdb),
+                        ))
+                    with c_pd:
+                        p_dias_v = int(st.number_input(
+                            "Dias:",
+                            min_value=0,
+                            max_value=18250,
+                            step=1,
+                            key=f"cdb_cmp_p_dias_{cid}",
+                            on_change=_sync_prazo_para_venc,
+                            args=(cid, dt_ini_cdb),
+                        ))
+                    with c_vc:
+                        venc_c = st.date_input(
+                            "Vencimento (data):",
+                            min_value=dt_ini_cdb + timedelta(days=1),
+                            format="DD/MM/YYYY",
+                            key=f"cdb_cmp_venc_{cid}",
+                            on_change=_sync_venc_para_prazo,
+                            args=(cid, dt_ini_cdb),
+                        )
+                        item_c["vencimento"] = venc_c
+
                     dur_d = max(1, (venc_c - dt_ini_cdb).days)
                     _, _, al_iof_d, al_ir_d, _ = _calc_impostos_renda_fixa(100.0, dur_d)
                     iof_nota = f" + IOF {fmt_num(al_iof_d, 0)}%" if al_iof_d > 0 else ""
+                    prazo_lbl_parts = []
+                    if p_anos_v:
+                        prazo_lbl_parts.append(f"{p_anos_v} {'ano' if p_anos_v == 1 else 'anos'}")
+                    if p_meses_v:
+                        prazo_lbl_parts.append(f"{p_meses_v} {'mês' if p_meses_v == 1 else 'meses'}")
+                    if p_dias_v or not prazo_lbl_parts:
+                        prazo_lbl_parts.append(f"{p_dias_v} {'dia' if p_dias_v == 1 else 'dias'}")
                     st.caption(
-                        f"📌 Ciclo de **{dur_d} dias corridos** · IR no vencimento: **{fmt_num(al_ir_d, 1)}%**{iof_nota} · "
+                        f"📌 Prazo: **{', '.join(prazo_lbl_parts)}** (**{dur_d} dias corridos**, vence em **{venc_c.strftime('%d/%m/%Y')}**) · IR no vencimento: **{fmt_num(al_ir_d, 1)}%**{iof_nota} · "
                         + ("Reinvestindo líquido a cada vencimento" if reinv_c else "Sem reinvestimento (encerra no vencimento)")
                     )
 
             if remover_cid is not None:
                 st.session_state["cdb_cmp_lista"] = [x for x in lista_cdbs_cfg if x["id"] != remover_cid]
+                for _k_del in (
+                    f"cdb_cmp_venc_{remover_cid}",
+                    f"cdb_cmp_p_anos_{remover_cid}",
+                    f"cdb_cmp_p_meses_{remover_cid}",
+                    f"cdb_cmp_p_dias_{remover_cid}",
+                ):
+                    st.session_state.pop(_k_del, None)
                 st.rerun()
 
             c_add_qty, c_add_cdb, c_save_cdb, c_ref_cdb, c_per_graf = st.columns([0.48, 0.82, 0.78, 1.12, 1.05], vertical_alignment="bottom")

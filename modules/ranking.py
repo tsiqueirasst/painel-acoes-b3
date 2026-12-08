@@ -13,9 +13,9 @@ _CONCESSOES_TRANSP_RAIZ = {"ECOR", "RAIL", "MOTV", "CCRO", "STBP", "TPIS", "HBSA
 _DISTRIB_COMBUSTIVEIS_RAIZ = {"UGPA", "VBBR", "CSAN"}
 _REAL_ESTATE_CONSTR_RAIZ = {
     "TRIS", "EZTC", "MELK", "LPSB", "PDGR", "CYRE", "MRVE", "DIRR", "CURY", "PLPL",
-    "MDNE", "LAVV", "MTRE", "TEND", "EVEN", "HBOR", "GFSA", "TCSA", "VIVR",
+    "MDNE", "LAVV", "MTRE", "TEND", "EVEN", "HBOR", "GFSA", "TCSA", "VIVR", "JHSF",
 }
-_PROPERTIES_SHOPPINGS_RAIZ = {"MULT", "IGTI", "ALOS", "JHSF", "LOGG", "SCAR", "SYNE", "HBRE"}
+_PROPERTIES_SHOPPINGS_RAIZ = {"MULT", "IGTI", "ALOS", "LOGG", "SCAR", "SYNE", "HBRE"}
 _FINANCEIRO_ASSET_LIGHT_RAIZ = {"BBSE", "CXSE", "PSSA", "WIZC", "B3SA"}
 
 _HOLDINGS_PURAS_CTRL = {
@@ -62,18 +62,20 @@ def mapear_trilha(setor: str, subsetor: str = "", segmento: str = "", ticker: st
     return "GERAL_VAREJO_TECH_IND"
 
 
-def calcular_graham(lpa, vpa, roe, eh_ciclica: bool = False) -> float | None:
-    """Graham ajustado pelo ROE (Ke 14%). ROE baixo penaliza até 0,40; compounders não cíclicos com ROE > 16% têm prêmio moderado até 1,65."""
+def calcular_graham(lpa, vpa, roe, eh_ciclica: bool = False, eh_incorporadora: bool = False) -> float | None:
+    """Graham ajustado pelo ROE (Ke 14%). ROE baixo penaliza até 0,40; incorporadoras têm teto de ROE em 22%; compounders não cíclicos têm prêmio até 1,65."""
     if lpa is None or vpa is None or float(lpa) <= 0 or float(vpa) <= 0:
         return None
     if roe is None:
         f = 1.0
     elif eh_ciclica:
         f = max(0.40, min(1.0, float(roe) / 14.0))
-    elif float(roe) <= 16.0:
-        f = max(0.40, min(1.15, float(roe) / 14.0))
     else:
-        f = min(1.65, 1.15 + ((float(roe) - 16.0) / 30.0) * 0.50)
+        roe_eff = min(float(roe), 22.0) if eh_incorporadora else float(roe)
+        if roe_eff <= 16.0:
+            f = max(0.40, min(1.15, roe_eff / 14.0))
+        else:
+            f = min(1.65, 1.15 + ((roe_eff - 16.0) / 30.0) * 0.50)
     return math.sqrt(22.5 * float(lpa) * float(vpa) * f)
 
 
@@ -191,12 +193,13 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
     div_liq_fco = d.get("div_liq_fco")
     cresc_rec_5a = d.get("cresc_rec_5a")
     cresc_lucro_5a = d.get("cresc_lucro_5a")
-    fcf_yield = d.get("fcf_yield")
+    fcf_yield_raw = d.get("fcf_yield")
+    fcf_yield = max(-50.0, min(35.0, float(fcf_yield_raw))) if fcf_yield_raw is not None else None
 
     dy_12m = float(d.get("dy_12m") or 0.0)
     dpa_12m_v = float(d.get("dpa_12m") or 0.0)
     dpa_med_5a = float(d.get("dpa_med_6a") or 0.0)
-    dpa_base = float(d.get("dpa_base") or (min(dpa_12m_v, dpa_med_5a * 1.25) if (dpa_12m_v > 0 and dpa_med_5a > 0) else dpa_12m_v))
+    dpa_base = float(d.get("dpa_base") or (min(dpa_12m_v, dpa_med_5a * 1.15) if (dpa_12m_v > 0 and dpa_med_5a > 0) else dpa_12m_v))
     anos_hist = int(d.get("anos_hist") or 0)
     anos_divs_consec = int(d.get("anos_divs_consec") or anos_hist or 0)
     pt_mult_justo = d.get("pt_mult_justo")
@@ -210,6 +213,7 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
     dist_mm50_pct = d.get("dist_mm50_pct")
     dist_mm200_pct = d.get("dist_mm200_pct")
     dist_max_52s_pct = d.get("dist_max_52s_pct")
+    dist_min_52s_pct = d.get("dist_min_52s_pct")
     razao_volume = d.get("razao_volume")
     ret_5d_pct = d.get("ret_5d_pct")
     var_dia_pct = d.get("var_dia_pct")
@@ -218,6 +222,7 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
     news_score = float(d.get("news_score") or 0.0)
     news_resumo = str(d.get("news_resumo") or "⚪ Neutro")
     news_tem_rj = bool(d.get("news_tem_rj", False)) or ("/ RJ" in news_resumo)
+    news_tem_risco_cred = bool(d.get("news_tem_risco_credito", False)) or news_resumo.startswith("🔴 Alerta em Notícias")
     news_tem_opa = bool(d.get("news_tem_opa", False))
 
     # Transmissoras elétricas: prioriza FCO/EBITDA regulatório para endividamento
@@ -263,9 +268,22 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         )
     )
 
-    # === 0.1) DIVIDENDO RECORRENTE ===
+    # === 0.1) DIVIDENDO RECORRENTE (sanitizado contra proventos extraordinários / redução de capital) ===
     historico_div_ok = anos_hist >= MIN_ANOS_DIVIDENDOS
-    if historico_div_ok and dpa_med_5a > 0 and cot > 0:
+    payout_12m_chk = (dpa_12m_v / float(lpa)) if (lpa is not None and float(lpa) > 0.0) else None
+    eh_provento_extra = bool(
+        (payout_12m_chk is not None and payout_12m_chk > 1.05)
+        or bool(d.get("bazin_pico"))
+        or dy_12m > 18.0
+    )
+    if eh_provento_extra and cot > 0:
+        _lpa_teto_d = float(lpa) * 0.85 if (lpa is not None and float(lpa) > 0.0) else (cot * 0.14)
+        _ref_med_d = (dpa_med_5a * 1.15) if dpa_med_5a > 0 else (float(lpa) * 0.50 if (lpa is not None and float(lpa) > 0.0) else (cot * 0.08))
+        dpa_rec_score = min(_ref_med_d, _lpa_teto_d)
+        dy_rec = min(dy_12m, (dpa_rec_score / cot) * 100.0, 14.0)
+        if not historico_div_ok:
+            dy_rec *= (0.45 + 0.15 * min(anos_hist, 2))
+    elif historico_div_ok and dpa_med_5a > 0 and cot > 0:
         dy_rec = min(dy_12m, (dpa_base / cot) * 100.0)
     else:
         # Histórico curto (< 3 anos): desconto gradual conforme anos disponíveis (0a=45%, 1a=60%, 2a=75%)
@@ -273,7 +291,6 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         dy_rec = min(dy_12m, 14.0) * f_hist_curto
 
     # === 1) VALUATION ROBUSTO: TRIPÉ DE MÉTODOS INDEPENDENTES + MS ===
-    payout_12m_chk = (dpa_12m_v / float(lpa)) if (lpa is not None and float(lpa) > 0.0) else None
     bazin_no_tripe = (
         pt_bazin
         if (
@@ -281,12 +298,14 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
             and pt_bazin is not None
             and (roe is None or roe > 0.0)
             and not (cot > 0.0 and float(pt_bazin) < cot * 0.15 and dy_12m < 1.5)
-            and not (eh_compounder and ((payout_12m_chk is not None and payout_12m_chk < 0.45) or dy_12m < 4.0))
+            and not (eh_compounder and ((payout_12m_chk is not None and payout_12m_chk < 0.35) and dy_12m < 4.0))
         )
         else None
     )
     pt_compounder = d.get("pt_compounder")
     pt_pvp_ciclico = d.get("pt_pvp_ciclico")
+    _eh_bdr_sc = str(d.get("ticker") or "").strip().upper().endswith(("32", "33", "34", "35"))
+    _bdr_vpa_dist = _eh_bdr_sc and pvp is not None and float(pvp) > 5.0 and roe is not None and float(roe) > 50.0
     rotulo_slot_graham = "Graham Adj"
     motivo_graham_excl = None
     if eh_compounder and pt_compounder is not None and float(pt_compounder) > 0:
@@ -299,7 +318,10 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         rotulo_slot_graham = "P/VP Cíclico"
         if graham is not None:
             motivo_graham_excl = "perfil Commodities Cíclicas (Graham substituído por P/VP cíclico)"
-    elif eh_fin_asset_light and roe is not None and float(roe) >= 22.0:
+    elif _bdr_vpa_dist:
+        graham_no_tripe = None
+        motivo_graham_excl = "BDR com VPA/ROE sem paridade cambial validada"
+    elif eh_fin_asset_light and roe is not None and float(roe) >= 20.0:
         graham_no_tripe = None
         motivo_graham_excl = "perfil Financeiro Asset-Light (VPA não representa ativos geradores)"
     elif roe is not None and roe < 4.0:
@@ -330,16 +352,15 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         if bazin_no_tripe and graham_no_tripe and pt_mult_no_tripe:
             _min_gm = min(float(graham_no_tripe), float(pt_mult_no_tripe))
             _max_gm = max(float(graham_no_tripe), float(pt_mult_no_tripe))
-            _dpa5_lpa_r = (dpa_med_5a / float(lpa)) if (dpa_med_5a > 0 and lpa is not None and float(lpa) > 0) else 1.0
-            if (
-                (_max_gm / _min_gm <= 2.2)
-                and float(bazin_no_tripe) < 0.35 * _min_gm
-                and (
-                    (payout_12m_chk is None or payout_12m_chk < 0.35)
-                    or _dpa5_lpa_r < 0.25
-                    or (cresc_lucro_5a is not None and float(cresc_lucro_5a) > 15.0)
-                )
-            ):
+            # Regra estrita de expulsão do Bazin: só sai por outlier inferior quando a empresa realmente retém caixa saudável com alto crescimento
+            _pode_expulsar_bazin = bool(
+                payout_12m_chk is not None and 0.0 <= payout_12m_chk <= 0.35
+                and dy_12m < 4.0
+                and fcf_yield is not None and float(fcf_yield) >= 3.0
+                and cresc_rec_5a is not None and float(cresc_rec_5a) >= 10.0
+                and roe is not None and float(roe) >= 15.0
+            )
+            if _pode_expulsar_bazin and (_max_gm / _min_gm <= 2.2) and float(bazin_no_tripe) < 0.35 * _min_gm:
                 bazin_no_tripe = None
                 bazin_outlier_inf = True
         pts_tripe = [float(x) for x in (bazin_no_tripe, graham_no_tripe, pt_mult_no_tripe) if x is not None and float(x) > 0]
@@ -370,14 +391,14 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
                     pt_justo_consolidado = min(pt_justo_consolidado, 1.50 * m_lo)
         else:
             pt_justo_consolidado = pts_ord[0]
-        if eh_ciclica and bazin_no_tripe and (roe is not None and float(roe) >= 14.0):
-            # Apenas no pico de ciclo (ROE >= 14%) trava em 1,5x o que os dividendos sustentam
+        # Trava 1,5x Bazin em cíclicas só quando distribui dividendos relevantes (não penaliza retentoras de capex como SUZB3/PRIO3)
+        _cic_retentora = (dy_rec < 3.0) or (payout_12m_chk is not None and payout_12m_chk < 0.25)
+        if eh_ciclica and (not _cic_retentora) and bazin_no_tripe and (roe is not None and float(roe) >= 14.0):
             pt_justo_consolidado = min(pt_justo_consolidado, 1.5 * float(bazin_no_tripe))
         ms_bruta_raw = ((pt_justo_consolidado - cot) / pt_justo_consolidado) * 100.0 if pt_justo_consolidado > 0 else -100.0
         ms_bruta = max(-100.0, min(100.0, ms_bruta_raw))
         ms_consolidada = max(-100.0, min(100.0, ms_bruta_raw))
-        # Cíclicas: margem só pontua até +35%
-        ms_para_pts = max(-40.0, min(35.0 if eh_ciclica else 60.0, ms_consolidada))
+        ms_para_pts = max(-40.0, min(45.0 if eh_ciclica else 60.0, ms_consolidada))
         pts_ms = max(0.0, min(26.0, ((ms_para_pts + 40.0) / 100.0) * 26.0)) * fator_confianca
     else:
         pt_justo_consolidado = None
@@ -386,7 +407,7 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
 
     # === 2) FAIXA DE PREÇO DO MODELO: derivada do MESMO preço justo usado na margem de segurança ===
     _cic_saud_fp = eh_ciclica and (div_liq_efetiva is None or float(div_liq_efetiva) <= 1.5) and (fcf_yield is not None and float(fcf_yield) > 0.0)
-    mult_teto, mult_sobre = ((0.80, 1.10) if _cic_saud_fp else (0.75, 1.05)) if eh_ciclica else (0.85, 1.15)
+    mult_teto, mult_sobre = ((0.85, 1.15) if _cic_saud_fp else (0.75, 1.05)) if eh_ciclica else (0.85, 1.15)
     if pt_justo_consolidado and pt_justo_consolidado > 0:
         preco_teto_modelo = pt_justo_consolidado * mult_teto
         preco_sobrepreco = pt_justo_consolidado * mult_sobre
@@ -467,11 +488,11 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         pts_mult = min(12.0, pts_pvp_m + pts_pl_m + pts_ev)
 
     if eh_ciclica and fcf_yield is not None:
-        pts_div = min(7.0, _concava(max(0.0, dy_rec), 7.0, 4.2) + _concava(max(0.0, fcf_yield), 9.0, 2.8))
+        pts_div = min(7.0, _concava(max(0.0, dy_rec), 7.5, 4.0) + _concava(max(0.0, fcf_yield), 10.0, 3.0))
     elif dy_12m <= 0.0 and dpa_med_5a <= 0.0 and anos_hist <= 0:
         pts_div = 0.0
     else:
-        pts_div = min(7.0, _concava(max(0.0, dy_rec), 7.5, 4.9) + (min(2.1, (min(anos_hist, 5) / 5.0) * 2.1) if anos_hist > 0 else 0.0))
+        pts_div = min(7.0, _concava(max(0.0, dy_rec), 9.0, 4.9) + (min(2.1, (min(anos_hist, 6) / 6.0) * 2.1) if anos_hist > 0 else 0.0))
     # Empresa eficiente que reinveste (DY baixo, ROE alto): bônus com entrada gradual por ROE e DY
     if trilha == "GERAL_VAREJO_TECH_IND" and roe is not None:
         peso_reinv = _interp(roe, ((14.0, 0.0), (18.0, 1.0))) * _interp(dy_12m, ((2.5, 1.0), (4.0, 0.0)))
@@ -479,7 +500,7 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
             pts_reinv = min(7.0, _concava(max(0.0, dy_rec), 5.0, 3.0) + (min(anos_hist, 5) / 5.0) * 1.5 + (3.2 if eh_compounder else 2.2))
             pts_div += peso_reinv * max(0.0, pts_reinv - pts_div)
     # DY extremo costuma refletir lucro não recorrente ou preço em colapso: não é premiado como renda sustentável
-    pts_div = min(pts_div, _interp(dy_12m, ((13.0, 7.0), (15.0, 2.8))))
+    pts_div = min(pts_div, _interp(dy_12m, ((14.0, 7.0), (18.0, 2.8))))
     # Retorno abaixo do custo de capital: P/VP baixo e margem de segurança alta são menos confiáveis
     roe_ref_val = roe
     if roic is not None and not eh_banco_seg and (roe_ref_val is None or roic > roe_ref_val):
@@ -487,7 +508,7 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
     fator_roe_val = 1.0 if (roe_ref_val is None or roe_ref_val >= 12.0) else max(0.50, roe_ref_val / 12.0)
     isenta_ciclica_vale = bool(
         eh_ciclica
-        and ev_ebitda is not None and 0.0 < float(ev_ebitda) <= 5.5
+        and ev_ebitda is not None and 0.0 < float(ev_ebitda) <= 6.0
         and (div_liq_efetiva is None or float(div_liq_efetiva) <= 1.5)
         and (
             (fcf_yield is not None and float(fcf_yield) > 0.0)
@@ -498,54 +519,64 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         fator_roe_val = max(fator_roe_val, 0.90 if (roe_ref_val is not None and roe_ref_val < 8.0) else 1.0)
     pts_val_lp = min(45.0, pts_ms + pts_mult * fator_roe_val + pts_div)
 
-    # 3.2 Rentabilidade (28 pts) pelas 5 Trilhas com curvas côncavas
+    # 3.2 Rentabilidade (28 pts) pelas 5 Trilhas com curvas côncavas estendidas (evita saturação) e conversão de caixa
+    _ey_conv = (float(lpa) / cot * 100.0) if (lpa is not None and float(lpa) > 0.0 and cot > 0.0) else None
+    _conv_caixa = max(0.0, min(1.2, float(fcf_yield) / _ey_conv)) if (fcf_yield is not None and _ey_conv and _ey_conv > 0.0) else None
     if eh_banco_seg:
-        pts_roe_lp = 0.0 if (roe is None or roe <= 0) else _concava(roe, 18.0, 18.5)
+        pts_roe_lp = 0.0 if (roe is None or roe <= 0) else _concava(roe, 24.0, 18.5, k=1.8)
         cresc_lpa_ref = cresc_lucro_5a if cresc_lucro_5a is not None else cresc_rec_5a
         if cresc_lpa_ref is not None:
-            pts_estab = max(1.0 if (pl and pl > 0) else 0.0, min(9.5, _concava(max(0.0, cresc_lpa_ref + 5.0), 18.0, 9.5)))
+            pts_estab = max(1.0 if (pl and pl > 0) else 0.0, min(9.5, _concava(max(0.0, cresc_lpa_ref + 5.0), 22.0, 9.5, k=1.8)))
         elif marg_liq is not None and marg_liq > 0.0:
-            pts_estab = _concava(marg_liq, 18.0, 9.5)
+            pts_estab = _concava(marg_liq, 22.0, 9.5, k=1.8)
         else:
             pts_estab = 6.0 if (pl and pl > 0 and roe and roe >= 10.0) else (3.0 if (pl and pl > 0) else 0.0)
         pts_rent_lp = min(28.0, pts_roe_lp + pts_estab)
     elif eh_utilities:
-        pts_roic_lp = _concava(roic, 13.0, 11.0) if (roic and roic > 0) else (_concava(roe, 16.0, 11.0) if (roe and roe > 0) else 0.0)
-        pts_roe_lp = _concava(roe, 16.0, 9.5) if (roe and roe > 0) else 0.0
-        pts_me_lp = _concava(marg_ebit, 26.0, 7.5) if (marg_ebit and marg_ebit > 0) else (_concava(marg_liq, 18.0, 7.5) if (marg_liq and marg_liq > 0) else 0.0)
-        pts_rent_lp = min(28.0, pts_roic_lp + pts_roe_lp + pts_me_lp)
+        pts_roic_lp = _concava(roic, 16.0, 10.5, k=1.8) if (roic and roic > 0) else (_concava(roe, 20.0, 10.5, k=1.8) if (roe and roe > 0) else 0.0)
+        pts_roe_lp = _concava(roe, 20.0, 9.0, k=1.8) if (roe and roe > 0) else 0.0
+        pts_me_lp = _concava(marg_ebit, 32.0, 6.0, k=1.8) if (marg_ebit and marg_ebit > 0) else (_concava(marg_liq, 22.0, 6.0, k=1.8) if (marg_liq and marg_liq > 0) else 0.0)
+        pts_cc_u = (_conv_caixa / 1.2) * 2.5 if _conv_caixa is not None else 1.2
+        pts_rent_lp = min(28.0, pts_roic_lp + pts_roe_lp + pts_me_lp + pts_cc_u)
     elif eh_ciclica:
-        pts_roic_lp = _concava(roic, 18.0, 10.0) if (roic and roic > 0) else (_concava(roe, 20.0, 10.0) if (roe and roe > 0) else 0.0)
-        pts_meb_lp = _concava(marg_ebit, 26.0, 7.0) if (marg_ebit and marg_ebit > 0) else (_concava(marg_liq, 18.0, 7.0) if (marg_liq and marg_liq > 0) else 0.0)
+        pts_roic_lp = _concava(roic, 20.0, 10.0, k=1.8) if (roic and roic > 0) else (_concava(roe, 22.0, 10.0, k=1.8) if (roe and roe > 0) else 0.0)
+        pts_meb_lp = _concava(marg_ebit, 28.0, 7.0, k=1.8) if (marg_ebit and marg_ebit > 0) else (_concava(marg_liq, 20.0, 7.0, k=1.8) if (marg_liq and marg_liq > 0) else 0.0)
         roe_ciclo = roe
         if roic is not None and float(roic) > 0.0:
-            roe_ciclo = max(float(roe or 0.0), min(float(roic) * 0.90, 15.0))  # ROE normalizado pelo ciclo
-        pts_roe_lp = _concava(roe_ciclo, 18.0, 11.0) if (roe_ciclo and roe_ciclo > 0) else 0.0
+            # Em vales cíclicos/provisões pontuais (ex.: VALE3 LTM), ancora ROE de longo prazo em ROIC*1.1 até 15%
+            if isenta_ciclica_vale or (pl is not None and float(pl) > 35.0):
+                roe_ciclo = max(float(roe or 0.0), min(float(roic) * 1.10, 15.0))
+            else:
+                roe_ciclo = max(float(roe or 0.0), min(float(roic) * 0.90, 15.0))
+        pts_roe_lp = _concava(roe_ciclo, 20.0, 11.0, k=1.8) if (roe_ciclo and roe_ciclo > 0) else 0.0
         pts_rent_lp = min(28.0, pts_roic_lp + pts_meb_lp + pts_roe_lp)
     elif eh_real_estate:
-        pts_roe_lp = _concava(roe, 18.0, 13.0) if (roe and roe > 0) else 0.0
+        _roe_re_cap = float(roe) if (eh_properties_shopping or roe is None) else min(float(roe), 22.0)
+        pts_roe_lp = _concava(_roe_re_cap, 22.0, 11.5, k=1.8) if (roe and _roe_re_cap > 0) else 0.0
         mb_ref = marg_bruta if marg_bruta is not None else marg_ebit
-        pts_mb_lp = _concava(mb_ref, 36.0, 7.5) if (mb_ref and mb_ref > 0) else 0.0
+        pts_mb_lp = _concava(mb_ref, 40.0, 7.0, k=1.8) if (mb_ref and mb_ref > 0) else 0.0
         if roic is not None and roic > 0:
-            pts_roic_re = _concava(roic, 12.0, 7.5)
+            pts_roic_re = _concava(roic, 15.0, 6.5, k=1.8)
         elif marg_liq is not None and marg_liq > 0:
-            pts_roic_re = _concava(min(marg_liq, 25.0), 18.0, 7.5)
+            pts_roic_re = _concava(min(marg_liq, 25.0), 20.0, 6.5, k=1.8)
         else:
             pts_roic_re = 0.0
-        pts_rent_lp = min(28.0, pts_roe_lp + pts_mb_lp + pts_roic_re)
+        pts_cc_re = (_conv_caixa / 1.2) * 3.0 if _conv_caixa is not None else 1.2
+        pts_rent_lp = min(28.0, pts_roe_lp + pts_mb_lp + pts_roic_re + pts_cc_re)
     else:
-        pts_roe_lp = _concava(roe, 20.0, 11.5) if (roe and roe > 0) else 0.0
-        pts_roic_lp = _concava(roic, 17.0, 9.5) if (roic and roic > 0) else (_concava(roe, 20.0, 9.5) if (roe and roe > 0) else 0.0)
-        pts_ml_lp = _concava(marg_liq, 15.0, 7.0) if (marg_liq and 0 < marg_liq <= 100.0) else 0.0
-        pts_rent_lp = min(28.0, pts_roe_lp + pts_roic_lp + pts_ml_lp)
+        pts_roe_lp = _concava(roe, 26.0, 10.5, k=1.8) if (roe and roe > 0) else 0.0
+        pts_roic_lp = _concava(roic, 21.0, 9.0, k=1.8) if (roic and roic > 0) else (_concava(roe, 24.0, 9.0, k=1.8) if (roe and roe > 0) else 0.0)
+        pts_ml_lp = _concava(marg_liq, 18.0, 5.5, k=1.8) if (marg_liq and 0 < marg_liq <= 100.0) else 0.0
+        pts_cc_g = (_conv_caixa / 1.2) * 3.0 if _conv_caixa is not None else 1.3
+        pts_rent_lp = min(28.0, pts_roe_lp + pts_roic_lp + pts_ml_lp + pts_cc_g)
     if (not eh_banco_seg) and marg_liq is not None and float(marg_liq) > 60.0:
         pts_rent_lp = min(pts_rent_lp, 19.5 if float(marg_liq) <= 100.0 else 16.0)
 
-    # 3.3 Saúde & Solvência (27 pts) pelas 5 Trilhas + sub-perfis
+    # 3.3 Saúde & Solvência (27 pts) pelas 5 Trilhas + sub-perfis (curvas contínuas para evitar saturação 27/27)
     if eh_banco_seg:
-        pts_prov = _concava(float(anos_divs_consec), 6.5, 9.0) if anos_divs_consec > 0 else 0.0
+        pts_prov = _concava(float(anos_divs_consec), 8.0, 9.0, k=1.8) if anos_divs_consec > 0 else 0.0
         cresc_b = cresc_rec_5a if cresc_lucro_5a is not None else None
-        pts_cresc = _concava(max(0.0, cresc_b + 5.0), 16.0, 9.0) if cresc_b is not None else 3.5
+        pts_cresc = _concava(max(0.0, cresc_b + 5.0), 20.0, 9.0, k=1.8) if cresc_b is not None else 3.5
         if lpa is None:
             pts_solv = 4.5
         elif lpa <= 0.0 or (roe is not None and roe <= 0.0):
@@ -554,49 +585,49 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
             pts_solv = 3.5
         else:
             payout_b = dpa_12m_v / float(lpa)
-            if 0.20 <= payout_b <= 0.90:
+            if 0.25 <= payout_b <= 0.85:
                 pts_solv = 9.0
-            elif payout_b < 0.20:
+            elif payout_b < 0.25:
                 pts_solv = 6.3
-            elif payout_b <= 1.10:
+            elif payout_b <= 1.05:
                 pts_solv = 4.5
             else:
                 pts_solv = 1.8
-        f_roe_b = max(0.40, min(1.0, float(roe) / 21.0)) if roe is not None else 0.70
+        f_roe_b = max(0.40, min(1.0, float(roe) / 22.0)) if roe is not None else 0.70
         pts_saude_lp = min(27.0, ((pts_prov * 0.70 + pts_solv * 0.85) * f_roe_b) + pts_cresc)
     elif eh_utilities:
         _dl_s = None if (ebitda_distorcido or ebitda_inconsistente) else div_liq_efetiva
         if _dl_s is not None:
-            pts_divida = 12.6 if _dl_s <= 1.8 else (12.6 - ((_dl_s - 1.8) / 1.7) * 4.5 if _dl_s <= 3.5 else (max(0.0, 8.1 - ((_dl_s - 3.5) / 1.0) * 8.1)))
+            pts_divida = _interp(_dl_s, ((0.0, 12.6), (1.0, 11.8), (2.2, 10.2), (3.5, 7.8), (4.8, 1.5), (5.5, 0.0)))
         elif div_brut_patrim is not None:
             pts_divida = 6.9 if div_brut_patrim <= 1.2 else (4.5 if div_brut_patrim <= 3.0 else max(0.0, 4.5 - (div_brut_patrim - 3.0) * 2.2))
         else:
             pts_divida = 6.0
-        pts_liq = _concava(max(0.0, liq_corr - 0.5), 0.9, 3.6) if liq_corr is not None else 1.8
+        pts_liq = _concava(max(0.0, liq_corr - 0.5), 1.3, 3.6, k=1.8) if liq_corr is not None else 1.8
         pts_marg_estab = 0.0
         if marg_ebit is not None and marg_ebit > 0.0:
-            pts_marg_estab = _concava(marg_ebit, 22.0, 6.3)
+            pts_marg_estab = _concava(marg_ebit, 28.0, 6.3, k=1.8)
         elif roic is not None and roic >= 9.0:
             pts_marg_estab = 4.8
-        pts_cresc_u = _concava(max(0.0, cresc_rec_5a + 5.0), 16.0, 4.5) if cresc_rec_5a is not None else 2.2
+        pts_cresc_u = _concava(max(0.0, cresc_rec_5a + 5.0), 20.0, 4.5, k=1.8) if cresc_rec_5a is not None else 2.2
         pts_saude_lp = min(27.0, pts_divida + pts_liq + pts_marg_estab + pts_cresc_u)
         if _dl_s is None:
             pts_saude_lp = min(pts_saude_lp, 20.5)
     elif eh_ciclica:
         _dl_s = None if (ebitda_distorcido or ebitda_inconsistente) else div_liq_efetiva
         if _dl_s is not None:
-            pts_divida = 14.4 if _dl_s <= 0.8 else (14.4 - ((_dl_s - 0.8) / 1.7) * 5.4 if _dl_s <= 2.5 else max(0.0, 9.0 - ((_dl_s - 2.5) / 1.5) * 9.0))
+            pts_divida = _interp(_dl_s, ((-0.5, 14.4), (0.5, 13.4), (1.5, 11.2), (2.5, 8.5), (4.0, 0.0)))
         elif div_brut_patrim is not None:
             pts_divida = 7.6 if div_brut_patrim <= 0.6 else max(0.0, 7.6 - ((div_brut_patrim - 0.6) / 2.4) * 7.6)
         else:
             pts_divida = 5.4
         if fcf_yield is not None:
-            pts_fcf_c = max(0.0, min(9.0, 2.0 + _concava(max(0.0, fcf_yield), 8.5, 7.0)))
+            pts_fcf_c = max(0.0, min(9.0, 2.0 + _concava(max(0.0, fcf_yield), 11.0, 7.0, k=1.8)))
         elif roic is not None and roic > 0:
-            pts_fcf_c = min(4.5, _concava(roic, 16.0, 3.6) + (0.9 if dy_12m >= 5.0 else 0.0))
+            pts_fcf_c = min(4.5, _concava(roic, 18.0, 3.6, k=1.8) + (0.9 if dy_12m >= 5.0 else 0.0))
         else:
             pts_fcf_c = 2.7
-        pts_liq = _concava(max(0.0, liq_corr - 0.4), 0.9, 3.6) if liq_corr is not None else 1.8
+        pts_liq = _concava(max(0.0, liq_corr - 0.4), 1.3, 3.6, k=1.8) if liq_corr is not None else 1.8
         pts_saude_lp = min(27.0, pts_divida + pts_fcf_c + pts_liq)
         if _dl_s is None:
             pts_saude_lp = min(pts_saude_lp, 20.5)
@@ -604,33 +635,36 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         _dl_s = None if (ebitda_distorcido or ebitda_inconsistente) else div_liq_efetiva
         if eh_properties_shopping:
             if _dl_s is not None:
-                pts_div_re = 13.5 if _dl_s <= 2.2 else (13.5 - ((_dl_s - 2.2) / 2.0) * 5.5 if _dl_s <= 4.2 else max(0.0, 8.0 - (_dl_s - 4.2) * 4.0))
+                pts_div_re = _interp(_dl_s, ((0.0, 13.5), (1.5, 12.2), (2.8, 10.0), (4.2, 6.5), (6.0, 0.0)))
             elif div_brut_patrim is not None:
                 pts_div_re = 7.4 if div_brut_patrim <= 0.8 else max(0.0, 7.4 - (div_brut_patrim - 0.8) * 3.5)
             else:
                 pts_div_re = 6.0
         else:
             if div_brut_patrim is not None:
-                pts_div_re = 13.5 if div_brut_patrim <= 0.3 else (13.5 - ((div_brut_patrim - 0.3) / 1.2) * 6.3 if div_brut_patrim <= 1.5 else max(0.0, 7.2 - (div_brut_patrim - 1.5) * 7.2))
+                pts_div_re = _interp(div_brut_patrim, ((0.0, 13.5), (0.3, 12.6), (0.8, 10.2), (1.5, 7.0), (2.5, 0.0)))
             else:
                 pts_div_re = 6.7
             if _dl_s is not None and _dl_s > 2.5:
                 pts_div_re = max(0.0, pts_div_re - min(7.2, (_dl_s - 2.5) * 1.8))
-        pts_liq_re = _concava(max(0.0, liq_corr - 0.6), 1.3, 7.2) if liq_corr is not None else 3.6
-        pts_giro_re = _concava(max(0.0, cresc_rec_5a + 5.0), 18.0, 6.3) if cresc_rec_5a is not None else 3.1
-        pts_saude_lp = min(27.0, pts_div_re + pts_liq_re + pts_giro_re)
+        pts_liq_re = _concava(max(0.0, liq_corr - 0.6), 1.8, 7.2, k=1.8) if liq_corr is not None else 3.6
+        pts_giro_re = _concava(max(0.0, cresc_rec_5a + 5.0), 22.0, 6.3, k=1.8) if cresc_rec_5a is not None else 3.1
+        penal_fcf_re = 0.0
+        if (not eh_properties_shopping) and fcf_yield is not None and float(fcf_yield) < -5.0:
+            penal_fcf_re = min(6.0, 2.5 + abs(float(fcf_yield) + 5.0) * 0.18)
+        pts_saude_lp = max(0.0, min(27.0, pts_div_re + pts_liq_re + pts_giro_re - penal_fcf_re))
         if _dl_s is None:
             pts_saude_lp = min(pts_saude_lp, 21.0)
     else:
         _dl_s = None if (ebitda_distorcido or ebitda_inconsistente) else div_liq_efetiva
         if _dl_s is not None:
-            pts_divida = 10.8 if _dl_s <= 0.8 else (10.8 - ((_dl_s - 0.8) / 2.2) * 6.3 if _dl_s <= 3.0 else max(0.0, 4.5 - ((_dl_s - 3.0) / 1.5) * 4.5))
+            pts_divida = _interp(_dl_s, ((-0.5, 10.8), (0.5, 9.9), (1.5, 8.2), (3.0, 4.5), (4.5, 0.0)))
         elif div_brut_patrim is not None:
             pts_divida = 6.5 if div_brut_patrim <= 0.4 else max(0.0, 6.5 - ((div_brut_patrim - 0.4) / 2.6) * 6.5)
         else:
             pts_divida = 4.5
-        pts_liq = _concava(max(0.0, liq_corr - 0.6), 1.1, 7.2) if liq_corr is not None else 3.6
-        pts_cresc = _concava(max(0.0, cresc_rec_5a + 5.0), 18.0, 9.0) if cresc_rec_5a is not None else 3.6
+        pts_liq = _concava(max(0.0, liq_corr - 0.6), 1.6, 7.2, k=1.8) if liq_corr is not None else 3.6
+        pts_cresc = _concava(max(0.0, cresc_rec_5a + 5.0), 22.0, 9.0, k=1.8) if cresc_rec_5a is not None else 3.6
         pts_saude_lp = min(27.0, pts_divida + pts_liq + pts_cresc)
         if _dl_s is None:
             pts_saude_lp = min(pts_saude_lp, 20.5)
@@ -655,6 +689,14 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         and (liq_corr is None or float(liq_corr) >= 1.0)
         and div_brut_patrim is not None and float(div_brut_patrim) <= 2.2
     )
+    _set_norm_vt = _norm_txt(setor_str)
+    eh_concessao_infra_saud = bool(
+        (eh_utilities or (_tk4_sc in _CONCESSOES_TRANSP_RAIZ) or any(k in _set_norm_vt for k in ("transporte", "energia eletrica", "agua e saneamento")))
+        and div_liq_para_trava is not None and div_liq_para_trava <= 5.5
+        and (liq_corr is None or float(liq_corr) >= 1.0)
+        and (roe is not None and float(roe) >= 8.0)
+        and (marg_ebit is not None and float(marg_ebit) >= 20.0)
+    )
     alav_ebitda_critica = bool(
         (not ebitda_distorcido)
         and (not ebitda_inconsistente)
@@ -663,11 +705,19 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         and trilha in ("CONCESSOES_UTILITIES", "GERAL_VAREJO_TECH_IND", "COMMODITIES_CICLICAS")
         and not (eh_transmissora and div_liq_fco is not None and div_liq_fco <= 4.5)
         and not eh_ifrs16_saudavel
+        and not eh_concessao_infra_saud
     )
     if alav_ebitda_critica:
         armadilha_motivos.append(f"alavancagem perigosa (Dív.Líq/EBITDA {fmt_num(div_liq_para_trava)}x > 4,5x)")
     if eh_real_estate and (not ebitda_distorcido) and (not ebitda_inconsistente) and div_liq_para_trava is not None and ((div_liq_para_trava > 6.5 and (roe is None or roe < 8.0)) or div_liq_para_trava > 15.0):
         armadilha_motivos.append(f"alavancagem perigosa (Dív.Líq/EBITDA {fmt_num(div_liq_para_trava)}x)")
+    if (
+        (not eh_banco_seg)
+        and (roe is not None and float(roe) < 3.0)
+        and (liq_corr is not None and float(liq_corr) < 1.0)
+        and (div_liq_efetiva is not None and float(div_liq_efetiva) > 4.0)
+    ):
+        armadilha_motivos.append(f"fragilidade operacional/caixa (ROE {fmt_num(roe, 1)}%, Liq.Corr {fmt_num(liq_corr)}x e Dív.Líq/EBITDA {fmt_num(div_liq_efetiva)}x)")
     if alav_dpl_critica:
         armadilha_motivos.append(f"alavancagem perigosa (Dív/PL {fmt_num(div_brut_patrim)}x > 3,0x)")
     if news_tem_rj:
@@ -685,7 +735,7 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         teto_lp_instavel = 70.0 if teto_lp_instavel is None else min(teto_lp_instavel, 70.0)
     if (not eh_banco_seg) and (not eh_properties_shopping) and roic is not None and float(roic) <= 0.0:
         teto_lp_instavel = 68.0 if teto_lp_instavel is None else min(teto_lp_instavel, 68.0)
-    # Retorno sobre o patrimônio abaixo de 5%: isenta cíclicas baratas (EV/EBITDA <= 5,5x, Dív.Líq/EBITDA <= 1,5x e FCF > 0 ou ROIC >= 8%)
+    # Retorno sobre o patrimônio abaixo de 5%: isenta cíclicas baratas (EV/EBITDA <= 6,0x, Dív.Líq/EBITDA <= 1,5x e FCF > 0 ou ROIC >= 8%)
     if roe is not None and 0.0 < float(roe) < 5.0 and not isenta_ciclica_vale:
         teto_lp_instavel = 62.0 if teto_lp_instavel is None else min(teto_lp_instavel, 62.0)
     if teto_lp_instavel is not None and score_lp_bruto > teto_lp_instavel - 8.0:
@@ -694,65 +744,71 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
     fator_alerta = 1.0 if not alertas_graves else (0.92 if len(alertas_graves) == 1 else 0.85)
     score_lp = round(lp_pos_teto * fator_alerta, 1)
 
-    # === 5) SCORE CURTO PRAZO (0 a 100): Médias(25)+Estrutura(5) + IFR(25) + Vol(15) + IBOV(15) + News(15) ===
+    # === 5) SCORE CURTO PRAZO (0 a 100): Médias(21)+Estrutura(4) + IFR(25) + Vol(17.5) + IBOV(17.5) + News(15) ===
     atr_pct = d.get("atr_pct")
     if mm20 is None and mm50 is None and mm200 is None:
         pts_medias = 0.0  # médias indisponíveis (N/D) não geram pontos
     else:
         if dist_mm200_pct is None:
-            pts_mm200 = 3.3
+            pts_mm200 = 2.8
         else:
-            pts_mm200 = _interp(dist_mm200_pct, ((-12.0, 0.0), (-8.0, 3.2), (-3.0, 6.2), (1.0, 10.0), (15.0, 10.0), (30.0, 2.5)))
+            pts_mm200 = _interp(dist_mm200_pct, ((-15.0, 0.0), (-6.0, 4.0), (-1.0, 7.2), (2.0, 8.5), (16.0, 8.5), (32.0, 2.5)))
 
         d50_calc = dist_mm50_pct if dist_mm50_pct is not None else (((cot / mm50) - 1.0) * 100.0 if (mm50 is not None and mm50 > 0 and cot > 0) else None)
         if d50_calc is None:
-            pts_mm50_al = 3.7
+            pts_mm50_al = 3.0
         else:
-            pts_mm50_al = _interp(d50_calc, ((-6.0, 1.8), (-2.0, 7.5), (8.0, 7.5), (19.25, 1.8)))
+            pts_mm50_al = _interp(d50_calc, ((-7.0, 1.5), (-2.0, 6.25), (10.0, 6.25), (22.0, 1.5)))
 
         if dist_mm20_pct is None:
-            pts_mm20_tac = 3.7
+            pts_mm20_tac = 3.0
         else:
-            pts_mm20_tac = _interp(dist_mm20_pct, ((-5.5, 0.0), (-4.5, 3.75), (-3.0, 3.75), (-2.0, 7.5), (3.5, 7.5), (4.5, 3.75), (6.0, 3.75), (7.0, 0.0)))
+            pts_mm20_tac = _interp(dist_mm20_pct, ((-6.0, 0.0), (-4.0, 3.2), (-1.5, 6.25), (4.0, 6.25), (6.5, 3.0), (8.5, 0.0)))
             if mm20_incl_pos is False:
-                pts_mm20_tac = min(3.75, pts_mm20_tac)
+                pts_mm20_tac = min(3.2, pts_mm20_tac)
 
         pts_estrut = 0.0
         if mm20 is not None and mm50 is not None and mm200 is not None and mm20 > 0 and mm50 > 0 and mm200 > 0:
             if mm20 > mm50 and mm50 > mm200:
-                pts_estrut = 5.0
+                pts_estrut = 4.0
             elif mm20 > mm50:
-                pts_estrut = 2.5
+                pts_estrut = 2.0
 
-        pts_medias = min(30.0, pts_mm200 + pts_mm50_al + pts_mm20_tac + pts_estrut)
+        pts_medias = min(25.0, pts_mm200 + pts_mm50_al + pts_mm20_tac + pts_estrut)
+        # Sem confirmação de fluxo/volume (< 0,85x), limita pontuação de médias (evita papéis secando no topo de CP)
+        if razao_volume is not None and float(razao_volume) < 0.85:
+            pts_medias *= 0.80
 
     rompimento_mm20_forte = bool(
         mm20 is not None and mm20 > 0 and cot > mm20 and mm20_incl_pos
-        and razao_volume is not None and float(razao_volume) >= 1.5
-        and ret_5d_pct is not None and float(ret_5d_pct) >= 3.0
+        and razao_volume is not None and float(razao_volume) >= 1.4
+        and ret_5d_pct is not None and float(ret_5d_pct) >= 2.5
     )
-    trava_ifr_mm200 = False
+    d200_val_cp = dist_mm200_pct if dist_mm200_pct is not None else (((cot / mm200) - 1.0) * 100.0 if (mm200 is not None and mm200 > 0 and cot > 0) else None)
+    d50_val_cp = dist_mm50_pct if dist_mm50_pct is not None else (((cot / mm50) - 1.0) * 100.0 if (mm50 is not None and mm50 > 0 and cot > 0) else None)
+    trava_ifr_mm200 = bool(
+        d200_val_cp is not None and d200_val_cp < -5.0
+        and (mm20_incl_pos is not True)
+        and (d50_val_cp is None or d50_val_cp < -3.0)
+        and not rompimento_mm20_forte
+    )
     teto_ifr_aplicado = 25.0
     if ifr_14 is not None:
+        # Platô construtivo em IFR [46..56] = 25 pts; >= 20 pts em [38..62]; cai suavemente no esticamento
         pts_ifr = _interp(ifr_14, (
-            (18.5, 11.5), (30.0, 18.8), (38.0, 23.8), (44.0, 25.0), (50.0, 23.8),
-            (68.0, 7.6), (72.0, 3.8), (85.0, 0.0),
+            (18.5, 11.0), (28.0, 16.5), (38.0, 21.5), (46.0, 25.0), (56.0, 25.0),
+            (62.0, 20.5), (68.0, 11.0), (72.0, 4.5), (85.0, 0.0),
         ))
-        if mm200 is not None and mm200 > 0 and cot > 0 and cot < (mm200 * 0.95):
-            ratio_m200 = cot / mm200
-            if mm50 is not None and mm50 > 0 and cot < mm50:
-                ratio_m200 = min(ratio_m200, (cot / mm50) + 0.04)
-            teto_ifr_raw = 10.0 if ratio_m200 <= 0.85 else (10.0 + ((ratio_m200 - 0.85) / 0.10) * 15.0)
+        if d200_val_cp is not None and d200_val_cp < 0.0:
+            if mm20_incl_pos and d200_val_cp >= -5.0:
+                teto_ifr_raw = 20.0
+            else:
+                teto_ifr_raw = max(10.0, 20.0 + float(d200_val_cp))
             if rompimento_mm20_forte:
-                teto_ifr_raw = max(teto_ifr_raw, 16.0)
+                teto_ifr_raw = max(teto_ifr_raw, 19.0)
             if pts_ifr > teto_ifr_raw:
                 pts_ifr = teto_ifr_raw
                 teto_ifr_aplicado = min(teto_ifr_aplicado, teto_ifr_raw)
-            if ratio_m200 < 0.90 and not rompimento_mm20_forte:
-                trava_ifr_mm200 = True
-        if ret_5d_pct is not None and float(ret_5d_pct) < -3.0 and mm20 is not None and mm20 > 0 and cot > 0 and cot < mm20:
-            # Proteção contra "faca caindo" em queda forte abaixo da MM20
-            pts_ifr *= 0.60
     else:
         pts_ifr = 0.0  # IFR indisponível (N/D) não gera pontos
 
@@ -773,51 +829,45 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         intensidade_dist = max(sinais)
         trava_vol_dist = intensidade_dist >= 0.5
 
-        topo_vol = 15.0 if ret_5d_pct is None else _interp(ret_5d_pct, ((-1.0, 9.0), (0.5, 15.0)))
-        pts_vol = _interp(razao_volume, ((0.33, 3.0), (1.1, 10.1), (1.3, topo_vol)))
+        topo_vol = 17.5 if ret_5d_pct is None else _interp(ret_5d_pct, ((-1.0, 9.0), (1.0, 17.5)))
+        pts_vol = _interp(razao_volume, ((0.35, 2.5), (0.85, 6.5), (1.1, 11.5), (1.4, topo_vol)))
         if razao_volume >= 2.0 and tem_follow_on_news:
-            pts_vol = min(pts_vol, 7.5)
+            pts_vol = min(pts_vol, 8.5)
         pts_vol = pts_vol * (1.0 - intensidade_dist) + 3.0 * intensidade_dist
     else:
         pts_vol = 0.0  # volume indisponível (N/D) não gera pontos
-    if intensidade_dist > 0.0 and pts_ifr > 12.0:
-        pts_ifr = 12.0 + (pts_ifr - 12.0) * (1.0 - 0.35 * intensidade_dist)
+    if intensidade_dist > 0.0 and pts_ifr > 14.0:
+        pts_ifr = 14.0 + (pts_ifr - 14.0) * (1.0 - 0.35 * intensidade_dist)
 
     if forca_rel_ibov is not None:
         rs_v = float(forca_rel_ibov)
         if rs_v <= -10.0:
             pts_ibov = 1.5
         elif rs_v < 0.0:
-            pts_ibov = 1.5 + ((rs_v + 10.0) / 10.0) * 6.0
+            pts_ibov = 1.5 + ((rs_v + 10.0) / 10.0) * 6.5
         elif rs_v <= 8.0:
-            pts_ibov = 7.5 + (rs_v / 8.0) * 7.5
-        elif rs_v <= 18.0:
-            pts_ibov = 15.0
+            pts_ibov = 8.0 + (rs_v / 8.0) * 7.0
+        elif rs_v <= 22.0:
+            pts_ibov = 15.0 + ((rs_v - 8.0) / 14.0) * 2.5
         else:
-            pts_ibov = max(10.5, 15.0 - (rs_v - 18.0) * 0.45)
+            pts_ibov = max(13.0, 17.5 - (rs_v - 22.0) * 0.25)
     else:
         pts_ibov = 0.0  # força relativa vs IBOV indisponível (N/D) não gera pontos
 
-    # Filtro de momento real (unificado com regra de alívio em rompimento forte acima da MM20)
-    _abaixo_mm50 = bool(mm50 is not None and mm50 > 0 and cot > 0 and cot < mm50)
-    _abaixo_mm200 = bool(mm200 is not None and mm200 > 0 and cot > 0 and cot < mm200)
-    _queda_5d = bool(ret_5d_pct is not None and float(ret_5d_pct) <= -3.0)
+    # Filtro de momento suavizado (sem degraus rígidos em -1% abaixo da MM200 nem tripla punição em recuos 5d)
+    _abaixo_mm50_prof = bool(d50_val_cp is not None and d50_val_cp < -3.0)
+    _abaixo_mm200_prof = bool(d200_val_cp is not None and d200_val_cp < -5.0)
     trava_momento_cp = False
-    if _abaixo_mm50 or _queda_5d:
-        _teto_m_ifr = 18.0 if rompimento_mm20_forte else 12.0
+    if _abaixo_mm50_prof and not rompimento_mm20_forte:
+        _teto_m_ifr = 16.0 if mm20_incl_pos else 13.0
         if pts_ifr > _teto_m_ifr:
             pts_ifr = _teto_m_ifr
             teto_ifr_aplicado = min(teto_ifr_aplicado, _teto_m_ifr)
             trava_momento_cp = True
-    if _abaixo_mm200:
-        _teto_200_med = 20.0 if rompimento_mm20_forte else 15.0
-        _teto_200_ifr = 16.0 if rompimento_mm20_forte else 12.0
+    if _abaixo_mm200_prof:
+        _teto_200_med = 18.0 if (rompimento_mm20_forte or mm20_incl_pos) else 14.0
         if pts_medias > _teto_200_med:
             pts_medias = _teto_200_med
-            trava_momento_cp = True
-        if pts_ifr > _teto_200_ifr:
-            pts_ifr = _teto_200_ifr
-            teto_ifr_aplicado = min(teto_ifr_aplicado, _teto_200_ifr)
             trava_momento_cp = True
 
     # Notícias: sem coleta (ou com falha) NÃO é "neutro". Peso redistribuído entre os 85 pts técnicos.
@@ -829,12 +879,19 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
     else:
         pts_news_cp = 0.0
         score_cp_raw = soma_tecnica_cp / 0.85
-    fator_queda_5d_cp = 0.80 if (ret_5d_pct is not None and float(ret_5d_pct) < -5.0) else 1.0
+    # Fator único de queda em 5d (sem tripla punição): 0.85 para -7%..-12%, 0.75 abaixo de -12%
+    if ret_5d_pct is not None and float(ret_5d_pct) <= -12.0:
+        fator_queda_5d_cp = 0.75
+    elif ret_5d_pct is not None and float(ret_5d_pct) <= -7.0:
+        fator_queda_5d_cp = 0.85
+    else:
+        fator_queda_5d_cp = 1.0
     score_cp_raw *= fator_queda_5d_cp
     score_cp = round(min(100.0, score_cp_raw), 1)
     if eh_value_trap or (marg_liq is not None and marg_liq < 0 and trilha != "FINANCEIRO"):
         score_cp = min(score_cp, 55.0)  # Crítico/ValueTrap não lidera o curto prazo
-    # === 5.1) AJUSTE DE CONFIANÇA: cobertura de dados e liquidez (evita topo do ranking com ativo ilíquido ou com dados faltantes) ===
+
+    # === 5.1) AJUSTE DE CONFIANÇA: cobertura de dados e liquidez suavizada (< R$ 1 MI/dia) ===
     _pl_cob_ok = (pl is not None) or (lpa is not None and float(lpa) <= 0.0) or (marg_liq is not None and float(marg_liq) < 0.0)
     _pvp_cob_ok = (pvp is not None) or (vpa is not None and float(vpa) <= 0.0)
     _pj_cob_ok = (pt_justo_consolidado is not None) or prejuizo_sem_valuation or vpa_invalido
@@ -854,23 +911,21 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         fator_liquidez = 1.0
     else:
         liq_v = float(liq_raw or 0.0)
-        if liq_v >= 5_000_000.0:
+        if liq_v >= 1_000_000.0:
             fator_liquidez = 1.0
-        elif liq_v >= 1_000_000.0:
-            fator_liquidez = 0.82 + 0.18 * (math.log10(liq_v / 1_000_000.0) / math.log10(5.0))
         elif liq_v >= 100_000.0:
-            fator_liquidez = 0.72 + 0.10 * math.log10(liq_v / 100_000.0)  # < R$ 1 MI/dia: máx 0,82
+            fator_liquidez = 0.78 + 0.22 * math.log10(liq_v / 100_000.0)
         elif liq_v >= 10_000.0:
-            fator_liquidez = 0.64 + 0.08 * math.log10(liq_v / 10_000.0)
+            fator_liquidez = 0.70 + 0.08 * math.log10(liq_v / 10_000.0)
         else:
-            fator_liquidez = 0.60
+            fator_liquidez = 0.65
     fator_ajuste = fator_cobertura * fator_liquidez
-    # Queda profunda frente à máxima de 52s: o lucro dos últimos 12m ainda não mostra a deterioração que o preço antecipa
+    # Queda profunda frente à máxima de 52s (ajustada por retorno total/proventos): só aplica se drawdown real <= -55%
     fator_queda = 1.0
     _dist_52s_adj = d.get("dist_max_52s_adj_pct")
     _dist_52s_ref = float(_dist_52s_adj) if _dist_52s_adj is not None else dist_max_52s_pct
-    if (not eh_value_trap) and (not split_susp) and _dist_52s_ref is not None:
-        fator_queda = _interp(_dist_52s_ref, ((-65.0, 0.85), (-55.0, 0.92), (-50.0, 0.92), (-40.0, 1.0)))
+    if (not eh_value_trap) and (not split_susp) and _dist_52s_ref is not None and float(_dist_52s_ref) <= -55.0:
+        fator_queda = _interp(_dist_52s_ref, ((-70.0, 0.85), (-55.0, 0.94)))
     cp_indisponivel = (ifr_14 is None)
     score_lp = round(score_lp * fator_ajuste * fator_queda, 1)
     score_cp = round(score_cp * fator_ajuste, 1)
@@ -893,7 +948,7 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         score_geral = min(score_geral, score_lp * 0.90)
     score_geral = round(score_geral, 1)
 
-    # === 6) ÁRVORE DE DECISÃO DOS VEREDITOS (SEQUÊNCIA EXATA) ===
+    # === 6) ÁRVORE DE DECISÃO DOS VEREDITOS (SEQUÊNCIA EXATA E MONOTÔNICA) ===
     if (marg_liq is not None and marg_liq < 0) and trilha != "FINANCEIRO" and not prej_conflito:
         veredito = "🔴 Crítico (Prejuízo Operacional)"
     elif (lpa is not None and lpa <= 0) and trilha != "FINANCEIRO" and not prej_conflito:
@@ -906,6 +961,8 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         veredito = "🔴 Crítico (Alavancagem Perigosa)"
     elif eh_real_estate and (not ebitda_distorcido) and (not ebitda_inconsistente) and div_liq_para_trava is not None and ((div_liq_para_trava > 6.5 and (roe is None or roe < 8.0)) or div_liq_para_trava > 15.0):
         veredito = "🔴 Crítico (Alavancagem Perigosa)"
+    elif eh_value_trap and any("fragilidade operacional/caixa" in m for m in armadilha_motivos):
+        veredito = "🔴 Crítico (Fragilidade Operacional/Caixa)"
     elif alav_dpl_critica:
         veredito = "🔴 Crítico (Alavancagem Perigosa)"
     elif news_tem_rj:
@@ -914,24 +971,22 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         veredito = "🟠 Indeciso (Dados Atípicos: Verificar)"
     elif _eh_esticado_cp:
         veredito = "🟣 Esticado (Alerta Topo/Sobrepreço)"
-    elif preco_sobrepreco is not None and cot > 0.0 and cot > float(preco_sobrepreco):
-        veredito = "🟡 Regular (Acima do Valor Justo do Modelo)"
-    elif score_lp >= 70.0 and (not cp_indisponivel) and (score_cp < 40.0 or (trava_ifr_mm200 and score_cp < 50.0)):
-        veredito = "🟠 Indeciso (Aguardar Estabilização Técnica)"
-    elif score_lp < 50.0 and (not cp_indisponivel) and score_cp >= 70.0:
-        veredito = "🟠 Indeciso (Rali Sem Fundamento)"
     elif news_tem_opa:
         veredito = "🟠 Indeciso (Troca de Controle / OPA)"
-    elif news_score <= -4.0:
-        veredito = "🟠 Indeciso (Pressão de Notícias Negativas)"
+    elif news_score <= -4.0 or news_tem_risco_cred:
+        veredito = "🟠 Indeciso (Pressão de Notícias / Risco Crédito)"
     elif alertas_graves and score_geral >= 50.0 and score_lp >= 50.0:
         veredito = "🟠 Indeciso (Dados Atípicos: Verificar)"
+    elif score_lp < 50.0 and (not cp_indisponivel) and score_cp >= 70.0:
+        veredito = "🟠 Indeciso (Rali Sem Fundamento)"
+    elif preco_sobrepreco is not None and cot > 0.0 and cot > float(preco_sobrepreco):
+        veredito = "🟡 Regular (Acima do Valor Justo do Modelo)"
     elif cp_indisponivel:
         veredito = "🟡 Regular (Sem Cobertura Técnica)"
     elif (
         score_geral >= 74.0
         and score_lp >= 74.0
-        and (score_cp >= 50.0 or (score_cp >= 46.5 and score_lp >= 82.0 and not trava_ifr_mm200))
+        and (score_cp >= 48.0 or (score_cp >= 44.0 and score_lp >= 82.0 and not trava_ifr_mm200))
         and not trava_ifr_mm200
         and not trava_vol_dist
         and news_score > -1.5
@@ -940,7 +995,7 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
             n_metodos == 3
             or (
                 n_metodos == 2
-                and dispersao <= 2.0
+                and dispersao <= 2.2
                 and (
                     ((eh_compounder or eh_fin_asset_light) and anos_hist >= MIN_ANOS_DIVIDENDOS)
                     or (bazin_no_tripe is None and ((fcf_yield is not None and float(fcf_yield) >= 5.0) or (roic is not None and float(roic) >= 12.0)))
@@ -957,6 +1012,8 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         )
     ):
         veredito = "🟢 Excelente (Forte Atratividade)"
+    elif score_lp >= 74.0 and (score_cp < 40.0 or (trava_ifr_mm200 and score_cp < 48.0)):
+        veredito = "🔵 Bom (Acumular / Aguardar Timing)"
     elif score_geral >= 60.0 and score_lp >= 60.0:
         if pvp is not None and 0.0 < pvp <= 0.95 and roe is not None and roe >= 10.0 and pvp <= (roe / 14.0):
             veredito = "🔵 Bom (Desconto Patrimonial Real)"
@@ -966,6 +1023,8 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
             veredito = "🔵 Bom (Empresa de Alta Eficiência)"
         else:
             veredito = "🔵 Bom (Retorno Equilibrado)"
+    elif score_lp < 45.0 or (ms_consolidada is not None and ms_consolidada < -35.0 and (roe is None or roe < 8.0)):
+        veredito = "⚪ Fraco (Sem Margem / Baixo Retorno)"
     else:
         veredito = "🟡 Regular (Aguardar Melhor Ponto)"
 
@@ -974,27 +1033,23 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
         veredito = "🟡 Regular (Liquidez Insuficiente para Selo)"
         liquidez_insuficiente_selo = True
 
-    # O score que ordena o ranking não pode contradizer o selo (monotonicidade suave).
-    if veredito.startswith("🔴 Crítico"):
-        score_geral = _teto_suave(score_geral, 45.0)
-    elif veredito.startswith("🟡 Regular (Liquidez"):
-        score_geral = _teto_suave(score_geral, 59.9, faixa=8.0, topo_in=88.0)
-    elif veredito.startswith("🟣 Esticado"):
-        score_geral = _teto_suave(score_geral, 64.0)
-    elif veredito.startswith("🟠 Indeciso"):
-        score_geral = _teto_suave(score_geral, 64.9, faixa=8.0, topo_in=88.0)
-    elif veredito.startswith("🟡 Regular (Acima"):
-        ms_ref_sp = ms_bruta if ms_bruta is not None else -20.0
-        teto_sp = _interp(ms_ref_sp, ((-30.0, 64.0), (-15.0, 68.5)))
-        if roe is not None and float(roe) >= 20.0 and score_lp >= 75.0:
-            teto_sp += 2.0
-        score_geral = _teto_suave(score_geral, teto_sp, faixa=8.0, topo_in=92.0)
-    elif veredito.startswith("🟡 Regular (Sem Cobertura"):
-        score_geral = _teto_suave(score_geral, 64.5, faixa=8.0, topo_in=88.0)
+    # Faixas estritamente disjuntas por selo: garante monotonicidade 100% entre Excelente > Bom > Indeciso > Regular/Esticado > Fraco > Crítico
+    if veredito.startswith("🟢 Excelente"):
+        score_geral = 76.0 + (max(0.0, min(score_geral, 100.0) - 74.0) / 26.0) * 23.0
+    elif veredito.startswith("🔵 Bom (Acumular"):
+        score_geral = 63.0 + (max(0.0, min(score_lp, 95.0) - 70.0) / 25.0) * 2.9
     elif veredito.startswith("🔵 Bom"):
-        # Mapeamento linear estritamente monotônico [60, 85] -> [60, 73.9]: posiciona Bom sempre acima de Indeciso (≤64,9)
-        if score_geral > 60.0:
-            score_geral = 60.0 + (min(score_geral, 85.0) - 60.0) * (13.9 / 25.0)
+        score_geral = 66.0 + (max(0.0, min(score_geral, 88.0) - 60.0) / 28.0) * 9.9
+    elif veredito.startswith("🟠 Indeciso"):
+        score_geral = 54.0 + (max(0.0, min(score_geral, 85.0)) / 85.0) * 8.9
+    elif veredito.startswith("🟡 Regular"):
+        score_geral = 42.0 + (max(0.0, min(score_geral, 85.0)) / 85.0) * 11.9
+    elif veredito.startswith("🟣 Esticado"):
+        score_geral = 42.0 + (max(0.0, min(score_geral, 85.0)) / 85.0) * 10.9
+    elif veredito.startswith("⚪ Fraco"):
+        score_geral = 28.0 + (max(0.0, min(score_geral, 65.0)) / 65.0) * 13.9
+    elif veredito.startswith("🔴 Crítico"):
+        score_geral = (max(0.0, min(score_geral, 50.0)) / 50.0) * 27.9
     score_geral = round(score_geral, 1)
 
     # === 7) MOTIVOS EXPLICATIVOS ===

@@ -3363,7 +3363,10 @@ def buscar_serie_investidor10_chart_com_info(
     s_base, diag = _buscar_serie_investidor10_chart_base(ticker, periodo_label, ajustada, _v=_v)
     if s_base.empty:
         return s_base, diag
-    return s_base.copy(), diag
+    s_out = s_base.copy()
+    if cot_live and float(cot_live) > 0:
+        s_out.iloc[-1] = float(cot_live)
+    return s_out, diag
 
 
 def buscar_serie_investidor10_chart(
@@ -9976,11 +9979,7 @@ def render_grafico_e_tabela_ativo(
         else:
             sub_per_desc, span_kpi_lbl = mapa_sub_per.get(periodo, (f"Período {periodo}", "no período"))
 
-        i10_cache_rx = _CACHE_I10.get(ticker)
-        if i10_cache_rx is _CACHE_MISS and st.session_state[k_candles]:
-            i10_cache_rx = buscar_investidor10_lote((ticker,)).get(ticker, {})
-        cot_i10_rx = (i10_cache_rx if i10_cache_rx is not _CACHE_MISS and isinstance(i10_cache_rx, dict) else {}).get("cotacao_i10") or ((base_ativo or {}).get("cotacao_i10"))
-        cot_ref_live = float(cot_i10_rx) if (cot_i10_rx and float(cot_i10_rx) > 0) else (float(base_ativo.get("cotacao") or 0.0) if base_ativo else None)
+        cot_ref_live = float(base_ativo.get("cotacao") or 0.0) if base_ativo else None
         chart_box = st.container(border=True)
         with chart_box:
             st.markdown("<span class='cot-chart-box-host' style='display:none;'></span>", unsafe_allow_html=True)
@@ -10124,27 +10123,35 @@ def render_grafico_e_tabela_ativo(
         else:
             p_ini, p_fim = float(serie.iloc[0]), float(serie.iloc[-1])
             p_ref_var = p_ini
-            if (not usou_i10_graf) and (not usar_custom_range) and periodo == "1 D" and moeda_graf == "Real":
-                i10_fb = _CACHE_I10.get(ticker)
-                if i10_fb is _CACHE_MISS:
-                    i10_fb = buscar_investidor10_lote((ticker,)).get(ticker, {})
-                i10_fb = i10_fb if isinstance(i10_fb, dict) else {}
-                var_i10_ref = i10_fb.get("var_dia_i10")
-                if var_i10_ref is None:
-                    var_i10_ref = (base_ativo or {}).get("var_dia_i10")
+            var_pct_forcado = None
+            if not usar_custom_range and periodo == "1 D" and moeda_graf == "Real":
+                prev_i10_1d = buscar_prev_close_investidor10(
+                    ticker,
+                    serie.index[-1].strftime("%Y-%m-%d"),
+                    p_ini_1d=p_ini,
+                    p_fim_1d=p_fim,
+                    n_pts_1d=len(serie),
+                ) if usou_i10_graf else None
+                var_i10_ref = (base_ativo or {}).get("var_dia_i10")
                 if var_i10_ref is None:
                     var_i10_ref = _var_i10_valida(
                         dados_i10.get(ticker, {}).get("var_dia_i10"), (base_ativo or {}).get("var_dia_pct")
                     )
-                cot_i10_ref = i10_fb.get("cotacao_i10") or (base_ativo or {}).get("cotacao_i10")
+                if var_i10_ref is not None:
+                    var_pct_forcado = float(var_i10_ref)
+                cot_i10_ref = (base_ativo or {}).get("cotacao_i10")
                 prev_card_i10 = (
                     float(cot_i10_ref) / (1.0 + float(var_i10_ref) / 100.0)
                     if (var_i10_ref is not None and cot_i10_ref and float(cot_i10_ref) > 0 and (1.0 + float(var_i10_ref) / 100.0) > 0)
                     else None
                 )
                 var_dia_ref = (base_ativo or {}).get("var_dia_pct")
-                if prev_card_i10 and prev_card_i10 > 0:
+                if var_pct_forcado is None and var_dia_ref is not None:
+                    var_pct_forcado = float(var_dia_ref)
+                if prev_card_i10 and prev_card_i10 > 0 and (not prev_i10_1d or abs(prev_card_i10 - prev_i10_1d) / prev_i10_1d <= 0.005):
                     p_ref_var = prev_card_i10
+                elif prev_i10_1d and prev_i10_1d > 0:
+                    p_ref_var = prev_i10_1d
                 elif var_dia_ref is not None and p_fim > 0 and (1.0 + float(var_dia_ref) / 100.0) > 0:
                     p_ref_var = p_fim / (1.0 + float(var_dia_ref) / 100.0)
                 else:
@@ -10159,8 +10166,10 @@ def render_grafico_e_tabela_ativo(
                 elif i10_eh_diaria_7d and not serie_i10_c.empty:
                     p_ref_var = float(serie_i10_c.iloc[0])
             var_pct = ((p_fim - p_ref_var) / p_ref_var) * 100.0 if p_ref_var > 0 else 0.0
-            if (not usou_i10_graf) and (not usar_custom_range) and periodo == "1 D" and moeda_graf == "Real":
-                var_1d_tabela = (i10_fb.get("var_dia_i10") if "i10_fb" in locals() else None) or (base_ativo or {}).get("var_dia_pct") or dados_i10.get(ticker, {}).get("var_dia_i10")
+            if (not usar_custom_range) and periodo == "1 D" and moeda_graf == "Real":
+                var_1d_tabela = (base_ativo or {}).get("var_dia_pct")
+                if var_1d_tabela is None:
+                    var_1d_tabela = dados_i10.get(ticker, {}).get("var_dia_i10")
                 if var_1d_tabela is not None:
                     var_pct = float(var_1d_tabela)
             cor = "#22c55e" if var_pct >= 0 else "#ef4444"
@@ -10362,23 +10371,15 @@ def render_grafico_e_tabela_ativo(
                             )
                         )
 
-            ticks_1d_custom = None
             margem_y = (y_max - y_min) * 0.06 if y_max > y_min else max(0.5, abs(y_max) * 0.05)
             if not modo_comparar and not eh_candles and y_min > 0:
                 if not usar_custom_range and periodo == "1 D":
                     span_1d = y_max - y_min
-                    if span_1d > 0:
-                        raw_st = span_1d / 5.0
-                        mag_1d = 10 ** math.floor(math.log10(raw_st))
-                        step_1d = next((c * mag_1d for c in (1.0, 2.0, 5.0, 10.0) if c * mag_1d >= raw_st), 10.0 * mag_1d)
-                        y_rng_lo = max(0.0, round(math.floor((y_min - step_1d * 0.25) / step_1d) * step_1d, 4))
-                        y_rng_hi = round(math.ceil((y_max + step_1d * 0.25) / step_1d) * step_1d, 4)
-                    else:
-                        step_1d = max(0.01, round(y_max * 0.005, 2))
-                        y_rng_lo = max(0.0, round(y_min - 2 * step_1d, 4))
-                        y_rng_hi = round(y_max + 2 * step_1d, 4)
-                    n_st = max(1, int(round((y_rng_hi - y_rng_lo) / step_1d)))
-                    ticks_1d_custom = [round(y_rng_lo + i * step_1d, 4) for i in range(n_st + 1)]
+                    pad_1d = (span_1d * 0.10) if span_1d > 0 else max(0.02, y_max * 0.005)
+                    y_rng_lo = max(0.0, round(y_min - pad_1d, 2))
+                    y_rng_hi = round(y_max + pad_1d, 2)
+                    if y_rng_hi <= y_rng_lo:
+                        y_rng_hi = round(y_rng_lo + 0.04, 2)
                 else:
                     y_rng_lo = max(0.0, round(y_min * 0.98, 2))
                     y_rng_hi = round(y_max * 1.02, 2)
@@ -10408,8 +10409,8 @@ def render_grafico_e_tabela_ativo(
                 spikedash="dash",
             )
             if not modo_comparar and not eh_candles:
-                if ticks_1d_custom:
-                    ticks_y = ticks_1d_custom
+                if not usar_custom_range and periodo == "1 D" and y_rng_hi > y_rng_lo:
+                    ticks_y = sorted({round(y_rng_lo + i * (y_rng_hi - y_rng_lo) / 6.0, 2) for i in range(7)})
                 else:
                     ticks_y = _calc_ticks_y_i10(y_rng_lo, y_rng_hi)
                 yaxis_cfg["tickmode"] = "array"

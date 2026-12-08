@@ -909,10 +909,14 @@ def carregar_dados_usuario_nuvem(email: str):
             if cdb_cfg.get("val_padrao") is not None:
                 st.session_state["cdb_cmp_val_padrao"] = float(cdb_cfg["val_padrao"])
                 st.session_state["_cdb_cmp_last_padrao"] = float(cdb_cfg["val_padrao"])
-            if cdb_cfg.get("horizonte"):
-                st.session_state["cdb_cmp_horizonte"] = str(cdb_cfg["horizonte"])
             if cdb_cfg.get("per_graf"):
                 st.session_state["cdb_cmp_per_graf"] = str(cdb_cfg["per_graf"])
+            if cdb_cfg.get("per_graf_d") is not None:
+                st.session_state["cdb_cmp_per_qtd_d"] = max(1, int(cdb_cfg["per_graf_d"]))
+            if cdb_cfg.get("per_graf_m") is not None:
+                st.session_state["cdb_cmp_per_qtd_m"] = max(1, int(cdb_cfg["per_graf_m"]))
+            if cdb_cfg.get("per_graf_a") is not None:
+                st.session_state["cdb_cmp_per_qtd_a"] = max(1, int(cdb_cfg["per_graf_a"]))
             if cdb_cfg.get("vis_graf"):
                 st.session_state["cdb_cmp_vis_graf"] = str(cdb_cfg["vis_graf"])
             if cdb_cfg.get("metrica"):
@@ -945,8 +949,10 @@ def salvar_dados_usuario_nuvem():
             u["cdb_comparador"] = _serializar_cdb_cmp_lista(st.session_state["cdb_cmp_lista"])
             u["cdb_comparador_cfg"] = {
                 "val_padrao": float(st.session_state.get("cdb_cmp_val_padrao", 1000.0) or 1000.0),
-                "horizonte": str(st.session_state.get("cdb_cmp_horizonte", "Maior vencimento dos CDBs")),
                 "per_graf": str(st.session_state.get("cdb_cmp_per_graf", "Todo o período")),
+                "per_graf_d": int(st.session_state.get("cdb_cmp_per_qtd_d", 30) or 30),
+                "per_graf_m": int(st.session_state.get("cdb_cmp_per_qtd_m", 6) or 6),
+                "per_graf_a": int(st.session_state.get("cdb_cmp_per_qtd_a", 5) or 5),
                 "vis_graf": str(st.session_state.get("cdb_cmp_vis_graf", "Líquido")),
                 "metrica": str(st.session_state.get("cdb_cmp_metrica", "Valor Total (R$)")),
                 "ref_id": str(st.session_state.get("cdb_cmp_ref_id", "__NONE__")),
@@ -28152,7 +28158,7 @@ with tab3:
                 st.session_state["cdb_cmp_next_id"] = 3
 
             with st.container(border=True):
-                c_g1, c_g2, c_g3, c_g4 = st.columns([1.0, 0.95, 1.25, 1.15], vertical_alignment="bottom")
+                c_g1, c_g2, c_g4 = st.columns([1.15, 1.05, 1.25], vertical_alignment="bottom")
                 with c_g1:
                     val_padrao_cdb = st.number_input(
                         "💵 Valor padrão (R$):",
@@ -28173,24 +28179,6 @@ with tab3:
                         format="%.2f",
                         key="cdb_cmp_cdi_aa",
                         help="Puxado automaticamente do Banco Central (BCB). Você pode ajustar para simular cenários.",
-                    )
-                with c_g3:
-                    opcs_hor_cdb = [
-                        "Maior vencimento dos CDBs",
-                        "1 mês",
-                        "3 meses",
-                        "6 meses",
-                        "1 ano",
-                        "2 anos",
-                        "3 anos",
-                        "5 anos",
-                        "Data personalizada",
-                    ]
-                    hor_sel_cdb = st.selectbox(
-                        "⏳ Tempo da comparação:",
-                        options=opcs_hor_cdb,
-                        index=0,
-                        key="cdb_cmp_horizonte",
                     )
                 with c_g4:
                     aplicar_padrao_todos = st.button(
@@ -28216,35 +28204,6 @@ with tab3:
                         st.session_state[f"cdb_cmp_val_{it_sync['id']}"] = float(val_padrao_cdb)
 
                 dt_ini_cdb = hoje_cdb
-                if hor_sel_cdb == "Data personalizada":
-                    dt_hor_cdb = st.date_input(
-                        "📅 Data final da simulação:",
-                        value=hoje_cdb + timedelta(days=365),
-                        min_value=hoje_cdb + timedelta(days=1),
-                        format="DD/MM/YYYY",
-                        key="cdb_cmp_dt_custom",
-                    )
-                else:
-                    mapa_dias_hor = {
-                        "1 mês": 30,
-                        "3 meses": 90,
-                        "6 meses": 180,
-                        "1 ano": 365,
-                        "2 anos": 730,
-                        "3 anos": 1095,
-                        "5 anos": 1825,
-                    }
-                    if hor_sel_cdb in mapa_dias_hor:
-                        dt_hor_cdb = hoje_cdb + timedelta(days=mapa_dias_hor[hor_sel_cdb])
-                    else:
-                        max_v_cdb = max(
-                            (
-                                st.session_state.get(f"cdb_cmp_venc_{c_it['id']}", c_it["vencimento"])
-                                for c_it in st.session_state["cdb_cmp_lista"]
-                            ),
-                            default=hoje_cdb + timedelta(days=365),
-                        )
-                        dt_hor_cdb = max(max_v_cdb, hoje_cdb + timedelta(days=1))
 
             def _decompor_prazo_cdb(dt_base: date, dt_alvo: date) -> tuple[int, int, int]:
                 if dt_alvo <= dt_base:
@@ -28406,7 +28365,49 @@ with tab3:
                     st.session_state.pop(_k_del, None)
                 st.rerun()
 
-            c_add_qty, c_add_cdb, c_save_cdb, c_ref_cdb, c_per_graf = st.columns([0.48, 0.82, 0.78, 1.12, 1.05], vertical_alignment="bottom")
+            opcs_per_graf = ["Todo o período", "Dias", "Meses", "Anos", "Personalizado"]
+            _leg_per_map = {
+                "1 mês": ("Meses", 1),
+                "3 meses": ("Meses", 3),
+                "6 meses": ("Meses", 6),
+                "1 ano": ("Anos", 1),
+                "2 anos": ("Anos", 2),
+                "3 anos": ("Anos", 3),
+                "4 anos": ("Anos", 4),
+                "5 anos": ("Anos", 5),
+                "10 anos": ("Anos", 10),
+            }
+            _cur_pg_ss = st.session_state.get("cdb_cmp_per_graf")
+            if _cur_pg_ss in _leg_per_map:
+                _u_new, _q_new = _leg_per_map[_cur_pg_ss]
+                st.session_state["cdb_cmp_per_graf"] = _u_new
+                if _u_new == "Meses":
+                    st.session_state["cdb_cmp_per_qtd_m"] = _q_new
+                else:
+                    st.session_state["cdb_cmp_per_qtd_a"] = _q_new
+            elif _cur_pg_ss is not None and _cur_pg_ss not in opcs_per_graf:
+                st.session_state["cdb_cmp_per_graf"] = "Todo o período"
+
+            if "cdb_cmp_per_qtd_d" not in st.session_state:
+                st.session_state["cdb_cmp_per_qtd_d"] = 30
+            if "cdb_cmp_per_qtd_m" not in st.session_state:
+                st.session_state["cdb_cmp_per_qtd_m"] = 6
+            if "cdb_cmp_per_qtd_a" not in st.session_state:
+                st.session_state["cdb_cmp_per_qtd_a"] = 5
+
+            _eh_un_per = st.session_state.get("cdb_cmp_per_graf", "Todo o período") in ("Dias", "Meses", "Anos")
+            if _eh_un_per:
+                c_add_qty, c_add_cdb, c_save_cdb, c_ref_cdb, c_per_graf, c_per_qtd = st.columns(
+                    [0.45, 0.78, 0.74, 1.05, 0.85, 0.62],
+                    vertical_alignment="bottom",
+                )
+            else:
+                c_add_qty, c_add_cdb, c_save_cdb, c_ref_cdb, c_per_graf = st.columns(
+                    [0.48, 0.82, 0.78, 1.12, 1.05],
+                    vertical_alignment="bottom",
+                )
+                c_per_qtd = None
+
             with c_add_qty:
                 qtd_add_cdb = int(st.number_input(
                     "Qtd. a adicionar:",
@@ -28461,26 +28462,22 @@ with tab3:
                     help="Selecione um CDB como referência para comparar a diferença em R$ e % dos demais.",
                 )
             with c_per_graf:
-                opcs_per_graf = [
-                    "Todo o período",
-                    "1 mês",
-                    "3 meses",
-                    "6 meses",
-                    "1 ano",
-                    "2 anos",
-                    "3 anos",
-                    "4 anos",
-                    "5 anos",
-                    "10 anos",
-                    "Personalizado",
-                ]
                 per_graf_sel = st.selectbox(
                     "📅 Tempo no gráfico:",
                     options=opcs_per_graf,
                     index=0,
                     key="cdb_cmp_per_graf",
-                    help="Filtra quanto tempo aparece no gráfico (ex.: simular 5 anos no total e visualizar só 1, 2 ou 3 anos no gráfico).",
+                    help="Define o horizonte da simulação e do gráfico: Todo o período (maior vencimento), quantidade livre de Dias/Meses/Anos ou datas personalizadas.",
                 )
+            qtd_per_graf = 1
+            if c_per_qtd is not None:
+                with c_per_qtd:
+                    if per_graf_sel == "Dias":
+                        qtd_per_graf = int(st.number_input("Qtd. dias:", min_value=1, max_value=18250, step=1, key="cdb_cmp_per_qtd_d"))
+                    elif per_graf_sel == "Meses":
+                        qtd_per_graf = int(st.number_input("Qtd. meses:", min_value=1, max_value=600, step=1, key="cdb_cmp_per_qtd_m"))
+                    else:
+                        qtd_per_graf = int(st.number_input("Qtd. anos:", min_value=1, max_value=50, step=1, key="cdb_cmp_per_qtd_a"))
 
             save_msg_cdb = st.session_state.pop("_cdb_cmp_save_msg", None)
             if save_msg_cdb:
@@ -28489,8 +28486,11 @@ with tab3:
                 else:
                     st.warning(save_msg_cdb)
 
+            max_v_cdb = max(
+                (c_it["vencimento"] for c_it in st.session_state["cdb_cmp_lista"]),
+                default=hoje_cdb + timedelta(days=365),
+            )
             dt_graf_ini = dt_ini_cdb
-            dt_graf_fim = dt_hor_cdb
             if per_graf_sel == "Personalizado":
                 c_pg1, c_pg2 = st.columns(2)
                 with c_pg1:
@@ -28498,36 +28498,40 @@ with tab3:
                         "📅 Gráfico de:",
                         value=dt_ini_cdb,
                         min_value=dt_ini_cdb,
-                        max_value=dt_hor_cdb,
+                        max_value=dt_ini_cdb + timedelta(days=365 * 50),
                         format="DD/MM/YYYY",
                         key="cdb_cmp_graf_de",
                     )
+                if "cdb_cmp_graf_ate" in st.session_state and st.session_state["cdb_cmp_graf_ate"] <= dt_graf_ini:
+                    st.session_state["cdb_cmp_graf_ate"] = dt_graf_ini + timedelta(days=1)
                 with c_pg2:
                     dt_graf_fim = st.date_input(
                         "📅 Gráfico até:",
-                        value=dt_hor_cdb,
-                        min_value=dt_graf_ini,
-                        max_value=dt_hor_cdb,
+                        value=max(dt_graf_ini + timedelta(days=1), max_v_cdb),
+                        min_value=dt_graf_ini + timedelta(days=1),
+                        max_value=dt_ini_cdb + timedelta(days=365 * 50),
                         format="DD/MM/YYYY",
                         key="cdb_cmp_graf_ate",
                     )
-                if dt_graf_fim <= dt_graf_ini:
-                    dt_graf_fim = min(dt_hor_cdb, dt_graf_ini + timedelta(days=1))
-            elif per_graf_sel != "Todo o período":
-                mapa_dias_graf = {
-                    "1 mês": 30,
-                    "3 meses": 90,
-                    "6 meses": 180,
-                    "1 ano": 365,
-                    "2 anos": 730,
-                    "3 anos": 1095,
-                    "4 anos": 1460,
-                    "5 anos": 1825,
-                    "10 anos": 3650,
-                }
-                dias_g = mapa_dias_graf.get(per_graf_sel)
-                if dias_g:
-                    dt_graf_fim = min(dt_hor_cdb, dt_ini_cdb + timedelta(days=dias_g))
+                dt_hor_cdb = max(dt_graf_fim, dt_ini_cdb + timedelta(days=1))
+            elif per_graf_sel == "Dias":
+                dt_hor_cdb = dt_ini_cdb + timedelta(days=max(1, qtd_per_graf))
+                dt_graf_fim = dt_hor_cdb
+            elif per_graf_sel == "Meses":
+                dt_hor_cdb = max(
+                    dt_ini_cdb + timedelta(days=1),
+                    (pd.Timestamp(dt_ini_cdb) + pd.DateOffset(months=max(1, qtd_per_graf))).date(),
+                )
+                dt_graf_fim = dt_hor_cdb
+            elif per_graf_sel == "Anos":
+                dt_hor_cdb = max(
+                    dt_ini_cdb + timedelta(days=1),
+                    (pd.Timestamp(dt_ini_cdb) + pd.DateOffset(years=max(1, qtd_per_graf))).date(),
+                )
+                dt_graf_fim = dt_hor_cdb
+            else:
+                dt_hor_cdb = max(max_v_cdb, dt_ini_cdb + timedelta(days=1))
+                dt_graf_fim = dt_hor_cdb
 
             c_vis_cdb, c_met_cdb, c_show_all, c_hide_all = st.columns([1.20, 1.00, 0.58, 0.58], vertical_alignment="bottom")
             with c_vis_cdb:

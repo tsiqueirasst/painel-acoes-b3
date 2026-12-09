@@ -19335,7 +19335,10 @@ def _emitir_js_tabela_raiox():
             let visTotal = 0;
             for (let i = 0; i < ths.length; i++) {
                 const isHid = hiddenSet.has(i);
-                if (ths[i]) ths[i].style.display = isHid ? "none" : "";
+                if (ths[i]) {
+                    ths[i].style.display = isHid ? "none" : "";
+                    if (!isHid) ths[i].style.width = fullWidths[i] + "px";
+                }
                 if (!isHid) {
                     visWidths.push(fullWidths[i]);
                     visTotal += fullWidths[i];
@@ -19356,6 +19359,7 @@ def _emitir_js_tabela_raiox():
                 visWidths.forEach(function(w) {
                     const col = pDoc.createElement("col");
                     col.style.width = w + "px";
+                    col.dataset.origW = String(Math.round(w));
                     cg.appendChild(col);
                 });
                 tbl.style.tableLayout = "fixed";
@@ -19637,8 +19641,27 @@ def _emitir_js_tabela_raiox():
             }
         }, true);
 
+        function getVisColIdx(visKey, thsLen, colIdx) {
+            const hidSet = new Set(readHiddenCols(visKey, thsLen));
+            if (hidSet.has(colIdx)) return -1;
+            let vIdx = 0;
+            for (let i = 0; i < colIdx; i++) {
+                if (!hidSet.has(i)) vIdx++;
+            }
+            return vIdx;
+        }
+
+        function saveColWidthsStorage(storageKey, widthsArr) {
+            const obj = {};
+            widthsArr.forEach(function(w, i) { obj[i] = w; });
+            try {
+                pWin.localStorage.setItem(storageKey, JSON.stringify(obj));
+            } catch (e) {}
+        }
+
         function applyColgroupToTable(tbl, widthsArr, totW) {
             if (!tbl) return;
+            tbl.__fullWidths = widthsArr.slice();
             let cg = tbl.querySelector("colgroup");
             if (!cg) {
                 cg = pDoc.createElement("colgroup");
@@ -19752,36 +19775,37 @@ def _emitir_js_tabela_raiox():
                     ev.preventDefault();
                     ev.stopPropagation();
                     const bTbl = getBotValFn();
-                    const cgCols = Array.from(topTable.querySelectorAll("colgroup col"));
-                    const widthsNow = ths.map(function(t, i) {
-                        return Math.max(40, Math.round((cgCols[i] ? (Number(cgCols[i].dataset.origW) || parseFloat(cgCols[i].style.width)) : 0) || t.getBoundingClientRect().width));
-                    });
+                    const baseW = (topTable.__fullWidths && topTable.__fullWidths.length === ths.length)
+                        ? topTable.__fullWidths.slice()
+                        : ths.map(function(t) { return Math.max(40, Math.round(t.getBoundingClientRect().width) || 90); });
                     const fitW = calcAutoFitColWidth(topTable, bTbl, idx);
-                    widthsNow[idx] = fitW;
-                    const newTotal = widthsNow.reduce(function(a, b) { return a + b; }, 0);
-                    applyColgroupToTable(topTable, widthsNow, newTotal);
-                    widthsNow.forEach(function(w, i) { ths[i].style.width = w + "px"; });
+                    baseW[idx] = fitW;
+                    const newTotal = baseW.reduce(function(a, b) { return a + b; }, 0);
+                    applyColgroupToTable(topTable, baseW, newTotal);
+                    baseW.forEach(function(w, i) { ths[i].style.width = w + "px"; });
                     if (bTbl) {
-                        applyColgroupToTable(bTbl, widthsNow, newTotal);
+                        applyColgroupToTable(bTbl, baseW, newTotal);
                         bTbl.dataset.resizeReady = "5";
                     }
                     applyColVisForPair(topTable, bTbl, valVisKey, true);
-                    const obj = {};
-                    widthsNow.forEach(function(w, i) { obj[i] = w; });
-                    try {
-                        pWin.localStorage.setItem(STORAGE_KEY, JSON.stringify(obj));
-                    } catch (e) {}
+                    saveColWidthsStorage(STORAGE_KEY, baseW);
                 });
 
                 resizer.addEventListener("mousedown", function(ev) {
                     ev.preventDefault();
                     ev.stopPropagation();
+                    const visIdx = getVisColIdx(valVisKey, ths.length, idx);
+                    if (visIdx < 0) return;
+                    pWin.__isColResizing = true;
                     const startX = ev.clientX;
+                    const baseW = (topTable.__fullWidths && topTable.__fullWidths.length === ths.length)
+                        ? topTable.__fullWidths.slice()
+                        : ths.map(function(t) { return Math.max(40, Math.round(t.getBoundingClientRect().width) || 90); });
+                    topTable.__fullWidths = baseW;
                     const cgCols = Array.from(topTable.querySelectorAll("colgroup col"));
-                    const startW = cgCols[idx] ? (Number(cgCols[idx].dataset.origW) || parseFloat(cgCols[idx].style.width)) : th.getBoundingClientRect().width;
-                    const startTotalW = cgCols.reduce(function(acc, c) {
-                        return acc + (c.style.display === "none" ? 0 : (parseFloat(c.style.width) || 80));
-                    }, 0);
+                    const startW = baseW[idx] || Math.round(th.getBoundingClientRect().width) || 90;
+                    const hidSet = new Set(readHiddenCols(valVisKey, ths.length));
+                    const startTotalW = baseW.reduce(function(acc, w, i) { return acc + (hidSet.has(i) ? 0 : w); }, 0);
                     resizer.classList.add("resizing");
                     pDoc.body.style.cursor = "col-resize";
 
@@ -19790,9 +19814,10 @@ def _emitir_js_tabela_raiox():
                         const newW = Math.max(40, Math.round(startW + delta));
                         const diff = newW - startW;
                         const newTotal = Math.max(200, Math.round(startTotalW + diff));
-                        if (cgCols[idx]) {
-                            cgCols[idx].style.width = newW + "px";
-                            cgCols[idx].dataset.origW = String(newW);
+                        baseW[idx] = newW;
+                        if (cgCols[visIdx]) {
+                            cgCols[visIdx].style.width = newW + "px";
+                            cgCols[visIdx].dataset.origW = String(newW);
                         }
                         th.style.width = newW + "px";
                         topTable.style.width = newTotal + "px";
@@ -19801,9 +19826,9 @@ def _emitir_js_tabela_raiox():
                         const bTbl = getBotValFn();
                         if (bTbl) {
                             const bCols = Array.from(bTbl.querySelectorAll("colgroup col"));
-                            if (bCols[idx]) {
-                                bCols[idx].style.width = newW + "px";
-                                bCols[idx].dataset.origW = String(newW);
+                            if (bCols[visIdx]) {
+                                bCols[visIdx].style.width = newW + "px";
+                                bCols[visIdx].dataset.origW = String(newW);
                             }
                             bTbl.style.width = newTotal + "px";
                             bTbl.style.minWidth = newTotal + "px";
@@ -19815,18 +19840,12 @@ def _emitir_js_tabela_raiox():
                     }
 
                     function onUp() {
+                        pWin.__isColResizing = false;
                         resizer.classList.remove("resizing");
                         pDoc.body.style.cursor = "";
                         pDoc.removeEventListener("mousemove", onMove);
                         pDoc.removeEventListener("mouseup", onUp);
-                        const obj = {};
-                        const colsNow = Array.from(topTable.querySelectorAll("colgroup col"));
-                        colsNow.forEach(function(c, i) {
-                            obj[i] = Math.max(40, Math.round(Number(c.dataset.origW) || parseFloat(c.style.width) || ths[i].getBoundingClientRect().width));
-                        });
-                        try {
-                            pWin.localStorage.setItem(STORAGE_KEY, JSON.stringify(obj));
-                        } catch (e) {}
+                        saveColWidthsStorage(STORAGE_KEY, baseW);
                     }
 
                     pDoc.addEventListener("mousemove", onMove);
@@ -19840,11 +19859,11 @@ def _emitir_js_tabela_raiox():
                 valFitBtnRef.dataset.fitReady = "1";
                 valFitBtnRef.addEventListener("click", function() {
                     const bTbl = getBotValFn();
-                    const cgCols = Array.from(topTable.querySelectorAll("colgroup col"));
+                    const prevW = topTable.__fullWidths || [];
                     const hidSet = new Set(readHiddenCols(valVisKey, ths.length));
-                    const widthsFit = ths.map(function(_, idx) {
+                    const widthsFit = ths.map(function(t, idx) {
                         if (hidSet.has(idx)) {
-                            return Math.max(40, Math.round((cgCols[idx] ? (Number(cgCols[idx].dataset.origW) || parseFloat(cgCols[idx].style.width)) : 90) || 90));
+                            return Math.max(40, Math.round(Number(prevW[idx]) || t.getBoundingClientRect().width || 90));
                         }
                         return calcAutoFitColWidth(topTable, bTbl, idx);
                     });
@@ -19856,11 +19875,7 @@ def _emitir_js_tabela_raiox():
                         bTbl.dataset.resizeReady = "5";
                     }
                     applyColVisForPair(topTable, bTbl, valVisKey, true);
-                    const obj = {};
-                    widthsFit.forEach(function(w, i) { obj[i] = w; });
-                    try {
-                        pWin.localStorage.setItem(STORAGE_KEY, JSON.stringify(obj));
-                    } catch (e) {}
+                    saveColWidthsStorage(STORAGE_KEY, widthsFit);
                     const origTxt = valFitBtnRef.textContent;
                     valFitBtnRef.textContent = "✓ Ajustado";
                     setTimeout(function() {
@@ -19966,18 +19981,17 @@ def _emitir_js_tabela_raiox():
             const btnParent = tbEl ? (fitBtnRef ? fitBtnRef.parentElement : tbEl) : (wrapEl ? wrapEl.parentElement : tbl.parentElement);
 
             ensureThActions(tbl);
-            applyColVisForPair(tbl, botTbl, visKey, false);
 
             if (tbl.dataset.resizeReady === "2") {
                 if (botTbl && botTbl.dataset.resizeReady !== "2") {
-                    const colsT = Array.from(tbl.querySelectorAll("colgroup col"));
-                    const wT = colsT.map(function(c, i) {
-                        return Math.max(54, Math.round(Number(c.dataset.origW) || parseFloat(c.style.width) || ths[i].getBoundingClientRect().width));
-                    });
+                    const wT = (tbl.__fullWidths && tbl.__fullWidths.length === ths.length)
+                        ? tbl.__fullWidths.slice()
+                        : ths.map(function(t, i) { return Math.max(54, Math.round(t.getBoundingClientRect().width) || 90); });
                     const totT = wT.reduce(function(a, b) { return a + b; }, 0);
                     applyColgroupToTable(botTbl, wT, totT);
                     botTbl.dataset.resizeReady = "2";
                 }
+                applyColVisForPair(tbl, botTbl, visKey, false);
                 return;
             }
 
@@ -20004,6 +20018,7 @@ def _emitir_js_tabela_raiox():
                 applyColgroupToTable(botTbl, widths, totalW);
                 botTbl.dataset.resizeReady = "2";
             }
+            applyColVisForPair(tbl, botTbl, visKey, false);
 
             ths.forEach((th, idx) => {
                 if (th.querySelector(".col-resizer")) return;
@@ -20015,35 +20030,36 @@ def _emitir_js_tabela_raiox():
                     ev.preventDefault();
                     ev.stopPropagation();
                     const bTbl = getBotCartFn();
-                    const cgCols = Array.from(tbl.querySelectorAll("colgroup col"));
-                    const widthsNow = ths.map(function(t, i) {
-                        return Math.max(54, Math.round((cgCols[i] ? (Number(cgCols[i].dataset.origW) || parseFloat(cgCols[i].style.width)) : 0) || t.getBoundingClientRect().width));
-                    });
-                    widthsNow[idx] = calcAutoFitCartColWidth(tbl, idx, bTbl);
-                    const newTotal = widthsNow.reduce(function(a, b) { return a + b; }, 0);
-                    applyColgroupToTable(tbl, widthsNow, newTotal);
-                    widthsNow.forEach(function(w, i) { ths[i].style.width = w + "px"; });
+                    const baseW = (tbl.__fullWidths && tbl.__fullWidths.length === ths.length)
+                        ? tbl.__fullWidths.slice()
+                        : ths.map(function(t) { return Math.max(54, Math.round(t.getBoundingClientRect().width) || 90); });
+                    baseW[idx] = calcAutoFitCartColWidth(tbl, idx, bTbl);
+                    const newTotal = baseW.reduce(function(a, b) { return a + b; }, 0);
+                    applyColgroupToTable(tbl, baseW, newTotal);
+                    baseW.forEach(function(w, i) { ths[i].style.width = w + "px"; });
                     if (bTbl) {
-                        applyColgroupToTable(bTbl, widthsNow, newTotal);
+                        applyColgroupToTable(bTbl, baseW, newTotal);
                         bTbl.dataset.resizeReady = "2";
                     }
                     applyColVisForPair(tbl, bTbl, visKey, false);
-                    const obj = {};
-                    widthsNow.forEach(function(w, i) { obj[i] = w; });
-                    try {
-                        pWin.localStorage.setItem(storageKey, JSON.stringify(obj));
-                    } catch (e) {}
+                    saveColWidthsStorage(storageKey, baseW);
                 });
 
                 resizer.addEventListener("mousedown", function(ev) {
                     ev.preventDefault();
                     ev.stopPropagation();
+                    const visIdx = getVisColIdx(visKey, ths.length, idx);
+                    if (visIdx < 0) return;
+                    pWin.__isColResizing = true;
                     const startX = ev.clientX;
+                    const baseW = (tbl.__fullWidths && tbl.__fullWidths.length === ths.length)
+                        ? tbl.__fullWidths.slice()
+                        : ths.map(function(t) { return Math.max(54, Math.round(t.getBoundingClientRect().width) || 90); });
+                    tbl.__fullWidths = baseW;
                     const cgCols = Array.from(tbl.querySelectorAll("colgroup col"));
-                    const startW = cgCols[idx] ? (Number(cgCols[idx].dataset.origW) || parseFloat(cgCols[idx].style.width)) : th.getBoundingClientRect().width;
-                    const startTotalW = cgCols.reduce(function(acc, c) {
-                        return acc + (c.style.display === "none" ? 0 : (parseFloat(c.style.width) || 80));
-                    }, 0);
+                    const startW = baseW[idx] || Math.round(th.getBoundingClientRect().width) || 90;
+                    const hidSet = new Set(readHiddenCols(visKey, ths.length));
+                    const startTotalW = baseW.reduce(function(acc, w, i) { return acc + (hidSet.has(i) ? 0 : w); }, 0);
                     resizer.classList.add("resizing");
                     pDoc.body.style.cursor = "col-resize";
 
@@ -20052,9 +20068,10 @@ def _emitir_js_tabela_raiox():
                         const newW = Math.max(54, Math.round(startW + delta));
                         const diff = newW - startW;
                         const newTotal = Math.max(200, Math.round(startTotalW + diff));
-                        if (cgCols[idx]) {
-                            cgCols[idx].style.width = newW + "px";
-                            cgCols[idx].dataset.origW = String(newW);
+                        baseW[idx] = newW;
+                        if (cgCols[visIdx]) {
+                            cgCols[visIdx].style.width = newW + "px";
+                            cgCols[visIdx].dataset.origW = String(newW);
                         }
                         th.style.width = newW + "px";
                         tbl.style.width = newTotal + "px";
@@ -20062,9 +20079,9 @@ def _emitir_js_tabela_raiox():
                         const bTbl = getBotCartFn();
                         if (bTbl) {
                             const bCols = Array.from(bTbl.querySelectorAll("colgroup col"));
-                            if (bCols[idx]) {
-                                bCols[idx].style.width = newW + "px";
-                                bCols[idx].dataset.origW = String(newW);
+                            if (bCols[visIdx]) {
+                                bCols[visIdx].style.width = newW + "px";
+                                bCols[visIdx].dataset.origW = String(newW);
                             }
                             bTbl.style.width = newTotal + "px";
                             bTbl.style.minWidth = newTotal + "px";
@@ -20072,18 +20089,12 @@ def _emitir_js_tabela_raiox():
                     }
 
                     function onUp() {
+                        pWin.__isColResizing = false;
                         resizer.classList.remove("resizing");
                         pDoc.body.style.cursor = "";
                         pDoc.removeEventListener("mousemove", onMove);
                         pDoc.removeEventListener("mouseup", onUp);
-                        const obj = {};
-                        const colsNow = Array.from(tbl.querySelectorAll("colgroup col"));
-                        colsNow.forEach(function(c, i) {
-                            obj[i] = Math.max(54, Math.round(Number(c.dataset.origW) || parseFloat(c.style.width) || ths[i].getBoundingClientRect().width));
-                        });
-                        try {
-                            pWin.localStorage.setItem(storageKey, JSON.stringify(obj));
-                        } catch (e) {}
+                        saveColWidthsStorage(storageKey, baseW);
                     }
 
                     pDoc.addEventListener("mousemove", onMove);
@@ -20184,31 +20195,32 @@ def _emitir_js_tabela_raiox():
                 resizer.addEventListener("dblclick", function(ev) {
                     ev.preventDefault();
                     ev.stopPropagation();
-                    const cgCols = Array.from(tbl.querySelectorAll("colgroup col"));
-                    const widthsNow = ths.map(function(t, i) {
-                        return Math.max(48, Math.round((cgCols[i] ? (Number(cgCols[i].dataset.origW) || parseFloat(cgCols[i].style.width)) : 0) || t.getBoundingClientRect().width));
-                    });
-                    widthsNow[idx] = calcAutoFitHistColWidth(tbl, idx);
-                    const newTotal = widthsNow.reduce(function(a, b) { return a + b; }, 0);
-                    applyColgroupToTable(tbl, widthsNow, newTotal);
-                    widthsNow.forEach(function(w, i) { ths[i].style.width = w + "px"; });
+                    const baseW = (tbl.__fullWidths && tbl.__fullWidths.length === ths.length)
+                        ? tbl.__fullWidths.slice()
+                        : ths.map(function(t) { return Math.max(48, Math.round(t.getBoundingClientRect().width) || 70); });
+                    baseW[idx] = calcAutoFitHistColWidth(tbl, idx);
+                    const newTotal = baseW.reduce(function(a, b) { return a + b; }, 0);
+                    applyColgroupToTable(tbl, baseW, newTotal);
+                    baseW.forEach(function(w, i) { ths[i].style.width = w + "px"; });
                     applyColVisForPair(tbl, null, "hist", false);
-                    const obj = {};
-                    widthsNow.forEach(function(w, i) { obj[i] = w; });
-                    try {
-                        pWin.localStorage.setItem(storageKey, JSON.stringify(obj));
-                    } catch (e) {}
+                    saveColWidthsStorage(storageKey, baseW);
                 });
 
                 resizer.addEventListener("mousedown", function(ev) {
                     ev.preventDefault();
                     ev.stopPropagation();
+                    const visIdx = getVisColIdx("hist", ths.length, idx);
+                    if (visIdx < 0) return;
+                    pWin.__isColResizing = true;
                     const startX = ev.clientX;
+                    const baseW = (tbl.__fullWidths && tbl.__fullWidths.length === ths.length)
+                        ? tbl.__fullWidths.slice()
+                        : ths.map(function(t) { return Math.max(48, Math.round(t.getBoundingClientRect().width) || 70); });
+                    tbl.__fullWidths = baseW;
                     const cgCols = Array.from(tbl.querySelectorAll("colgroup col"));
-                    const startW = cgCols[idx] ? (Number(cgCols[idx].dataset.origW) || parseFloat(cgCols[idx].style.width)) : th.getBoundingClientRect().width;
-                    const startTotalW = cgCols.reduce(function(acc, c) {
-                        return acc + (c.style.display === "none" ? 0 : (parseFloat(c.style.width) || 70));
-                    }, 0);
+                    const startW = baseW[idx] || Math.round(th.getBoundingClientRect().width) || 70;
+                    const hidSet = new Set(readHiddenCols("hist", ths.length));
+                    const startTotalW = baseW.reduce(function(acc, w, i) { return acc + (hidSet.has(i) ? 0 : w); }, 0);
                     resizer.classList.add("resizing");
                     pDoc.body.style.cursor = "col-resize";
 
@@ -20217,9 +20229,10 @@ def _emitir_js_tabela_raiox():
                         const newW = Math.max(48, Math.round(startW + delta));
                         const diff = newW - startW;
                         const newTotal = Math.max(200, Math.round(startTotalW + diff));
-                        if (cgCols[idx]) {
-                            cgCols[idx].style.width = newW + "px";
-                            cgCols[idx].dataset.origW = String(newW);
+                        baseW[idx] = newW;
+                        if (cgCols[visIdx]) {
+                            cgCols[visIdx].style.width = newW + "px";
+                            cgCols[visIdx].dataset.origW = String(newW);
                         }
                         th.style.width = newW + "px";
                         tbl.style.width = newTotal + "px";
@@ -20227,18 +20240,12 @@ def _emitir_js_tabela_raiox():
                     }
 
                     function onUp() {
+                        pWin.__isColResizing = false;
                         resizer.classList.remove("resizing");
                         pDoc.body.style.cursor = "";
                         pDoc.removeEventListener("mousemove", onMove);
                         pDoc.removeEventListener("mouseup", onUp);
-                        const obj = {};
-                        const colsNow = Array.from(tbl.querySelectorAll("colgroup col"));
-                        colsNow.forEach(function(c, i) {
-                            obj[i] = Math.max(48, Math.round(Number(c.dataset.origW) || parseFloat(c.style.width) || ths[i].getBoundingClientRect().width));
-                        });
-                        try {
-                            pWin.localStorage.setItem(storageKey, JSON.stringify(obj));
-                        } catch (e) {}
+                        saveColWidthsStorage(storageKey, baseW);
                     }
 
                     pDoc.addEventListener("mousemove", onMove);
@@ -20251,11 +20258,11 @@ def _emitir_js_tabela_raiox():
             if (histFitBtn && !histFitBtn.dataset.fitReady) {
                 histFitBtn.dataset.fitReady = "1";
                 histFitBtn.addEventListener("click", function() {
-                    const cgCols = Array.from(tbl.querySelectorAll("colgroup col"));
+                    const prevW = tbl.__fullWidths || [];
                     const hidSet = new Set(readHiddenCols("hist", ths.length));
-                    const widthsFit = ths.map(function(_, idx) {
+                    const widthsFit = ths.map(function(t, idx) {
                         if (hidSet.has(idx)) {
-                            return Math.max(48, Math.round((cgCols[idx] ? (Number(cgCols[idx].dataset.origW) || parseFloat(cgCols[idx].style.width)) : 70) || 70));
+                            return Math.max(48, Math.round(Number(prevW[idx]) || t.getBoundingClientRect().width || 70));
                         }
                         return calcAutoFitHistColWidth(tbl, idx);
                     });
@@ -20263,11 +20270,7 @@ def _emitir_js_tabela_raiox():
                     applyColgroupToTable(tbl, widthsFit, totalFit);
                     widthsFit.forEach(function(w, i) { ths[i].style.width = w + "px"; });
                     applyColVisForPair(tbl, null, "hist", false);
-                    const obj = {};
-                    widthsFit.forEach(function(w, i) { obj[i] = w; });
-                    try {
-                        pWin.localStorage.setItem(storageKey, JSON.stringify(obj));
-                    } catch (e) {}
+                    saveColWidthsStorage(storageKey, widthsFit);
                     const origTxt = histFitBtn.textContent;
                     histFitBtn.textContent = "✓ Ajustado";
                     setTimeout(function() {
@@ -20645,11 +20648,11 @@ def _emitir_js_tabela_raiox():
                     if (!thsT.length) return;
                     const storageKey = topT.getAttribute("data-cart-resize-key") || "painel_b3_cart_col_widths_v1";
                     const visKey = "cart_" + storageKey;
-                    const cgCols = Array.from(topT.querySelectorAll("colgroup col"));
+                    const prevW = topT.__fullWidths || [];
                     const hidSet = new Set(readHiddenCols(visKey, thsT.length));
-                    const widthsFit = thsT.map(function(_, idx) {
+                    const widthsFit = thsT.map(function(t, idx) {
                         if (hidSet.has(idx)) {
-                            return Math.max(54, Math.round((cgCols[idx] ? (Number(cgCols[idx].dataset.origW) || parseFloat(cgCols[idx].style.width)) : 90) || 90));
+                            return Math.max(54, Math.round(Number(prevW[idx]) || t.getBoundingClientRect().width || 90));
                         }
                         return calcAutoFitCartColWidth(topT, idx, botT);
                     });
@@ -20661,11 +20664,7 @@ def _emitir_js_tabela_raiox():
                         botT.dataset.resizeReady = "2";
                     }
                     applyColVisForPair(topT, botT, visKey, false);
-                    const obj = {};
-                    widthsFit.forEach(function(w, i) { obj[i] = w; });
-                    try {
-                        pWin.localStorage.setItem(storageKey, JSON.stringify(obj));
-                    } catch (e) {}
+                    saveColWidthsStorage(storageKey, widthsFit);
                     const origTxt = fitBtn.textContent;
                     fitBtn.textContent = "✓ Ajustado";
                     setTimeout(function() {
@@ -20800,6 +20799,7 @@ def _emitir_js_tabela_raiox():
             pWin.__valTableResizeTimer = setTimeout(function() {
                 pWin.__valTableResizeTimer = null;
                 pWin.requestAnimationFrame(function() {
+                    if (pWin.__isColResizing) return;
                     if (pWin.__initValTableResize) {
                         pWin.__initValTableResize();
                     }

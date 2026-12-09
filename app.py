@@ -18439,26 +18439,26 @@ _CSS_TABELA_RAIOX = (
     ".val-fit-btn,.col-vis-btn{background:rgba(148,163,184,0.12);color:#e2e8f0;border:1px solid rgba(148,163,184,0.32);border-radius:6px;padding:3px 9px;height:26px;font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;gap:5px;transition:all 0.15s ease;}"
     ".val-fit-btn:hover,.col-vis-btn:hover{background:rgba(59,130,246,0.22);color:#ffffff;border-color:#60a5fa;}"
     ".cart-toolbar .col-vis-btn{height:32px;padding:0 10px;border-radius:7px;font-size:12px;}"
-    ".col-vis-btn.has-hidden{background:rgba(37,99,235,0.20);border-color:rgba(96,165,250,0.65);color:#93c5fd;}"
-    ".col-vis-badge{background:#2563eb;color:#ffffff;border-radius:999px;padding:1px 6px;font-size:10px;font-weight:700;line-height:1.2;}"
-    ".th-col-actions{position:absolute;top:4px;right:10px;display:inline-flex;align-items:center;gap:2px;z-index:12;opacity:0.75;transition:opacity 0.15s ease;}"
-    "th:hover .th-col-actions,.th-col-actions:focus-within{opacity:1;}"
-    ".th-col-btn{width:18px;height:18px;padding:0;margin:0;border-radius:4px;border:1px solid rgba(148,163,184,0.35);background:rgba(15,23,42,0.85);color:#cbd5e1;font-size:10px;line-height:1;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;transition:all 0.12s ease;}"
-    ".th-col-btn.th-hide-btn{font-size:9.5px;color:#fca5a5;border-color:rgba(239,68,68,0.40);}"
-    ".th-col-btn.th-hide-btn:hover{background:rgba(239,68,68,0.35);border-color:#ef4444;color:#ffffff;}"
-    ".th-col-btn.th-menu-btn{font-size:10px;color:#93c5fd;border-color:rgba(59,130,246,0.40);}"
-    ".th-col-btn.th-menu-btn:hover{background:rgba(59,130,246,0.35);border-color:#60a5fa;color:#ffffff;}"
-    ".col-vis-menu-portal{position:fixed;z-index:2147483000;min-width:245px;max-width:320px;max-height:390px;overflow-y:auto;background:#0f172a;border:1px solid rgba(59,130,246,0.48);border-radius:10px;box-shadow:0 12px 32px rgba(0,0,0,0.65);padding:8px;color:#f1f5f9;font-family:system-ui,-apple-system,sans-serif;font-size:12.5px;}"
-    ".col-vis-menu-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:2px 4px 7px 4px;margin-bottom:5px;border-bottom:1px solid rgba(148,163,184,0.20);font-size:11.5px;font-weight:700;color:#93c5fd;}"
-    ".col-vis-show-all{background:rgba(59,130,246,0.18);color:#93c5fd;border:1px solid rgba(59,130,246,0.42);border-radius:5px;padding:2px 8px;font-size:11px;font-weight:600;cursor:pointer;}"
-    ".col-vis-show-all:hover{background:rgba(59,130,246,0.35);color:#ffffff;}"
-    ".col-vis-quick-hide-btn{width:100%;background:rgba(239,68,68,0.18);color:#fca5a5;border:1px solid rgba(239,68,68,0.40);border-radius:6px;padding:6px 10px;font-size:11.5px;font-weight:600;cursor:pointer;margin-bottom:7px;text-align:left;display:flex;align-items:center;gap:6px;transition:all 0.12s ease;}"
-    ".col-vis-quick-hide-btn:hover{background:rgba(239,68,68,0.32);border-color:#ef4444;color:#ffffff;}"
-    ".col-vis-list{display:flex;flex-direction:column;gap:2px;max-height:280px;overflow-y:auto;}"
-    ".col-vis-item{display:flex;align-items:center;gap:8px;padding:5px 6px;border-radius:6px;cursor:pointer;user-select:none;line-height:1.3;}"
-    ".col-vis-item:hover{background:rgba(59,130,246,0.14);}"
-    ".col-vis-item input[type='checkbox']{accent-color:#3b82f6;width:14px;height:14px;cursor:pointer;flex-shrink:0;margin:0;}"
-    ".col-vis-generic-bar{display:flex;justify-content:flex-end;align-items:center;gap:8px;margin:4px 0;}"
+    ".col-vis-btn.has-hidden{background:rgba(37,99,235,0.24)!important;border-color:rgba(96,165,250,0.7)!important;color:#93c5fd!important;}"
+    ".col-vis-badge{background:#2563eb;color:#ffffff;border-radius:999px;padding:1px 6px;font-size:10px;font-weight:700;line-height:1.2;margin-left:4px;}"
+    ".th-col-actions{position:absolute!important;top:50%!important;right:8px!important;transform:translateY(-50%)!important;display:inline-flex!important;align-items:center!important;gap:3px!important;z-index:12!important;opacity:0.85;transition:opacity 0.15s ease;}"
+    "th:hover .th-col-actions,.th-col-actions:focus-within{opacity:1!important;}"
+    ".th-col-btn{width:18px!important;height:18px!important;padding:0!important;margin:0!important;border-radius:4px!important;border:1px solid rgba(148,163,184,0.38)!important;background:rgba(15,23,42,0.92)!important;color:#cbd5e1!important;font-size:10px!important;line-height:1!important;display:inline-flex!important;align-items:center!important;justify-content:center!important;cursor:pointer!important;transition:all 0.12s ease;}"
+    ".th-col-btn.th-hide-btn{font-size:9.5px!important;color:#fca5a5!important;border-color:rgba(239,68,68,0.40)!important;}"
+    ".th-col-btn.th-hide-btn:hover{background:rgba(239,68,68,0.45)!important;border-color:#ef4444!important;color:#ffffff!important;}"
+    ".th-col-btn.th-menu-btn{font-size:10px!important;color:#93c5fd!important;border-color:rgba(59,130,246,0.40)!important;}"
+    ".th-col-btn.th-menu-btn:hover{background:rgba(59,130,246,0.45)!important;border-color:#60a5fa!important;color:#ffffff!important;}"
+    ".col-vis-menu-portal{position:fixed!important;z-index:2147483000!important;min-width:260px!important;max-width:340px!important;max-height:410px!important;overflow-y:auto!important;background:#0f172a!important;border:1.5px solid rgba(59,130,246,0.55)!important;border-radius:12px!important;box-shadow:0 16px 36px rgba(0,0,0,0.75), 0 0 18px rgba(37,99,235,0.25)!important;padding:10px 12px!important;color:#f1f5f9!important;font-family:system-ui,-apple-system,sans-serif!important;font-size:13px!important;}"
+    ".col-vis-menu-head{display:flex!important;align-items:center!important;justify-content:space-between!important;gap:8px!important;padding:2px 4px 8px 4px!important;margin-bottom:6px!important;border-bottom:1px solid rgba(148,163,184,0.20)!important;font-size:12px!important;font-weight:700!important;color:#93c5fd!important;}"
+    ".col-vis-show-all{background:rgba(59,130,246,0.18)!important;color:#93c5fd!important;border:1px solid rgba(59,130,246,0.45)!important;border-radius:6px!important;padding:3px 9px!important;font-size:11px!important;font-weight:600!important;cursor:pointer!important;}"
+    ".col-vis-show-all:hover{background:rgba(59,130,246,0.35)!important;color:#ffffff!important;}"
+    ".col-vis-quick-hide-btn{width:100%!important;background:rgba(239,68,68,0.18)!important;color:#fca5a5!important;border:1px solid rgba(239,68,68,0.40)!important;border-radius:6px!important;padding:6px 10px!important;font-size:11.5px!important;font-weight:600!important;cursor:pointer!important;margin-bottom:8px!important;text-align:left!important;display:flex!important;align-items:center!important;gap:6px!important;transition:all 0.12s ease;}"
+    ".col-vis-quick-hide-btn:hover{background:rgba(239,68,68,0.32)!important;border-color:#ef4444!important;color:#ffffff!important;}"
+    ".col-vis-list{display:flex!important;flex-direction:column!important;gap:3px!important;max-height:280px!important;overflow-y:auto!important;}"
+    ".col-vis-item{display:flex!important;align-items:center!important;gap:9px!important;padding:5px 6px!important;border-radius:6px!important;cursor:pointer!important;user-select:none!important;line-height:1.3!important;}"
+    ".col-vis-item:hover{background:rgba(59,130,246,0.16)!important;}"
+    ".col-vis-item input[type='checkbox']{accent-color:#3b82f6!important;width:15px!important;height:15px!important;cursor:pointer!important;flex-shrink:0!important;margin:0!important;}"
+    ".col-vis-generic-bar{display:flex!important;justify-content:flex-end!important;align-items:center!important;gap:8px!important;margin:4px 0!important;}"
     ".val-table-wrap{width:100%;overflow-x:auto;overflow-y:hidden;margin:0;padding:0;}"
     ".val-table-wrap-top{margin-top:0;}"
     ".val-table-wrap-top:last-child,.val-table-wrap-bot{margin-bottom:12px;}"
@@ -19164,26 +19164,27 @@ def _emitir_js_tabela_raiox():
                 ".col-vis-btn{background:rgba(148,163,184,0.12);color:#e2e8f0;border:1px solid rgba(148,163,184,0.32);border-radius:6px;padding:3px 9px;height:26px;font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;gap:5px;transition:all 0.15s ease;}" +
                 ".col-vis-btn:hover{background:rgba(59,130,246,0.22);color:#ffffff;border-color:#60a5fa;}" +
                 ".cart-toolbar .col-vis-btn{height:32px;padding:0 10px;border-radius:7px;font-size:12px;}" +
-                ".col-vis-btn.has-hidden{background:rgba(37,99,235,0.20);border-color:rgba(96,165,250,0.65);color:#93c5fd;}" +
-                ".col-vis-badge{background:#2563eb;color:#ffffff;border-radius:999px;padding:1px 6px;font-size:10px;font-weight:700;line-height:1.2;}" +
-                ".th-col-actions{position:absolute;top:4px;right:10px;display:inline-flex;align-items:center;gap:2px;z-index:12;opacity:0.75;transition:opacity 0.15s ease;}" +
-                "th:hover .th-col-actions,.th-col-actions:focus-within{opacity:1;}" +
-                ".th-col-btn{width:18px;height:18px;padding:0;margin:0;border-radius:4px;border:1px solid rgba(148,163,184,0.35);background:rgba(15,23,42,0.85);color:#cbd5e1;font-size:10px;line-height:1;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;transition:all 0.12s ease;}" +
-                ".th-col-btn.th-hide-btn{font-size:9.5px;color:#fca5a5;border-color:rgba(239,68,68,0.40);}" +
-                ".th-col-btn.th-hide-btn:hover{background:rgba(239,68,68,0.35);border-color:#ef4444;color:#ffffff;}" +
-                ".th-col-btn.th-menu-btn{font-size:10px;color:#93c5fd;border-color:rgba(59,130,246,0.40);}" +
-                ".th-col-btn.th-menu-btn:hover{background:rgba(59,130,246,0.35);border-color:#60a5fa;color:#ffffff;}" +
-                ".col-vis-menu-portal{position:fixed;z-index:2147483000;min-width:245px;max-width:320px;max-height:390px;overflow-y:auto;background:#0f172a;border:1px solid rgba(59,130,246,0.48);border-radius:10px;box-shadow:0 12px 32px rgba(0,0,0,0.65);padding:8px;color:#f1f5f9;font-family:system-ui,-apple-system,sans-serif;font-size:12.5px;}" +
-                ".col-vis-menu-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:2px 4px 7px 4px;margin-bottom:5px;border-bottom:1px solid rgba(148,163,184,0.20);font-size:11.5px;font-weight:700;color:#93c5fd;}" +
-                ".col-vis-show-all{background:rgba(59,130,246,0.18);color:#93c5fd;border:1px solid rgba(59,130,246,0.42);border-radius:5px;padding:2px 8px;font-size:11px;font-weight:600;cursor:pointer;}" +
-                ".col-vis-show-all:hover{background:rgba(59,130,246,0.35);color:#ffffff;}" +
-                ".col-vis-quick-hide-btn{width:100%;background:rgba(239,68,68,0.18);color:#fca5a5;border:1px solid rgba(239,68,68,0.40);border-radius:6px;padding:6px 10px;font-size:11.5px;font-weight:600;cursor:pointer;margin-bottom:7px;text-align:left;display:flex;align-items:center;gap:6px;transition:all 0.12s ease;}" +
-                ".col-vis-quick-hide-btn:hover{background:rgba(239,68,68,0.32);border-color:#ef4444;color:#ffffff;}" +
-                ".col-vis-list{display:flex;flex-direction:column;gap:2px;max-height:280px;overflow-y:auto;}" +
-                ".col-vis-item{display:flex;align-items:center;gap:8px;padding:5px 6px;border-radius:6px;cursor:pointer;user-select:none;line-height:1.3;}" +
-                ".col-vis-item:hover{background:rgba(59,130,246,0.14);}" +
-                ".col-vis-item input[type='checkbox']{accent-color:#3b82f6;width:14px;height:14px;cursor:pointer;flex-shrink:0;margin:0;}" +
-                ".col-vis-generic-bar{display:flex;justify-content:flex-end;align-items:center;gap:8px;margin:4px 0;}";
+                ".col-vis-btn.has-hidden{background:rgba(37,99,235,0.24)!important;border-color:rgba(96,165,250,0.7)!important;color:#93c5fd!important;}" +
+                ".col-vis-badge{background:#2563eb;color:#ffffff;border-radius:999px;padding:1px 6px;font-size:10px;font-weight:700;line-height:1.2;margin-left:4px;}" +
+                ".th-col-actions{position:absolute!important;top:50%!important;right:8px!important;transform:translateY(-50%)!important;display:inline-flex!important;align-items:center!important;gap:3px!important;z-index:12!important;opacity:0.85;transition:opacity 0.15s ease;}" +
+                "th:hover .th-col-actions,.th-col-actions:focus-within{opacity:1!important;}" +
+                ".th-col-btn{width:18px!important;height:18px!important;padding:0!important;margin:0!important;border-radius:4px!important;border:1px solid rgba(148,163,184,0.38)!important;background:rgba(15,23,42,0.92)!important;color:#cbd5e1!important;font-size:10px!important;line-height:1!important;display:inline-flex!important;align-items:center!important;justify-content:center!important;cursor:pointer!important;transition:all 0.12s ease;}" +
+                ".th-col-btn.th-hide-btn{font-size:9.5px!important;color:#fca5a5!important;border-color:rgba(239,68,68,0.40)!important;}" +
+                ".th-col-btn.th-hide-btn:hover{background:rgba(239,68,68,0.45)!important;border-color:#ef4444!important;color:#ffffff!important;}" +
+                ".th-col-btn.th-menu-btn{font-size:10px!important;color:#93c5fd!important;border-color:rgba(59,130,246,0.40)!important;}" +
+                ".th-col-btn.th-menu-btn:hover{background:rgba(59,130,246,0.45)!important;border-color:#60a5fa!important;color:#ffffff!important;}" +
+                ".col-vis-menu-portal{position:fixed!important;z-index:2147483000!important;min-width:260px!important;max-width:340px!important;max-height:410px!important;overflow-y:auto!important;background:#0f172a!important;border:1.5px solid rgba(59,130,246,0.55)!important;border-radius:12px!important;box-shadow:0 16px 36px rgba(0,0,0,0.75), 0 0 18px rgba(37,99,235,0.25)!important;padding:10px 12px!important;color:#f1f5f9!important;font-family:system-ui,-apple-system,sans-serif!important;font-size:13px!important;}" +
+                ".col-vis-menu-head{display:flex!important;align-items:center!important;justify-content:space-between!important;gap:8px!important;padding:2px 4px 8px 4px!important;margin-bottom:6px!important;border-bottom:1px solid rgba(148,163,184,0.20)!important;font-size:12px!important;font-weight:700!important;color:#93c5fd!important;}" +
+                ".col-vis-show-all{background:rgba(59,130,246,0.18)!important;color:#93c5fd!important;border:1px solid rgba(59,130,246,0.45)!important;border-radius:6px!important;padding:3px 9px!important;font-size:11px!important;font-weight:600!important;cursor:pointer!important;}" +
+                ".col-vis-show-all:hover{background:rgba(59,130,246,0.35)!important;color:#ffffff!important;}" +
+                ".col-vis-quick-hide-btn{width:100%!important;background:rgba(239,68,68,0.18)!important;color:#fca5a5!important;border:1px solid rgba(239,68,68,0.40)!important;border-radius:6px!important;padding:6px 10px!important;font-size:11.5px!important;font-weight:600!important;cursor:pointer!important;margin-bottom:8px!important;text-align:left!important;display:flex!important;align-items:center!important;gap:6px!important;transition:all 0.12s ease;}" +
+                ".col-vis-quick-hide-btn:hover{background:rgba(239,68,68,0.32)!important;border-color:#ef4444!important;color:#ffffff!important;}" +
+                ".col-vis-list{display:flex!important;flex-direction:column!important;gap:3px!important;max-height:280px!important;overflow-y:auto!important;}" +
+                ".col-vis-item{display:flex!important;align-items:center!important;gap:9px!important;padding:5px 6px!important;border-radius:6px!important;cursor:pointer!important;user-select:none!important;line-height:1.3!important;}" +
+                ".col-vis-item:hover{background:rgba(59,130,246,0.16)!important;}" +
+                ".col-vis-item input[type='checkbox']{accent-color:#3b82f6!important;width:15px!important;height:15px!important;cursor:pointer!important;flex-shrink:0!important;margin:0!important;}" +
+                ".col-vis-generic-bar{display:flex!important;justify-content:flex-end!important;align-items:center!important;gap:8px!important;margin:4px 0!important;}" +
+                "table.val-table th, table.cart-table th, table.hist-table th, table.prov-tbl th{position:relative!important;padding-right:48px!important;}";
             pDoc.head.appendChild(st);
         }
 
@@ -19234,6 +19235,88 @@ def _emitir_js_tabela_raiox():
                 btn.classList.remove("has-hidden");
                 btn.textContent = "👁️ Colunas";
             }
+        }
+
+        function getTableVisMeta(tbl) {
+            if (!tbl) return null;
+            const isVal = tbl.classList.contains("val-table");
+            const isCart = tbl.classList.contains("cart-table");
+            const isHist = tbl.classList.contains("hist-table");
+            const isProv = tbl.classList.contains("prov-tbl");
+
+            let visKey = "";
+            if (isVal) {
+                visKey = "val_" + (tbl.getAttribute("data-vt-scope") || "tab1");
+            } else if (isCart) {
+                const stKey = tbl.getAttribute("data-cart-resize-key") || "painel_b3_cart_col_widths_v1";
+                visKey = "cart_" + stKey;
+            } else if (isHist) {
+                visKey = "hist";
+            } else if (isProv) {
+                visKey = tbl.getAttribute("data-prov-key") || "prov_default";
+            } else {
+                visKey = tbl.id || tbl.getAttribute("data-cart-resize-key") || "generic_tbl";
+            }
+
+            let topTbl = tbl;
+            let botTbl = null;
+            if (isVal) {
+                if (tbl.classList.contains("val-table-bot")) {
+                    const root = tbl.closest('[data-testid="stVerticalBlock"]');
+                    topTbl = root ? (root.querySelector("table.val-table-top") || tbl) : tbl;
+                    botTbl = tbl;
+                } else if (tbl.classList.contains("val-table-top")) {
+                    const root = tbl.closest('[data-testid="stVerticalBlock"]');
+                    botTbl = root ? root.querySelector("table.val-table-bot") : null;
+                }
+            } else if (isCart) {
+                if (tbl.classList.contains("cart-table-bot")) {
+                    const root = tbl.closest('[data-testid="stVerticalBlock"]');
+                    topTbl = root ? (root.querySelector("table.cart-table-top") || tbl) : tbl;
+                    botTbl = tbl;
+                } else if (tbl.classList.contains("cart-table-top")) {
+                    const root = tbl.closest('[data-testid="stVerticalBlock"]');
+                    botTbl = root ? root.querySelector("table.cart-table-bot") : null;
+                }
+            }
+
+            return {
+                topTbl: topTbl,
+                getBotFn: function() { return botTbl; },
+                visKey: visKey,
+                isValTable: isVal
+            };
+        }
+
+        function ensureThActions(tbl) {
+            if (!tbl) return;
+            ensureColVisCss();
+            const ths = Array.from(tbl.querySelectorAll("thead tr th"));
+            if (!ths.length) return;
+            ths.forEach(function(th, idx) {
+                if (th.querySelector(".th-col-actions")) return;
+                th.style.position = "relative";
+                th.style.setProperty("padding-right", "46px", "important");
+
+                const wrap = pDoc.createElement("span");
+                wrap.className = "th-col-actions";
+
+                const hideBtn = pDoc.createElement("button");
+                hideBtn.type = "button";
+                hideBtn.className = "th-col-btn th-hide-btn";
+                hideBtn.title = "Ocultar esta coluna";
+                hideBtn.textContent = "✕";
+
+                const menuBtn = pDoc.createElement("button");
+                menuBtn.type = "button";
+                menuBtn.className = "th-col-btn th-menu-btn";
+                menuBtn.title = "Ocultar / Desocultar colunas";
+                menuBtn.textContent = "👁️";
+
+                wrap.appendChild(hideBtn);
+                wrap.appendChild(menuBtn);
+                th.appendChild(wrap);
+            });
         }
 
         function applyColVisForPair(topTbl, botTbl, visKey, isValTable) {
@@ -19303,14 +19386,18 @@ def _emitir_js_tabela_raiox():
                 }
             });
 
-            if (topTbl.__colVisBtn) {
-                updateColVisBtnState(topTbl.__colVisBtn, hiddenSet.size);
+            // Update badge on toolbar button
+            const wrapEl = topTbl.closest(".cart-wrap") || topTbl.closest(".val-table-wrap") || topTbl.parentElement;
+            const rootBlk = topTbl.closest('[data-testid="stVerticalBlock"]') || (wrapEl ? wrapEl.parentElement : null);
+            const visBtnEl = (rootBlk ? rootBlk.querySelector(".col-vis-btn") : null) || (wrapEl && wrapEl.parentElement ? wrapEl.parentElement.querySelector(".col-vis-btn") : null) || topTbl.__colVisBtn;
+            if (visBtnEl) {
+                updateColVisBtnState(visBtnEl, hiddenSet.size);
             }
         }
 
         function closeColVisPortal() {
-            const old = pDoc.querySelector(".col-vis-menu-portal");
-            if (old) old.remove();
+            const old = pDoc.querySelectorAll(".col-vis-menu-portal");
+            old.forEach(function(el) { el.remove(); });
             pWin.__colVisOpenBtn = null;
         }
 
@@ -19430,94 +19517,86 @@ def _emitir_js_tabela_raiox():
             menu.style.top = Math.round(top) + "px";
         }
 
-        if (!pWin.__colVisCloseAttached) {
-            pWin.__colVisCloseAttached = true;
+        // Delegated global click listener on pDoc for all column visibility buttons
+        if (!pWin.__colVisDelegatedAttached) {
+            pWin.__colVisDelegatedAttached = true;
             pDoc.addEventListener("click", function(ev) {
+                // 1. Click on .th-hide-btn (✕ directly in column header)
+                const hideBtn = ev.target && ev.target.closest ? ev.target.closest(".th-hide-btn") : null;
+                if (hideBtn) {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    const th = hideBtn.closest("th");
+                    if (!th) return;
+                    const tr = th.parentElement;
+                    const ths = Array.from(tr.querySelectorAll("th"));
+                    const idx = ths.indexOf(th);
+                    if (idx === -1) return;
+                    const tbl = th.closest("table");
+                    const meta = getTableVisMeta(tbl);
+                    if (!meta) return;
+                    const hidArr = readHiddenCols(meta.visKey, ths.length);
+                    const hidSet = new Set(hidArr);
+                    if (hidSet.size + 1 >= ths.length) return;
+                    hidSet.add(idx);
+                    writeHiddenCols(meta.visKey, Array.from(hidSet).sort(function(a, b) { return a - b; }));
+                    applyColVisForPair(meta.topTbl, meta.getBotFn(), meta.visKey, meta.isValTable);
+                    return;
+                }
+
+                // 2. Click on .th-menu-btn (👁️ directly in column header)
+                const menuBtn = ev.target && ev.target.closest ? ev.target.closest(".th-menu-btn") : null;
+                if (menuBtn) {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    const th = menuBtn.closest("th");
+                    if (!th) return;
+                    const tr = th.parentElement;
+                    const ths = Array.from(tr.querySelectorAll("th"));
+                    const idx = ths.indexOf(th);
+                    const tbl = th.closest("table");
+                    const meta = getTableVisMeta(tbl);
+                    if (!meta) return;
+                    openColVisPortal(menuBtn, meta.topTbl, meta.getBotFn, meta.visKey, meta.isValTable, idx);
+                    return;
+                }
+
+                // 3. Click on .col-vis-btn (👁️ Colunas in toolbar or mini-bar)
+                const colVisBtn = ev.target && ev.target.closest ? ev.target.closest(".col-vis-btn") : null;
+                if (colVisBtn) {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    const tb = colVisBtn.closest(".cart-toolbar") || colVisBtn.closest(".val-table-mini-bar") || colVisBtn.closest(".hist-mini-bar") || colVisBtn.closest(".col-vis-generic-bar");
+                    let tbl = null;
+                    if (tb) {
+                        tbl = tb.parentElement.querySelector("table.val-table-top") || tb.parentElement.querySelector("table.cart-table-top") || tb.parentElement.querySelector("table.val-table") || tb.parentElement.querySelector("table.cart-table") || tb.parentElement.querySelector("table.hist-table") || tb.parentElement.querySelector("table.prov-tbl") || tb.parentElement.querySelector("table");
+                    }
+                    if (!tbl) {
+                        const blk = colVisBtn.closest('[data-testid="stVerticalBlock"]') || colVisBtn.closest('.element-container');
+                        if (blk) tbl = blk.querySelector("table");
+                    }
+                    if (!tbl) return;
+                    const meta = getTableVisMeta(tbl);
+                    if (!meta) return;
+                    openColVisPortal(colVisBtn, meta.topTbl, meta.getBotFn, meta.visKey, meta.isValTable);
+                    return;
+                }
+
+                // 4. Click outside portal -> close portal
                 const portal = pDoc.querySelector(".col-vis-menu-portal");
-                if (!portal) return;
-                if (ev.target && ev.target.closest && (ev.target.closest(".col-vis-menu-portal") || ev.target.closest(".col-vis-btn") || ev.target.closest(".th-col-btn"))) return;
-                closeColVisPortal();
+                if (portal) {
+                    if (ev.target && ev.target.closest && (
+                        ev.target.closest(".col-vis-menu-portal") ||
+                        ev.target.closest(".col-vis-btn") ||
+                        ev.target.closest(".th-col-btn")
+                    )) return;
+                    closeColVisPortal();
+                }
             }, true);
+
             pDoc.addEventListener("keydown", function(ev) {
                 if (ev.key === "Escape") closeColVisPortal();
             });
-        }
-
-        function attachColVisibility(topTbl, getBotFn, btnParent, insertRef, visKey, isValTable) {
-            if (!topTbl) return;
-            ensureColVisCss();
-            const ths = Array.from(topTbl.querySelectorAll("thead tr th"));
-            if (!ths.length) return;
-            topTbl.__colVisKey = visKey;
-            topTbl.__colVisIsVal = !!isValTable;
-            topTbl.__colVisGetBot = getBotFn;
-
-            let visBtn = topTbl.__colVisBtn || (btnParent ? (btnParent.querySelector('.col-vis-btn[data-cv-key="' + visKey + '"]') || btnParent.querySelector('.col-vis-btn')) : null);
-            if (!visBtn && btnParent) {
-                visBtn = pDoc.createElement("button");
-                visBtn.type = "button";
-                visBtn.className = "col-vis-btn";
-                visBtn.setAttribute("data-cv-key", visKey);
-                visBtn.title = "Ocultar ou desocultar colunas desta tabela";
-                visBtn.textContent = "👁️ Colunas";
-                if (insertRef && insertRef.parentElement === btnParent) {
-                    btnParent.insertBefore(visBtn, insertRef.nextSibling);
-                } else {
-                    btnParent.appendChild(visBtn);
-                }
-            }
-            if (visBtn && !visBtn.__cvBound) {
-                visBtn.__cvBound = true;
-                visBtn.addEventListener("click", function(ev) {
-                    ev.preventDefault();
-                    ev.stopPropagation();
-                    openColVisPortal(visBtn, topTbl, getBotFn, visKey, isValTable);
-                });
-            }
-            topTbl.__colVisBtn = visBtn;
-
-            ths.forEach(function(th, idx) {
-                if (th.querySelector(".th-col-actions")) return;
-                th.style.position = "relative";
-                th.style.setProperty("padding-right", "46px", "important");
-
-                const wrapActions = pDoc.createElement("span");
-                wrapActions.className = "th-col-actions";
-
-                const hideBtn = pDoc.createElement("button");
-                hideBtn.type = "button";
-                hideBtn.className = "th-col-btn th-hide-btn";
-                hideBtn.title = "Ocultar esta coluna";
-                hideBtn.textContent = "✕";
-
-                const menuBtn = pDoc.createElement("button");
-                menuBtn.type = "button";
-                menuBtn.className = "th-col-btn th-menu-btn";
-                menuBtn.title = "Ocultar ou desocultar colunas";
-                menuBtn.textContent = "👁️";
-
-                wrapActions.appendChild(hideBtn);
-                wrapActions.appendChild(menuBtn);
-                th.appendChild(wrapActions);
-
-                hideBtn.addEventListener("click", function(ev) {
-                    ev.preventDefault();
-                    ev.stopPropagation();
-                    const hidSet = new Set(readHiddenCols(visKey, ths.length));
-                    if (hidSet.size + 1 >= ths.length) return;
-                    hidSet.add(idx);
-                    writeHiddenCols(visKey, Array.from(hidSet).sort(function(a, b) { return a - b; }));
-                    applyColVisForPair(topTbl, getBotFn ? getBotFn() : null, visKey, isValTable);
-                });
-
-                menuBtn.addEventListener("click", function(ev) {
-                    ev.preventDefault();
-                    ev.stopPropagation();
-                    openColVisPortal(menuBtn, topTbl, getBotFn, visKey, isValTable, idx);
-                });
-            });
-
-            applyColVisForPair(topTbl, getBotFn ? getBotFn() : null, visKey, isValTable);
         }
 
         function applyColgroupToTable(tbl, widthsArr, totW) {
@@ -19846,6 +19925,10 @@ def _emitir_js_tabela_raiox():
                 : (rootBlk ? rootBlk.querySelector(".cart-toolbar") : null);
             const fitBtnRef = tbEl ? tbEl.querySelector('button[data-role="fit"]') : null;
             const getBotCartFn = function() { return findCartSplitPair(tbl); };
+            const btnParent = tbEl ? (fitBtnRef ? fitBtnRef.parentElement : tbEl) : (wrapEl ? wrapEl.parentElement : tbl.parentElement);
+
+            ensureThActions(tbl);
+            applyColVisForPair(tbl, botTbl, visKey, false);
 
             if (tbl.dataset.resizeReady === "2") {
                 if (botTbl && botTbl.dataset.resizeReady !== "2") {
@@ -19856,9 +19939,6 @@ def _emitir_js_tabela_raiox():
                     const totT = wT.reduce(function(a, b) { return a + b; }, 0);
                     applyColgroupToTable(botTbl, wT, totT);
                     botTbl.dataset.resizeReady = "2";
-                }
-                if (tbEl) {
-                    attachColVisibility(tbl, getBotCartFn, fitBtnRef ? fitBtnRef.parentElement : tbEl, fitBtnRef, visKey, false);
                 }
                 return;
             }
@@ -20629,6 +20709,19 @@ def _emitir_js_tabela_raiox():
                 initHistTable(htbl);
             });
             initGenericTablesColVis();
+
+            // Garantir botoes em cada th e sincronizar visibilidade em todas as tabelas
+            pDoc.querySelectorAll("table").forEach(function(tbl) {
+                if (tbl.closest(".tv-measure-card") || tbl.closest(".col-vis-menu-portal")) return;
+                const ths = tbl.querySelectorAll("thead tr th");
+                if (ths.length >= 2) {
+                    ensureThActions(tbl);
+                    const meta = getTableVisMeta(tbl);
+                    if (meta) {
+                        applyColVisForPair(meta.topTbl, meta.getBotFn(), meta.visKey, meta.isValTable);
+                    }
+                }
+            });
         };
 
         pWin.__initValTableResize();
@@ -26160,7 +26253,7 @@ with tab3:
                 "details.cart-sec-card:not([open]) .cart-sec-chev{transform:rotate(180deg);}"
                 ".cart-wrap{width:100%;overflow-x:auto;overflow-y:hidden;margin:0;}"
                 ".cart-table{width:100%;border-collapse:collapse;font-size:13px;line-height:1.4;margin:0;}"
-                ".cart-table th{position:relative;user-select:none;background-color:rgba(128,128,128,0.15);text-align:left;padding:9px 10px;border-bottom:1px solid rgba(148,163,184,0.28);border-right:1px solid rgba(128,128,128,0.22);font-weight:600;font-size:12px;overflow:hidden;text-overflow:ellipsis;}"
+                ".cart-table th{position:relative!important;user-select:none;background-color:rgba(128,128,128,0.15);text-align:left;padding:9px 48px 9px 10px!important;border-bottom:1px solid rgba(148,163,184,0.28);border-right:1px solid rgba(128,128,128,0.22);font-weight:600;font-size:12px;overflow:hidden;text-overflow:ellipsis;}"
                 ".cart-table td{padding:9px 10px;border-bottom:1px solid rgba(128,128,128,0.18);border-right:1px solid rgba(128,128,128,0.12);vertical-align:middle;overflow-wrap:break-word;}"
                 ".cart-table tbody tr:last-child td{border-bottom:none;}"
                 ".cart-table tr:hover td{background-color:rgba(128,128,128,0.08);}"

@@ -11107,7 +11107,7 @@ def render_grafico_e_tabela_ativo(
             )
             html_h = (
                 f"{css_h}{hdr_hf_html}<div class='hist-box'>"
-                "<div class='hist-mini-bar'><button type='button' class='hist-fit-btn' title='Ajustar automaticamente todas as colunas ao conteúdo (equivalente ao duplo clique em cada coluna)'>↔️ Ajustar colunas</button><button type='button' class='col-vis-btn' data-cv-key='hist' title='Ocultar ou desocultar colunas desta tabela'>👁️ Colunas</button></div>"
+                "<div class='hist-mini-bar'><button type='button' class='hist-fit-btn' title='Ajustar automaticamente todas as colunas ao conteúdo (equivalente ao duplo clique em cada coluna)'>↔️ Ajustar colunas</button></div>"
                 "<div class='hist-wrap'><table class='hist-table'><thead><tr>"
                 "<th title='Ano do exercício fiscal, ÚLT. 12M (acumulado 12 meses), MÉDIA histórica e ATUAL'>Ano</th>"
                 "<th title='Preço sobre Lucro: quantos anos o lucro do período levaria para pagar o valor de mercado'>P/L</th>"
@@ -18439,26 +18439,19 @@ _CSS_TABELA_RAIOX = (
     ".val-fit-btn,.col-vis-btn{background:rgba(148,163,184,0.12);color:#e2e8f0;border:1px solid rgba(148,163,184,0.32);border-radius:6px;padding:3px 9px;height:26px;font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;gap:5px;transition:all 0.15s ease;}"
     ".val-fit-btn:hover,.col-vis-btn:hover{background:rgba(59,130,246,0.22);color:#ffffff;border-color:#60a5fa;}"
     ".cart-toolbar .col-vis-btn{height:32px;padding:0 10px;border-radius:7px;font-size:12px;}"
-    ".col-vis-btn.has-hidden{background:rgba(37,99,235,0.24)!important;border-color:rgba(96,165,250,0.7)!important;color:#93c5fd!important;}"
-    ".col-vis-badge{background:#2563eb;color:#ffffff;border-radius:999px;padding:1px 6px;font-size:10px;font-weight:700;line-height:1.2;margin-left:4px;}"
-    ".th-col-actions{position:absolute!important;top:50%!important;right:8px!important;transform:translateY(-50%)!important;display:inline-flex!important;align-items:center!important;gap:3px!important;z-index:12!important;opacity:0.85;transition:opacity 0.15s ease;}"
-    "th:hover .th-col-actions,.th-col-actions:focus-within{opacity:1!important;}"
-    ".th-col-btn{width:18px!important;height:18px!important;padding:0!important;margin:0!important;border-radius:4px!important;border:1px solid rgba(148,163,184,0.38)!important;background:rgba(15,23,42,0.92)!important;color:#cbd5e1!important;font-size:10px!important;line-height:1!important;display:inline-flex!important;align-items:center!important;justify-content:center!important;cursor:pointer!important;transition:all 0.12s ease;}"
-    ".th-col-btn.th-hide-btn{font-size:9.5px!important;color:#fca5a5!important;border-color:rgba(239,68,68,0.40)!important;}"
-    ".th-col-btn.th-hide-btn:hover{background:rgba(239,68,68,0.45)!important;border-color:#ef4444!important;color:#ffffff!important;}"
-    ".th-col-btn.th-menu-btn{font-size:10px!important;color:#93c5fd!important;border-color:rgba(59,130,246,0.40)!important;}"
-    ".th-col-btn.th-menu-btn:hover{background:rgba(59,130,246,0.45)!important;border-color:#60a5fa!important;color:#ffffff!important;}"
-    ".col-vis-menu-portal{position:fixed!important;z-index:2147483000!important;min-width:260px!important;max-width:340px!important;max-height:410px!important;overflow-y:auto!important;background:#0f172a!important;border:1.5px solid rgba(59,130,246,0.55)!important;border-radius:12px!important;box-shadow:0 16px 36px rgba(0,0,0,0.75), 0 0 18px rgba(37,99,235,0.25)!important;padding:10px 12px!important;color:#f1f5f9!important;font-family:system-ui,-apple-system,sans-serif!important;font-size:13px!important;}"
-    ".col-vis-menu-head{display:flex!important;align-items:center!important;justify-content:space-between!important;gap:8px!important;padding:2px 4px 8px 4px!important;margin-bottom:6px!important;border-bottom:1px solid rgba(148,163,184,0.20)!important;font-size:12px!important;font-weight:700!important;color:#93c5fd!important;}"
-    ".col-vis-show-all{background:rgba(59,130,246,0.18)!important;color:#93c5fd!important;border:1px solid rgba(59,130,246,0.45)!important;border-radius:6px!important;padding:3px 9px!important;font-size:11px!important;font-weight:600!important;cursor:pointer!important;}"
-    ".col-vis-show-all:hover{background:rgba(59,130,246,0.35)!important;color:#ffffff!important;}"
-    ".col-vis-quick-hide-btn{width:100%!important;background:rgba(239,68,68,0.18)!important;color:#fca5a5!important;border:1px solid rgba(239,68,68,0.40)!important;border-radius:6px!important;padding:6px 10px!important;font-size:11.5px!important;font-weight:600!important;cursor:pointer!important;margin-bottom:8px!important;text-align:left!important;display:flex!important;align-items:center!important;gap:6px!important;transition:all 0.12s ease;}"
-    ".col-vis-quick-hide-btn:hover{background:rgba(239,68,68,0.32)!important;border-color:#ef4444!important;color:#ffffff!important;}"
-    ".col-vis-list{display:flex!important;flex-direction:column!important;gap:3px!important;max-height:280px!important;overflow-y:auto!important;}"
-    ".col-vis-item{display:flex!important;align-items:center!important;gap:9px!important;padding:5px 6px!important;border-radius:6px!important;cursor:pointer!important;user-select:none!important;line-height:1.3!important;}"
-    ".col-vis-item:hover{background:rgba(59,130,246,0.16)!important;}"
-    ".col-vis-item input[type='checkbox']{accent-color:#3b82f6!important;width:15px!important;height:15px!important;cursor:pointer!important;flex-shrink:0!important;margin:0!important;}"
-    ".col-vis-generic-bar{display:flex!important;justify-content:flex-end!important;align-items:center!important;gap:8px!important;margin:4px 0!important;}"
+    ".col-vis-btn.has-hidden{background:rgba(37,99,235,0.20);border-color:rgba(96,165,250,0.65);color:#93c5fd;}"
+    ".col-vis-badge{background:#2563eb;color:#ffffff;border-radius:999px;padding:1px 6px;font-size:10px;font-weight:700;line-height:1.2;}"
+    ".col-hide-btn{position:absolute;top:3px;right:10px;width:16px;height:16px;border-radius:4px;border:1px solid rgba(148,163,184,0.34);background:rgba(15,23,42,0.88);color:#cbd5e1;font-size:10px;line-height:1;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;opacity:0;z-index:12;transition:opacity 0.12s ease,background 0.12s ease,color 0.12s ease,border-color 0.12s ease;padding:0;}"
+    "th:hover > .col-hide-btn,.col-hide-btn:focus-visible{opacity:0.9;}"
+    ".col-hide-btn:hover{opacity:1!important;background:rgba(239,68,68,0.28);border-color:#ef4444;color:#ffffff;}"
+    ".col-vis-menu-portal{position:fixed;z-index:2147483000;min-width:235px;max-width:320px;max-height:380px;overflow-y:auto;background:#0f172a;border:1px solid rgba(59,130,246,0.48);border-radius:10px;box-shadow:0 12px 32px rgba(0,0,0,0.65);padding:8px;color:#f1f5f9;font-family:system-ui,-apple-system,sans-serif;font-size:12.5px;}"
+    ".col-vis-menu-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:2px 4px 7px 4px;margin-bottom:5px;border-bottom:1px solid rgba(148,163,184,0.20);font-size:11.5px;font-weight:700;color:#93c5fd;}"
+    ".col-vis-show-all{background:rgba(59,130,246,0.18);color:#93c5fd;border:1px solid rgba(59,130,246,0.42);border-radius:5px;padding:2px 8px;font-size:11px;font-weight:600;cursor:pointer;}"
+    ".col-vis-show-all:hover{background:rgba(59,130,246,0.35);color:#ffffff;}"
+    ".col-vis-item{display:flex;align-items:center;gap:8px;padding:5px 6px;border-radius:6px;cursor:pointer;user-select:none;line-height:1.3;}"
+    ".col-vis-item:hover{background:rgba(59,130,246,0.14);}"
+    ".col-vis-item input[type='checkbox']{accent-color:#3b82f6;width:14px;height:14px;cursor:pointer;flex-shrink:0;margin:0;}"
+    ".col-vis-generic-bar{display:flex;justify-content:flex-end;align-items:center;gap:8px;margin:4px 0;}"
     ".val-table-wrap{width:100%;overflow-x:auto;overflow-y:hidden;margin:0;padding:0;}"
     ".val-table-wrap-top{margin-top:0;}"
     ".val-table-wrap-top:last-child,.val-table-wrap-bot{margin-bottom:12px;}"
@@ -18846,7 +18839,6 @@ def render_tabela_e_raiox(
     fit_bar_val = (
         "<div class='val-table-mini-bar'>"
         f"<button type='button' class='val-fit-btn' data-vt-scope='{scope}' title='Ajustar automaticamente todas as colunas ao conteúdo (equivalente ao duplo clique em cada coluna)'>↔️ Ajustar colunas</button>"
-        f"<button type='button' class='col-vis-btn' data-vt-scope='{scope}' title='Ocultar ou desocultar colunas desta tabela'>👁️ Colunas</button>"
         "</div>"
     )
     with st.container():
@@ -19164,27 +19156,19 @@ def _emitir_js_tabela_raiox():
                 ".col-vis-btn{background:rgba(148,163,184,0.12);color:#e2e8f0;border:1px solid rgba(148,163,184,0.32);border-radius:6px;padding:3px 9px;height:26px;font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;gap:5px;transition:all 0.15s ease;}" +
                 ".col-vis-btn:hover{background:rgba(59,130,246,0.22);color:#ffffff;border-color:#60a5fa;}" +
                 ".cart-toolbar .col-vis-btn{height:32px;padding:0 10px;border-radius:7px;font-size:12px;}" +
-                ".col-vis-btn.has-hidden{background:rgba(37,99,235,0.24)!important;border-color:rgba(96,165,250,0.7)!important;color:#93c5fd!important;}" +
-                ".col-vis-badge{background:#2563eb;color:#ffffff;border-radius:999px;padding:1px 6px;font-size:10px;font-weight:700;line-height:1.2;margin-left:4px;}" +
-                ".th-col-actions{position:absolute!important;top:50%!important;right:8px!important;transform:translateY(-50%)!important;display:inline-flex!important;align-items:center!important;gap:3px!important;z-index:12!important;opacity:0.85;transition:opacity 0.15s ease;}" +
-                "th:hover .th-col-actions,.th-col-actions:focus-within{opacity:1!important;}" +
-                ".th-col-btn{width:18px!important;height:18px!important;padding:0!important;margin:0!important;border-radius:4px!important;border:1px solid rgba(148,163,184,0.38)!important;background:rgba(15,23,42,0.92)!important;color:#cbd5e1!important;font-size:10px!important;line-height:1!important;display:inline-flex!important;align-items:center!important;justify-content:center!important;cursor:pointer!important;transition:all 0.12s ease;}" +
-                ".th-col-btn.th-hide-btn{font-size:9.5px!important;color:#fca5a5!important;border-color:rgba(239,68,68,0.40)!important;}" +
-                ".th-col-btn.th-hide-btn:hover{background:rgba(239,68,68,0.45)!important;border-color:#ef4444!important;color:#ffffff!important;}" +
-                ".th-col-btn.th-menu-btn{font-size:10px!important;color:#93c5fd!important;border-color:rgba(59,130,246,0.40)!important;}" +
-                ".th-col-btn.th-menu-btn:hover{background:rgba(59,130,246,0.45)!important;border-color:#60a5fa!important;color:#ffffff!important;}" +
-                ".col-vis-menu-portal{position:fixed!important;z-index:2147483000!important;min-width:260px!important;max-width:340px!important;max-height:410px!important;overflow-y:auto!important;background:#0f172a!important;border:1.5px solid rgba(59,130,246,0.55)!important;border-radius:12px!important;box-shadow:0 16px 36px rgba(0,0,0,0.75), 0 0 18px rgba(37,99,235,0.25)!important;padding:10px 12px!important;color:#f1f5f9!important;font-family:system-ui,-apple-system,sans-serif!important;font-size:13px!important;}" +
-                ".col-vis-menu-head{display:flex!important;align-items:center!important;justify-content:space-between!important;gap:8px!important;padding:2px 4px 8px 4px!important;margin-bottom:6px!important;border-bottom:1px solid rgba(148,163,184,0.20)!important;font-size:12px!important;font-weight:700!important;color:#93c5fd!important;}" +
-                ".col-vis-show-all{background:rgba(59,130,246,0.18)!important;color:#93c5fd!important;border:1px solid rgba(59,130,246,0.45)!important;border-radius:6px!important;padding:3px 9px!important;font-size:11px!important;font-weight:600!important;cursor:pointer!important;}" +
-                ".col-vis-show-all:hover{background:rgba(59,130,246,0.35)!important;color:#ffffff!important;}" +
-                ".col-vis-quick-hide-btn{width:100%!important;background:rgba(239,68,68,0.18)!important;color:#fca5a5!important;border:1px solid rgba(239,68,68,0.40)!important;border-radius:6px!important;padding:6px 10px!important;font-size:11.5px!important;font-weight:600!important;cursor:pointer!important;margin-bottom:8px!important;text-align:left!important;display:flex!important;align-items:center!important;gap:6px!important;transition:all 0.12s ease;}" +
-                ".col-vis-quick-hide-btn:hover{background:rgba(239,68,68,0.32)!important;border-color:#ef4444!important;color:#ffffff!important;}" +
-                ".col-vis-list{display:flex!important;flex-direction:column!important;gap:3px!important;max-height:280px!important;overflow-y:auto!important;}" +
-                ".col-vis-item{display:flex!important;align-items:center!important;gap:9px!important;padding:5px 6px!important;border-radius:6px!important;cursor:pointer!important;user-select:none!important;line-height:1.3!important;}" +
-                ".col-vis-item:hover{background:rgba(59,130,246,0.16)!important;}" +
-                ".col-vis-item input[type='checkbox']{accent-color:#3b82f6!important;width:15px!important;height:15px!important;cursor:pointer!important;flex-shrink:0!important;margin:0!important;}" +
-                ".col-vis-generic-bar{display:flex!important;justify-content:flex-end!important;align-items:center!important;gap:8px!important;margin:4px 0!important;}" +
-                "table.val-table th, table.cart-table th, table.hist-table th, table.prov-tbl th{position:relative!important;padding-right:48px!important;}";
+                ".col-vis-btn.has-hidden{background:rgba(37,99,235,0.20);border-color:rgba(96,165,250,0.65);color:#93c5fd;}" +
+                ".col-vis-badge{background:#2563eb;color:#ffffff;border-radius:999px;padding:1px 6px;font-size:10px;font-weight:700;line-height:1.2;}" +
+                ".col-hide-btn{position:absolute;top:3px;right:10px;width:16px;height:16px;border-radius:4px;border:1px solid rgba(148,163,184,0.34);background:rgba(15,23,42,0.88);color:#cbd5e1;font-size:10px;line-height:1;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;opacity:0;z-index:12;transition:opacity 0.12s ease,background 0.12s ease,color 0.12s ease,border-color 0.12s ease;padding:0;}" +
+                "th:hover > .col-hide-btn,.col-hide-btn:focus-visible{opacity:0.9;}" +
+                ".col-hide-btn:hover{opacity:1!important;background:rgba(239,68,68,0.28);border-color:#ef4444;color:#ffffff;}" +
+                ".col-vis-menu-portal{position:fixed;z-index:2147483000;min-width:235px;max-width:320px;max-height:380px;overflow-y:auto;background:#0f172a;border:1px solid rgba(59,130,246,0.48);border-radius:10px;box-shadow:0 12px 32px rgba(0,0,0,0.65);padding:8px;color:#f1f5f9;font-family:system-ui,-apple-system,sans-serif;font-size:12.5px;}" +
+                ".col-vis-menu-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:2px 4px 7px 4px;margin-bottom:5px;border-bottom:1px solid rgba(148,163,184,0.20);font-size:11.5px;font-weight:700;color:#93c5fd;}" +
+                ".col-vis-show-all{background:rgba(59,130,246,0.18);color:#93c5fd;border:1px solid rgba(59,130,246,0.42);border-radius:5px;padding:2px 8px;font-size:11px;font-weight:600;cursor:pointer;}" +
+                ".col-vis-show-all:hover{background:rgba(59,130,246,0.35);color:#ffffff;}" +
+                ".col-vis-item{display:flex;align-items:center;gap:8px;padding:5px 6px;border-radius:6px;cursor:pointer;user-select:none;line-height:1.3;}" +
+                ".col-vis-item:hover{background:rgba(59,130,246,0.14);}" +
+                ".col-vis-item input[type='checkbox']{accent-color:#3b82f6;width:14px;height:14px;cursor:pointer;flex-shrink:0;margin:0;}" +
+                ".col-vis-generic-bar{display:flex;justify-content:flex-end;align-items:center;gap:8px;margin:4px 0;}";
             pDoc.head.appendChild(st);
         }
 
@@ -19215,14 +19199,13 @@ def _emitir_js_tabela_raiox():
         function getCleanColLabel(th, idx) {
             if (!th) return "Coluna " + (idx + 1);
             const cl = th.cloneNode(true);
-            cl.querySelectorAll(".col-resizer, .col-hide-btn, .th-col-actions, button, small").forEach(function(el) { el.remove(); });
+            cl.querySelectorAll(".col-resizer, .col-hide-btn, button, small").forEach(function(el) { el.remove(); });
             let txt = (cl.textContent || "").replace(/\s+/g, " ").trim();
             if (!txt) {
                 const cl2 = th.cloneNode(true);
-                cl2.querySelectorAll(".col-resizer, .col-hide-btn, .th-col-actions, button").forEach(function(el) { el.remove(); });
+                cl2.querySelectorAll(".col-resizer, .col-hide-btn, button").forEach(function(el) { el.remove(); });
                 txt = (cl2.textContent || "").replace(/\s+/g, " ").trim();
             }
-            if (txt === "⚖️" || txt.indexOf("⚖️") !== -1) return "⚖️ Comparar";
             return txt || ("Coluna " + (idx + 1));
         }
 
@@ -19237,88 +19220,6 @@ def _emitir_js_tabela_raiox():
             }
         }
 
-        function getTableVisMeta(tbl) {
-            if (!tbl) return null;
-            const isVal = tbl.classList.contains("val-table");
-            const isCart = tbl.classList.contains("cart-table");
-            const isHist = tbl.classList.contains("hist-table");
-            const isProv = tbl.classList.contains("prov-tbl");
-
-            let visKey = "";
-            if (isVal) {
-                visKey = "val_" + (tbl.getAttribute("data-vt-scope") || "tab1");
-            } else if (isCart) {
-                const stKey = tbl.getAttribute("data-cart-resize-key") || "painel_b3_cart_col_widths_v1";
-                visKey = "cart_" + stKey;
-            } else if (isHist) {
-                visKey = "hist";
-            } else if (isProv) {
-                visKey = tbl.getAttribute("data-prov-key") || "prov_default";
-            } else {
-                visKey = tbl.id || tbl.getAttribute("data-cart-resize-key") || "generic_tbl";
-            }
-
-            let topTbl = tbl;
-            let botTbl = null;
-            if (isVal) {
-                if (tbl.classList.contains("val-table-bot")) {
-                    const root = tbl.closest('[data-testid="stVerticalBlock"]');
-                    topTbl = root ? (root.querySelector("table.val-table-top") || tbl) : tbl;
-                    botTbl = tbl;
-                } else if (tbl.classList.contains("val-table-top")) {
-                    const root = tbl.closest('[data-testid="stVerticalBlock"]');
-                    botTbl = root ? root.querySelector("table.val-table-bot") : null;
-                }
-            } else if (isCart) {
-                if (tbl.classList.contains("cart-table-bot")) {
-                    const root = tbl.closest('[data-testid="stVerticalBlock"]');
-                    topTbl = root ? (root.querySelector("table.cart-table-top") || tbl) : tbl;
-                    botTbl = tbl;
-                } else if (tbl.classList.contains("cart-table-top")) {
-                    const root = tbl.closest('[data-testid="stVerticalBlock"]');
-                    botTbl = root ? root.querySelector("table.cart-table-bot") : null;
-                }
-            }
-
-            return {
-                topTbl: topTbl,
-                getBotFn: function() { return botTbl; },
-                visKey: visKey,
-                isValTable: isVal
-            };
-        }
-
-        function ensureThActions(tbl) {
-            if (!tbl) return;
-            ensureColVisCss();
-            const ths = Array.from(tbl.querySelectorAll("thead tr th"));
-            if (!ths.length) return;
-            ths.forEach(function(th, idx) {
-                if (th.querySelector(".th-col-actions")) return;
-                th.style.position = "relative";
-                th.style.setProperty("padding-right", "46px", "important");
-
-                const wrap = pDoc.createElement("span");
-                wrap.className = "th-col-actions";
-
-                const hideBtn = pDoc.createElement("button");
-                hideBtn.type = "button";
-                hideBtn.className = "th-col-btn th-hide-btn";
-                hideBtn.title = "Ocultar esta coluna";
-                hideBtn.textContent = "✕";
-
-                const menuBtn = pDoc.createElement("button");
-                menuBtn.type = "button";
-                menuBtn.className = "th-col-btn th-menu-btn";
-                menuBtn.title = "Ocultar / Desocultar colunas";
-                menuBtn.textContent = "👁️";
-
-                wrap.appendChild(hideBtn);
-                wrap.appendChild(menuBtn);
-                th.appendChild(wrap);
-            });
-        }
-
         function applyColVisForPair(topTbl, botTbl, visKey, isValTable) {
             if (!topTbl) return;
             const ths = Array.from(topTbl.querySelectorAll("thead tr th"));
@@ -19327,45 +19228,41 @@ def _emitir_js_tabela_raiox():
             const hiddenSet = new Set(hiddenArr);
             const visCnt = Math.max(1, ths.length - hiddenSet.size);
 
-            let fullWidths = topTbl.__fullWidths;
-            if (!fullWidths || fullWidths.length !== ths.length) {
-                fullWidths = ths.map(function(th, i) {
-                    return Math.max(i === 0 ? 42 : 54, Math.round(th.getBoundingClientRect().width) || 90);
-                });
-                topTbl.__fullWidths = fullWidths;
-            }
-
-            const visWidths = [];
-            let visTotal = 0;
-            for (let i = 0; i < ths.length; i++) {
-                const isHid = hiddenSet.has(i);
-                if (ths[i]) ths[i].style.display = isHid ? "none" : "";
-                if (!isHid) {
-                    visWidths.push(fullWidths[i]);
-                    visTotal += fullWidths[i];
-                }
-            }
-
             [topTbl, botTbl].forEach(function(tbl) {
                 if (!tbl) return;
-                let cg = tbl.querySelector("colgroup");
-                if (!cg) {
-                    cg = pDoc.createElement("colgroup");
-                    tbl.insertBefore(cg, tbl.firstChild);
-                }
-                cg.innerHTML = "";
-                visWidths.forEach(function(w) {
-                    const col = pDoc.createElement("col");
-                    col.style.width = w + "px";
-                    cg.appendChild(col);
-                });
-                tbl.style.tableLayout = "fixed";
-                tbl.style.width = visTotal + "px";
-                tbl.style.minWidth = visTotal + "px";
-
-                const thsT = tbl.querySelectorAll("thead tr th");
-                for (let i = 0; i < ths.length; i++) {
-                    if (thsT[i]) thsT[i].style.display = hiddenSet.has(i) ? "none" : "";
+                const cols = Array.from(tbl.querySelectorAll("colgroup col"));
+                const thsT = Array.from(tbl.querySelectorAll("thead tr th"));
+                if (cols.length === ths.length) {
+                    cols.forEach(function(c, i) {
+                        if (c.style.display !== "none") {
+                            const wCur = parseFloat(c.style.width);
+                            if (wCur > 0) c.dataset.origW = String(Math.round(wCur));
+                        }
+                    });
+                    let visTotal = 0;
+                    for (let i = 0; i < ths.length; i++) {
+                        const hid = hiddenSet.has(i);
+                        const wOrig = Math.max(36, Number(cols[i].dataset.origW) || parseFloat(cols[i].style.width) || (thsT[i] ? Math.round(thsT[i].getBoundingClientRect().width) : 90) || 90);
+                        cols[i].dataset.origW = String(wOrig);
+                        cols[i].style.display = hid ? "none" : "";
+                        cols[i].style.width = hid ? "0px" : (wOrig + "px");
+                        if (thsT[i]) {
+                            thsT[i].style.display = hid ? "none" : "";
+                            if (!hid) thsT[i].style.width = wOrig + "px";
+                        }
+                        if (!hid) visTotal += wOrig;
+                    }
+                    tbl.style.width = visTotal + "px";
+                    tbl.style.minWidth = visTotal + "px";
+                    if (isValTable && cols.length >= 2) {
+                        const w0 = hiddenSet.has(0) ? 0 : Math.max(36, Number(cols[0].dataset.origW) || 42);
+                        tbl.querySelectorAll(".col-sticky-0").forEach(function(el) { el.style.left = "0px"; });
+                        tbl.querySelectorAll(".col-sticky-1").forEach(function(el) { el.style.left = w0 + "px"; });
+                    }
+                } else {
+                    for (let i = 0; i < ths.length; i++) {
+                        if (thsT[i]) thsT[i].style.display = hiddenSet.has(i) ? "none" : "";
+                    }
                 }
                 tbl.querySelectorAll("tbody tr").forEach(function(tr) {
                     if (tr.classList.contains("cart-empty-filter-row")) {
@@ -19378,30 +19275,20 @@ def _emitir_js_tabela_raiox():
                         if (td) td.style.display = hiddenSet.has(i) ? "none" : "";
                     }
                 });
-
-                if (isValTable && ths.length >= 2) {
-                    const w0 = hiddenSet.has(0) ? 0 : Math.max(36, fullWidths[0] || 42);
-                    tbl.querySelectorAll(".col-sticky-0").forEach(function(el) { el.style.left = "0px"; });
-                    tbl.querySelectorAll(".col-sticky-1").forEach(function(el) { el.style.left = w0 + "px"; });
-                }
             });
 
-            // Update badge on toolbar button
-            const wrapEl = topTbl.closest(".cart-wrap") || topTbl.closest(".val-table-wrap") || topTbl.parentElement;
-            const rootBlk = topTbl.closest('[data-testid="stVerticalBlock"]') || (wrapEl ? wrapEl.parentElement : null);
-            const visBtnEl = (rootBlk ? rootBlk.querySelector(".col-vis-btn") : null) || (wrapEl && wrapEl.parentElement ? wrapEl.parentElement.querySelector(".col-vis-btn") : null) || topTbl.__colVisBtn;
-            if (visBtnEl) {
-                updateColVisBtnState(visBtnEl, hiddenSet.size);
+            if (topTbl.__colVisBtn) {
+                updateColVisBtnState(topTbl.__colVisBtn, hiddenSet.size);
             }
         }
 
         function closeColVisPortal() {
-            const old = pDoc.querySelectorAll(".col-vis-menu-portal");
-            old.forEach(function(el) { el.remove(); });
+            const old = pDoc.querySelector(".col-vis-menu-portal");
+            if (old) old.remove();
             pWin.__colVisOpenBtn = null;
         }
 
-        function openColVisPortal(btn, topTbl, getBotFn, visKey, isValTable, targetColIdx) {
+        function openColVisPortal(btn, topTbl, getBotFn, visKey, isValTable) {
             if (pWin.__colVisOpenBtn === btn && pDoc.querySelector(".col-vis-menu-portal")) {
                 closeColVisPortal();
                 return;
@@ -19415,10 +19302,8 @@ def _emitir_js_tabela_raiox():
 
             const head = pDoc.createElement("div");
             head.className = "col-vis-menu-head";
-            const curHid = readHiddenCols(visKey, ths.length);
-            const visCnt = Math.max(1, ths.length - curHid.length);
             const tit = pDoc.createElement("span");
-            tit.textContent = "Colunas (" + visCnt + "/" + ths.length + ")";
+            tit.textContent = "Colunas da tabela";
             const showAllBtn = pDoc.createElement("button");
             showAllBtn.type = "button";
             showAllBtn.className = "col-vis-show-all";
@@ -19427,37 +19312,12 @@ def _emitir_js_tabela_raiox():
             head.appendChild(showAllBtn);
             menu.appendChild(head);
 
-            if (targetColIdx !== undefined && !curHid.includes(targetColIdx)) {
-                const targetLbl = getCleanColLabel(ths[targetColIdx], targetColIdx);
-                const qhBtn = pDoc.createElement("button");
-                qhBtn.type = "button";
-                qhBtn.className = "col-vis-quick-hide-btn";
-                qhBtn.textContent = "✕ Ocultar coluna \"" + targetLbl + "\"";
-                qhBtn.addEventListener("click", function(ev) {
-                    ev.stopPropagation();
-                    const hidArr = readHiddenCols(visKey, ths.length);
-                    const hidSet = new Set(hidArr);
-                    if (hidSet.size + 1 >= ths.length) return;
-                    hidSet.add(targetColIdx);
-                    writeHiddenCols(visKey, Array.from(hidSet).sort(function(a, b) { return a - b; }));
-                    applyColVisForPair(topTbl, getBotFn ? getBotFn() : null, visKey, isValTable);
-                    closeColVisPortal();
-                });
-                menu.appendChild(qhBtn);
-            }
-
-            const chkList = pDoc.createElement("div");
-            chkList.className = "col-vis-list";
-            menu.appendChild(chkList);
-
             const chkInputs = [];
             function syncChecks() {
                 const hidSet = new Set(readHiddenCols(visKey, ths.length));
                 chkInputs.forEach(function(item) {
                     item.chk.checked = !hidSet.has(item.idx);
                 });
-                const nVis = Math.max(1, ths.length - hidSet.size);
-                tit.textContent = "Colunas (" + nVis + "/" + ths.length + ")";
             }
 
             showAllBtn.addEventListener("click", function(ev) {
@@ -19467,19 +19327,19 @@ def _emitir_js_tabela_raiox():
                 syncChecks();
             });
 
-            const curHiddenSet = new Set(curHid);
+            const curHidden = new Set(readHiddenCols(visKey, ths.length));
             ths.forEach(function(th, idx) {
                 const lblTxt = getCleanColLabel(th, idx);
                 const row = pDoc.createElement("label");
                 row.className = "col-vis-item";
                 const chk = pDoc.createElement("input");
                 chk.type = "checkbox";
-                chk.checked = !curHiddenSet.has(idx);
+                chk.checked = !curHidden.has(idx);
                 const sp = pDoc.createElement("span");
                 sp.textContent = lblTxt;
                 row.appendChild(chk);
                 row.appendChild(sp);
-                chkList.appendChild(row);
+                menu.appendChild(row);
                 chkInputs.push({ idx: idx, chk: chk });
 
                 chk.addEventListener("change", function() {
@@ -19496,7 +19356,6 @@ def _emitir_js_tabela_raiox():
                     }
                     writeHiddenCols(visKey, Array.from(hidSet).sort(function(a, b) { return a - b; }));
                     applyColVisForPair(topTbl, getBotFn ? getBotFn() : null, visKey, isValTable);
-                    syncChecks();
                 });
             });
 
@@ -19517,86 +19376,69 @@ def _emitir_js_tabela_raiox():
             menu.style.top = Math.round(top) + "px";
         }
 
-        // Delegated global click listener on pDoc for all column visibility buttons
-        if (!pWin.__colVisDelegatedAttached) {
-            pWin.__colVisDelegatedAttached = true;
+        if (!pWin.__colVisCloseAttached) {
+            pWin.__colVisCloseAttached = true;
             pDoc.addEventListener("click", function(ev) {
-                // 1. Click on .th-hide-btn (✕ directly in column header)
-                const hideBtn = ev.target && ev.target.closest ? ev.target.closest(".th-hide-btn") : null;
-                if (hideBtn) {
+                const portal = pDoc.querySelector(".col-vis-menu-portal");
+                if (!portal) return;
+                if (ev.target && ev.target.closest && (ev.target.closest(".col-vis-menu-portal") || ev.target.closest(".col-vis-btn"))) return;
+                closeColVisPortal();
+            }, true);
+        }
+
+        function attachColVisibility(topTbl, getBotFn, btnParent, insertRef, visKey, isValTable) {
+            if (!topTbl || !btnParent) return;
+            ensureColVisCss();
+            const ths = Array.from(topTbl.querySelectorAll("thead tr th"));
+            if (!ths.length) return;
+            topTbl.__colVisKey = visKey;
+            topTbl.__colVisIsVal = !!isValTable;
+            topTbl.__colVisGetBot = getBotFn;
+
+            let visBtn = topTbl.__colVisBtn || btnParent.querySelector('.col-vis-btn[data-cv-key="' + visKey + '"]');
+            if (!visBtn) {
+                visBtn = pDoc.createElement("button");
+                visBtn.type = "button";
+                visBtn.className = "col-vis-btn";
+                visBtn.setAttribute("data-cv-key", visKey);
+                visBtn.title = "Ocultar ou desocultar colunas desta tabela";
+                visBtn.textContent = "👁️ Colunas";
+                if (insertRef && insertRef.parentElement === btnParent) {
+                    btnParent.insertBefore(visBtn, insertRef.nextSibling);
+                } else {
+                    btnParent.appendChild(visBtn);
+                }
+                visBtn.addEventListener("click", function(ev) {
                     ev.preventDefault();
                     ev.stopPropagation();
-                    const th = hideBtn.closest("th");
-                    if (!th) return;
-                    const tr = th.parentElement;
-                    const ths = Array.from(tr.querySelectorAll("th"));
-                    const idx = ths.indexOf(th);
-                    if (idx === -1) return;
-                    const tbl = th.closest("table");
-                    const meta = getTableVisMeta(tbl);
-                    if (!meta) return;
-                    const hidArr = readHiddenCols(meta.visKey, ths.length);
-                    const hidSet = new Set(hidArr);
+                    openColVisPortal(visBtn, topTbl, getBotFn, visKey, isValTable);
+                });
+            }
+            topTbl.__colVisBtn = visBtn;
+
+            ths.forEach(function(th, idx) {
+                if (th.querySelector(".col-hide-btn")) return;
+                if (getComputedStyle(th).position === "static") {
+                    th.style.position = "relative";
+                }
+                const hb = pDoc.createElement("button");
+                hb.type = "button";
+                hb.className = "col-hide-btn";
+                hb.title = "Ocultar esta coluna (para reexibir, clique em 👁️ Colunas)";
+                hb.textContent = "✕";
+                hb.addEventListener("click", function(ev) {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    const hidSet = new Set(readHiddenCols(visKey, ths.length));
                     if (hidSet.size + 1 >= ths.length) return;
                     hidSet.add(idx);
-                    writeHiddenCols(meta.visKey, Array.from(hidSet).sort(function(a, b) { return a - b; }));
-                    applyColVisForPair(meta.topTbl, meta.getBotFn(), meta.visKey, meta.isValTable);
-                    return;
-                }
-
-                // 2. Click on .th-menu-btn (👁️ directly in column header)
-                const menuBtn = ev.target && ev.target.closest ? ev.target.closest(".th-menu-btn") : null;
-                if (menuBtn) {
-                    ev.preventDefault();
-                    ev.stopPropagation();
-                    const th = menuBtn.closest("th");
-                    if (!th) return;
-                    const tr = th.parentElement;
-                    const ths = Array.from(tr.querySelectorAll("th"));
-                    const idx = ths.indexOf(th);
-                    const tbl = th.closest("table");
-                    const meta = getTableVisMeta(tbl);
-                    if (!meta) return;
-                    openColVisPortal(menuBtn, meta.topTbl, meta.getBotFn, meta.visKey, meta.isValTable, idx);
-                    return;
-                }
-
-                // 3. Click on .col-vis-btn (👁️ Colunas in toolbar or mini-bar)
-                const colVisBtn = ev.target && ev.target.closest ? ev.target.closest(".col-vis-btn") : null;
-                if (colVisBtn) {
-                    ev.preventDefault();
-                    ev.stopPropagation();
-                    const tb = colVisBtn.closest(".cart-toolbar") || colVisBtn.closest(".val-table-mini-bar") || colVisBtn.closest(".hist-mini-bar") || colVisBtn.closest(".col-vis-generic-bar");
-                    let tbl = null;
-                    if (tb) {
-                        tbl = tb.parentElement.querySelector("table.val-table-top") || tb.parentElement.querySelector("table.cart-table-top") || tb.parentElement.querySelector("table.val-table") || tb.parentElement.querySelector("table.cart-table") || tb.parentElement.querySelector("table.hist-table") || tb.parentElement.querySelector("table.prov-tbl") || tb.parentElement.querySelector("table");
-                    }
-                    if (!tbl) {
-                        const blk = colVisBtn.closest('[data-testid="stVerticalBlock"]') || colVisBtn.closest('.element-container');
-                        if (blk) tbl = blk.querySelector("table");
-                    }
-                    if (!tbl) return;
-                    const meta = getTableVisMeta(tbl);
-                    if (!meta) return;
-                    openColVisPortal(colVisBtn, meta.topTbl, meta.getBotFn, meta.visKey, meta.isValTable);
-                    return;
-                }
-
-                // 4. Click outside portal -> close portal
-                const portal = pDoc.querySelector(".col-vis-menu-portal");
-                if (portal) {
-                    if (ev.target && ev.target.closest && (
-                        ev.target.closest(".col-vis-menu-portal") ||
-                        ev.target.closest(".col-vis-btn") ||
-                        ev.target.closest(".th-col-btn")
-                    )) return;
-                    closeColVisPortal();
-                }
-            }, true);
-
-            pDoc.addEventListener("keydown", function(ev) {
-                if (ev.key === "Escape") closeColVisPortal();
+                    writeHiddenCols(visKey, Array.from(hidSet).sort(function(a, b) { return a - b; }));
+                    applyColVisForPair(topTbl, getBotFn ? getBotFn() : null, visKey, isValTable);
+                });
+                th.appendChild(hb);
             });
+
+            applyColVisForPair(topTbl, getBotFn ? getBotFn() : null, visKey, isValTable);
         }
 
         function applyColgroupToTable(tbl, widthsArr, totW) {
@@ -19925,10 +19767,6 @@ def _emitir_js_tabela_raiox():
                 : (rootBlk ? rootBlk.querySelector(".cart-toolbar") : null);
             const fitBtnRef = tbEl ? tbEl.querySelector('button[data-role="fit"]') : null;
             const getBotCartFn = function() { return findCartSplitPair(tbl); };
-            const btnParent = tbEl ? (fitBtnRef ? fitBtnRef.parentElement : tbEl) : (wrapEl ? wrapEl.parentElement : tbl.parentElement);
-
-            ensureThActions(tbl);
-            applyColVisForPair(tbl, botTbl, visKey, false);
 
             if (tbl.dataset.resizeReady === "2") {
                 if (botTbl && botTbl.dataset.resizeReady !== "2") {
@@ -19939,6 +19777,9 @@ def _emitir_js_tabela_raiox():
                     const totT = wT.reduce(function(a, b) { return a + b; }, 0);
                     applyColgroupToTable(botTbl, wT, totT);
                     botTbl.dataset.resizeReady = "2";
+                }
+                if (tbEl) {
+                    attachColVisibility(tbl, getBotCartFn, fitBtnRef ? fitBtnRef.parentElement : tbEl, fitBtnRef, visKey, false);
                 }
                 return;
             }
@@ -20667,6 +20508,7 @@ def _emitir_js_tabela_raiox():
         }
 
         function initGenericTablesColVis() {
+>>>>>>
             pDoc.querySelectorAll("table.val-table:not(.val-table-top):not(.val-table-bot)").forEach(function(vtbl, i) {
                 if (vtbl.offsetParent === null || vtbl.closest(".val-table-wrap")) return;
                 const wrap = vtbl.parentElement;
@@ -20709,19 +20551,6 @@ def _emitir_js_tabela_raiox():
                 initHistTable(htbl);
             });
             initGenericTablesColVis();
-
-            // Garantir botoes em cada th e sincronizar visibilidade em todas as tabelas
-            pDoc.querySelectorAll("table").forEach(function(tbl) {
-                if (tbl.closest(".tv-measure-card") || tbl.closest(".col-vis-menu-portal")) return;
-                const ths = tbl.querySelectorAll("thead tr th");
-                if (ths.length >= 2) {
-                    ensureThActions(tbl);
-                    const meta = getTableVisMeta(tbl);
-                    if (meta) {
-                        applyColVisForPair(meta.topTbl, meta.getBotFn(), meta.visKey, meta.isValTable);
-                    }
-                }
-            });
         };
 
         pWin.__initValTableResize();
@@ -26253,7 +26082,7 @@ with tab3:
                 "details.cart-sec-card:not([open]) .cart-sec-chev{transform:rotate(180deg);}"
                 ".cart-wrap{width:100%;overflow-x:auto;overflow-y:hidden;margin:0;}"
                 ".cart-table{width:100%;border-collapse:collapse;font-size:13px;line-height:1.4;margin:0;}"
-                ".cart-table th{position:relative!important;user-select:none;background-color:rgba(128,128,128,0.15);text-align:left;padding:9px 48px 9px 10px!important;border-bottom:1px solid rgba(148,163,184,0.28);border-right:1px solid rgba(128,128,128,0.22);font-weight:600;font-size:12px;overflow:hidden;text-overflow:ellipsis;}"
+                ".cart-table th{position:relative;user-select:none;background-color:rgba(128,128,128,0.15);text-align:left;padding:9px 10px;border-bottom:1px solid rgba(148,163,184,0.28);border-right:1px solid rgba(128,128,128,0.22);font-weight:600;font-size:12px;overflow:hidden;text-overflow:ellipsis;}"
                 ".cart-table td{padding:9px 10px;border-bottom:1px solid rgba(128,128,128,0.18);border-right:1px solid rgba(128,128,128,0.12);vertical-align:middle;overflow-wrap:break-word;}"
                 ".cart-table tbody tr:last-child td{border-bottom:none;}"
                 ".cart-table tr:hover td{background-color:rgba(128,128,128,0.08);}"
@@ -26558,7 +26387,6 @@ with tab3:
                     f"<button type='button' class='cart-tb-dir' data-role='dir' data-dir='{def_dir}' title='Alternar direção da ordenação'>↓ Maior → Menor</button>"
                     "<button type='button' class='cart-tb-reset' data-role='reset' title='Limpar filtros e voltar à ordenação padrão'>↺ Limpar</button>"
                     "<button type='button' class='cart-tb-fit' data-role='fit' title='Ajustar automaticamente todas as colunas ao conteúdo (equivalente ao duplo clique em cada coluna)'>↔️ Ajustar colunas</button>"
-                    "<button type='button' class='col-vis-btn' data-role='colvis' title='Ocultar ou desocultar colunas desta tabela'>👁️ Colunas</button>"
                     f"{extra_btn_html}"
                     "<span class='cart-tb-count' data-role='count'></span>"
                     "</div>"

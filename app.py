@@ -26085,13 +26085,13 @@ with tab3:
                 "div[data-testid='stElementContainer']:has(input[aria-label='cart_raiox_bridge_input']),"
                 "div.element-container:has(input[aria-label='cart_raiox_bridge_input']),"
                 "div[data-testid='stElementContainer']:has(input[aria-label='cart_rank_bridge_input']),"
-                "div.element-container:has(input[aria-label='cart_rank_bridge_input']){"
+                "div.element-container:has(input[aria-label='cart_rank_bridge_input']),"
+                "div[data-testid='stElementContainer']:has(input[aria-label='cart_cdb_pct_bridge_input']),"
+                "div.element-container:has(input[aria-label='cart_cdb_pct_bridge_input']){"
                 "position:fixed!important;left:-9999px!important;top:0!important;width:1px!important;height:1px!important;"
                 "opacity:0!important;pointer-events:none!important;overflow:hidden!important;margin:0!important;padding:0!important;}"
                 "div[data-testid='stElementContainer']:has(.cart-acoes-card-host),"
                 "div.element-container:has(.cart-acoes-card-host),"
-                "div[data-testid='stElementContainer']:has(.cart-cdb-bar-host),"
-                "div.element-container:has(.cart-cdb-bar-host),"
                 "div[data-testid='stElementContainer']:has(.cart-rx-hdr-host),"
                 "div.element-container:has(.cart-rx-hdr-host),"
                 "div[data-testid='stElementContainer']:has(#cart-raiox-anchor),"
@@ -26102,27 +26102,15 @@ with tab3:
                 "div[data-testid='stAppViewContainer'] div[role='tabpanel'] div[data-testid='stVerticalBlock']:has(.cart-acoes-card-host):not(:has(details.cart-sec-card)) > div[data-testid='stElementContainer'],"
                 "div[data-testid='stAppViewContainer'] div[role='tabpanel'] div[data-testid='stVerticalBlock']:has(.cart-acoes-card-host):not(:has(details.cart-sec-card)) > div.element-container{"
                 "margin:0!important;padding:0!important;}"
-                "div[data-testid='stHorizontalBlock']:has(.cart-cdb-bar-host){"
-                "background:rgba(15,23,42,0.62)!important;border-bottom:1px solid rgba(148,163,184,0.16)!important;"
-                "padding:8px 14px!important;margin:0!important;gap:14px!important;align-items:center!important;}"
-                "div[data-testid='stHorizontalBlock']:has(.cart-cdb-bar-host) [data-testid='stNumberInput']{margin-bottom:0!important;}"
-                "div[data-testid='stHorizontalBlock']:has(.cart-cdb-bar-host) [data-testid='stNumberInput'] label{margin-bottom:2px!important;}"
-                "div[data-testid='stHorizontalBlock']:has(.cart-cdb-bar-host) [data-testid='stNumberInput'] label p{font-size:11.5px!important;color:#94a3b8!important;font-weight:600!important;}"
-                "div[data-testid='stHorizontalBlock']:has(.cart-cdb-bar-host) [data-testid='stNumberInput'] div[data-baseweb='input']{height:34px!important;min-height:34px!important;background:#111827!important;border:1px solid rgba(59,130,246,0.40)!important;border-radius:7px!important;}"
-                "div[data-testid='stHorizontalBlock']:has(.cart-cdb-bar-host) [data-testid='stMarkdownContainer']{margin-bottom:0!important;}"
-                "div[data-testid='stVerticalBlock']:has(.cart-acoes-card-host).cart-acoes-collapsed > div[data-testid='stHorizontalBlock']:has(.cart-cdb-bar-host),"
-                "div[data-testid='stVerticalBlock']:has(.cart-acoes-card-host).cart-acoes-collapsed > div[data-testid='stElementContainer']:has(.cart-toolbar),"
-                "div[data-testid='stVerticalBlock']:has(.cart-acoes-card-host).cart-acoes-collapsed > div[data-testid='stElementContainer']:has(.cart-wrap),"
-                "div[data-testid='stVerticalBlock']:has(.cart-acoes-card-host).cart-acoes-collapsed > div[data-testid='stVerticalBlock']:has(#cart-raiox-anchor){display:none!important;}"
-                "div[data-testid='stVerticalBlock']:has(.cart-acoes-card-host).cart-acoes-collapsed .cart-acoes-summary{border-bottom:none!important;}"
-                "div[data-testid='stVerticalBlock']:has(.cart-acoes-card-host).cart-acoes-collapsed .cart-sec-chev{transform:rotate(180deg)!important;}"
                 "div[data-testid='stVerticalBlockBorderWrapper']:has(> div[data-testid='stVerticalBlock'] > div[data-testid='stElementContainer']:only-child details.cart-sec-card){"
                 "border:none!important;padding:0!important;background:transparent!important;box-shadow:none!important;}"
                 "div[data-testid='stMarkdownContainer']:has(> details.cart-sec-card){margin:0!important;padding:0!important;}"
                 "details.cart-sec-card>summary.cart-sec-summary{margin:0!important;}"
-                ".cart-sec-summary.cart-acoes-summary{cursor:pointer;user-select:none;padding:13px 18px;background:linear-gradient(90deg,rgba(255,255,255,0.04) 0%,rgba(15,23,42,0.50) 100%);"
+                ".cart-sec-summary.cart-acoes-summary{padding:13px 18px;background:linear-gradient(90deg,rgba(255,255,255,0.04) 0%,rgba(15,23,42,0.50) 100%);"
                 "border-bottom:1px solid rgba(148,163,184,0.22);display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;}"
-                ".cart-sec-summary.cart-acoes-summary:hover{background:linear-gradient(90deg,rgba(255,255,255,0.065) 0%,rgba(30,41,59,0.58) 100%);}"
+                ".cart-cdb-apply-btn{background:rgba(59,130,246,0.18);color:#93c5fd;border:1px solid rgba(59,130,246,0.42);"
+                "border-radius:6px;padding:0 7px;height:32px;font-size:11.5px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;transition:all 0.15s ease;}"
+                ".cart-cdb-apply-btn:hover{background:rgba(59,130,246,0.38);color:#ffffff;border-color:#60a5fa;}"
                 ".cart-table tbody tr.cart-raiox-row{cursor:pointer;}"
                 ".cart-table tbody tr.cart-raiox-active td{background-color:rgba(59,130,246,0.16)!important;border-bottom-color:rgba(59,130,246,0.45)!important;}"
                 ".cart-toolbar{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:10px 14px;"
@@ -26415,6 +26403,19 @@ with tab3:
                 if "cart_acoes_cdb_pct" not in st.session_state:
                     st.session_state["cart_acoes_cdb_pct"] = 100.0
 
+                def _ao_mudar_cdb_pct_cart():
+                    raw_cp = st.session_state.get("cart_cdb_pct_bridge", "").strip()
+                    st.session_state["cart_cdb_pct_bridge"] = ""
+                    if not raw_cp:
+                        return
+                    val_s = raw_cp.split("|", 1)[0].strip().replace(",", ".")
+                    try:
+                        v_f = float(val_s)
+                        if math.isfinite(v_f):
+                            st.session_state["cart_acoes_cdb_pct"] = max(1.0, min(500.0, round(v_f, 2)))
+                    except ValueError:
+                        pass
+
                 st.text_input(
                     "cart_raiox_bridge_input",
                     key="cart_raiox_bridge",
@@ -26426,6 +26427,12 @@ with tab3:
                     key="cart_rank_bridge",
                     label_visibility="collapsed",
                     on_change=_ao_clicar_rank_cart,
+                )
+                st.text_input(
+                    "cart_cdb_pct_bridge_input",
+                    key="cart_cdb_pct_bridge",
+                    label_visibility="collapsed",
+                    on_change=_ao_mudar_cdb_pct_cart,
                 )
                 if st.session_state.pop("_abrir_modal_rankear_cart", False):
                     modal_confirmar_rankear([x["ticker"] for x in itens_acoes], mesclar=True)
@@ -26574,8 +26581,8 @@ with tab3:
                         f"<div>🏦 Se em CDB {pct_cdb_br}% CDI: "
                         f"Bruto <strong style='color:#fbbf24;'>R$ {fmt_num(tot_cdb_bru_ac)}</strong> <span style='opacity:0.78;'>({cdb_var_b_tot:+.1f}%)</span> · "
                         f"Líq. <strong style='color:#60a5fa;'>R$ {fmt_num(tot_cdb_liq_ac)}</strong> <span style='opacity:0.78;'>({cdb_var_l_tot:+.1f}%)</span></div>"
-                        f"<div>c/ prov.: Líq. <strong style='color:{c_com_l};'>{t_com_l}</strong> · Bruto <strong style='color:{c_com_b};'>{t_com_b}</strong></div>"
-                        f"<div>s/ prov.: Líq. <strong style='color:{c_sem_l};'>{t_sem_l}</strong> · Bruto <strong style='color:{c_sem_b};'>{t_sem_b}</strong></div>"
+                        f"<div>c/ prov.: Bruto <strong style='color:{c_com_b};'>{t_com_b}</strong> · Líq. <strong style='color:{c_com_l};'>{t_com_l}</strong></div>"
+                        f"<div>s/ prov.: Bruto <strong style='color:{c_sem_b};'>{t_sem_b}</strong> · Líq. <strong style='color:{c_sem_l};'>{t_sem_l}</strong></div>"
                         "</div>"
                     )
 
@@ -26674,8 +26681,8 @@ with tab3:
                             f"<td title='{dica_cdb_cell}'>"
                             f"Bruto: <strong>R$ {fmt_num(cdb_bru_r)}</strong> <small style='color:{_cor_sinal_cart(cdb_r['ganho_bruto'])}; font-weight:600;'>({cdb_r['rent_bruto_pct']:+.2f}%)</small>"
                             f"<br>Líquido: <strong>R$ {fmt_num(cdb_liq_r)}</strong> <small style='color:{_cor_sinal_cart(cdb_r['ganho_liquido'])}; font-weight:600;'>({cdb_r['rent_liquido_pct']:+.2f}%)</small>"
-                            f"<br><small><b>c/ prov.:</b> Líq. <span style='color:{cr_com_l}; font-weight:600;'>{tx_com_l}</span> | Br. <span style='color:{cr_com_b}; font-weight:600;'>{tx_com_b}</span></small>"
-                            f"<br><small><b>s/ prov.:</b> Líq. <span style='color:{cr_sem_l}; font-weight:600;'>{tx_sem_l}</span> | Br. <span style='color:{cr_sem_b}; font-weight:600;'>{tx_sem_b}</span></small>"
+                            f"<br><small><b>c/ prov.:</b> Br. <span style='color:{cr_com_b}; font-weight:600;'>{tx_com_b}</span> | Líq. <span style='color:{cr_com_l}; font-weight:600;'>{tx_com_l}</span></small>"
+                            f"<br><small><b>s/ prov.:</b> Br. <span style='color:{cr_sem_b}; font-weight:600;'>{tx_sem_b}</span> | Líq. <span style='color:{cr_sem_l}; font-weight:600;'>{tx_sem_l}</span></small>"
                             "</td>"
                         )
 
@@ -26740,12 +26747,12 @@ with tab3:
                             f"<tr class='{cls_rx_c}' data-cart-raiox-ticker='{html.escape(r['ticker'], quote=True)}' {attrs_c}>"
                             f"<td><div style='display:flex; align-items:center; gap:10px;'>{logo_c}<div style='min-width:0;'><span style='color:#60a5fa; font-weight:700;'>{html.escape(r['ticker'])}</span>{estrela_c}<br><small style='opacity:0.88;'>{nome_esc_c}</small>{setor_badge_c}</div></div></td>"
                             f"<td>Qtd: <strong>{_fmt_qtd_cart(r['qtd'])}</strong><br>PM: {_html_pm(r['pm'], cot)}<br>Atual: <strong>R$ {fmt_num(cot)}</strong></td>"
-                            f"<td>Investido: <strong>R$ {fmt_num(r['inv'])}</strong>"
-                            f"<br>Bruto: <strong>R$ {fmt_num(r['saldo_bruto'])}</strong>"
-                            f"<br>Líquido: <strong>R$ {fmt_num(r['saldo_liq'])}</strong>{ir_badge_c}"
-                            f"<br>Dif. bruta: <span style='color:{_cor_sinal_cart(r['ganho_bruto'])}; font-weight:600;'>{_brl_dif_cart(r['ganho_bruto'])}</span> ({_fmt_pct_sinal_cart(r['var_bruto_pct'], 2)})"
-                            f"<br>Dif. líq.: <span style='color:{_cor_sinal_cart(r['ganho_liq'])}; font-weight:600;'>{_brl_dif_cart(r['ganho_liq'])}</span> ({_fmt_pct_sinal_cart(r['var_liq_pct'], 2)})"
-                            f"<br><small>Peso: {fmt_num(pct_cart, 1)}% | Rent. bruta: {_fmt_pct_sinal_cart(r['rent_bruto_pct'], 2)} | Rent. líq.: {_fmt_pct_sinal_cart(r['rent_liq_pct'], 2)}</small></td>"
+                            f"<td><div>Investido: <strong>R$ {fmt_num(r['inv'])}</strong></div>"
+                            f"<div>Bruto: <strong>R$ {fmt_num(r['saldo_bruto'])}</strong></div>"
+                            f"<div style='padding-left:12px; border-left:2px solid rgba(148,163,184,0.28); margin-left:3px; font-size:12px;'>Dif. bruta: <span style='color:{_cor_sinal_cart(r['ganho_bruto'])}; font-weight:600;'>{_brl_dif_cart(r['ganho_bruto'])}</span> ({_fmt_pct_sinal_cart(r['var_bruto_pct'], 2)})</div>"
+                            f"<div>Líquido: <strong>R$ {fmt_num(r['saldo_liq'])}</strong>{ir_badge_c}</div>"
+                            f"<div style='padding-left:12px; border-left:2px solid rgba(148,163,184,0.28); margin-left:3px; font-size:12px;'>Dif. líq.: <span style='color:{_cor_sinal_cart(r['ganho_liq'])}; font-weight:600;'>{_brl_dif_cart(r['ganho_liq'])}</span> ({_fmt_pct_sinal_cart(r['var_liq_pct'], 2)})</div>"
+                            f"<div><small>Peso: {fmt_num(pct_cart, 1)}% | Rent. bruta: {_fmt_pct_sinal_cart(r['rent_bruto_pct'], 2)} | Rent. líq.: {_fmt_pct_sinal_cart(r['rent_liq_pct'], 2)}</small></div></td>"
                             f"{cdb_cell_html}"
                             f"<td>Dia: {var_dia_cell_c}<br>P/L: {_cel_num(pl_v, colorir=False)} | P/VP: {pvp_html}<br>ROE: {_cel_num(roe_v, 1, sufixo='%', colorir=False)} | DY: {_cel_num(dy_v, 2, sufixo='%', colorir=False)}{rank_cell_c}</td>"
                             f"<td>LPA: {_cel_num(lpa_v, 2, 'R$ ', colorir=False)} | VPA: {_cel_num(vpa_v, 2, 'R$ ', colorir=False)}<br>12m: {_cel_num(dpa12_v, 2, 'R$ ', colorir=False)} | 6a: {_cel_num(r.get('dpa_med_6a'), 2, 'R$ ', colorir=False)}<br>Proj: {_cel_num(r.get('dpa_proj'), 2, 'R$ ', colorir=False)}</td>"
@@ -26784,6 +26791,16 @@ with tab3:
                     cart_rk_btn_html = (
                         f"<button type='button' class='{cart_rk_cls}' data-rank-scope='cart' "
                         f"style='height:32px; padding:0 11px; font-size:12px;' title='{html.escape(cart_rk_tit, quote=True)}'>{cart_rk_lbl}</button>"
+                    )
+                    cdb_pct_inp_html = (
+                        "<div class='cart-tb-field' title='Informe o % do CDI (ex: 100, 110, 120) para simular na série histórica do DI (BCB). Pressione Enter, saia do campo ou clique em ✓.'>"
+                        "<span>🏦 CDB (% CDI)</span>"
+                        "<span style='display:inline-flex;align-items:center;gap:4px;'>"
+                        f"<input type='text' inputmode='decimal' autocomplete='off' class='cart-tb-input cart-cdb-pct-input' data-role='cdb-pct' data-cur-pct='{pct_cdb_acoes:.2f}' value='{html.escape(pct_cdb_br, quote=True)}' style='min-width:68px;width:74px;text-align:right;' />"
+                        "<span style='font-size:12px;color:#94a3b8;font-weight:600;'>%</span>"
+                        "<button type='button' class='cart-cdb-apply-btn' data-role='cdb-apply' title='Aplicar % do CDI'>✓</button>"
+                        "</span>"
+                        "</div>"
                     )
                     tb_acoes = _html_toolbar_cart(
                         "acoes",
@@ -26842,6 +26859,7 @@ with tab3:
                         def_sort="saldo",
                         def_dir="desc",
                         extra_btn_html=cart_rk_btn_html,
+                        extra_left_html=cdb_pct_inp_html,
                     )
                 else:
                     thead_ac_html = ""
@@ -26849,7 +26867,60 @@ with tab3:
                     tb_acoes = ""
                     corpo_rv_html = _aviso_vazio("Nenhuma ação na carteira. Use <b>➕ Adicionar Lançamento</b> e escolha <b>Ações</b>.")
 
-                if not itens_acoes_exib:
+                if idx_split_c is not None:
+                    _card_ac_full = html_card_secao_carteira(
+                        "S", "background:rgba(245,158,11,0.14); border:1.5px solid rgba(245,158,11,0.55); color:#fbbf24;",
+                        "Ações", "Ativos", rs_ac["n"], "Valor total", rs_ac["saldo"], rs_ac["var"], rs_ac["rent"], rs_ac["pct"], "",
+                        investido=rs_ac["inv"], modo_liquido=descontar_ir_cart, bl=rs_ac["bl"],
+                        extra_centro_html=cdb_hdr_ac_html,
+                    )
+                    _hdr_ac_split = re.sub(
+                        r"^<details\b[^>]*><summary class='cart-sec-summary'[^>]*>(.*?)</summary></details>$",
+                        r"<div class='cart-sec-summary cart-acoes-summary'>\1</div>",
+                        _card_ac_full,
+                        flags=re.DOTALL,
+                    )
+                    item_rx_c = itens_acoes_exib[idx_split_c]
+                    _rk_rx_info = mapa_rk_tab_pos.get(cart_rx_tk) or mapa_rk_cart_fb.get(cart_rx_tk)
+                    _pos_rk_m = _rk_rx_info[0] if _rk_rx_info else next((r.get("pos_ranking") for r in resultados if r["ticker"] == cart_rx_tk and r.get("pos_ranking")), None)
+                    if _pos_rk_m and not item_rx_c.get("pos_ranking"):
+                        item_rx_c = {**item_rx_c, "pos_ranking": _pos_rk_m}
+                    _rows_top_c = ''.join(rows_c[:idx_split_c + 1])
+                    _rows_bot_c = ''.join(rows_c[idx_split_c + 1:])
+                    _bot_disp_css = "" if _rows_bot_c else " style='display:none;'"
+
+                    with st.container():
+                        st.markdown("<span class='cart-acoes-card-host' style='display:none;'></span>", unsafe_allow_html=True)
+                        st.markdown(
+                            f"{_hdr_ac_split}{tb_acoes}"
+                            f"<div class='cart-wrap cart-wrap-top'><table class='cart-table cart-table-top' data-cart-resize-key='painel_b3_cart_rv_col_widths_v3'>{thead_ac_html}<tbody>{_rows_top_c}{empty_ac_html}</tbody></table></div>",
+                            unsafe_allow_html=True,
+                        )
+                        with st.container():
+                            st.markdown(
+                                f"<div id='cart-raiox-anchor' data-ticker='{html.escape(cart_rx_tk, quote=True)}'></div>"
+                                "<span class='raiox-indent-host' style='display:none;'></span>",
+                                unsafe_allow_html=True,
+                            )
+                            render_grafico_e_tabela_ativo(
+                                cart_rx_tk,
+                                item_rx_c.get("nome", cart_rx_tk),
+                                base_ativo=item_rx_c,
+                                key_prefix="cart_rx",
+                                modo_score_chave=chave_score_ativo,
+                                mostrar_cabecalho=False,
+                                expandir_padrao=False,
+                            )
+                        st.markdown(
+                            f"<div class='cart-wrap cart-wrap-bot'{_bot_disp_css}><table class='cart-table cart-table-bot' data-cart-resize-key='painel_b3_cart_rv_col_widths_v3'><tbody>{_rows_bot_c}</tbody></table></div>",
+                            unsafe_allow_html=True,
+                        )
+                else:
+                    if itens_acoes_exib:
+                        corpo_rv_html = (
+                            f"{tb_acoes}"
+                            f"<div class='cart-wrap'><table class='cart-table' data-cart-resize-key='painel_b3_cart_rv_col_widths_v3'>{thead_ac_html}<tbody>{''.join(rows_c)}{empty_ac_html}</tbody></table></div>"
+                        )
                     st.markdown(
                         html_card_secao_carteira(
                             "S", "background:rgba(245,158,11,0.14); border:1.5px solid rgba(245,158,11,0.55); color:#fbbf24;",
@@ -26859,85 +26930,6 @@ with tab3:
                         ),
                         unsafe_allow_html=True,
                     )
-                else:
-                    _card_ac_full = html_card_secao_carteira(
-                        "S", "background:rgba(245,158,11,0.14); border:1.5px solid rgba(245,158,11,0.55); color:#fbbf24;",
-                        "Ações", "Ativos", rs_ac["n"], "Valor total", rs_ac["saldo"], rs_ac["var"], rs_ac["rent"], rs_ac["pct"], "",
-                        investido=rs_ac["inv"], modo_liquido=descontar_ir_cart, bl=rs_ac["bl"],
-                        extra_centro_html=cdb_hdr_ac_html,
-                    )
-                    _hdr_ac_split = re.sub(
-                        r"^<details\b[^>]*><summary class='cart-sec-summary'[^>]*>(.*?)</summary></details>$",
-                        r"<div class='cart-sec-summary cart-acoes-summary' title='Clique para minimizar ou maximizar'>\1</div>",
-                        _card_ac_full,
-                        flags=re.DOTALL,
-                    )
-                    cdi_ref_lbl = f"CDI atual (BCB): <strong>{fmt_num(cdi_aa, 2)}% a.a.</strong>" if cdi_aa else "CDI: série histórica BCB"
-
-                    with st.container():
-                        st.markdown("<span class='cart-acoes-card-host' style='display:none;'></span>", unsafe_allow_html=True)
-                        st.markdown(_hdr_ac_split, unsafe_allow_html=True)
-                        c_cdb_in, c_cdb_info = st.columns([0.95, 3.25], vertical_alignment="center")
-                        with c_cdb_in:
-                            st.markdown("<span class='cart-cdb-bar-host' style='display:none;'></span>", unsafe_allow_html=True)
-                            st.number_input(
-                                "🏦 Simulação CDB (% do CDI):",
-                                min_value=1.0,
-                                max_value=500.0,
-                                step=5.0,
-                                format="%.1f",
-                                key="cart_acoes_cdb_pct",
-                                help="Informe o percentual do CDI (ex.: 100, 110, 120) para simular quanto teria rendido se cada compra tivesse sido aplicada nesse CDB na série histórica do DI (BCB).",
-                            )
-                        with c_cdb_info:
-                            st.markdown(
-                                f"<div style='font-size:12px; color:#94a3b8; line-height:1.35;'>"
-                                f"📈 {cdi_ref_lbl} · Simulando cada aporte em CDB a <strong style='color:#60a5fa;'>{pct_cdb_br}% do CDI</strong> "
-                                f"pela série histórica diária do BCB (com IOF &lt; 30d e IR regressivo 22,5%–15% por data de compra)."
-                                "</div>",
-                                unsafe_allow_html=True,
-                            )
-
-                        if idx_split_c is not None:
-                            item_rx_c = itens_acoes_exib[idx_split_c]
-                            _rk_rx_info = mapa_rk_tab_pos.get(cart_rx_tk) or mapa_rk_cart_fb.get(cart_rx_tk)
-                            _pos_rk_m = _rk_rx_info[0] if _rk_rx_info else next((r.get("pos_ranking") for r in resultados if r["ticker"] == cart_rx_tk and r.get("pos_ranking")), None)
-                            if _pos_rk_m and not item_rx_c.get("pos_ranking"):
-                                item_rx_c = {**item_rx_c, "pos_ranking": _pos_rk_m}
-                            _rows_top_c = ''.join(rows_c[:idx_split_c + 1])
-                            _rows_bot_c = ''.join(rows_c[idx_split_c + 1:])
-                            _bot_disp_css = "" if _rows_bot_c else " style='display:none;'"
-
-                            st.markdown(
-                                f"{tb_acoes}"
-                                f"<div class='cart-wrap cart-wrap-top'><table class='cart-table cart-table-top' data-cart-resize-key='painel_b3_cart_rv_col_widths_v3'>{thead_ac_html}<tbody>{_rows_top_c}{empty_ac_html}</tbody></table></div>",
-                                unsafe_allow_html=True,
-                            )
-                            with st.container():
-                                st.markdown(
-                                    f"<div id='cart-raiox-anchor' data-ticker='{html.escape(cart_rx_tk, quote=True)}'></div>"
-                                    "<span class='raiox-indent-host' style='display:none;'></span>",
-                                    unsafe_allow_html=True,
-                                )
-                                render_grafico_e_tabela_ativo(
-                                    cart_rx_tk,
-                                    item_rx_c.get("nome", cart_rx_tk),
-                                    base_ativo=item_rx_c,
-                                    key_prefix="cart_rx",
-                                    modo_score_chave=chave_score_ativo,
-                                    mostrar_cabecalho=False,
-                                    expandir_padrao=False,
-                                )
-                            st.markdown(
-                                f"<div class='cart-wrap cart-wrap-bot'{_bot_disp_css}><table class='cart-table cart-table-bot' data-cart-resize-key='painel_b3_cart_rv_col_widths_v3'><tbody>{_rows_bot_c}</tbody></table></div>",
-                                unsafe_allow_html=True,
-                            )
-                        else:
-                            st.markdown(
-                                f"{tb_acoes}"
-                                f"<div class='cart-wrap'><table class='cart-table' data-cart-resize-key='painel_b3_cart_rv_col_widths_v3'>{thead_ac_html}<tbody>{''.join(rows_c)}{empty_ac_html}</tbody></table></div>",
-                                unsafe_allow_html=True,
-                            )
 
             _render_cart_acoes_raiox()
 
@@ -26986,12 +26978,12 @@ with tab3:
                     f"<span style='color:{cor_c}; font-weight:700;'>{html.escape(t_exib)}</span>{nome_sub}"
                     f"<br><small style='opacity:0.72;'>{emoji_c} {html.escape(r['classe'])}</small></div></div></td>"
                     f"<td>Qtd: <strong>{_fmt_qtd_cart(r['qtd'])}</strong><br>PM: {_html_pm(r['pm'], cot)}<br>Atual: <strong>R$ {fmt_num(cot)}</strong></td>"
-                    f"<td>Investido: <strong>R$ {fmt_num(r['inv'])}</strong>"
-                    f"<br>Bruto: <strong>R$ {fmt_num(r['saldo_bruto'])}</strong>"
-                    f"<br>Líquido: <strong>R$ {fmt_num(r['saldo_liq'])}</strong>{ir_badge_l}"
-                    f"<br>Dif. bruta: <span style='color:{_cor_sinal_cart(r['ganho_bruto'])}; font-weight:600;'>{_brl_dif_cart(r['ganho_bruto'])}</span> ({_fmt_pct_sinal_cart(r['var_bruto_pct'], 2)})"
-                    f"<br>Dif. líq.: <span style='color:{_cor_sinal_cart(r['ganho_liq'])}; font-weight:600;'>{_brl_dif_cart(r['ganho_liq'])}</span> ({_fmt_pct_sinal_cart(r['var_liq_pct'], 2)})"
-                    f"<br><small>Peso: {fmt_num(pct_l, 1)}% | Rent. bruta: {_fmt_pct_sinal_cart(r['rent_bruto_pct'], 2)} | Rent. líq.: {_fmt_pct_sinal_cart(r['rent_liq_pct'], 2)}</small></td>"
+                    f"<td><div>Investido: <strong>R$ {fmt_num(r['inv'])}</strong></div>"
+                    f"<div>Bruto: <strong>R$ {fmt_num(r['saldo_bruto'])}</strong></div>"
+                    f"<div style='padding-left:12px; border-left:2px solid rgba(148,163,184,0.28); margin-left:3px; font-size:12px;'>Dif. bruta: <span style='color:{_cor_sinal_cart(r['ganho_bruto'])}; font-weight:600;'>{_brl_dif_cart(r['ganho_bruto'])}</span> ({_fmt_pct_sinal_cart(r['var_bruto_pct'], 2)})</div>"
+                    f"<div>Líquido: <strong>R$ {fmt_num(r['saldo_liq'])}</strong>{ir_badge_l}</div>"
+                    f"<div style='padding-left:12px; border-left:2px solid rgba(148,163,184,0.28); margin-left:3px; font-size:12px;'>Dif. líq.: <span style='color:{_cor_sinal_cart(r['ganho_liq'])}; font-weight:600;'>{_brl_dif_cart(r['ganho_liq'])}</span> ({_fmt_pct_sinal_cart(r['var_liq_pct'], 2)})</div>"
+                    f"<div><small>Peso: {fmt_num(pct_l, 1)}% | Rent. bruta: {_fmt_pct_sinal_cart(r['rent_bruto_pct'], 2)} | Rent. líq.: {_fmt_pct_sinal_cart(r['rent_liq_pct'], 2)}</small></div></td>"
                     f"{cel_prov}"
                     f"{_td_excluir(t)}"
                     "</tr>"

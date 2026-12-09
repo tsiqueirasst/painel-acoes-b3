@@ -19001,8 +19001,19 @@ def _emitir_js_tabela_raiox():
                 if (idx !== "") sendBridgeInput("cart_rf_bank_bridge_input", idx + "|" + val + "|" + Date.now());
             }, true);
         }
-        if (!pWin.__cartCdbDelegatedV3) {
-            pWin.__cartCdbDelegatedV3 = true;
+        function syncCdbInputsVal() {
+            pDoc.querySelectorAll('input[data-role="cdb-pct"]').forEach(function(inp) {
+                if (pDoc.activeElement === inp || inp.dataset.userEditing === "1") return;
+                const initVal = inp.getAttribute("data-init-val") || "100";
+                if (inp.value !== initVal) {
+                    inp.value = initVal;
+                }
+            });
+        }
+        pWin.__syncCdbInputsVal = syncCdbInputsVal;
+
+        if (!pWin.__cartCdbDelegatedV4) {
+            pWin.__cartCdbDelegatedV4 = true;
             function commitCdbPctEl(cdbInp) {
                 if (!cdbInp) return;
                 const raw = String(cdbInp.value || "").replace(",", ".").trim();
@@ -19017,22 +19028,48 @@ def _emitir_js_tabela_raiox():
                 if (okBtn) okBtn.textContent = "⏳";
                 sendBridgeInput("cart_cdb_pct_bridge_input", String(clamped) + "|" + Date.now());
             }
+
+            pDoc.addEventListener("mousedown", function(ev) {
+                const inp = ev.target && ev.target.closest ? ev.target.closest('input[data-role="cdb-pct"]') : null;
+                if (inp) {
+                    inp.dataset.userEditing = "1";
+                }
+            }, true);
+
+            pDoc.addEventListener("input", function(ev) {
+                const inp = ev.target && ev.target.closest ? ev.target.closest('input[data-role="cdb-pct"]') : null;
+                if (inp) {
+                    ev.stopPropagation();
+                    inp.dataset.userEditing = "1";
+                }
+            }, true);
+
             pDoc.addEventListener("keydown", function(ev) {
-                if (ev.key !== "Enter") return;
                 const inp = ev.target && ev.target.closest ? ev.target.closest('input[data-role="cdb-pct"]') : null;
                 if (!inp) return;
-                ev.preventDefault();
                 ev.stopPropagation();
-                commitCdbPctEl(inp);
+                if (ev.key === "Enter") {
+                    ev.preventDefault();
+                    delete inp.dataset.userEditing;
+                    commitCdbPctEl(inp);
+                }
             }, true);
-            pDoc.addEventListener("change", function(ev) {
+
+            pDoc.addEventListener("keyup", function(ev) {
                 const inp = ev.target && ev.target.closest ? ev.target.closest('input[data-role="cdb-pct"]') : null;
-                if (inp) commitCdbPctEl(inp);
+                if (inp) {
+                    ev.stopPropagation();
+                }
             }, true);
-            pDoc.addEventListener("focusout", function(ev) {
+
+            pDoc.addEventListener("blur", function(ev) {
                 const inp = ev.target && ev.target.closest ? ev.target.closest('input[data-role="cdb-pct"]') : null;
-                if (inp) commitCdbPctEl(inp);
+                if (inp) {
+                    delete inp.dataset.userEditing;
+                    commitCdbPctEl(inp);
+                }
             }, true);
+
             pDoc.addEventListener("click", function(ev) {
                 const btn = ev.target && ev.target.closest ? ev.target.closest('button[data-role="cdb-apply"]') : null;
                 if (!btn) return;
@@ -19040,7 +19077,10 @@ def _emitir_js_tabela_raiox():
                 ev.stopPropagation();
                 const tb = btn.closest(".cart-toolbar");
                 const inp = tb ? tb.querySelector('input[data-role="cdb-pct"]') : null;
-                if (inp) commitCdbPctEl(inp);
+                if (inp) {
+                    delete inp.dataset.userEditing;
+                    commitCdbPctEl(inp);
+                }
             }, true);
         }
         if (!pWin.__cartRaioxListener) {
@@ -20480,9 +20520,11 @@ def _emitir_js_tabela_raiox():
             }
 
             applyCartToolbar(tb);
+            if (typeof syncCdbInputsVal === "function") syncCdbInputsVal();
         }
 
         function initGenericTablesColVis() {
+>>>>>>
             pDoc.querySelectorAll("table.val-table:not(.val-table-top):not(.val-table-bot)").forEach(function(vtbl, i) {
                 if (vtbl.offsetParent === null || vtbl.closest(".val-table-wrap")) return;
                 const wrap = vtbl.parentElement;
@@ -26588,7 +26630,7 @@ with tab3:
                         f"<div style='padding-left:9px;border-left:2px solid rgba(148,163,184,0.28);margin-left:2px;'>s/ prov.: <strong style='color:{c_sem_b};'>{t_sem_b}</strong></div>"
                         "</div>"
                         "<div style='min-width:0;border-left:1px solid rgba(148,163,184,0.24);padding-left:12px;'>"
-                        f"<div>🏦 CDB {pct_cdb_br}% (Líq.): <strong style='color:#60a5fa;'>R$ {fmt_num(tot_cdb_liq_ac)}</strong> <span style='opacity:0.78;'>({cdb_var_l_tot:+.1f}%)</span></div>"
+                        f"<div>🏦 CDB {pct_cdb_br}% (Líq.): <strong style='color:#fbbf24;'>R$ {fmt_num(tot_cdb_liq_ac)}</strong> <span style='opacity:0.78;'>({cdb_var_l_tot:+.1f}%)</span></div>"
                         f"<div style='padding-left:9px;border-left:2px solid rgba(148,163,184,0.28);margin-left:2px;'>c/ prov.: <strong style='color:{c_com_l};'>{t_com_l}</strong></div>"
                         f"<div style='padding-left:9px;border-left:2px solid rgba(148,163,184,0.28);margin-left:2px;'>s/ prov.: <strong style='color:{c_sem_l};'>{t_sem_l}</strong></div>"
                         "</div>"
@@ -26808,7 +26850,7 @@ with tab3:
                         "<div class='cart-tb-field' title='Informe o % do CDI (ex: 100, 110, 120) para simular na série histórica do DI (BCB). Pressione Enter, saia do campo ou clique em ✓.'>"
                         "<span>🏦 CDB (% CDI)</span>"
                         "<span style='display:inline-flex;align-items:center;gap:4px;'>"
-                        f"<input type='text' class='cart-tb-input cart-cdb-pct-input' data-role='cdb-pct' data-cur-pct='{pct_cdb_acoes:.2f}' value='{html.escape(pct_cdb_br, quote=True)}' style='min-width:68px;width:74px;text-align:right;' />"
+                        f"<input type='text' class='cart-tb-input cart-cdb-pct-input' data-role='cdb-pct' data-cur-pct='{pct_cdb_acoes:.2f}' data-init-val='{html.escape(pct_cdb_br, quote=True)}' style='min-width:68px;width:74px;text-align:right;' />"
                         "<span style='font-size:12px;color:#94a3b8;font-weight:600;'>%</span>"
                         "<button type='button' class='cart-cdb-apply-btn' data-role='cdb-apply' title='Aplicar % do CDI'>✓</button>"
                         "</span>"

@@ -9800,6 +9800,17 @@ def gerar_relatorio_auditoria_ia_v2(itens: list[dict], ctx: dict) -> str:
     return "\n".join(L)
 
 
+def _th_com_acoes(conteudo: str, extra_attrs: str = "") -> str:
+    btn_acoes = (
+        "<span class='th-col-actions'>"
+        "<button type='button' class='th-col-btn th-hide-btn' onclick='(window.__hideThisCol||window.parent.__hideThisCol)(this,event)' title='Ocultar esta coluna'>✕</button>"
+        "<button type='button' class='th-col-btn th-menu-btn' onclick='(window.__toggleColVis||window.parent.__toggleColVis)(this,event)' title='Ocultar ou desocultar colunas'>👁️</button>"
+        "</span>"
+    )
+    attrs = f" {extra_attrs.strip()}" if extra_attrs.strip() else ""
+    return f"<th{attrs}>{conteudo}{btn_acoes}</th>"
+
+
 def render_grafico_e_tabela_ativo(
     ticker: str,
     nome: str = "",
@@ -11107,21 +11118,21 @@ def render_grafico_e_tabela_ativo(
             )
             html_h = (
                 f"{css_h}{hdr_hf_html}<div class='hist-box'>"
-                "<div class='hist-mini-bar'><button type='button' class='hist-fit-btn' title='Ajustar automaticamente todas as colunas ao conteúdo (equivalente ao duplo clique em cada coluna)'>↔️ Ajustar colunas</button></div>"
+                "<div class='hist-mini-bar'><button type='button' class='hist-fit-btn' title='Ajustar automaticamente todas as colunas ao conteúdo (equivalente ao duplo clique em cada coluna)'>↔️ Ajustar colunas</button><button type='button' class='col-vis-btn' onclick='(window.__toggleColVis||window.parent.__toggleColVis)(this,event)' data-cv-key='hist' title='Ocultar ou desocultar colunas desta tabela'>👁️ Colunas</button></div>"
                 "<div class='hist-wrap'><table class='hist-table'><thead><tr>"
-                "<th title='Ano do exercício fiscal, ÚLT. 12M (acumulado 12 meses), MÉDIA histórica e ATUAL'>Ano</th>"
-                "<th title='Preço sobre Lucro: quantos anos o lucro do período levaria para pagar o valor de mercado'>P/L</th>"
-                "<th title='Preço sobre Valor Patrimonial: valor de mercado dividido pelo patrimônio líquido'>P/VP</th>"
-                "<th title='Valor Patrimonial por Ação: patrimônio líquido dividido pelo número de ações'>VPA</th>"
-                "<th title='Dívida Líquida: empréstimos e financiamentos menos caixa e aplicações financeiras'>Dívida líquida</th>"
-                "<th title='Margem Líquida: percentual da receita líquida que vira lucro líquido'>Margem líquida</th>"
-                "<th title='EBITDA: geração de caixa operacional antes de juros, impostos, depreciação e amortização'>EBITDA</th>"
-                "<th title='Preço sobre EBITDA: valor de mercado dividido pela geração de caixa operacional'>P/EBITDA</th>"
-                "<th title='Valor de Mercado: cotação multiplicada pelo total de ações'>Valor de mercado</th>"
-                "<th title='Lucro Líquido atribuído aos controladores no período'>Lucro Líq.</th>"
-                "<th title='Lucro Bruto: receita líquida menos o custo dos bens ou serviços vendidos'>Lucro Br.</th>"
-                "<th title='Receita Líquida: faturamento total descontando impostos sobre vendas e devoluções'>Receita Líq.</th>"
-                f"</tr></thead><tbody>{''.join(rows_h)}</tbody></table></div></div>"
+                + _th_com_acoes("Ano", "title='Ano do exercício fiscal, ÚLT. 12M (acumulado 12 meses), MÉDIA histórica e ATUAL'")
+                + _th_com_acoes("P/L", "title='Preço sobre Lucro: quantos anos o lucro do período levaria para pagar o valor de mercado'")
+                + _th_com_acoes("P/VP", "title='Preço sobre Valor Patrimonial: valor de mercado dividido pelo patrimônio líquido'")
+                + _th_com_acoes("VPA", "title='Valor Patrimonial por Ação: patrimônio líquido dividido pelo número de ações'")
+                + _th_com_acoes("Dívida líquida", "title='Dívida Líquida: empréstimos e financiamentos menos caixa e aplicações financeiras'")
+                + _th_com_acoes("Margem líquida", "title='Margem Líquida: percentual da receita líquida que vira lucro líquido'")
+                + _th_com_acoes("EBITDA", "title='EBITDA: geração de caixa operacional antes de juros, impostos, depreciação e amortização'")
+                + _th_com_acoes("P/EBITDA", "title='Preço sobre EBITDA: valor de mercado dividido pela geração de caixa operacional'")
+                + _th_com_acoes("Valor de mercado", "title='Valor de Mercado: cotação multiplicada pelo total de ações'")
+                + _th_com_acoes("Lucro Líq.", "title='Lucro Líquido atribuído aos controladores no período'")
+                + _th_com_acoes("Lucro Br.", "title='Lucro Bruto: receita líquida menos o custo dos bens ou serviços vendidos'")
+                + _th_com_acoes("Receita Líq.", "title='Receita Líquida: faturamento total descontando impostos sobre vendas e devoluções'")
+                + f"</tr></thead><tbody>{''.join(rows_h)}</tbody></table></div></div>"
             )
             st.markdown(html_h, unsafe_allow_html=True)
             if fonte_anual == "CVM":
@@ -18439,19 +18450,26 @@ _CSS_TABELA_RAIOX = (
     ".val-fit-btn,.col-vis-btn{background:rgba(148,163,184,0.12);color:#e2e8f0;border:1px solid rgba(148,163,184,0.32);border-radius:6px;padding:3px 9px;height:26px;font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;gap:5px;transition:all 0.15s ease;}"
     ".val-fit-btn:hover,.col-vis-btn:hover{background:rgba(59,130,246,0.22);color:#ffffff;border-color:#60a5fa;}"
     ".cart-toolbar .col-vis-btn{height:32px;padding:0 10px;border-radius:7px;font-size:12px;}"
-    ".col-vis-btn.has-hidden{background:rgba(37,99,235,0.20);border-color:rgba(96,165,250,0.65);color:#93c5fd;}"
-    ".col-vis-badge{background:#2563eb;color:#ffffff;border-radius:999px;padding:1px 6px;font-size:10px;font-weight:700;line-height:1.2;}"
-    ".col-hide-btn{position:absolute;top:3px;right:10px;width:16px;height:16px;border-radius:4px;border:1px solid rgba(148,163,184,0.34);background:rgba(15,23,42,0.88);color:#cbd5e1;font-size:10px;line-height:1;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;opacity:0;z-index:12;transition:opacity 0.12s ease,background 0.12s ease,color 0.12s ease,border-color 0.12s ease;padding:0;}"
-    "th:hover > .col-hide-btn,.col-hide-btn:focus-visible{opacity:0.9;}"
-    ".col-hide-btn:hover{opacity:1!important;background:rgba(239,68,68,0.28);border-color:#ef4444;color:#ffffff;}"
-    ".col-vis-menu-portal{position:fixed;z-index:2147483000;min-width:235px;max-width:320px;max-height:380px;overflow-y:auto;background:#0f172a;border:1px solid rgba(59,130,246,0.48);border-radius:10px;box-shadow:0 12px 32px rgba(0,0,0,0.65);padding:8px;color:#f1f5f9;font-family:system-ui,-apple-system,sans-serif;font-size:12.5px;}"
-    ".col-vis-menu-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:2px 4px 7px 4px;margin-bottom:5px;border-bottom:1px solid rgba(148,163,184,0.20);font-size:11.5px;font-weight:700;color:#93c5fd;}"
-    ".col-vis-show-all{background:rgba(59,130,246,0.18);color:#93c5fd;border:1px solid rgba(59,130,246,0.42);border-radius:5px;padding:2px 8px;font-size:11px;font-weight:600;cursor:pointer;}"
-    ".col-vis-show-all:hover{background:rgba(59,130,246,0.35);color:#ffffff;}"
-    ".col-vis-item{display:flex;align-items:center;gap:8px;padding:5px 6px;border-radius:6px;cursor:pointer;user-select:none;line-height:1.3;}"
-    ".col-vis-item:hover{background:rgba(59,130,246,0.14);}"
-    ".col-vis-item input[type='checkbox']{accent-color:#3b82f6;width:14px;height:14px;cursor:pointer;flex-shrink:0;margin:0;}"
-    ".col-vis-generic-bar{display:flex;justify-content:flex-end;align-items:center;gap:8px;margin:4px 0;}"
+    ".col-vis-btn.has-hidden{background:rgba(37,99,235,0.24)!important;border-color:rgba(96,165,250,0.7)!important;color:#93c5fd!important;}"
+    ".col-vis-badge{background:#2563eb;color:#ffffff;border-radius:999px;padding:1px 6px;font-size:10px;font-weight:700;line-height:1.2;margin-left:4px;}"
+    ".th-col-actions{position:absolute!important;top:50%!important;right:8px!important;transform:translateY(-50%)!important;display:inline-flex!important;align-items:center!important;gap:3px!important;z-index:12!important;opacity:0.85;transition:opacity 0.15s ease;}"
+    "th:hover .th-col-actions,.th-col-actions:focus-within{opacity:1!important;}"
+    ".th-col-btn{width:18px!important;height:18px!important;padding:0!important;margin:0!important;border-radius:4px!important;border:1px solid rgba(148,163,184,0.38)!important;background:rgba(15,23,42,0.92)!important;color:#cbd5e1!important;font-size:10px!important;line-height:1!important;display:inline-flex!important;align-items:center!important;justify-content:center!important;cursor:pointer!important;transition:all 0.12s ease;}"
+    ".th-col-btn.th-hide-btn{font-size:9.5px!important;color:#fca5a5!important;border-color:rgba(239,68,68,0.40)!important;}"
+    ".th-col-btn.th-hide-btn:hover{background:rgba(239,68,68,0.45)!important;border-color:#ef4444!important;color:#ffffff!important;}"
+    ".th-col-btn.th-menu-btn{font-size:10px!important;color:#93c5fd!important;border-color:rgba(59,130,246,0.40)!important;}"
+    ".th-col-btn.th-menu-btn:hover{background:rgba(59,130,246,0.45)!important;border-color:#60a5fa!important;color:#ffffff!important;}"
+    ".col-vis-menu-portal{position:fixed!important;z-index:2147483000!important;min-width:260px!important;max-width:340px!important;max-height:410px!important;overflow-y:auto!important;background:#0f172a!important;border:1.5px solid rgba(59,130,246,0.55)!important;border-radius:12px!important;box-shadow:0 16px 36px rgba(0,0,0,0.75), 0 0 18px rgba(37,99,235,0.25)!important;padding:10px 12px!important;color:#f1f5f9!important;font-family:system-ui,-apple-system,sans-serif!important;font-size:13px!important;}"
+    ".col-vis-menu-head{display:flex!important;align-items:center!important;justify-content:space-between!important;gap:8px!important;padding:2px 4px 8px 4px!important;margin-bottom:6px!important;border-bottom:1px solid rgba(148,163,184,0.20)!important;font-size:12px!important;font-weight:700!important;color:#93c5fd!important;}"
+    ".col-vis-show-all{background:rgba(59,130,246,0.18)!important;color:#93c5fd!important;border:1px solid rgba(59,130,246,0.45)!important;border-radius:6px!important;padding:3px 9px!important;font-size:11px!important;font-weight:600!important;cursor:pointer!important;}"
+    ".col-vis-show-all:hover{background:rgba(59,130,246,0.35)!important;color:#ffffff!important;}"
+    ".col-vis-quick-hide-btn{width:100%!important;background:rgba(239,68,68,0.18)!important;color:#fca5a5!important;border:1px solid rgba(239,68,68,0.40)!important;border-radius:6px!important;padding:6px 10px!important;font-size:11.5px!important;font-weight:600!important;cursor:pointer!important;margin-bottom:8px!important;text-align:left!important;display:flex!important;align-items:center!important;gap:6px!important;transition:all 0.12s ease;}"
+    ".col-vis-quick-hide-btn:hover{background:rgba(239,68,68,0.32)!important;border-color:#ef4444!important;color:#ffffff!important;}"
+    ".col-vis-list{display:flex!important;flex-direction:column!important;gap:3px!important;max-height:280px!important;overflow-y:auto!important;}"
+    ".col-vis-item{display:flex!important;align-items:center!important;gap:9px!important;padding:5px 6px!important;border-radius:6px!important;cursor:pointer!important;user-select:none!important;line-height:1.3!important;}"
+    ".col-vis-item:hover{background:rgba(59,130,246,0.16)!important;}"
+    ".col-vis-item input[type='checkbox']{accent-color:#3b82f6!important;width:15px!important;height:15px!important;cursor:pointer!important;flex-shrink:0!important;margin:0!important;}"
+    ".col-vis-generic-bar{display:flex!important;justify-content:flex-end!important;align-items:center!important;gap:8px!important;margin:4px 0!important;}"
     ".val-table-wrap{width:100%;overflow-x:auto;overflow-y:hidden;margin:0;padding:0;}"
     ".val-table-wrap-top{margin-top:0;}"
     ".val-table-wrap-top:last-child,.val-table-wrap-bot{margin-bottom:12px;}"
@@ -18815,30 +18833,23 @@ def render_tabela_e_raiox(
 
     thead_html = (
         "<thead><tr>"
-        "<th class='col-sticky-0' style='text-align:center;' title='Marque os ativos para comparar lado a lado na aba Comparar Ativos'>⚖️</th>"
-        "<th class='col-sticky-1' title='Código na B3, nome da empresa e setor de atuação'>Ticker / Empresa</th>"
-        "<th style='text-align:center;' title='Posição no Ranking, Score Ativo (0 a 100), Veredito do Modelo, IFR 14 dias e Sentimento de Notícias (30d)'>"
-        "<div style='display:flex; flex-direction:column; align-items:center; gap:3px;'>"
-        "<div style='display:flex; align-items:center; justify-content:center; gap:6px; flex-wrap:wrap;'>"
-        "<span>Rank / Score</span>"
-        f"<button type='button' class='{rank_btn_cls}' style='padding:2px 7px; font-size:10.5px;' title='{html.escape(rank_btn_title, quote=True)}'>{rank_btn_lbl}</button>"
-        "</div>"
-        "<small>Veredito | IFR | News</small>"
-        "</div>"
-        "</th>"
-        f"<th title='Cotação atual da ação, variação diária (%) e DY (Dividend Yield 12 meses)'>Cotação &amp; DY<br><small>({datetime.now(BRT).strftime('%d/%m/%Y %H:%M')})</small></th>"
-        "<th title='P/L: Preço/Lucro | P/VP: Preço/Valor Patrimonial | ROE: Retorno sobre Patrimônio Líquido'>Indicadores<br><small>(P/L | P/VP | ROE)</small></th>"
-        "<th title='LPA: Lucro por Ação | VPA: Valor Patrimonial por Ação | DPA: Dividendo por Ação (12m, média 6 anos e projetivo)'>Dados Base<br><small>(LPA | VPA | DPAs)</small></th>"
-        "<th title='Preço-Teto Médio (6a): teto para 6% de yield usando a média de dividendos de 6 anos | MS: Margem de Segurança'>Preço Teto Médio (6a) & MS</th>"
-        "<th title='Preço-Teto Projetivo: teto para 6% de yield considerando o dividendo projetado | MS: Margem de Segurança'>Preço Teto Projetivo & MS</th>"
-        "<th title='Preço-Teto Bazin (12m): DPA dos últimos 12 meses dividido por 6% (método Décio Bazin) | MS: Margem de Segurança'>Preço-Teto Bazin (12m) & MS</th>"
-        "<th title='Preço Justo de Graham: valor intrínseco pela fórmula √(22,5 × LPA × VPA) | MS: Margem de Segurança'>Preço Justo Graham & MS</th>"
-        "</tr></thead>"
+        + _th_com_acoes("⚖️", "class='col-sticky-0' style='text-align:center;' title='Marque os ativos para comparar lado a lado na aba Comparar Ativos'")
+        + _th_com_acoes("Ticker / Empresa", "class='col-sticky-1' title='Código na B3, nome da empresa e setor de atuação'")
+        + _th_com_acoes(f"<div style='display:flex; flex-direction:column; align-items:center; gap:3px;'><div style='display:flex; align-items:center; justify-content:center; gap:6px; flex-wrap:wrap;'><span>Rank / Score</span><button type='button' class='{rank_btn_cls}' style='padding:2px 7px; font-size:10.5px;' title='{html.escape(rank_btn_title, quote=True)}'>{rank_btn_lbl}</button></div><small>Veredito | IFR | News</small></div>", "style='text-align:center;' title='Posição no Ranking, Score Ativo (0 a 100), Veredito do Modelo, IFR 14 dias e Sentimento de Notícias (30d)'")
+        + _th_com_acoes(f"Cotação &amp; DY<br><small>({datetime.now(BRT).strftime('%d/%m/%Y %H:%M')})</small>", "title='Cotação atual da ação, variação diária (%) e DY (Dividend Yield 12 meses)'")
+        + _th_com_acoes("Indicadores<br><small>(P/L | P/VP | ROE)</small>", "title='P/L: Preço/Lucro | P/VP: Preço/Valor Patrimonial | ROE: Retorno sobre Patrimônio Líquido'")
+        + _th_com_acoes("Dados Base<br><small>(LPA | VPA | DPAs)</small>", "title='LPA: Lucro por Ação | VPA: Valor Patrimonial por Ação | DPA: Dividendo por Ação (12m, média 6 anos e projetivo)'")
+        + _th_com_acoes("Preço Teto Médio (6a) & MS", "title='Preço-Teto Médio (6a): teto para 6% de yield usando a média de dividendos de 6 anos | MS: Margem de Segurança'")
+        + _th_com_acoes("Preço Teto Projetivo & MS", "title='Preço-Teto Projetivo: teto para 6% de yield considerando o dividendo projetado | MS: Margem de Segurança'")
+        + _th_com_acoes("Preço-Teto Bazin (12m) & MS", "title='Preço-Teto Bazin (12m): DPA dos últimos 12 meses dividido por 6% (método Décio Bazin) | MS: Margem de Segurança'")
+        + _th_com_acoes("Preço Justo Graham & MS", "title='Preço Justo de Graham: valor intrínseco pela fórmula √(22,5 × LPA × VPA) | MS: Margem de Segurança'")
+        + "</tr></thead>"
     )
 
     fit_bar_val = (
         "<div class='val-table-mini-bar'>"
         f"<button type='button' class='val-fit-btn' data-vt-scope='{scope}' title='Ajustar automaticamente todas as colunas ao conteúdo (equivalente ao duplo clique em cada coluna)'>↔️ Ajustar colunas</button>"
+        f"<button type='button' class='col-vis-btn' onclick='(window.__toggleColVis||window.parent.__toggleColVis)(this,event)' data-vt-scope='{scope}' title='Ocultar ou desocultar colunas desta tabela'>👁️ Colunas</button>"
         "</div>"
     )
     with st.container():
@@ -19023,9 +19034,6 @@ def _emitir_js_tabela_raiox():
                 const prev = parseFloat(cdbInp.getAttribute("data-cur-pct") || "100");
                 if (Math.abs(clamped - prev) < 0.005) return;
                 cdbInp.setAttribute("data-cur-pct", String(clamped));
-                const tb = cdbInp.closest(".cart-toolbar");
-                const okBtn = tb ? tb.querySelector('button[data-role="cdb-apply"]') : null;
-                if (okBtn) okBtn.textContent = "⏳";
                 sendBridgeInput("cart_cdb_pct_bridge_input", String(clamped) + "|" + Date.now());
             }
 
@@ -19064,19 +19072,6 @@ def _emitir_js_tabela_raiox():
 
             pDoc.addEventListener("blur", function(ev) {
                 const inp = ev.target && ev.target.closest ? ev.target.closest('input[data-role="cdb-pct"]') : null;
-                if (inp) {
-                    delete inp.dataset.userEditing;
-                    commitCdbPctEl(inp);
-                }
-            }, true);
-
-            pDoc.addEventListener("click", function(ev) {
-                const btn = ev.target && ev.target.closest ? ev.target.closest('button[data-role="cdb-apply"]') : null;
-                if (!btn) return;
-                ev.preventDefault();
-                ev.stopPropagation();
-                const tb = btn.closest(".cart-toolbar");
-                const inp = tb ? tb.querySelector('input[data-role="cdb-pct"]') : null;
                 if (inp) {
                     delete inp.dataset.userEditing;
                     commitCdbPctEl(inp);
@@ -19172,19 +19167,27 @@ def _emitir_js_tabela_raiox():
                 ".col-vis-btn{background:rgba(148,163,184,0.12);color:#e2e8f0;border:1px solid rgba(148,163,184,0.32);border-radius:6px;padding:3px 9px;height:26px;font-size:11px;font-weight:600;cursor:pointer;white-space:nowrap;display:inline-flex;align-items:center;gap:5px;transition:all 0.15s ease;}" +
                 ".col-vis-btn:hover{background:rgba(59,130,246,0.22);color:#ffffff;border-color:#60a5fa;}" +
                 ".cart-toolbar .col-vis-btn{height:32px;padding:0 10px;border-radius:7px;font-size:12px;}" +
-                ".col-vis-btn.has-hidden{background:rgba(37,99,235,0.20);border-color:rgba(96,165,250,0.65);color:#93c5fd;}" +
-                ".col-vis-badge{background:#2563eb;color:#ffffff;border-radius:999px;padding:1px 6px;font-size:10px;font-weight:700;line-height:1.2;}" +
-                ".col-hide-btn{position:absolute;top:3px;right:10px;width:16px;height:16px;border-radius:4px;border:1px solid rgba(148,163,184,0.34);background:rgba(15,23,42,0.88);color:#cbd5e1;font-size:10px;line-height:1;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;opacity:0;z-index:12;transition:opacity 0.12s ease,background 0.12s ease,color 0.12s ease,border-color 0.12s ease;padding:0;}" +
-                "th:hover > .col-hide-btn,.col-hide-btn:focus-visible{opacity:0.9;}" +
-                ".col-hide-btn:hover{opacity:1!important;background:rgba(239,68,68,0.28);border-color:#ef4444;color:#ffffff;}" +
-                ".col-vis-menu-portal{position:fixed;z-index:2147483000;min-width:235px;max-width:320px;max-height:380px;overflow-y:auto;background:#0f172a;border:1px solid rgba(59,130,246,0.48);border-radius:10px;box-shadow:0 12px 32px rgba(0,0,0,0.65);padding:8px;color:#f1f5f9;font-family:system-ui,-apple-system,sans-serif;font-size:12.5px;}" +
-                ".col-vis-menu-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:2px 4px 7px 4px;margin-bottom:5px;border-bottom:1px solid rgba(148,163,184,0.20);font-size:11.5px;font-weight:700;color:#93c5fd;}" +
-                ".col-vis-show-all{background:rgba(59,130,246,0.18);color:#93c5fd;border:1px solid rgba(59,130,246,0.42);border-radius:5px;padding:2px 8px;font-size:11px;font-weight:600;cursor:pointer;}" +
-                ".col-vis-show-all:hover{background:rgba(59,130,246,0.35);color:#ffffff;}" +
-                ".col-vis-item{display:flex;align-items:center;gap:8px;padding:5px 6px;border-radius:6px;cursor:pointer;user-select:none;line-height:1.3;}" +
-                ".col-vis-item:hover{background:rgba(59,130,246,0.14);}" +
-                ".col-vis-item input[type='checkbox']{accent-color:#3b82f6;width:14px;height:14px;cursor:pointer;flex-shrink:0;margin:0;}" +
-                ".col-vis-generic-bar{display:flex;justify-content:flex-end;align-items:center;gap:8px;margin:4px 0;}";
+                ".col-vis-btn.has-hidden{background:rgba(37,99,235,0.24)!important;border-color:rgba(96,165,250,0.7)!important;color:#93c5fd!important;}" +
+                ".col-vis-badge{background:#2563eb;color:#ffffff;border-radius:999px;padding:1px 6px;font-size:10px;font-weight:700;line-height:1.2;margin-left:4px;}" +
+                ".th-col-actions{position:absolute!important;top:50%!important;right:8px!important;transform:translateY(-50%)!important;display:inline-flex!important;align-items:center!important;gap:3px!important;z-index:12!important;opacity:0.85;transition:opacity 0.15s ease;}" +
+                "th:hover .th-col-actions,.th-col-actions:focus-within{opacity:1!important;}" +
+                ".th-col-btn{width:18px!important;height:18px!important;padding:0!important;margin:0!important;border-radius:4px!important;border:1px solid rgba(148,163,184,0.38)!important;background:rgba(15,23,42,0.92)!important;color:#cbd5e1!important;font-size:10px!important;line-height:1!important;display:inline-flex!important;align-items:center!important;justify-content:center!important;cursor:pointer!important;transition:all 0.12s ease;}" +
+                ".th-col-btn.th-hide-btn{font-size:9.5px!important;color:#fca5a5!important;border-color:rgba(239,68,68,0.40)!important;}" +
+                ".th-col-btn.th-hide-btn:hover{background:rgba(239,68,68,0.45)!important;border-color:#ef4444!important;color:#ffffff!important;}" +
+                ".th-col-btn.th-menu-btn{font-size:10px!important;color:#93c5fd!important;border-color:rgba(59,130,246,0.40)!important;}" +
+                ".th-col-btn.th-menu-btn:hover{background:rgba(59,130,246,0.45)!important;border-color:#60a5fa!important;color:#ffffff!important;}" +
+                ".col-vis-menu-portal{position:fixed!important;z-index:2147483000!important;min-width:260px!important;max-width:340px!important;max-height:410px!important;overflow-y:auto!important;background:#0f172a!important;border:1.5px solid rgba(59,130,246,0.55)!important;border-radius:12px!important;box-shadow:0 16px 36px rgba(0,0,0,0.75), 0 0 18px rgba(37,99,235,0.25)!important;padding:10px 12px!important;color:#f1f5f9!important;font-family:system-ui,-apple-system,sans-serif!important;font-size:13px!important;display:block!important;opacity:1!important;visibility:visible!important;}" +
+                ".col-vis-menu-head{display:flex!important;align-items:center!important;justify-content:space-between!important;gap:8px!important;padding:2px 4px 8px 4px!important;margin-bottom:6px!important;border-bottom:1px solid rgba(148,163,184,0.20)!important;font-size:12px!important;font-weight:700!important;color:#93c5fd!important;}" +
+                ".col-vis-show-all{background:rgba(59,130,246,0.18)!important;color:#93c5fd!important;border:1px solid rgba(59,130,246,0.45)!important;border-radius:6px!important;padding:3px 9px!important;font-size:11px!important;font-weight:600!important;cursor:pointer!important;}" +
+                ".col-vis-show-all:hover{background:rgba(59,130,246,0.35)!important;color:#ffffff!important;}" +
+                ".col-vis-quick-hide-btn{width:100%!important;background:rgba(239,68,68,0.18)!important;color:#fca5a5!important;border:1px solid rgba(239,68,68,0.40)!important;border-radius:6px!important;padding:6px 10px!important;font-size:11.5px!important;font-weight:600!important;cursor:pointer!important;margin-bottom:8px!important;text-align:left!important;display:flex!important;align-items:center!important;gap:6px!important;transition:all 0.12s ease;}" +
+                ".col-vis-quick-hide-btn:hover{background:rgba(239,68,68,0.32)!important;border-color:#ef4444!important;color:#ffffff!important;}" +
+                ".col-vis-list{display:flex!important;flex-direction:column!important;gap:3px!important;max-height:280px!important;overflow-y:auto!important;}" +
+                ".col-vis-item{display:flex!important;align-items:center!important;gap:9px!important;padding:5px 6px!important;border-radius:6px!important;cursor:pointer!important;user-select:none!important;line-height:1.3!important;}" +
+                ".col-vis-item:hover{background:rgba(59,130,246,0.16)!important;}" +
+                ".col-vis-item input[type='checkbox']{accent-color:#3b82f6!important;width:15px!important;height:15px!important;cursor:pointer!important;flex-shrink:0!important;margin:0!important;}" +
+                ".col-vis-generic-bar{display:flex!important;justify-content:flex-end!important;align-items:center!important;gap:8px!important;margin:4px 0!important;}" +
+                "table.val-table th, table.cart-table th, table.hist-table th, table.prov-tbl th{position:relative!important;padding-right:48px!important;}";
             pDoc.head.appendChild(st);
         }
 
@@ -19215,13 +19218,14 @@ def _emitir_js_tabela_raiox():
         function getCleanColLabel(th, idx) {
             if (!th) return "Coluna " + (idx + 1);
             const cl = th.cloneNode(true);
-            cl.querySelectorAll(".col-resizer, .col-hide-btn, button, small").forEach(function(el) { el.remove(); });
+            cl.querySelectorAll(".col-resizer, .col-hide-btn, .th-col-actions, button, small").forEach(function(el) { el.remove(); });
             let txt = (cl.textContent || "").replace(/\s+/g, " ").trim();
             if (!txt) {
                 const cl2 = th.cloneNode(true);
-                cl2.querySelectorAll(".col-resizer, .col-hide-btn, button").forEach(function(el) { el.remove(); });
+                cl2.querySelectorAll(".col-resizer, .col-hide-btn, .th-col-actions, button").forEach(function(el) { el.remove(); });
                 txt = (cl2.textContent || "").replace(/\s+/g, " ").trim();
             }
+            if (txt === "⚖️" || txt.indexOf("⚖️") !== -1) return "⚖️ Comparar";
             return txt || ("Coluna " + (idx + 1));
         }
 
@@ -19236,6 +19240,90 @@ def _emitir_js_tabela_raiox():
             }
         }
 
+        function getTableVisMeta(tbl) {
+            if (!tbl) return null;
+            const isVal = tbl.classList.contains("val-table");
+            const isCart = tbl.classList.contains("cart-table");
+            const isHist = tbl.classList.contains("hist-table");
+            const isProv = tbl.classList.contains("prov-tbl");
+
+            let visKey = "";
+            if (isVal) {
+                visKey = "val_" + (tbl.getAttribute("data-vt-scope") || "tab1");
+            } else if (isCart) {
+                const stKey = tbl.getAttribute("data-cart-resize-key") || "painel_b3_cart_col_widths_v1";
+                visKey = "cart_" + stKey;
+            } else if (isHist) {
+                visKey = "hist";
+            } else if (isProv) {
+                visKey = tbl.getAttribute("data-prov-key") || "prov_default";
+            } else {
+                visKey = tbl.id || tbl.getAttribute("data-cart-resize-key") || "generic_tbl";
+            }
+
+            let topTbl = tbl;
+            let botTbl = null;
+            if (isVal) {
+                if (tbl.classList.contains("val-table-bot")) {
+                    const root = tbl.closest('[data-testid="stVerticalBlock"]');
+                    topTbl = root ? (root.querySelector("table.val-table-top") || tbl) : tbl;
+                    botTbl = tbl;
+                } else if (tbl.classList.contains("val-table-top")) {
+                    const root = tbl.closest('[data-testid="stVerticalBlock"]');
+                    botTbl = root ? root.querySelector("table.val-table-bot") : null;
+                }
+            } else if (isCart) {
+                if (tbl.classList.contains("cart-table-bot")) {
+                    const root = tbl.closest('[data-testid="stVerticalBlock"]');
+                    topTbl = root ? (root.querySelector("table.cart-table-top") || tbl) : tbl;
+                    botTbl = tbl;
+                } else if (tbl.classList.contains("cart-table-top")) {
+                    const root = tbl.closest('[data-testid="stVerticalBlock"]');
+                    botTbl = root ? root.querySelector("table.cart-table-bot") : null;
+                }
+            }
+
+            return {
+                topTbl: topTbl,
+                getBotFn: function() { return botTbl; },
+                visKey: visKey,
+                isValTable: isVal
+            };
+        }
+
+        function ensureThActions(tbl) {
+            if (!tbl) return;
+            ensureColVisCss();
+            const ths = Array.from(tbl.querySelectorAll("thead tr th"));
+            if (!ths.length) return;
+            ths.forEach(function(th, idx) {
+                if (th.querySelector(".th-col-actions")) return;
+                th.style.position = "relative";
+                th.style.setProperty("padding-right", "46px", "important");
+
+                const wrap = pDoc.createElement("span");
+                wrap.className = "th-col-actions";
+
+                const hideBtn = pDoc.createElement("button");
+                hideBtn.type = "button";
+                hideBtn.className = "th-col-btn th-hide-btn";
+                hideBtn.title = "Ocultar esta coluna";
+                hideBtn.textContent = "✕";
+                hideBtn.setAttribute("onclick", "(window.__hideThisCol||window.parent.__hideThisCol)(this,event)");
+
+                const menuBtn = pDoc.createElement("button");
+                menuBtn.type = "button";
+                menuBtn.className = "th-col-btn th-menu-btn";
+                menuBtn.title = "Ocultar / Desocultar colunas";
+                menuBtn.textContent = "👁️";
+                menuBtn.setAttribute("onclick", "(window.__toggleColVis||window.parent.__toggleColVis)(this,event)");
+
+                wrap.appendChild(hideBtn);
+                wrap.appendChild(menuBtn);
+                th.appendChild(wrap);
+            });
+        }
+
         function applyColVisForPair(topTbl, botTbl, visKey, isValTable) {
             if (!topTbl) return;
             const ths = Array.from(topTbl.querySelectorAll("thead tr th"));
@@ -19244,41 +19332,48 @@ def _emitir_js_tabela_raiox():
             const hiddenSet = new Set(hiddenArr);
             const visCnt = Math.max(1, ths.length - hiddenSet.size);
 
-            [topTbl, botTbl].forEach(function(tbl) {
+            let fullWidths = topTbl.__fullWidths;
+            if (!fullWidths || fullWidths.length !== ths.length) {
+                fullWidths = ths.map(function(th, i) {
+                    return Math.max(i === 0 ? 42 : 54, Math.round(th.getBoundingClientRect().width) || 90);
+                });
+                topTbl.__fullWidths = fullWidths;
+            }
+
+            const visWidths = [];
+            let visTotal = 0;
+            for (let i = 0; i < ths.length; i++) {
+                const isHid = hiddenSet.has(i);
+                if (ths[i]) ths[i].style.display = isHid ? "none" : "";
+                if (!isHid) {
+                    visWidths.push(fullWidths[i]);
+                    visTotal += fullWidths[i];
+                }
+            }
+
+            const tablesToApply = [topTbl];
+            if (botTbl && botTbl !== topTbl) tablesToApply.push(botTbl);
+
+            tablesToApply.forEach(function(tbl) {
                 if (!tbl) return;
-                const cols = Array.from(tbl.querySelectorAll("colgroup col"));
-                const thsT = Array.from(tbl.querySelectorAll("thead tr th"));
-                if (cols.length === ths.length) {
-                    cols.forEach(function(c, i) {
-                        if (c.style.display !== "none") {
-                            const wCur = parseFloat(c.style.width);
-                            if (wCur > 0) c.dataset.origW = String(Math.round(wCur));
-                        }
-                    });
-                    let visTotal = 0;
-                    for (let i = 0; i < ths.length; i++) {
-                        const hid = hiddenSet.has(i);
-                        const wOrig = Math.max(36, Number(cols[i].dataset.origW) || parseFloat(cols[i].style.width) || (thsT[i] ? Math.round(thsT[i].getBoundingClientRect().width) : 90) || 90);
-                        cols[i].dataset.origW = String(wOrig);
-                        cols[i].style.display = hid ? "none" : "";
-                        cols[i].style.width = hid ? "0px" : (wOrig + "px");
-                        if (thsT[i]) {
-                            thsT[i].style.display = hid ? "none" : "";
-                            if (!hid) thsT[i].style.width = wOrig + "px";
-                        }
-                        if (!hid) visTotal += wOrig;
-                    }
-                    tbl.style.width = visTotal + "px";
-                    tbl.style.minWidth = visTotal + "px";
-                    if (isValTable && cols.length >= 2) {
-                        const w0 = hiddenSet.has(0) ? 0 : Math.max(36, Number(cols[0].dataset.origW) || 42);
-                        tbl.querySelectorAll(".col-sticky-0").forEach(function(el) { el.style.left = "0px"; });
-                        tbl.querySelectorAll(".col-sticky-1").forEach(function(el) { el.style.left = w0 + "px"; });
-                    }
-                } else {
-                    for (let i = 0; i < ths.length; i++) {
-                        if (thsT[i]) thsT[i].style.display = hiddenSet.has(i) ? "none" : "";
-                    }
+                let cg = tbl.querySelector("colgroup");
+                if (!cg) {
+                    cg = pDoc.createElement("colgroup");
+                    tbl.insertBefore(cg, tbl.firstChild);
+                }
+                cg.innerHTML = "";
+                visWidths.forEach(function(w) {
+                    const col = pDoc.createElement("col");
+                    col.style.width = w + "px";
+                    cg.appendChild(col);
+                });
+                tbl.style.tableLayout = "fixed";
+                tbl.style.width = visTotal + "px";
+                tbl.style.minWidth = visTotal + "px";
+
+                const thsT = tbl.querySelectorAll("thead tr th");
+                for (let i = 0; i < ths.length; i++) {
+                    if (thsT[i]) thsT[i].style.display = hiddenSet.has(i) ? "none" : "";
                 }
                 tbl.querySelectorAll("tbody tr").forEach(function(tr) {
                     if (tr.classList.contains("cart-empty-filter-row")) {
@@ -19291,20 +19386,32 @@ def _emitir_js_tabela_raiox():
                         if (td) td.style.display = hiddenSet.has(i) ? "none" : "";
                     }
                 });
+
+                if (isValTable && ths.length >= 2) {
+                    const w0 = hiddenSet.has(0) ? 0 : Math.max(36, fullWidths[0] || 42);
+                    tbl.querySelectorAll(".col-sticky-0").forEach(function(el) { el.style.left = "0px"; });
+                    tbl.querySelectorAll(".col-sticky-1").forEach(function(el) { el.style.left = w0 + "px"; });
+                }
             });
 
-            if (topTbl.__colVisBtn) {
-                updateColVisBtnState(topTbl.__colVisBtn, hiddenSet.size);
+            // Update badge on toolbar button
+            const wrapEl = topTbl.closest(".cart-wrap") || topTbl.closest(".val-table-wrap") || topTbl.parentElement;
+            const rootBlk = topTbl.closest('[data-testid="stVerticalBlock"]') || (wrapEl ? wrapEl.parentElement : null);
+            const visBtnEl = (rootBlk ? rootBlk.querySelector(".col-vis-btn") : null) || (wrapEl && wrapEl.parentElement ? wrapEl.parentElement.querySelector(".col-vis-btn") : null) || topTbl.__colVisBtn;
+            if (visBtnEl) {
+                updateColVisBtnState(visBtnEl, hiddenSet.size);
             }
         }
 
         function closeColVisPortal() {
-            const old = pDoc.querySelector(".col-vis-menu-portal");
-            if (old) old.remove();
+            const old = pDoc.querySelectorAll(".col-vis-menu-portal");
+            old.forEach(function(el) { el.remove(); });
             pWin.__colVisOpenBtn = null;
         }
 
-        function openColVisPortal(btn, topTbl, getBotFn, visKey, isValTable) {
+        function openColVisPortal(btn, topTbl, getBotFn, visKey, isValTable, targetColIdx) {
+            if (!btn || !topTbl) return;
+            ensureColVisCss();
             if (pWin.__colVisOpenBtn === btn && pDoc.querySelector(".col-vis-menu-portal")) {
                 closeColVisPortal();
                 return;
@@ -19318,8 +19425,10 @@ def _emitir_js_tabela_raiox():
 
             const head = pDoc.createElement("div");
             head.className = "col-vis-menu-head";
+            const curHid = readHiddenCols(visKey, ths.length);
+            const visCnt = Math.max(1, ths.length - curHid.length);
             const tit = pDoc.createElement("span");
-            tit.textContent = "Colunas da tabela";
+            tit.textContent = "Colunas (" + visCnt + "/" + ths.length + ")";
             const showAllBtn = pDoc.createElement("button");
             showAllBtn.type = "button";
             showAllBtn.className = "col-vis-show-all";
@@ -19328,37 +19437,62 @@ def _emitir_js_tabela_raiox():
             head.appendChild(showAllBtn);
             menu.appendChild(head);
 
+            if (targetColIdx !== undefined && !curHid.includes(targetColIdx)) {
+                const targetLbl = getCleanColLabel(ths[targetColIdx], targetColIdx);
+                const qhBtn = pDoc.createElement("button");
+                qhBtn.type = "button";
+                qhBtn.className = "col-vis-quick-hide-btn";
+                qhBtn.textContent = '✕ Ocultar coluna "' + targetLbl + '"';
+                qhBtn.onclick = function(e) {
+                    if (e) { e.preventDefault(); e.stopPropagation(); }
+                    const hidArr = readHiddenCols(visKey, ths.length);
+                    const hidSet = new Set(hidArr);
+                    if (hidSet.size + 1 >= ths.length) return;
+                    hidSet.add(targetColIdx);
+                    writeHiddenCols(visKey, Array.from(hidSet).sort(function(a, b) { return a - b; }));
+                    applyColVisForPair(topTbl, getBotFn ? getBotFn() : null, visKey, isValTable);
+                    closeColVisPortal();
+                };
+                menu.appendChild(qhBtn);
+            }
+
+            const chkList = pDoc.createElement("div");
+            chkList.className = "col-vis-list";
+            menu.appendChild(chkList);
+
             const chkInputs = [];
             function syncChecks() {
                 const hidSet = new Set(readHiddenCols(visKey, ths.length));
                 chkInputs.forEach(function(item) {
                     item.chk.checked = !hidSet.has(item.idx);
                 });
+                const nVis = Math.max(1, ths.length - hidSet.size);
+                tit.textContent = "Colunas (" + nVis + "/" + ths.length + ")";
             }
 
-            showAllBtn.addEventListener("click", function(ev) {
-                ev.stopPropagation();
+            showAllBtn.onclick = function(e) {
+                if (e) { e.preventDefault(); e.stopPropagation(); }
                 writeHiddenCols(visKey, []);
                 applyColVisForPair(topTbl, getBotFn ? getBotFn() : null, visKey, isValTable);
                 syncChecks();
-            });
+            };
 
-            const curHidden = new Set(readHiddenCols(visKey, ths.length));
+            const curHiddenSet = new Set(curHid);
             ths.forEach(function(th, idx) {
                 const lblTxt = getCleanColLabel(th, idx);
                 const row = pDoc.createElement("label");
                 row.className = "col-vis-item";
                 const chk = pDoc.createElement("input");
                 chk.type = "checkbox";
-                chk.checked = !curHidden.has(idx);
+                chk.checked = !curHiddenSet.has(idx);
                 const sp = pDoc.createElement("span");
                 sp.textContent = lblTxt;
                 row.appendChild(chk);
                 row.appendChild(sp);
-                menu.appendChild(row);
+                chkList.appendChild(row);
                 chkInputs.push({ idx: idx, chk: chk });
 
-                chk.addEventListener("change", function() {
+                chk.onchange = function() {
                     const hidArr = readHiddenCols(visKey, ths.length);
                     const hidSet = new Set(hidArr);
                     if (chk.checked) {
@@ -19372,7 +19506,8 @@ def _emitir_js_tabela_raiox():
                     }
                     writeHiddenCols(visKey, Array.from(hidSet).sort(function(a, b) { return a - b; }));
                     applyColVisForPair(topTbl, getBotFn ? getBotFn() : null, visKey, isValTable);
-                });
+                    syncChecks();
+                };
             });
 
             pDoc.body.appendChild(menu);
@@ -19384,12 +19519,95 @@ def _emitir_js_tabela_raiox():
             let left = bRect.right - mRect.width;
             if (left < 8) left = Math.max(8, bRect.left);
             if (left + mRect.width > vw - 8) left = Math.max(8, vw - mRect.width - 8);
-            let top = bRect.bottom + 5;
-            if (top + mRect.height > vh - 8 && bRect.top - mRect.height - 5 >= 8) {
-                top = bRect.top - mRect.height - 5;
+            let top = bRect.bottom + 6;
+            if (top + mRect.height > vh - 8 && bRect.top - mRect.height - 6 >= 8) {
+                top = bRect.top - mRect.height - 6;
             }
             menu.style.left = Math.round(left) + "px";
             menu.style.top = Math.round(top) + "px";
+        }
+
+        function findTableForColVis(btn) {
+            if (!btn) return null;
+            const th = btn.closest ? btn.closest("th") : null;
+            if (th) return th.closest("table");
+            const tb = btn.closest ? (
+                btn.closest(".cart-toolbar") ||
+                btn.closest(".val-table-mini-bar") ||
+                btn.closest(".hist-mini-bar") ||
+                btn.closest(".col-vis-generic-bar")
+            ) : null;
+            let tbl = null;
+            if (tb && tb.parentElement) {
+                tbl = tb.parentElement.querySelector("table.val-table-top")
+                   || tb.parentElement.querySelector("table.cart-table-top")
+                   || tb.parentElement.querySelector("table.val-table")
+                   || tb.parentElement.querySelector("table.cart-table")
+                   || tb.parentElement.querySelector("table.hist-table")
+                   || tb.parentElement.querySelector("table.prov-tbl")
+                   || tb.parentElement.querySelector("table");
+            }
+            if (!tbl && btn.parentElement) {
+                tbl = btn.parentElement.querySelector("table")
+                   || (btn.closest && (btn.closest('[data-testid="stVerticalBlock"]') || btn.closest('.element-container') || btn.closest('details')) && btn.closest('[data-testid="stVerticalBlock"], .element-container, details').querySelector("table"));
+            }
+            return tbl;
+        }
+
+        pWin.__toggleColVis = function(el, ev) {
+            if (ev) {
+                try { ev.preventDefault(); ev.stopPropagation(); } catch (e) {}
+            }
+            const btn = el || (ev ? ev.target : null);
+            if (!btn) return false;
+            const th = btn.closest ? btn.closest("th") : null;
+            const tbl = findTableForColVis(btn);
+            if (!tbl) return false;
+            const meta = getTableVisMeta(tbl);
+            if (!meta) return false;
+            let targetColIdx = undefined;
+            if (th) {
+                const tr = th.parentElement;
+                const ths = Array.from(tr.querySelectorAll("th"));
+                const idx = ths.indexOf(th);
+                if (idx >= 0) targetColIdx = idx;
+            }
+            openColVisPortal(btn, meta.topTbl, meta.getBotFn, meta.visKey, meta.isValTable, targetColIdx);
+            return true;
+        };
+        window.__toggleColVis = pWin.__toggleColVis;
+
+        pWin.__hideThisCol = function(el, ev) {
+            if (ev) {
+                try { ev.preventDefault(); ev.stopPropagation(); } catch (e) {}
+            }
+            const btn = el || (ev ? ev.target : null);
+            if (!btn) return false;
+            const th = btn.closest ? btn.closest("th") : null;
+            if (!th) return false;
+            const tr = th.parentElement;
+            const ths = Array.from(tr.querySelectorAll("th"));
+            const idx = ths.indexOf(th);
+            if (idx === -1) return false;
+            const tbl = th.closest("table");
+            if (!tbl) return false;
+            const meta = getTableVisMeta(tbl);
+            if (!meta) return false;
+            const hidArr = readHiddenCols(meta.visKey, ths.length);
+            const hidSet = new Set(hidArr);
+            if (hidSet.size + 1 >= ths.length) return false;
+            hidSet.add(idx);
+            writeHiddenCols(meta.visKey, Array.from(hidSet).sort(function(a, b) { return a - b; }));
+            applyColVisForPair(meta.topTbl, meta.getBotFn(), meta.visKey, meta.isValTable);
+            return true;
+        };
+        window.__hideThisCol = pWin.__hideThisCol;
+
+        function attachColVisibility(topTbl, getBotFn, btnParent, insertRef, visKey, isValTable) {
+            if (!topTbl) return;
+            ensureColVisCss();
+            ensureThActions(topTbl);
+            applyColVisForPair(topTbl, getBotFn ? getBotFn() : null, visKey, isValTable);
         }
 
         if (!pWin.__colVisCloseAttached) {
@@ -19397,64 +19615,18 @@ def _emitir_js_tabela_raiox():
             pDoc.addEventListener("click", function(ev) {
                 const portal = pDoc.querySelector(".col-vis-menu-portal");
                 if (!portal) return;
-                if (ev.target && ev.target.closest && (ev.target.closest(".col-vis-menu-portal") || ev.target.closest(".col-vis-btn"))) return;
+                const t = ev.target;
+                if (t && t.closest && (
+                    t.closest(".col-vis-menu-portal") ||
+                    t.closest(".col-vis-btn") ||
+                    t.closest(".th-col-btn") ||
+                    t.closest(".th-col-actions")
+                )) return;
                 closeColVisPortal();
             }, true);
-        }
-
-        function attachColVisibility(topTbl, getBotFn, btnParent, insertRef, visKey, isValTable) {
-            if (!topTbl || !btnParent) return;
-            ensureColVisCss();
-            const ths = Array.from(topTbl.querySelectorAll("thead tr th"));
-            if (!ths.length) return;
-            topTbl.__colVisKey = visKey;
-            topTbl.__colVisIsVal = !!isValTable;
-            topTbl.__colVisGetBot = getBotFn;
-
-            let visBtn = topTbl.__colVisBtn || btnParent.querySelector('.col-vis-btn[data-cv-key="' + visKey + '"]');
-            if (!visBtn) {
-                visBtn = pDoc.createElement("button");
-                visBtn.type = "button";
-                visBtn.className = "col-vis-btn";
-                visBtn.setAttribute("data-cv-key", visKey);
-                visBtn.title = "Ocultar ou desocultar colunas desta tabela";
-                visBtn.textContent = "👁️ Colunas";
-                if (insertRef && insertRef.parentElement === btnParent) {
-                    btnParent.insertBefore(visBtn, insertRef.nextSibling);
-                } else {
-                    btnParent.appendChild(visBtn);
-                }
-                visBtn.addEventListener("click", function(ev) {
-                    ev.preventDefault();
-                    ev.stopPropagation();
-                    openColVisPortal(visBtn, topTbl, getBotFn, visKey, isValTable);
-                });
-            }
-            topTbl.__colVisBtn = visBtn;
-
-            ths.forEach(function(th, idx) {
-                if (th.querySelector(".col-hide-btn")) return;
-                if (getComputedStyle(th).position === "static") {
-                    th.style.position = "relative";
-                }
-                const hb = pDoc.createElement("button");
-                hb.type = "button";
-                hb.className = "col-hide-btn";
-                hb.title = "Ocultar esta coluna (para reexibir, clique em 👁️ Colunas)";
-                hb.textContent = "✕";
-                hb.addEventListener("click", function(ev) {
-                    ev.preventDefault();
-                    ev.stopPropagation();
-                    const hidSet = new Set(readHiddenCols(visKey, ths.length));
-                    if (hidSet.size + 1 >= ths.length) return;
-                    hidSet.add(idx);
-                    writeHiddenCols(visKey, Array.from(hidSet).sort(function(a, b) { return a - b; }));
-                    applyColVisForPair(topTbl, getBotFn ? getBotFn() : null, visKey, isValTable);
-                });
-                th.appendChild(hb);
+            pDoc.addEventListener("keydown", function(ev) {
+                if (ev.key === "Escape") closeColVisPortal();
             });
-
-            applyColVisForPair(topTbl, getBotFn ? getBotFn() : null, visKey, isValTable);
         }
 
         function applyColgroupToTable(tbl, widthsArr, totW) {
@@ -19783,6 +19955,10 @@ def _emitir_js_tabela_raiox():
                 : (rootBlk ? rootBlk.querySelector(".cart-toolbar") : null);
             const fitBtnRef = tbEl ? tbEl.querySelector('button[data-role="fit"]') : null;
             const getBotCartFn = function() { return findCartSplitPair(tbl); };
+            const btnParent = tbEl ? (fitBtnRef ? fitBtnRef.parentElement : tbEl) : (wrapEl ? wrapEl.parentElement : tbl.parentElement);
+
+            ensureThActions(tbl);
+            applyColVisForPair(tbl, botTbl, visKey, false);
 
             if (tbl.dataset.resizeReady === "2") {
                 if (botTbl && botTbl.dataset.resizeReady !== "2") {
@@ -19793,9 +19969,6 @@ def _emitir_js_tabela_raiox():
                     const totT = wT.reduce(function(a, b) { return a + b; }, 0);
                     applyColgroupToTable(botTbl, wT, totT);
                     botTbl.dataset.resizeReady = "2";
-                }
-                if (tbEl) {
-                    attachColVisibility(tbl, getBotCartFn, fitBtnRef ? fitBtnRef.parentElement : tbEl, fitBtnRef, visKey, false);
                 }
                 return;
             }
@@ -20524,7 +20697,6 @@ def _emitir_js_tabela_raiox():
         }
 
         function initGenericTablesColVis() {
->>>>>>
             pDoc.querySelectorAll("table.val-table:not(.val-table-top):not(.val-table-bot)").forEach(function(vtbl, i) {
                 if (vtbl.offsetParent === null || vtbl.closest(".val-table-wrap")) return;
                 const wrap = vtbl.parentElement;
@@ -20567,6 +20739,19 @@ def _emitir_js_tabela_raiox():
                 initHistTable(htbl);
             });
             initGenericTablesColVis();
+
+            // Garantir botoes em cada th e sincronizar visibilidade em todas as tabelas
+            pDoc.querySelectorAll("table").forEach(function(tbl) {
+                if (tbl.closest(".tv-measure-card") || tbl.closest(".col-vis-menu-portal")) return;
+                const ths = tbl.querySelectorAll("thead tr th");
+                if (ths.length >= 2) {
+                    ensureThActions(tbl);
+                    const meta = getTableVisMeta(tbl);
+                    if (meta) {
+                        applyColVisForPair(meta.topTbl, meta.getBotFn(), meta.visKey, meta.isValTable);
+                    }
+                }
+            });
         };
 
         pWin.__initValTableResize();
@@ -24293,12 +24478,12 @@ with tab2:
                             rows_hf_tbl.append(f"<tr><td class='col-sticky-0' style='font-weight:700;color:#e2e8f0;'>{html.escape(p_hf)}</td>{''.join(tds_p)}</tr>")
                         col0_hf_hdr = f"Período ({met_hf_tbl})"
 
-                    ths_hf = [f"<th class='col-sticky-0'>{html.escape(col0_hf_hdr)}</th>"]
+                    ths_hf = [_th_com_acoes(html.escape(col0_hf_hdr), "class='col-sticky-0'")]
                     for r_c in itens_vis:
                         tk_c = r_c["ticker"]
                         tag_rf = " 🎯 REF" if tk_c == ref_tk else ""
                         cor_c = cor_por_tk.get(tk_c, "#60a5fa")
-                        ths_hf.append(f"<th style='border-top:3px solid {cor_c};'>{html.escape(tk_c)}{tag_rf}</th>")
+                        ths_hf.append(_th_com_acoes(f"{html.escape(tk_c)}{tag_rf}", f"style='border-top:3px solid {cor_c};'"))
                     st.markdown(
                         "<div style='width:100%;overflow-x:auto;border:1px solid rgba(148,163,184,0.24);border-radius:10px;margin-bottom:8px;'>"
                         "<table class='val-table' style='width:100%;margin:0;'>"
@@ -26098,7 +26283,7 @@ with tab3:
                 "details.cart-sec-card:not([open]) .cart-sec-chev{transform:rotate(180deg);}"
                 ".cart-wrap{width:100%;overflow-x:auto;overflow-y:hidden;margin:0;}"
                 ".cart-table{width:100%;border-collapse:collapse;font-size:13px;line-height:1.4;margin:0;}"
-                ".cart-table th{position:relative;user-select:none;background-color:rgba(128,128,128,0.15);text-align:left;padding:9px 10px;border-bottom:1px solid rgba(148,163,184,0.28);border-right:1px solid rgba(128,128,128,0.22);font-weight:600;font-size:12px;overflow:hidden;text-overflow:ellipsis;}"
+                ".cart-table th{position:relative!important;user-select:none;background-color:rgba(128,128,128,0.15);text-align:left;padding:9px 48px 9px 10px!important;border-bottom:1px solid rgba(148,163,184,0.28);border-right:1px solid rgba(128,128,128,0.22);font-weight:600;font-size:12px;overflow:hidden;text-overflow:ellipsis;}"
                 ".cart-table td{padding:9px 10px;border-bottom:1px solid rgba(128,128,128,0.18);border-right:1px solid rgba(128,128,128,0.12);vertical-align:middle;overflow-wrap:break-word;}"
                 ".cart-table tbody tr:last-child td{border-bottom:none;}"
                 ".cart-table tr:hover td{background-color:rgba(128,128,128,0.08);}"
@@ -26153,9 +26338,6 @@ with tab3:
                 "details.cart-sec-card>summary.cart-sec-summary{margin:0!important;}"
                 ".cart-sec-summary.cart-acoes-summary{padding:13px 18px;background:linear-gradient(90deg,rgba(255,255,255,0.04) 0%,rgba(15,23,42,0.50) 100%);"
                 "border-bottom:1px solid rgba(148,163,184,0.22);display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;}"
-                ".cart-cdb-apply-btn{background:rgba(59,130,246,0.18);color:#93c5fd;border:1px solid rgba(59,130,246,0.42);"
-                "border-radius:6px;padding:0 7px;height:32px;font-size:11.5px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;transition:all 0.15s ease;}"
-                ".cart-cdb-apply-btn:hover{background:rgba(59,130,246,0.38);color:#ffffff;border-color:#60a5fa;}"
                 ".cart-table tbody tr.cart-raiox-row{cursor:pointer;}"
                 ".cart-table tbody tr.cart-raiox-active td{background-color:rgba(59,130,246,0.16)!important;border-bottom-color:rgba(59,130,246,0.45)!important;}"
                 ".cart-toolbar{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:10px 14px;"
@@ -26406,6 +26588,7 @@ with tab3:
                     f"<button type='button' class='cart-tb-dir' data-role='dir' data-dir='{def_dir}' title='Alternar direção da ordenação'>↓ Maior → Menor</button>"
                     "<button type='button' class='cart-tb-reset' data-role='reset' title='Limpar filtros e voltar à ordenação padrão'>↺ Limpar</button>"
                     "<button type='button' class='cart-tb-fit' data-role='fit' title='Ajustar automaticamente todas as colunas ao conteúdo (equivalente ao duplo clique em cada coluna)'>↔️ Ajustar colunas</button>"
+                    "<button type='button' class='col-vis-btn' onclick='(window.__toggleColVis||window.parent.__toggleColVis)(this,event)' data-role='colvis' title='Ocultar ou desocultar colunas desta tabela'>👁️ Colunas</button>"
                     f"{extra_btn_html}"
                     "<span class='cart-tb-count' data-role='count'></span>"
                     "</div>"
@@ -26820,15 +27003,18 @@ with tab3:
                     hdr_inv_vs = "Investido vs Bruto e Líquido"
                     thead_ac_html = (
                         "<thead><tr>"
-                        "<th>Ativo / Setor</th><th>Posição<br><small>(Qtd | PM | Atual)</small></th>"
-                        f"<th>{hdr_inv_vs}<br><small>(Dif. R$/% | Peso | Rent.)</small></th>"
-                        f"<th title='Quanto cada ação teria rendido em um CDB a {pct_cdb_br}% do CDI na série histórica do DI (BCB), com comparações com e sem proventos'>Simulação CDB<br><small>({pct_cdb_br}% CDI · c/ e s/ prov.)</small></th>"
-                        "<th>Indicadores &amp; Rank<br><small>(Dia | P/L | P/VP | ROE | DY)</small></th>"
-                        "<th>Dados Base<br><small>(LPA | VPA | DPAs)</small></th>"
-                        "<th>PT Médio (6a) & MS</th><th>PT Projetivo & MS</th>"
-                        "<th>PT Bazin (12m) & MS</th><th>Graham & MS</th>"
-                        "<th class='cart-col-del'>Editar / Excluir</th>"
-                        "</tr></thead>"
+                        + _th_com_acoes("Ativo / Setor")
+                        + _th_com_acoes("Posição<br><small>(Qtd | PM | Atual)</small>")
+                        + _th_com_acoes(f"{hdr_inv_vs}<br><small>(Dif. R$/% | Peso | Rent.)</small>")
+                        + _th_com_acoes(f"Simulação CDB<br><small>({pct_cdb_br}% CDI · c/ e s/ prov.)</small>", f"title='Quanto cada ação teria rendido em um CDB a {pct_cdb_br}% do CDI na série histórica do DI (BCB), com comparações com e sem proventos'")
+                        + _th_com_acoes("Indicadores &amp; Rank<br><small>(Dia | P/L | P/VP | ROE | DY)</small>")
+                        + _th_com_acoes("Dados Base<br><small>(LPA | VPA | DPAs)</small>")
+                        + _th_com_acoes("PT Médio (6a) & MS")
+                        + _th_com_acoes("PT Projetivo & MS")
+                        + _th_com_acoes("PT Bazin (12m) & MS")
+                        + _th_com_acoes("Graham & MS")
+                        + _th_com_acoes("Editar / Excluir", "class='cart-col-del'")
+                        + "</tr></thead>"
                     )
                     empty_ac_html = "<tr class='cart-empty-filter-row' style='display:none;'><td colspan='11' style='text-align:center;padding:18px;color:#94a3b8;'>Nenhuma ação encontrada para o filtro selecionado.</td></tr>"
                     all_cart_rk = bool(itens_acoes_exib) and all(
@@ -26847,12 +27033,11 @@ with tab3:
                         f"style='height:32px; padding:0 11px; font-size:12px;' title='{html.escape(cart_rk_tit, quote=True)}'>{cart_rk_lbl}</button>"
                     )
                     cdb_pct_inp_html = (
-                        "<div class='cart-tb-field' title='Informe o % do CDI (ex: 100, 110, 120) para simular na série histórica do DI (BCB). Pressione Enter, saia do campo ou clique em ✓.'>"
+                        "<div class='cart-tb-field' title='Informe o % do CDI (ex: 100, 110, 120) para simular na série histórica do DI (BCB). Pressione Enter ou saia do campo para atualizar.'>"
                         "<span>🏦 CDB (% CDI)</span>"
                         "<span style='display:inline-flex;align-items:center;gap:4px;'>"
                         f"<input type='text' class='cart-tb-input cart-cdb-pct-input' data-role='cdb-pct' data-cur-pct='{pct_cdb_acoes:.2f}' data-init-val='{html.escape(pct_cdb_br, quote=True)}' style='min-width:68px;width:74px;text-align:right;' />"
                         "<span style='font-size:12px;color:#94a3b8;font-weight:600;'>%</span>"
-                        "<button type='button' class='cart-cdb-apply-btn' data-role='cdb-apply' title='Aplicar % do CDI'>✓</button>"
                         "</span>"
                         "</div>"
                     )
@@ -27088,14 +27273,16 @@ with tab3:
                     def_dir="desc",
                 )
                 n_cols_l = 5 if com_prov else 4
+                cab_prov = _th_com_acoes("Proventos<br><small>(DY 12m | DPA 12m | Recebido)</small>") if com_prov else ""
                 return (
                     f"{tb_l}"
                     f"<div class='cart-wrap'><table class='cart-table' data-cart-resize-key='{chave_resize}'><thead><tr>"
-                    "<th>Ativo / Tipo</th><th>Posição<br><small>(Qtd | PM | Atual)</small></th>"
-                    f"<th>{hdr_inv_vs_l}<br><small>(Dif. R$/% | Peso | Rent.)</small></th>"
-                    f"{cab_prov}"
-                    "<th class='cart-col-del'>Editar / Excluir</th>"
-                    f"</tr></thead><tbody>{''.join(_linha_ativo_leve(r, com_prov, i_l) for i_l, r in enumerate(itens))}"
+                    + _th_com_acoes("Ativo / Tipo")
+                    + _th_com_acoes("Posição<br><small>(Qtd | PM | Atual)</small>")
+                    + _th_com_acoes(f"{hdr_inv_vs_l}<br><small>(Dif. R$/% | Peso | Rent.)</small>")
+                    + cab_prov
+                    + _th_com_acoes("Editar / Excluir", "class='cart-col-del'")
+                    + f"</tr></thead><tbody>{''.join(_linha_ativo_leve(r, com_prov, i_l) for i_l, r in enumerate(itens))}"
                     f"<tr class='cart-empty-filter-row' style='display:none;'><td colspan='{n_cols_l}' style='text-align:center;padding:18px;color:#94a3b8;'>Nenhum ativo encontrado para o filtro selecionado.</td></tr>"
                     "</tbody></table></div>"
                 )
@@ -27336,12 +27523,15 @@ with tab3:
                 corpo_rf_html = (
                     f"{tb_rf}"
                     "<div class='cart-wrap'><table class='cart-table' data-cart-resize-key='painel_b3_cart_rf_col_widths_v2'><thead><tr>"
-                    "<th>Título / Instituição</th><th>Rentabilidade & Vencimento</th>"
-                    "<th>Aplicação & Faixa IR</th><th>Valor Aplicado</th>"
-                    "<th>Valor Bruto & Rend.</th><th>IR / IOF Est.</th>"
-                    f"<th>{hdr_rf_final}</th>"
-                    "<th class='cart-col-del'>Editar / Excluir</th>"
-                    f"</tr></thead><tbody>{''.join(rows_rf)}"
+                    + _th_com_acoes("Título / Instituição")
+                    + _th_com_acoes("Rentabilidade & Vencimento")
+                    + _th_com_acoes("Aplicação & Faixa IR")
+                    + _th_com_acoes("Valor Aplicado")
+                    + _th_com_acoes("Valor Bruto & Rend.")
+                    + _th_com_acoes("IR / IOF Est.")
+                    + _th_com_acoes(f"{hdr_rf_final}")
+                    + _th_com_acoes("Editar / Excluir", "class='cart-col-del'")
+                    + f"</tr></thead><tbody>{''.join(rows_rf)}"
                     "<tr class='cart-empty-filter-row' style='display:none;'><td colspan='8' style='text-align:center;padding:18px;color:#94a3b8;'>Nenhum título encontrado para o filtro selecionado.</td></tr>"
                     f"</tbody></table></div>{cdi_rodape_rf}"
                 )
@@ -27582,16 +27772,16 @@ with tab3:
                             )
                         tbl_rec_html = (
                             "<div class='prov-tbl-wrap'><table class='prov-tbl'><thead><tr>"
-                            f"<th><span class='prov-th-in'>{_ico_th_play}<span>Ativo</span></span></th>"
-                            f"<th><span class='prov-th-in'>{_ico_th_tag}<span>Tipo</span></span></th>"
-                            f"<th><span class='prov-th-in'>{_ico_th_cal}<span>Data-Com</span></span></th>"
-                            f"<th><span class='prov-th-in'>{_ico_th_cal}<span>Pagamento</span></span></th>"
-                            f"<th><span class='prov-th-in'>{_ico_th_coin}<span>Qtd</span></span></th>"
-                            f"<th><span class='prov-th-in'>{_ico_th_bolt}<span>Por Ação</span></span></th>"
-                            f"<th><span class='prov-th-in'>{_ico_th_coin}<span>Bruto</span></span></th>"
-                            f"<th><span class='prov-th-in'>{_ico_th_pct}<span>IRRF</span></span></th>"
-                            f"<th><span class='prov-th-in'>{_ico_th_dlr}<span>Líquido</span></span></th>"
-                            f"</tr></thead><tbody>{''.join(rows_rec_html)}</tbody></table></div>"
+                            + _th_com_acoes(f"<span class='prov-th-in'>{_ico_th_play}<span>Ativo</span></span>")
+                            + _th_com_acoes(f"<span class='prov-th-in'>{_ico_th_tag}<span>Tipo</span></span>")
+                            + _th_com_acoes(f"<span class='prov-th-in'>{_ico_th_cal}<span>Data-Com</span></span>")
+                            + _th_com_acoes(f"<span class='prov-th-in'>{_ico_th_cal}<span>Pagamento</span></span>")
+                            + _th_com_acoes(f"<span class='prov-th-in'>{_ico_th_coin}<span>Qtd</span></span>")
+                            + _th_com_acoes(f"<span class='prov-th-in'>{_ico_th_bolt}<span>Por Ação</span></span>")
+                            + _th_com_acoes(f"<span class='prov-th-in'>{_ico_th_coin}<span>Bruto</span></span>")
+                            + _th_com_acoes(f"<span class='prov-th-in'>{_ico_th_pct}<span>IRRF</span></span>")
+                            + _th_com_acoes(f"<span class='prov-th-in'>{_ico_th_dlr}<span>Líquido</span></span>")
+                            + f"</tr></thead><tbody>{''.join(rows_rec_html)}</tbody></table></div>"
                         )
                         st.markdown(
                             _seguro_md(f"<div class='prov-panel-card'>{hdr_rec_html}{kpis_rec_html}{tbl_rec_html}</div>"),
@@ -27835,8 +28025,11 @@ with tab3:
                                 "</summary>"
                                 "<div class='prov-resumo-body'>"
                                 "<div class='prov-tbl-wrap'><table class='prov-tbl'><thead><tr>"
-                                "<th>Ativo</th><th>Recebido Bruto</th><th>Recebido Líquido</th><th>% do Total Líq.</th>"
-                                f"</tr></thead><tbody>{''.join(rows_pag_html)}</tbody></table></div>"
+                                + _th_com_acoes("Ativo")
+                                + _th_com_acoes("Recebido Bruto")
+                                + _th_com_acoes("Recebido Líquido")
+                                + _th_com_acoes("% do Total Líq.")
+                                + f"</tr></thead><tbody>{''.join(rows_pag_html)}</tbody></table></div>"
                                 "</div>"
                                 "</details>"
                             )

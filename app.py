@@ -27759,22 +27759,41 @@ with tab3:
                 _append_rf_col("Minha RF (Bruto)", "#fbbf24", "🏦", _cdi_real_bru)
 
                 if cdi_aa:
+                    _tot_ir_rf = sum(float(rf.get("ir") or 0.0) for rf in itens_tabela_rf)
+                    _tot_iof_rf = sum(float(rf.get("iof") or 0.0) for rf in itens_tabela_rf)
+                    _tot_imp_rf = _tot_ir_rf + _tot_iof_rf
+                    _tot_gan_bru_rf = sum(max(0.0, float(rf.get("ganho_bruto") or 0.0)) for rf in itens_tabela_rf)
+                    if _tot_gan_bru_rf > 0.01:
+                        _aliq_imp_cart = (_tot_imp_rf / _tot_gan_bru_rf) * 100.0
+                        _lbl_imp_cart = "IR+IOF real (carteira)" if _tot_iof_rf > 0.005 else "IR real (carteira)"
+                    else:
+                        _tot_ap_rf = sum(float(rf.get("valor_aplicado") or 0.0) for rf in itens_tabela_rf)
+                        _aliq_imp_cart = (
+                            sum(
+                                float(rf.get("valor_aplicado") or 0.0) * (0.0 if rf.get("isento_ir") else float(rf.get("aliq_ir") or 0.0))
+                                for rf in itens_tabela_rf
+                            ) / _tot_ap_rf
+                            if _tot_ap_rf > 0.0
+                            else 15.0
+                        )
+                        _lbl_imp_cart = "IR carteira"
+                    _cdi_liq_cart = float(cdi_aa) * max(0.0, 1.0 - (_aliq_imp_cart / 100.0))
                     _cdi_liq_15 = float(cdi_aa) * 0.85
-                    _cdi_liq_20 = float(cdi_aa) * 0.80
                     _cdi_liq_175 = float(cdi_aa) * 0.825
+                    _cdi_liq_20 = float(cdi_aa) * 0.80
                     _cdi_liq_225 = float(cdi_aa) * 0.775
-                    _cdi_liq_inf_html, _cdi_liq_inf_txt = _fmt_real_ipca_html(_cdi_liq_15, _ipca12_pn)
+                    _cdi_liq_inf_html, _cdi_liq_inf_txt = _fmt_real_ipca_html(_cdi_liq_cart, _ipca12_pn)
                     _col_sep_cdi_l = "border-left:1px solid rgba(148,163,184,0.24);padding-left:12px;" if _cols_cdi_hdr else ""
                     _cols_cdi_hdr.append(
                         f"<div style='min-width:0;{_col_sep_cdi_l}'>"
-                        f"<div>💧 CDI Líquido: <strong style='color:#f8fafc;'>{fmt_num(_cdi_liq_15, 2)}% a.a.</strong></div>"
-                        f"<div style='{_sub_line_css}'>IR 15% (&gt;2a) · 22,5%: <strong style='color:#cbd5e1;'>{fmt_num(_cdi_liq_225, 2)}%</strong></div>"
+                        f"<div>💧 CDI Líquido: <strong style='color:#f8fafc;'>{fmt_num(_cdi_liq_cart, 2)}% a.a.</strong></div>"
+                        f"<div style='{_sub_line_css}'>{_lbl_imp_cart}: <strong style='color:#cbd5e1;'>{fmt_num(_aliq_imp_cart, 1)}%</strong></div>"
                         f"<div style='{_sub_line_css}'>desc. inflação: {_cdi_liq_inf_html}</div>"
                         "</div>"
                     )
                     _dica_cdi_parts.append(
-                        f"• CDI Líquido (IR 15% >2a): {fmt_num(_cdi_liq_15, 2)}% a.a. (desc. IPCA 12m: {_cdi_liq_inf_txt}) | "
-                        f"Outras faixas IR: 17,5%={fmt_num(_cdi_liq_175, 2)}% · 20%={fmt_num(_cdi_liq_20, 2)}% · 22,5%={fmt_num(_cdi_liq_225, 2)}%"
+                        f"• CDI Líquido ({_lbl_imp_cart} {fmt_num(_aliq_imp_cart, 1)}%): {fmt_num(_cdi_liq_cart, 2)}% a.a. (desc. IPCA 12m: {_cdi_liq_inf_txt}) | "
+                        f"Faixas padrão IR: 15% (>2a)={fmt_num(_cdi_liq_15, 2)}% · 17,5%={fmt_num(_cdi_liq_175, 2)}% · 20%={fmt_num(_cdi_liq_20, 2)}% · 22,5%={fmt_num(_cdi_liq_225, 2)}%"
                     )
 
                 _append_rf_col("Minha RF (Líq.)", "#fbbf24", "🛡️", _cdi_real_liq)

@@ -18893,7 +18893,6 @@ def render_tabela_e_raiox(
                 )
 
 def _emitir_js_tabela_raiox():
-    _usa_st_html = hasattr(st, "html") and "unsafe_allow_javascript" in inspect.signature(st.html).parameters
     _js_tabela = """
     <script>
     (function() {
@@ -19219,11 +19218,11 @@ def _emitir_js_tabela_raiox():
             if (!th) return "Coluna " + (idx + 1);
             const cl = th.cloneNode(true);
             cl.querySelectorAll(".col-resizer, .col-hide-btn, .th-col-actions, button, small").forEach(function(el) { el.remove(); });
-            let txt = (cl.textContent || "").replace(/\s+/g, " ").trim();
+            let txt = (cl.textContent || "").replace(/\\s+/g, " ").trim();
             if (!txt) {
                 const cl2 = th.cloneNode(true);
                 cl2.querySelectorAll(".col-resizer, .col-hide-btn, .th-col-actions, button").forEach(function(el) { el.remove(); });
-                txt = (cl2.textContent || "").replace(/\s+/g, " ").trim();
+                txt = (cl2.textContent || "").replace(/\\s+/g, " ").trim();
             }
             if (txt === "⚖️" || txt.indexOf("⚖️") !== -1) return "⚖️ Comparar";
             return txt || ("Coluna " + (idx + 1));
@@ -19397,7 +19396,8 @@ def _emitir_js_tabela_raiox():
             // Update badge on toolbar button
             const wrapEl = topTbl.closest(".cart-wrap") || topTbl.closest(".val-table-wrap") || topTbl.parentElement;
             const rootBlk = topTbl.closest('[data-testid="stVerticalBlock"]') || (wrapEl ? wrapEl.parentElement : null);
-            const visBtnEl = (rootBlk ? rootBlk.querySelector(".col-vis-btn") : null) || (wrapEl && wrapEl.parentElement ? wrapEl.parentElement.querySelector(".col-vis-btn") : null) || topTbl.__colVisBtn;
+            const cardBtnEl = (wrapEl && wrapEl.parentElement) ? wrapEl.parentElement.querySelector(".col-vis-btn") : null;
+            const visBtnEl = (topTbl.classList.contains("cart-table") ? (cardBtnEl || (rootBlk ? rootBlk.querySelector(".col-vis-btn") : null)) : ((rootBlk ? rootBlk.querySelector(".col-vis-btn") : null) || cardBtnEl)) || topTbl.__colVisBtn;
             if (visBtnEl) {
                 updateColVisBtnState(visBtnEl, hiddenSet.size);
             }
@@ -20273,7 +20273,7 @@ def _emitir_js_tabela_raiox():
         }
 
         function normCartTxt(s) {
-            return String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+            return String(s || "").normalize("NFD").replace(/[\\u0300-\\u036f]/g, "").toLowerCase().trim();
         }
 
         function fmtBrlCart(v) {
@@ -20563,99 +20563,75 @@ def _emitir_js_tabela_raiox():
             } catch (e) {}
         }
 
-        function initCartToolbar(tb) {
-            if (!tb || tb.offsetParent === null) return;
-            const topTbl = tb.parentElement ? tb.parentElement.querySelector("table.cart-table") : null;
-            const hasBot = !!(topTbl && findCartSplitPair(topTbl));
-            if (tb.dataset.tbReady === "1") {
-                if (hasBot && tb.dataset.tbSplitSynced !== "1") {
-                    tb.dataset.tbSplitSynced = "1";
-                    applyCartToolbar(tb);
-                }
-                return;
-            }
-            tb.dataset.tbReady = "1";
-            if (hasBot) tb.dataset.tbSplitSynced = "1";
+        if (!pWin.__cartTbDelegatedV1) {
+            pWin.__cartTbDelegatedV1 = true;
+            pDoc.addEventListener("input", function(ev) {
+                const qInp = ev.target && ev.target.closest ? ev.target.closest('.cart-toolbar input[data-role="q"]') : null;
+                if (!qInp) return;
+                const tb = qInp.closest(".cart-toolbar[data-cart-tb]");
+                if (!tb) return;
+                saveCartToolbarState(tb);
+                applyCartToolbar(tb);
+            }, true);
 
-            const tbId = tb.getAttribute("data-cart-tb") || "";
-            const qInp = tb.querySelector('input[data-role="q"]');
-            const filterSels = Array.from(tb.querySelectorAll("select.cart-tb-select-filter"));
-            const sortSel = tb.querySelector('select[data-role="sort"]');
-            const dirBtn = tb.querySelector('button[data-role="dir"]');
-            const resetBtn = tb.querySelector('button[data-role="reset"]');
-            const fitBtn = tb.querySelector('button[data-role="fit"]');
-
-            let saved = null;
-            if (tbId) {
-                try {
-                    saved = JSON.parse(pWin.localStorage.getItem("painel_b3_cart_tb_v1_" + tbId) || "null");
-                } catch (e) {
-                    saved = null;
-                }
-            }
-            if (saved && typeof saved === "object") {
-                if (qInp && typeof saved.q === "string") qInp.value = saved.q;
-                if (saved.filters && typeof saved.filters === "object") {
-                    filterSels.forEach(function(sel) {
-                        const a = sel.getAttribute("data-filter-attr");
-                        const sv = a ? saved.filters[a] : "";
-                        if (sv && Array.from(sel.options).some(function(o) { return o.value === sv; })) {
-                            sel.value = sv;
-                        }
-                    });
-                }
-                if (sortSel && saved.sort && Array.from(sortSel.options).some(function(o) { return o.value === saved.sort; })) {
-                    sortSel.value = saved.sort;
-                }
-                if (dirBtn && (saved.dir === "asc" || saved.dir === "desc")) {
-                    dirBtn.setAttribute("data-dir", saved.dir);
-                }
-            }
-
-            if (qInp) {
-                qInp.addEventListener("input", function() {
+            pDoc.addEventListener("change", function(ev) {
+                const fSel = ev.target && ev.target.closest ? ev.target.closest(".cart-toolbar select.cart-tb-select-filter") : null;
+                if (fSel) {
+                    const tb = fSel.closest(".cart-toolbar[data-cart-tb]");
+                    if (!tb) return;
                     saveCartToolbarState(tb);
                     applyCartToolbar(tb);
-                });
-            }
-            filterSels.forEach(function(sel) {
-                sel.addEventListener("change", function() {
-                    saveCartToolbarState(tb);
-                    applyCartToolbar(tb);
-                });
-            });
-            if (sortSel) {
-                sortSel.addEventListener("change", function() {
+                    return;
+                }
+                const sSel = ev.target && ev.target.closest ? ev.target.closest('.cart-toolbar select[data-role="sort"]') : null;
+                if (sSel) {
+                    const tb = sSel.closest(".cart-toolbar[data-cart-tb]");
+                    if (!tb) return;
+                    const dirBtn = tb.querySelector('button[data-role="dir"]');
                     if (dirBtn) {
-                        const opt = sortSel.options[sortSel.selectedIndex];
+                        const opt = sSel.options[sSel.selectedIndex];
                         const defD = (opt && opt.getAttribute("data-def-dir")) || "desc";
                         dirBtn.setAttribute("data-dir", defD);
                     }
                     saveCartToolbarState(tb);
                     applyCartToolbar(tb);
-                });
-            }
-            if (dirBtn) {
-                dirBtn.addEventListener("click", function() {
+                }
+            }, true);
+
+            pDoc.addEventListener("click", function(ev) {
+                const dirBtn = ev.target && ev.target.closest ? ev.target.closest('.cart-toolbar button[data-role="dir"]') : null;
+                if (dirBtn) {
+                    ev.preventDefault();
+                    const tb = dirBtn.closest(".cart-toolbar[data-cart-tb]");
+                    if (!tb) return;
                     const cur = dirBtn.getAttribute("data-dir") || "desc";
                     dirBtn.setAttribute("data-dir", cur === "desc" ? "asc" : "desc");
                     saveCartToolbarState(tb);
                     applyCartToolbar(tb);
-                });
-            }
-            if (resetBtn) {
-                resetBtn.addEventListener("click", function() {
+                    return;
+                }
+                const resetBtn = ev.target && ev.target.closest ? ev.target.closest('.cart-toolbar button[data-role="reset"]') : null;
+                if (resetBtn) {
+                    ev.preventDefault();
+                    const tb = resetBtn.closest(".cart-toolbar[data-cart-tb]");
+                    if (!tb) return;
+                    const qInp = tb.querySelector('input[data-role="q"]');
+                    const filterSels = Array.from(tb.querySelectorAll("select.cart-tb-select-filter"));
+                    const sortSel = tb.querySelector('select[data-role="sort"]');
+                    const dBtn = tb.querySelector('button[data-role="dir"]');
                     if (qInp) qInp.value = "";
                     filterSels.forEach(function(sel) { sel.value = ""; });
                     if (sortSel) sortSel.value = tb.getAttribute("data-def-sort") || sortSel.options[0].value;
-                    if (dirBtn) dirBtn.setAttribute("data-dir", tb.getAttribute("data-def-dir") || "desc");
+                    if (dBtn) dBtn.setAttribute("data-dir", tb.getAttribute("data-def-dir") || "desc");
                     saveCartToolbarState(tb);
                     applyCartToolbar(tb);
-                });
-            }
-
-            if (fitBtn) {
-                fitBtn.addEventListener("click", function() {
+                    return;
+                }
+                const fitBtn = ev.target && ev.target.closest ? ev.target.closest('.cart-toolbar button[data-role="fit"]') : null;
+                if (fitBtn) {
+                    ev.preventDefault();
+                    const tb = fitBtn.closest(".cart-toolbar[data-cart-tb]");
+                    if (!tb) return;
                     const topT = tb.parentElement ? tb.parentElement.querySelector("table.cart-table") : null;
                     if (!topT) return;
                     const botT = findCartSplitPair(topT);
@@ -20689,7 +20665,56 @@ def _emitir_js_tabela_raiox():
                     setTimeout(function() {
                         if (fitBtn.isConnected) fitBtn.textContent = origTxt;
                     }, 1200);
-                });
+                }
+            }, true);
+        }
+
+        function initCartToolbar(tb) {
+            if (!tb || tb.offsetParent === null) return;
+            const topTbl = tb.parentElement ? tb.parentElement.querySelector("table.cart-table") : null;
+            const hasBot = !!(topTbl && findCartSplitPair(topTbl));
+            const cntEl = tb.querySelector('[data-role="count"]');
+            if (tb.dataset.tbReady === "1") {
+                if ((hasBot && tb.dataset.tbSplitSynced !== "1") || (cntEl && !cntEl.textContent)) {
+                    if (hasBot) tb.dataset.tbSplitSynced = "1";
+                    applyCartToolbar(tb);
+                }
+                return;
+            }
+            tb.dataset.tbReady = "1";
+            if (hasBot) tb.dataset.tbSplitSynced = "1";
+
+            const tbId = tb.getAttribute("data-cart-tb") || "";
+            const qInp = tb.querySelector('input[data-role="q"]');
+            const filterSels = Array.from(tb.querySelectorAll("select.cart-tb-select-filter"));
+            const sortSel = tb.querySelector('select[data-role="sort"]');
+            const dirBtn = tb.querySelector('button[data-role="dir"]');
+
+            let saved = null;
+            if (tbId) {
+                try {
+                    saved = JSON.parse(pWin.localStorage.getItem("painel_b3_cart_tb_v1_" + tbId) || "null");
+                } catch (e) {
+                    saved = null;
+                }
+            }
+            if (saved && typeof saved === "object") {
+                if (qInp && typeof saved.q === "string") qInp.value = saved.q;
+                if (saved.filters && typeof saved.filters === "object") {
+                    filterSels.forEach(function(sel) {
+                        const a = sel.getAttribute("data-filter-attr");
+                        const sv = a ? saved.filters[a] : "";
+                        if (sv && Array.from(sel.options).some(function(o) { return o.value === sv; })) {
+                            sel.value = sv;
+                        }
+                    });
+                }
+                if (sortSel && saved.sort && Array.from(sortSel.options).some(function(o) { return o.value === saved.sort; })) {
+                    sortSel.value = saved.sort;
+                }
+                if (dirBtn && (saved.dir === "asc" || saved.dir === "desc")) {
+                    dirBtn.setAttribute("data-dir", saved.dir);
+                }
             }
 
             applyCartToolbar(tb);
@@ -20724,37 +20749,44 @@ def _emitir_js_tabela_raiox():
         }
 
         pWin.__initValTableResize = function() {
-            applyStickyBgVars();
+            try { applyStickyBgVars(); } catch (e) {}
             pDoc.querySelectorAll(".raiox-table-host").forEach(function(host) {
-                const scopeRoot = host.closest('[data-testid="stVerticalBlock"]');
-                if (scopeRoot) initScopeTable(scopeRoot);
+                try {
+                    const scopeRoot = host.closest('[data-testid="stVerticalBlock"]');
+                    if (scopeRoot) initScopeTable(scopeRoot);
+                } catch (e) {}
             });
             pDoc.querySelectorAll(".cart-toolbar[data-cart-tb]").forEach(function(tb) {
-                initCartToolbar(tb);
+                try { initCartToolbar(tb); } catch (e) {}
             });
             pDoc.querySelectorAll("table.cart-table[data-cart-resize-key]").forEach(function(ctbl) {
-                initCartTable(ctbl);
+                try { initCartTable(ctbl); } catch (e) {}
             });
             pDoc.querySelectorAll("table.hist-table").forEach(function(htbl) {
-                initHistTable(htbl);
+                try { initHistTable(htbl); } catch (e) {}
             });
-            initGenericTablesColVis();
+            try { initGenericTablesColVis(); } catch (e) {}
 
-            // Garantir botoes em cada th e sincronizar visibilidade em todas as tabelas
+            // Garantir botoes em cada th e sincronizar visibilidade apenas em tabelas visiveis
             pDoc.querySelectorAll("table").forEach(function(tbl) {
-                if (tbl.closest(".tv-measure-card") || tbl.closest(".col-vis-menu-portal")) return;
-                const ths = tbl.querySelectorAll("thead tr th");
-                if (ths.length >= 2) {
-                    ensureThActions(tbl);
-                    const meta = getTableVisMeta(tbl);
-                    if (meta) {
-                        applyColVisForPair(meta.topTbl, meta.getBotFn(), meta.visKey, meta.isValTable);
+                try {
+                    if (tbl.offsetParent === null || tbl.closest(".tv-measure-card") || tbl.closest(".col-vis-menu-portal")) return;
+                    const ths = tbl.querySelectorAll("thead tr th");
+                    if (ths.length >= 2) {
+                        ensureThActions(tbl);
+                        const meta = getTableVisMeta(tbl);
+                        if (meta) {
+                            applyColVisForPair(meta.topTbl, meta.getBotFn(), meta.visKey, meta.isValTable);
+                        }
                     }
-                }
+                } catch (e) {}
             });
         };
 
         pWin.__initValTableResize();
+        setTimeout(function() {
+            if (pWin.__initValTableResize) pWin.__initValTableResize();
+        }, 120);
 
         pWin.__valTableMutImpl = function() {
             if (pWin.__valTableResizeTimer) {
@@ -20931,12 +20963,9 @@ def _emitir_js_tabela_raiox():
         }
     })();
     </script>
-    """.replace("__USE_PARENT__", "false" if _usa_st_html else "true")
+    """.replace("__USE_PARENT__", "true")
 
-    if _usa_st_html:
-        st.html(_js_tabela, unsafe_allow_javascript=True)
-    else:
-        components.html(_js_tabela, height=0)
+    components.html(_js_tabela, height=0)
 with slot_topo_abas:
     st.markdown("<span class='topo-abas-anchor' style='display:none;'></span>", unsafe_allow_html=True)
     _lbl_carteira_tab = f"{len(posicoes_carteira)}" if usuario_atual else "Login"
@@ -26317,7 +26346,9 @@ with tab3:
                 "div[data-testid='stElementContainer']:has(input[aria-label='cart_rank_bridge_input']),"
                 "div.element-container:has(input[aria-label='cart_rank_bridge_input']),"
                 "div[data-testid='stElementContainer']:has(input[aria-label='cart_cdb_pct_bridge_input']),"
-                "div.element-container:has(input[aria-label='cart_cdb_pct_bridge_input']){"
+                "div.element-container:has(input[aria-label='cart_cdb_pct_bridge_input']),"
+                "div[data-testid='stElementContainer']:has(iframe[height='0']),"
+                "div.element-container:has(iframe[height='0']){"
                 "position:fixed!important;left:-9999px!important;top:0!important;width:1px!important;height:1px!important;"
                 "opacity:0!important;pointer-events:none!important;overflow:hidden!important;margin:0!important;padding:0!important;}"
                 "div[data-testid='stElementContainer']:has(.cart-acoes-card-host),"

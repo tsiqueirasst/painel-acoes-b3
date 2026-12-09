@@ -6454,16 +6454,22 @@ def _valorizar_lote_rf(
         "dias_corridos": dias_corridos,
     }
 
-def _cdi_real_carteira_rf(itens: list[dict], dt_ref: pd.Timestamp, serie_cdi: pd.Series | None, cdi_aa: float | None) -> tuple[float, float | None] | None:
-    """Taxa efetiva anual (base 252 d.u.) bruta da carteira de RF e seu equivalente em % do CDI.
+def _cdi_real_carteira_rf(
+    itens: list[dict],
+    dt_ref: pd.Timestamp,
+    serie_cdi: pd.Series | None,
+    cdi_aa: float | None,
+    chave_valor: str = "valor_bruto",
+) -> tuple[float, float | None] | None:
+    """Taxa efetiva anual (base 252 d.u.) da carteira de RF (bruta ou líquida) e seu equivalente em % do CDI.
 
-    Resolve r tal que sum(aplicado_i * (1+r)^(du_i/252)) = sum(bruto_i), ponderando por valor e prazo
+    Resolve r tal que sum(aplicado_i * (1+r)^(du_i/252)) = sum(valor_i), ponderando por valor e prazo
     (assim títulos 100%, 120%, 121% do CDI viram uma única taxa média). Ignora títulos do mesmo dia.
     """
     base = []
     for it in itens:
         ap = float(it.get("valor_aplicado") or 0.0)
-        br = float(it.get("valor_bruto") or 0.0)
+        br = float(it.get(chave_valor) or 0.0)
         if ap <= 0.0 or br <= 0.0:
             continue
         du = _contar_dias_uteis_aprox(pd.Timestamp(it["data"]).date(), dt_ref.date(), serie_cdi)
@@ -6495,7 +6501,7 @@ def _cdi_real_carteira_rf(itens: list[dict], dt_ref: pd.Timestamp, serie_cdi: pd
         subs = []
         for it in itens:
             ap = float(it.get("valor_aplicado") or 0.0)
-            br = float(it.get("valor_bruto") or 0.0)
+            br = float(it.get(chave_valor) or 0.0)
             if ap <= 0.0 or br <= 0.0:
                 continue
             du_it = _contar_dias_uteis_aprox(pd.Timestamp(it["data"]).date(), dt_ref.date(), serie_cdi)
@@ -26197,6 +26203,7 @@ with tab3:
             _ganho_pn = None
             _cdi_aa_pn = cdi_aa
             _ipca12_pn = None
+            _ipca_ref_pn = ""
             _fator_liq_prov_pn = min(1.0, max(0.0, divs_total_liq / divs_total_bru)) if divs_total_bru > 0.0 else 1.0
             try:
                 _serie_ipca_pn = serie_ipca if (serie_ipca is not None and not serie_ipca.empty) else buscar_historico_ipca_bcb()
@@ -26502,7 +26509,7 @@ with tab3:
                 ".cart-sec-summary:has(.cart-sec-mid){gap:10px;flex-wrap:nowrap;}"
                 ".cart-sec-summary:has(.cart-sec-mid) .cart-sec-cmp{gap:12px;}"
                 ".cart-sec-summary:has(.cart-sec-mid) .cart-sec-right{margin-left:0!important;gap:14px;}"
-                "@media(max-width:1380px){.cart-sec-summary:has(.cart-sec-mid){flex-wrap:wrap;}}"
+                "@media(max-width:1580px){.cart-sec-summary:has(.cart-sec-mid){flex-wrap:wrap;}}"
                 ".cart-sec-stat{display:flex;flex-direction:column;align-items:flex-end;gap:2px;min-width:64px;}"
                 ".cart-sec-stat-lbl{font-size:11px;color:rgba(203,213,225,0.68);line-height:1.15;white-space:nowrap;}"
                 ".cart-sec-stat-val{font-size:14.5px;font-weight:700;color:#f8fafc;line-height:1.2;white-space:nowrap;}"
@@ -27521,6 +27528,7 @@ with tab3:
             itens_tabela_rf.sort(key=lambda x: x["valor_liquido"] if descontar_ir_cart else x["valor_bruto"], reverse=True)
             rent_rf_tot_pct = ((total_liquido_rf / total_investido_rf) - 1) * 100 if total_investido_rf > 0 else 0.0
             pct_rf_cart = (total_liquido_rf / total_atual * 100) if total_atual > 0 else 0.0
+            cdi_hdr_rf_html = ""
 
             if itens_tabela_rf:
                 _bancos_rf_opcs = [
@@ -27667,7 +27675,8 @@ with tab3:
                         f"{_td_excluir(rf['ticker'], lanc_idx_rf)}"
                         "</tr>"
                     )
-                _cdi_real_rf = _cdi_real_carteira_rf(itens_tabela_rf, hoje_norm_dt, serie_cdi, cdi_aa)
+                _cdi_real_bru = _cdi_real_carteira_rf(itens_tabela_rf, hoje_norm_dt, serie_cdi, cdi_aa, chave_valor="valor_bruto")
+                _cdi_real_liq = _cdi_real_carteira_rf(itens_tabela_rf, hoje_norm_dt, serie_cdi, cdi_aa, chave_valor="valor_liquido")
                 _n_venc30_rf = sum(
                     1 for _rf in itens_tabela_rf
                     if _rf.get("vencimento")
@@ -27684,32 +27693,81 @@ with tab3:
                     if _alerta_venc_rod
                     else ""
                 )
-                _linhas_cdi_hdr = []
+
+                def _calc_taxa_real_ipca(taxa_aa_pct: float, ipca_pct: float | None) -> float | None:
+                    if ipca_pct is None or not math.isfinite(float(ipca_pct)):
+                        return None
+                    denom = 1.0 + (float(ipca_pct) / 100.0)
+                    if denom <= 0.0:
+                        return None
+                    return (((1.0 + (float(taxa_aa_pct) / 100.0)) / denom) - 1.0) * 100.0
+
+                def _fmt_real_ipca_html(taxa_aa_pct: float, ipca_pct: float | None) -> tuple[str, str]:
+                    r_inf = _calc_taxa_real_ipca(taxa_aa_pct, ipca_pct)
+                    if r_inf is None:
+                        return "<span style='opacity:0.65;'>—</span>", "N/D"
+                    rnd = round(r_inf, 2)
+                    cor = "#22c55e" if rnd > 0 else ("#ef4444" if rnd < 0 else "#cbd5e1")
+                    sinal = "+" if rnd > 0 else ("-" if rnd < 0 else "")
+                    txt = f"{sinal}{fmt_num(abs(r_inf), 2)}% a.a."
+                    return f"<strong style='color:{cor};'>{txt}</strong>", txt
+
+                _cols_cdi_hdr = []
                 _dica_cdi_parts = []
+                _sub_line_css = "padding-left:9px;border-left:2px solid rgba(148,163,184,0.28);margin-left:2px;"
+                _ipca_ref_lbl = f" ({_ipca_ref_pn})" if _ipca_ref_pn else ""
+                _ipca_val_txt = f"{fmt_num(_ipca12_pn, 2)}%" if ipca_ok(_ipca12_pn) else "—"
+
                 if cdi_aa:
-                    _linhas_cdi_hdr.append(
-                        f"<div>CDI atual (BCB): <strong style='color:#f8fafc;'>{fmt_num(cdi_aa, 2)}% a.a.</strong></div>"
-                    )
-                    _dica_cdi_parts.append(f"CDI atual (BCB): {fmt_num(cdi_aa, 2)}% a.a.")
-                if _cdi_real_rf is not None:
-                    _r_real, _p_real = _cdi_real_rf
-                    _eq_cdi_txt = (
-                        f" <span style='color:#4ade80;font-weight:700;'>({fmt_num(_p_real, 1)}% do CDI)</span>"
-                        if _p_real is not None
-                        else ""
-                    )
-                    _linhas_cdi_hdr.append(
-                        f"<div>CDI real (bruto): <strong style='color:#60a5fa;'>{fmt_num(_r_real, 2)}% a.a.</strong>{_eq_cdi_txt}</div>"
+                    _cdi_inf_html, _cdi_inf_txt = _fmt_real_ipca_html(cdi_aa, _ipca12_pn)
+                    _cols_cdi_hdr.append(
+                        "<div style='min-width:0;'>"
+                        f"<div>📌 CDI (BCB): <strong style='color:#f8fafc;'>{fmt_num(cdi_aa, 2)}% a.a.</strong></div>"
+                        f"<div style='{_sub_line_css}'>desc. inflação: {_cdi_inf_html}</div>"
+                        f"<div style='{_sub_line_css}'>IPCA 12m{_ipca_ref_lbl}: <strong style='color:#cbd5e1;'>{_ipca_val_txt}</strong></div>"
+                        "</div>"
                     )
                     _dica_cdi_parts.append(
-                        f"CDI real dos investimentos (bruto): {fmt_num(_r_real, 2)}% a.a."
-                        + (f" equivalente a {fmt_num(_p_real, 1)}% do CDI" if _p_real is not None else "")
+                        f"• CDI atual (BCB): {fmt_num(cdi_aa, 2)}% a.a. | Descontado IPCA 12m ({_ipca_val_txt}): {_cdi_inf_txt}"
+                    )
+
+                for _lbl_rf, _cor_rf, _ic_rf, _res_rf in (
+                    ("Minha RF (Bruto)", "#fbbf24", "🏦", _cdi_real_bru),
+                    ("Minha RF (Líq.)", "#60a5fa", "🛡️", _cdi_real_liq),
+                ):
+                    if _res_rf is None:
+                        continue
+                    _r_val, _p_val = _res_rf
+                    _inf_html, _inf_txt = _fmt_real_ipca_html(_r_val, _ipca12_pn)
+                    _eq_html = (
+                        f"<strong style='color:#4ade80;'>{fmt_num(_p_val, 1)}% do CDI</strong>"
+                        if _p_val is not None
+                        else "<span style='opacity:0.65;'>—</span>"
+                    )
+                    _col_sep_css = "border-left:1px solid rgba(148,163,184,0.24);padding-left:12px;" if _cols_cdi_hdr else ""
+                    _cols_cdi_hdr.append(
+                        f"<div style='min-width:0;{_col_sep_css}'>"
+                        f"<div>{_ic_rf} {_lbl_rf}: <strong style='color:{_cor_rf};'>{fmt_num(_r_val, 2)}% a.a.</strong></div>"
+                        f"<div style='{_sub_line_css}'>vs. CDI: {_eq_html}</div>"
+                        f"<div style='{_sub_line_css}'>desc. inflação: {_inf_html}</div>"
+                        "</div>"
+                    )
+                    _dica_cdi_parts.append(
+                        f"• {_lbl_rf}: {fmt_num(_r_val, 2)}% a.a."
+                        + (f" ({fmt_num(_p_val, 1)}% do CDI)" if _p_val is not None else "")
+                        + f" | Descontado IPCA 12m ({_ipca_val_txt}): {_inf_txt}"
+                    )
+
+                if _dica_cdi_parts:
+                    _dica_cdi_parts.append(
+                        "Fórmula descontando inflação (Fisher): ((1 + taxa) ÷ (1 + IPCA 12m)) − 1."
                     )
                 cdi_hdr_rf_html = (
-                    f"<div class='cart-sec-mid' title='{html.escape(' | '.join(_dica_cdi_parts), quote=True)}'>"
-                    + "".join(_linhas_cdi_hdr)
-                    + "</div>"
-                    if _linhas_cdi_hdr
+                    f"<div class='cart-sec-mid' title='{html.escape(chr(10).join(_dica_cdi_parts), quote=True)}'>"
+                    "<div style='display:flex;align-items:flex-start;gap:12px;'>"
+                    + "".join(_cols_cdi_hdr)
+                    + "</div></div>"
+                    if _cols_cdi_hdr
                     else ""
                 )
                 opcs_inst_rf = [("", "Todas as instituições")] + [(i_o, i_o) for i_o in sorted(insts_rf_disp, key=_norm_txt)]

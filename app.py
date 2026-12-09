@@ -26509,7 +26509,8 @@ with tab3:
                 ".cart-sec-summary:has(.cart-sec-mid){gap:10px;flex-wrap:nowrap;}"
                 ".cart-sec-summary:has(.cart-sec-mid) .cart-sec-cmp{gap:12px;}"
                 ".cart-sec-summary:has(.cart-sec-mid) .cart-sec-right{margin-left:0!important;gap:14px;}"
-                "@media(max-width:1580px){.cart-sec-summary:has(.cart-sec-mid){flex-wrap:wrap;}}"
+                "@media(max-width:1760px){.cart-sec-summary:has(.cart-sec-mid){flex-wrap:wrap;}}"
+                "@media(max-width:1050px){.cart-sec-mid>div{white-space:normal!important;overflow:visible!important;}.cart-sec-mid>div:is([style*='display:flex'],[style*='display: flex']){flex-wrap:wrap!important;gap:8px 14px!important;}}"
                 ".cart-sec-stat{display:flex;flex-direction:column;align-items:flex-end;gap:2px;min-width:64px;}"
                 ".cart-sec-stat-lbl{font-size:11px;color:rgba(203,213,225,0.68);line-height:1.15;white-space:nowrap;}"
                 ".cart-sec-stat-val{font-size:14.5px;font-weight:700;color:#f8fafc;line-height:1.2;white-space:nowrap;}"
@@ -27718,6 +27719,30 @@ with tab3:
                 _ipca_ref_lbl = f" ({_ipca_ref_pn})" if _ipca_ref_pn else ""
                 _ipca_val_txt = f"{fmt_num(_ipca12_pn, 2)}%" if ipca_ok(_ipca12_pn) else "—"
 
+                def _append_rf_col(lbl_rf: str, cor_rf: str, ic_rf: str, res_rf):
+                    if res_rf is None:
+                        return
+                    _r_val, _p_val = res_rf
+                    _inf_html, _inf_txt = _fmt_real_ipca_html(_r_val, _ipca12_pn)
+                    _eq_html = (
+                        f"<strong style='color:#4ade80;'>{fmt_num(_p_val, 1)}% do CDI</strong>"
+                        if _p_val is not None
+                        else "<span style='opacity:0.65;'>—</span>"
+                    )
+                    _col_sep_css = "border-left:1px solid rgba(148,163,184,0.24);padding-left:12px;" if _cols_cdi_hdr else ""
+                    _cols_cdi_hdr.append(
+                        f"<div style='min-width:0;{_col_sep_css}'>"
+                        f"<div>{ic_rf} {lbl_rf}: <strong style='color:{cor_rf};'>{fmt_num(_r_val, 2)}% a.a.</strong></div>"
+                        f"<div style='{_sub_line_css}'>Equiv.: {_eq_html}</div>"
+                        f"<div style='{_sub_line_css}'>desc. inflação: {_inf_html}</div>"
+                        "</div>"
+                    )
+                    _dica_cdi_parts.append(
+                        f"• {lbl_rf}: {fmt_num(_r_val, 2)}% a.a."
+                        + (f" ({fmt_num(_p_val, 1)}% do CDI)" if _p_val is not None else "")
+                        + f" | Descontado IPCA 12m ({_ipca_val_txt}): {_inf_txt}"
+                    )
+
                 if cdi_aa:
                     _cdi_inf_html, _cdi_inf_txt = _fmt_real_ipca_html(cdi_aa, _ipca12_pn)
                     _cols_cdi_hdr.append(
@@ -27731,32 +27756,28 @@ with tab3:
                         f"• CDI atual (BCB): {fmt_num(cdi_aa, 2)}% a.a. | Descontado IPCA 12m ({_ipca_val_txt}): {_cdi_inf_txt}"
                     )
 
-                for _lbl_rf, _cor_rf, _ic_rf, _res_rf in (
-                    ("Minha RF (Bruto)", "#fbbf24", "🏦", _cdi_real_bru),
-                    ("Minha RF (Líq.)", "#fbbf24", "🛡️", _cdi_real_liq),
-                ):
-                    if _res_rf is None:
-                        continue
-                    _r_val, _p_val = _res_rf
-                    _inf_html, _inf_txt = _fmt_real_ipca_html(_r_val, _ipca12_pn)
-                    _eq_html = (
-                        f"<strong style='color:#4ade80;'>{fmt_num(_p_val, 1)}% do CDI</strong>"
-                        if _p_val is not None
-                        else "<span style='opacity:0.65;'>—</span>"
-                    )
-                    _col_sep_css = "border-left:1px solid rgba(148,163,184,0.24);padding-left:12px;" if _cols_cdi_hdr else ""
+                _append_rf_col("Minha RF (Bruto)", "#fbbf24", "🏦", _cdi_real_bru)
+
+                if cdi_aa:
+                    _cdi_liq_15 = float(cdi_aa) * 0.85
+                    _cdi_liq_20 = float(cdi_aa) * 0.80
+                    _cdi_liq_175 = float(cdi_aa) * 0.825
+                    _cdi_liq_225 = float(cdi_aa) * 0.775
+                    _cdi_liq_inf_html, _cdi_liq_inf_txt = _fmt_real_ipca_html(_cdi_liq_15, _ipca12_pn)
+                    _col_sep_cdi_l = "border-left:1px solid rgba(148,163,184,0.24);padding-left:12px;" if _cols_cdi_hdr else ""
                     _cols_cdi_hdr.append(
-                        f"<div style='min-width:0;{_col_sep_css}'>"
-                        f"<div>{_ic_rf} {_lbl_rf}: <strong style='color:{_cor_rf};'>{fmt_num(_r_val, 2)}% a.a.</strong></div>"
-                        f"<div style='{_sub_line_css}'>Equiv.: {_eq_html}</div>"
-                        f"<div style='{_sub_line_css}'>desc. inflação: {_inf_html}</div>"
+                        f"<div style='min-width:0;{_col_sep_cdi_l}'>"
+                        f"<div>💧 CDI Líquido: <strong style='color:#f8fafc;'>{fmt_num(_cdi_liq_15, 2)}% a.a.</strong></div>"
+                        f"<div style='{_sub_line_css}'>IR 15% (&gt;2a) · 22,5%: <strong style='color:#cbd5e1;'>{fmt_num(_cdi_liq_225, 2)}%</strong></div>"
+                        f"<div style='{_sub_line_css}'>desc. inflação: {_cdi_liq_inf_html}</div>"
                         "</div>"
                     )
                     _dica_cdi_parts.append(
-                        f"• {_lbl_rf}: {fmt_num(_r_val, 2)}% a.a."
-                        + (f" ({fmt_num(_p_val, 1)}% do CDI)" if _p_val is not None else "")
-                        + f" | Descontado IPCA 12m ({_ipca_val_txt}): {_inf_txt}"
+                        f"• CDI Líquido (IR 15% >2a): {fmt_num(_cdi_liq_15, 2)}% a.a. (desc. IPCA 12m: {_cdi_liq_inf_txt}) | "
+                        f"Outras faixas IR: 17,5%={fmt_num(_cdi_liq_175, 2)}% · 20%={fmt_num(_cdi_liq_20, 2)}% · 22,5%={fmt_num(_cdi_liq_225, 2)}%"
                     )
+
+                _append_rf_col("Minha RF (Líq.)", "#fbbf24", "🛡️", _cdi_real_liq)
 
                 if _dica_cdi_parts:
                     _dica_cdi_parts.append(

@@ -19629,6 +19629,27 @@ def _emitir_js_tabela_raiox():
             });
         }
 
+        if (!pWin.__colVisBtnDelegatedV1) {
+            pWin.__colVisBtnDelegatedV1 = true;
+            pDoc.addEventListener("click", function(ev) {
+                const hideBtn = ev.target && ev.target.closest ? ev.target.closest(".th-hide-btn") : null;
+                if (hideBtn) {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    if (typeof ev.stopImmediatePropagation === "function") ev.stopImmediatePropagation();
+                    if (pWin.__hideThisCol) pWin.__hideThisCol(hideBtn, ev);
+                    return;
+                }
+                const menuBtn = ev.target && ev.target.closest ? ev.target.closest(".th-menu-btn, .col-vis-btn") : null;
+                if (menuBtn) {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    if (typeof ev.stopImmediatePropagation === "function") ev.stopImmediatePropagation();
+                    if (pWin.__toggleColVis) pWin.__toggleColVis(menuBtn, ev);
+                }
+            }, true);
+        }
+
         function applyColgroupToTable(tbl, widthsArr, totW) {
             if (!tbl) return;
             let cg = tbl.querySelector("colgroup");

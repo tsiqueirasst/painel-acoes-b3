@@ -9803,8 +9803,8 @@ def gerar_relatorio_auditoria_ia_v2(itens: list[dict], ctx: dict) -> str:
 def _th_com_acoes(conteudo: str, extra_attrs: str = "") -> str:
     btn_acoes = (
         "<span class='th-col-actions'>"
-        "<button type='button' class='th-col-btn th-hide-btn' onclick='(window.parent.__hideThisCol||window.__hideThisCol)(this,event)' title='Ocultar esta coluna'>✕</button>"
-        "<button type='button' class='th-col-btn th-menu-btn' onclick='(window.parent.__toggleColVis||window.__toggleColVis)(this,event)' title='Ocultar ou desocultar colunas'>👁️</button>"
+        "<button type='button' class='th-col-btn th-hide-btn' onclick='(window.__hideThisCol||window.parent.__hideThisCol)(this,event)' title='Ocultar esta coluna'>✕</button>"
+        "<button type='button' class='th-col-btn th-menu-btn' onclick='(window.__toggleColVis||window.parent.__toggleColVis)(this,event)' title='Ocultar ou desocultar colunas'>👁️</button>"
         "</span>"
     )
     attrs = f" {extra_attrs.strip()}" if extra_attrs.strip() else ""
@@ -11118,7 +11118,7 @@ def render_grafico_e_tabela_ativo(
             )
             html_h = (
                 f"{css_h}{hdr_hf_html}<div class='hist-box'>"
-                "<div class='hist-mini-bar'><button type='button' class='hist-fit-btn' title='Ajustar automaticamente todas as colunas ao conteúdo (equivalente ao duplo clique em cada coluna)'>↔️ Ajustar colunas</button><button type='button' class='col-vis-btn' data-cv-key='hist' title='Ocultar ou desocultar colunas desta tabela'>👁️ Colunas</button></div>"
+                "<div class='hist-mini-bar'><button type='button' class='hist-fit-btn' title='Ajustar automaticamente todas as colunas ao conteúdo (equivalente ao duplo clique em cada coluna)'>↔️ Ajustar colunas</button><button type='button' class='col-vis-btn' onclick='(window.__toggleColVis||window.parent.__toggleColVis)(this,event)' data-cv-key='hist' title='Ocultar ou desocultar colunas desta tabela'>👁️ Colunas</button></div>"
                 "<div class='hist-wrap'><table class='hist-table'><thead><tr>"
                 + _th_com_acoes("Ano", "title='Ano do exercício fiscal, ÚLT. 12M (acumulado 12 meses), MÉDIA histórica e ATUAL'")
                 + _th_com_acoes("P/L", "title='Preço sobre Lucro: quantos anos o lucro do período levaria para pagar o valor de mercado'")
@@ -18849,7 +18849,7 @@ def render_tabela_e_raiox(
     fit_bar_val = (
         "<div class='val-table-mini-bar'>"
         f"<button type='button' class='val-fit-btn' data-vt-scope='{scope}' title='Ajustar automaticamente todas as colunas ao conteúdo (equivalente ao duplo clique em cada coluna)'>↔️ Ajustar colunas</button>"
-        f"<button type='button' class='col-vis-btn' onclick='(window.parent.__toggleColVis||window.__toggleColVis)(this,event)' data-vt-scope='{scope}' title='Ocultar ou desocultar colunas desta tabela'>👁️ Colunas</button>"
+        f"<button type='button' class='col-vis-btn' onclick='(window.__toggleColVis||window.parent.__toggleColVis)(this,event)' data-vt-scope='{scope}' title='Ocultar ou desocultar colunas desta tabela'>👁️ Colunas</button>"
         "</div>"
     )
     with st.container():
@@ -19309,14 +19309,14 @@ def _emitir_js_tabela_raiox():
                 hideBtn.className = "th-col-btn th-hide-btn";
                 hideBtn.title = "Ocultar esta coluna";
                 hideBtn.textContent = "✕";
-                hideBtn.setAttribute("onclick", "(window.parent.__hideThisCol||window.__hideThisCol)(this,event)");
+                hideBtn.setAttribute("onclick", "(window.__hideThisCol||window.parent.__hideThisCol)(this,event)");
 
                 const menuBtn = pDoc.createElement("button");
                 menuBtn.type = "button";
                 menuBtn.className = "th-col-btn th-menu-btn";
                 menuBtn.title = "Ocultar / Desocultar colunas";
                 menuBtn.textContent = "👁️";
-                menuBtn.setAttribute("onclick", "(window.parent.__toggleColVis||window.__toggleColVis)(this,event)");
+                menuBtn.setAttribute("onclick", "(window.__toggleColVis||window.parent.__toggleColVis)(this,event)");
 
                 wrap.appendChild(hideBtn);
                 wrap.appendChild(menuBtn);
@@ -19442,7 +19442,7 @@ def _emitir_js_tabela_raiox():
                 const qhBtn = pDoc.createElement("button");
                 qhBtn.type = "button";
                 qhBtn.className = "col-vis-quick-hide-btn";
-                qhBtn.textContent = "✕ Ocultar coluna \"" + targetLbl + "\"";
+                qhBtn.textContent = '✕ Ocultar coluna "' + targetLbl + '"';
                 qhBtn.onclick = function(e) {
                     if (e) { e.preventDefault(); e.stopPropagation(); }
                     const hidArr = readHiddenCols(visKey, ths.length);
@@ -26588,7 +26588,7 @@ with tab3:
                     f"<button type='button' class='cart-tb-dir' data-role='dir' data-dir='{def_dir}' title='Alternar direção da ordenação'>↓ Maior → Menor</button>"
                     "<button type='button' class='cart-tb-reset' data-role='reset' title='Limpar filtros e voltar à ordenação padrão'>↺ Limpar</button>"
                     "<button type='button' class='cart-tb-fit' data-role='fit' title='Ajustar automaticamente todas as colunas ao conteúdo (equivalente ao duplo clique em cada coluna)'>↔️ Ajustar colunas</button>"
-                    "<button type='button' class='col-vis-btn' onclick='(window.parent.__toggleColVis||window.__toggleColVis)(this,event)' data-role='colvis' title='Ocultar ou desocultar colunas desta tabela'>👁️ Colunas</button>"
+                    "<button type='button' class='col-vis-btn' onclick='(window.__toggleColVis||window.parent.__toggleColVis)(this,event)' data-role='colvis' title='Ocultar ou desocultar colunas desta tabela'>👁️ Colunas</button>"
                     f"{extra_btn_html}"
                     "<span class='cart-tb-count' data-role='count'></span>"
                     "</div>"

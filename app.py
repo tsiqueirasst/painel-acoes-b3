@@ -9803,8 +9803,7 @@ def gerar_relatorio_auditoria_ia_v2(itens: list[dict], ctx: dict) -> str:
 def _th_com_acoes(conteudo: str, extra_attrs: str = "") -> str:
     btn_acoes = (
         "<span class='th-col-actions'>"
-        "<button type='button' class='th-col-btn th-hide-btn' onclick='(window.__hideThisCol||window.parent.__hideThisCol)(this,event)' title='Ocultar esta coluna'>✕</button>"
-        "<button type='button' class='th-col-btn th-menu-btn' onclick='(window.__toggleColVis||window.parent.__toggleColVis)(this,event)' title='Ocultar ou desocultar colunas'>👁️</button>"
+        "<button type='button' class='th-col-btn th-hide-btn' title='Ocultar esta coluna'>✕</button>"
         "</span>"
     )
     attrs = f" {extra_attrs.strip()}" if extra_attrs.strip() else ""
@@ -18896,8 +18895,18 @@ def _emitir_js_tabela_raiox():
     _js_tabela = """
     <script>
     (function() {
-        const pWin = __USE_PARENT__ ? window.parent : window;
-        const pDoc = pWin.document;
+    const pWin = __USE_PARENT__ ? window.parent : window;
+    const pDoc = pWin.document;
+
+    function rebindDocListener(slotKey, targetObj, evtName, fn, useCapture) {
+        if (pWin[slotKey] && targetObj && targetObj.removeEventListener) {
+            try { targetObj.removeEventListener(evtName, pWin[slotKey], useCapture); } catch (e) {}
+        }
+        pWin[slotKey] = fn;
+        if (targetObj && targetObj.addEventListener) {
+            targetObj.addEventListener(evtName, fn, useCapture);
+        }
+    }
         const STORAGE_KEY = "painel_b3_val_col_widths_v5";
 
         function applyStickyBgVars() {
@@ -18977,40 +18986,34 @@ def _emitir_js_tabela_raiox():
         };
 
         // Lixeira, edição e troca de banco nas tabelas da carteira
-        if (!pWin.__cartDelListener) {
-            pWin.__cartDelListener = true;
-            pDoc.addEventListener("click", function(ev) {
-                const alvo = ev.target && ev.target.closest ? ev.target.closest(".cart-del-btn") : null;
-                if (!alvo) return;
-                ev.preventDefault();
-                ev.stopPropagation();
-                const tk = alvo.getAttribute("data-tk") || "";
-                const idx = alvo.getAttribute("data-idx") || "";
-                if (tk) sendBridgeInput("cart_del_bridge_input", tk + "|" + idx + "|" + Date.now());
-            }, true);
-        }
-        if (!pWin.__cartEditListener) {
-            pWin.__cartEditListener = true;
-            pDoc.addEventListener("click", function(ev) {
-                const alvo = ev.target && ev.target.closest ? ev.target.closest(".cart-edit-btn") : null;
-                if (!alvo) return;
-                ev.preventDefault();
-                ev.stopPropagation();
-                const tk = alvo.getAttribute("data-tk") || "";
-                const idx = alvo.getAttribute("data-idx") || "";
-                if (tk || idx !== "") sendBridgeInput("cart_edit_bridge_input", tk + "|" + idx + "|" + Date.now());
-            }, true);
-        }
-        if (!pWin.__rfBankListener) {
-            pWin.__rfBankListener = true;
-            pDoc.addEventListener("change", function(ev) {
-                const sel = ev.target && ev.target.closest ? ev.target.closest(".rf-bank-select") : null;
-                if (!sel) return;
-                const idx = sel.getAttribute("data-lanc-idx") || "";
-                const val = sel.value || "";
-                if (idx !== "") sendBridgeInput("cart_rf_bank_bridge_input", idx + "|" + val + "|" + Date.now());
-            }, true);
-        }
+        rebindDocListener("__fnCartDelClick", pDoc, "click", function(ev) {
+            const alvo = ev.target && ev.target.closest ? ev.target.closest(".cart-del-btn") : null;
+            if (!alvo) return;
+            ev.preventDefault();
+            ev.stopPropagation();
+            const tk = alvo.getAttribute("data-tk") || "";
+            const idx = alvo.getAttribute("data-idx") || "";
+            if (tk) sendBridgeInput("cart_del_bridge_input", tk + "|" + idx + "|" + Date.now());
+        }, true);
+
+        rebindDocListener("__fnCartEditClick", pDoc, "click", function(ev) {
+            const alvo = ev.target && ev.target.closest ? ev.target.closest(".cart-edit-btn") : null;
+            if (!alvo) return;
+            ev.preventDefault();
+            ev.stopPropagation();
+            const tk = alvo.getAttribute("data-tk") || "";
+            const idx = alvo.getAttribute("data-idx") || "";
+            if (tk || idx !== "") sendBridgeInput("cart_edit_bridge_input", tk + "|" + idx + "|" + Date.now());
+        }, true);
+
+        rebindDocListener("__fnRfBankChange", pDoc, "change", function(ev) {
+            const sel = ev.target && ev.target.closest ? ev.target.closest(".rf-bank-select") : null;
+            if (!sel) return;
+            const idx = sel.getAttribute("data-lanc-idx") || "";
+            const val = sel.value || "";
+            if (idx !== "") sendBridgeInput("cart_rf_bank_bridge_input", idx + "|" + val + "|" + Date.now());
+        }, true);
+
         function syncCdbInputsVal() {
             pDoc.querySelectorAll('input[data-role="cdb-pct"]').forEach(function(inp) {
                 if (pDoc.activeElement === inp || inp.dataset.userEditing === "1") return;
@@ -19022,93 +19025,88 @@ def _emitir_js_tabela_raiox():
         }
         pWin.__syncCdbInputsVal = syncCdbInputsVal;
 
-        if (!pWin.__cartCdbDelegatedV4) {
-            pWin.__cartCdbDelegatedV4 = true;
-            function commitCdbPctEl(cdbInp) {
-                if (!cdbInp) return;
-                const raw = String(cdbInp.value || "").replace(",", ".").trim();
-                const num = parseFloat(raw);
-                if (!Number.isFinite(num) || num <= 0) return;
-                const clamped = Math.max(1, Math.min(500, Math.round(num * 100) / 100));
-                const prev = parseFloat(cdbInp.getAttribute("data-cur-pct") || "100");
-                if (Math.abs(clamped - prev) < 0.005) return;
-                cdbInp.setAttribute("data-cur-pct", String(clamped));
-                sendBridgeInput("cart_cdb_pct_bridge_input", String(clamped) + "|" + Date.now());
+        function commitCdbPctEl(cdbInp) {
+            if (!cdbInp) return;
+            const raw = String(cdbInp.value || "").replace(",", ".").trim();
+            const num = parseFloat(raw);
+            if (!Number.isFinite(num) || num <= 0) return;
+            const clamped = Math.max(1, Math.min(500, Math.round(num * 100) / 100));
+            const prev = parseFloat(cdbInp.getAttribute("data-cur-pct") || "100");
+            if (Math.abs(clamped - prev) < 0.005) return;
+            cdbInp.setAttribute("data-cur-pct", String(clamped));
+            sendBridgeInput("cart_cdb_pct_bridge_input", String(clamped) + "|" + Date.now());
+        }
+
+        rebindDocListener("__fnCdbMouseDown", pDoc, "mousedown", function(ev) {
+            const inp = ev.target && ev.target.closest ? ev.target.closest('input[data-role="cdb-pct"]') : null;
+            if (inp) {
+                inp.dataset.userEditing = "1";
             }
+        }, true);
 
-            pDoc.addEventListener("mousedown", function(ev) {
-                const inp = ev.target && ev.target.closest ? ev.target.closest('input[data-role="cdb-pct"]') : null;
-                if (inp) {
-                    inp.dataset.userEditing = "1";
-                }
-            }, true);
-
-            pDoc.addEventListener("input", function(ev) {
-                const inp = ev.target && ev.target.closest ? ev.target.closest('input[data-role="cdb-pct"]') : null;
-                if (inp) {
-                    ev.stopPropagation();
-                    inp.dataset.userEditing = "1";
-                }
-            }, true);
-
-            pDoc.addEventListener("keydown", function(ev) {
-                const inp = ev.target && ev.target.closest ? ev.target.closest('input[data-role="cdb-pct"]') : null;
-                if (!inp) return;
+        rebindDocListener("__fnCdbInput", pDoc, "input", function(ev) {
+            const inp = ev.target && ev.target.closest ? ev.target.closest('input[data-role="cdb-pct"]') : null;
+            if (inp) {
                 ev.stopPropagation();
-                if (ev.key === "Enter") {
-                    ev.preventDefault();
-                    delete inp.dataset.userEditing;
-                    commitCdbPctEl(inp);
-                }
-            }, true);
+                inp.dataset.userEditing = "1";
+            }
+        }, true);
 
-            pDoc.addEventListener("keyup", function(ev) {
-                const inp = ev.target && ev.target.closest ? ev.target.closest('input[data-role="cdb-pct"]') : null;
-                if (inp) {
-                    ev.stopPropagation();
-                }
-            }, true);
-
-            pDoc.addEventListener("blur", function(ev) {
-                const inp = ev.target && ev.target.closest ? ev.target.closest('input[data-role="cdb-pct"]') : null;
-                if (inp) {
-                    delete inp.dataset.userEditing;
-                    commitCdbPctEl(inp);
-                }
-            }, true);
-        }
-        if (!pWin.__cartRaioxListener) {
-            pWin.__cartRaioxListener = true;
-            pDoc.addEventListener("click", function(ev) {
-                if (ev.target && ev.target.closest && ev.target.closest("a, button, input, select, textarea, .col-resizer, .cart-edit-btn, .cart-del-btn")) return;
-                const row = ev.target && ev.target.closest ? ev.target.closest("table.cart-table tbody tr[data-cart-raiox-ticker]") : null;
-                if (!row) return;
-                const selTxt = pWin.getSelection ? pWin.getSelection().toString() : "";
-                if (selTxt && selTxt.length > 0) return;
+        rebindDocListener("__fnCdbKeyDown", pDoc, "keydown", function(ev) {
+            const inp = ev.target && ev.target.closest ? ev.target.closest('input[data-role="cdb-pct"]') : null;
+            if (!inp) return;
+            ev.stopPropagation();
+            if (ev.key === "Enter") {
                 ev.preventDefault();
+                delete inp.dataset.userEditing;
+                commitCdbPctEl(inp);
+            }
+        }, true);
+
+        rebindDocListener("__fnCdbKeyUp", pDoc, "keyup", function(ev) {
+            const inp = ev.target && ev.target.closest ? ev.target.closest('input[data-role="cdb-pct"]') : null;
+            if (inp) {
                 ev.stopPropagation();
-                const tk = (row.getAttribute("data-cart-raiox-ticker") || "").trim().toUpperCase();
-                if (!tk) return;
-                const cardEl = row.closest("details.cart-sec-card") || row.closest('[data-testid="stVerticalBlock"]');
-                const ordTks = cardEl
-                    ? Array.from(cardEl.querySelectorAll("tbody tr[data-cart-raiox-ticker]"))
-                        .map(function(r) { return (r.getAttribute("data-cart-raiox-ticker") || "").trim().toUpperCase(); })
-                        .filter(Boolean)
-                    : [];
-                const anc = pDoc.getElementById("cart-raiox-anchor");
-                const atual = anc ? (anc.getAttribute("data-ticker") || "").trim().toUpperCase() : "";
-                const vaiFechar = (atual === tk);
-                pWin.__cartRaioxPendingScroll = vaiFechar ? null : tk;
-                if (!vaiFechar) {
-                    setTimeout(function() {
-                        if (pWin.__cartRaioxPendingScroll === tk) {
-                            pWin.__cartRaioxPendingScroll = null;
-                        }
-                    }, 3000);
-                }
-                sendBridgeInput("cart_raiox_bridge_input", tk + "|" + ordTks.join(",") + "|" + Date.now());
-            }, true);
-        }
+            }
+        }, true);
+
+        rebindDocListener("__fnCdbBlur", pDoc, "blur", function(ev) {
+            const inp = ev.target && ev.target.closest ? ev.target.closest('input[data-role="cdb-pct"]') : null;
+            if (inp) {
+                delete inp.dataset.userEditing;
+                commitCdbPctEl(inp);
+            }
+        }, true);
+
+        rebindDocListener("__fnCartRaioxClick", pDoc, "click", function(ev) {
+            if (ev.target && ev.target.closest && ev.target.closest("a, button, input, select, textarea, .col-resizer, .cart-edit-btn, .cart-del-btn")) return;
+            const row = ev.target && ev.target.closest ? ev.target.closest("table.cart-table tbody tr[data-cart-raiox-ticker]") : null;
+            if (!row) return;
+            const selTxt = pWin.getSelection ? pWin.getSelection().toString() : "";
+            if (selTxt && selTxt.length > 0) return;
+            ev.preventDefault();
+            ev.stopPropagation();
+            const tk = (row.getAttribute("data-cart-raiox-ticker") || "").trim().toUpperCase();
+            if (!tk) return;
+            const cardEl = row.closest("details.cart-sec-card") || row.closest('[data-testid="stVerticalBlock"]');
+            const ordTks = cardEl
+                ? Array.from(cardEl.querySelectorAll("tbody tr[data-cart-raiox-ticker]"))
+                    .map(function(r) { return (r.getAttribute("data-cart-raiox-ticker") || "").trim().toUpperCase(); })
+                    .filter(Boolean)
+                : [];
+            const anc = pDoc.getElementById("cart-raiox-anchor");
+            const atual = anc ? (anc.getAttribute("data-ticker") || "").trim().toUpperCase() : "";
+            const vaiFechar = (atual === tk);
+            pWin.__cartRaioxPendingScroll = vaiFechar ? null : tk;
+            if (!vaiFechar) {
+                setTimeout(function() {
+                    if (pWin.__cartRaioxPendingScroll === tk) {
+                        pWin.__cartRaioxPendingScroll = null;
+                    }
+                }, 3000);
+            }
+            sendBridgeInput("cart_raiox_bridge_input", tk + "|" + ordTks.join(",") + "|" + Date.now());
+        }, true);
 
         function calcAutoFitColWidth(topTbl, botTbl, colIdx) {
             const wrap = pDoc.createElement("div");
@@ -19186,7 +19184,7 @@ def _emitir_js_tabela_raiox():
                 ".col-vis-item:hover{background:rgba(59,130,246,0.16)!important;}" +
                 ".col-vis-item input[type='checkbox']{accent-color:#3b82f6!important;width:15px!important;height:15px!important;cursor:pointer!important;flex-shrink:0!important;margin:0!important;}" +
                 ".col-vis-generic-bar{display:flex!important;justify-content:flex-end!important;align-items:center!important;gap:8px!important;margin:4px 0!important;}" +
-                "table.val-table th, table.cart-table th, table.hist-table th, table.prov-tbl th{position:relative!important;padding-right:48px!important;}";
+                "table.val-table th, table.cart-table th, table.hist-table th, table.prov-tbl th{position:relative!important;padding-right:28px!important;}";
             pDoc.head.appendChild(st);
         }
 
@@ -19295,10 +19293,14 @@ def _emitir_js_tabela_raiox():
             ensureColVisCss();
             const ths = Array.from(tbl.querySelectorAll("thead tr th"));
             if (!ths.length) return;
-            ths.forEach(function(th, idx) {
-                if (th.querySelector(".th-col-actions")) return;
+            ths.forEach(function(th) {
+                th.querySelectorAll(".th-menu-btn").forEach(function(mb) { mb.remove(); });
+                if (th.querySelector(".th-col-actions")) {
+                    th.style.setProperty("padding-right", "28px", "important");
+                    return;
+                }
                 th.style.position = "relative";
-                th.style.setProperty("padding-right", "46px", "important");
+                th.style.setProperty("padding-right", "28px", "important");
 
                 const wrap = pDoc.createElement("span");
                 wrap.className = "th-col-actions";
@@ -19308,17 +19310,8 @@ def _emitir_js_tabela_raiox():
                 hideBtn.className = "th-col-btn th-hide-btn";
                 hideBtn.title = "Ocultar esta coluna";
                 hideBtn.textContent = "✕";
-                hideBtn.setAttribute("onclick", "(window.__hideThisCol||window.parent.__hideThisCol)(this,event)");
-
-                const menuBtn = pDoc.createElement("button");
-                menuBtn.type = "button";
-                menuBtn.className = "th-col-btn th-menu-btn";
-                menuBtn.title = "Ocultar / Desocultar colunas";
-                menuBtn.textContent = "👁️";
-                menuBtn.setAttribute("onclick", "(window.__toggleColVis||window.parent.__toggleColVis)(this,event)");
 
                 wrap.appendChild(hideBtn);
-                wrap.appendChild(menuBtn);
                 th.appendChild(wrap);
             });
         }
@@ -19610,45 +19603,40 @@ def _emitir_js_tabela_raiox():
             applyColVisForPair(topTbl, getBotFn ? getBotFn() : null, visKey, isValTable);
         }
 
-        if (!pWin.__colVisCloseAttached) {
-            pWin.__colVisCloseAttached = true;
-            pDoc.addEventListener("click", function(ev) {
-                const portal = pDoc.querySelector(".col-vis-menu-portal");
-                if (!portal) return;
-                const t = ev.target;
-                if (t && t.closest && (
-                    t.closest(".col-vis-menu-portal") ||
-                    t.closest(".col-vis-btn") ||
-                    t.closest(".th-col-btn") ||
-                    t.closest(".th-col-actions")
-                )) return;
-                closeColVisPortal();
-            }, true);
-            pDoc.addEventListener("keydown", function(ev) {
-                if (ev.key === "Escape") closeColVisPortal();
-            });
-        }
+        rebindDocListener("__fnColVisCloseClick", pDoc, "click", function(ev) {
+            const portal = pDoc.querySelector(".col-vis-menu-portal");
+            if (!portal) return;
+            const t = ev.target;
+            if (t && t.closest && (
+                t.closest(".col-vis-menu-portal") ||
+                t.closest(".col-vis-btn") ||
+                t.closest(".th-col-btn") ||
+                t.closest(".th-col-actions")
+            )) return;
+            closeColVisPortal();
+        }, true);
 
-        if (!pWin.__colVisBtnDelegatedV1) {
-            pWin.__colVisBtnDelegatedV1 = true;
-            pDoc.addEventListener("click", function(ev) {
-                const hideBtn = ev.target && ev.target.closest ? ev.target.closest(".th-hide-btn") : null;
-                if (hideBtn) {
-                    ev.preventDefault();
-                    ev.stopPropagation();
-                    if (typeof ev.stopImmediatePropagation === "function") ev.stopImmediatePropagation();
-                    if (pWin.__hideThisCol) pWin.__hideThisCol(hideBtn, ev);
-                    return;
-                }
-                const menuBtn = ev.target && ev.target.closest ? ev.target.closest(".th-menu-btn, .col-vis-btn") : null;
-                if (menuBtn) {
-                    ev.preventDefault();
-                    ev.stopPropagation();
-                    if (typeof ev.stopImmediatePropagation === "function") ev.stopImmediatePropagation();
-                    if (pWin.__toggleColVis) pWin.__toggleColVis(menuBtn, ev);
-                }
-            }, true);
-        }
+        rebindDocListener("__fnColVisCloseKey", pDoc, "keydown", function(ev) {
+            if (ev.key === "Escape") closeColVisPortal();
+        }, false);
+
+        rebindDocListener("__fnColVisBtnClick", pDoc, "click", function(ev) {
+            const hideBtn = ev.target && ev.target.closest ? ev.target.closest(".th-hide-btn") : null;
+            if (hideBtn) {
+                ev.preventDefault();
+                ev.stopPropagation();
+                if (typeof ev.stopImmediatePropagation === "function") ev.stopImmediatePropagation();
+                __hideThisCol(hideBtn, ev);
+                return;
+            }
+            const menuBtn = ev.target && ev.target.closest ? ev.target.closest(".th-menu-btn, .col-vis-btn") : null;
+            if (menuBtn) {
+                ev.preventDefault();
+                ev.stopPropagation();
+                if (typeof ev.stopImmediatePropagation === "function") ev.stopImmediatePropagation();
+                __toggleColVis(menuBtn, ev);
+            }
+        }, true);
 
         function applyColgroupToTable(tbl, widthsArr, totW) {
             if (!tbl) return;
@@ -20584,18 +20572,16 @@ def _emitir_js_tabela_raiox():
             } catch (e) {}
         }
 
-        if (!pWin.__cartTbDelegatedV1) {
-            pWin.__cartTbDelegatedV1 = true;
-            pDoc.addEventListener("input", function(ev) {
+        rebindDocListener("__fnCartTbInput", pDoc, "input", function(ev) {
                 const qInp = ev.target && ev.target.closest ? ev.target.closest('.cart-toolbar input[data-role="q"]') : null;
                 if (!qInp) return;
                 const tb = qInp.closest(".cart-toolbar[data-cart-tb]");
                 if (!tb) return;
                 saveCartToolbarState(tb);
                 applyCartToolbar(tb);
-            }, true);
+        }, true);
 
-            pDoc.addEventListener("change", function(ev) {
+        rebindDocListener("__fnCartTbChange", pDoc, "change", function(ev) {
                 const fSel = ev.target && ev.target.closest ? ev.target.closest(".cart-toolbar select.cart-tb-select-filter") : null;
                 if (fSel) {
                     const tb = fSel.closest(".cart-toolbar[data-cart-tb]");
@@ -20617,9 +20603,9 @@ def _emitir_js_tabela_raiox():
                     saveCartToolbarState(tb);
                     applyCartToolbar(tb);
                 }
-            }, true);
+        }, true);
 
-            pDoc.addEventListener("click", function(ev) {
+        rebindDocListener("__fnCartTbClick", pDoc, "click", function(ev) {
                 const dirBtn = ev.target && ev.target.closest ? ev.target.closest('.cart-toolbar button[data-role="dir"]') : null;
                 if (dirBtn) {
                     ev.preventDefault();
@@ -20687,8 +20673,7 @@ def _emitir_js_tabela_raiox():
                         if (fitBtn.isConnected) fitBtn.textContent = origTxt;
                     }, 1200);
                 }
-            }, true);
-        }
+        }, true);
 
         function initCartToolbar(tb) {
             if (!tb || tb.offsetParent === null) return;
@@ -20847,23 +20832,20 @@ def _emitir_js_tabela_raiox():
             }, 60);
         };
 
-        if (!pWin.__valTableObserverV2) {
-            pWin.__valTableObserverV2 = true;
-            if (pWin.__valTableObserver) {
-                try { pWin.__valTableObserver.disconnect(); } catch (e) {}
-            }
-            pWin.__valTableObserver = new MutationObserver(function() {
-                if (pWin.__valTableMutImpl) {
-                    pWin.__valTableMutImpl();
-                }
-            });
-            pWin.__valTableObserver.observe(pDoc.body, {
-                childList: true,
-                subtree: true,
-                attributes: true,
-                attributeFilter: ["hidden", "aria-selected", "style", "open"]
-            });
+        if (pWin.__valTableObserver) {
+            try { pWin.__valTableObserver.disconnect(); } catch (e) {}
         }
+        pWin.__valTableObserver = new pWin.MutationObserver(function() {
+            if (pWin.__valTableMutImpl) {
+                pWin.__valTableMutImpl();
+            }
+        });
+        pWin.__valTableObserver.observe(pDoc.body, {
+            childList: true,
+            subtree: true,
+            attributes: true,
+            attributeFilter: ["hidden", "aria-selected", "style", "open"]
+        });
 
         pDoc.querySelectorAll(".rank-action-btn").forEach(function(b) {
             b.disabled = false;
@@ -20899,12 +20881,9 @@ def _emitir_js_tabela_raiox():
             }
         };
 
-        if (!pWin.__rankActionClickAttached) {
-            pWin.__rankActionClickAttached = true;
-            pWin.addEventListener("click", function(e) {
-                if (pWin.__valTableRankClickImpl) pWin.__valTableRankClickImpl(e);
-            }, true);
-        }
+        rebindDocListener("__fnRankWinClick", pWin, "click", function(e) {
+            if (pWin.__valTableRankClickImpl) pWin.__valTableRankClickImpl(e);
+        }, true);
 
         pWin.__valTableClickImpl = function(e) {
             const tabBtn = e.target && e.target.closest ? e.target.closest('[role="tab"]') : null;
@@ -20976,12 +20955,9 @@ def _emitir_js_tabela_raiox():
             }
         };
 
-        if (!pWin.__raioxClickHandlerAttached) {
-            pWin.__raioxClickHandlerAttached = true;
-            pDoc.addEventListener("click", function(e) {
-                if (pWin.__valTableClickImpl) pWin.__valTableClickImpl(e);
-            }, true);
-        }
+        rebindDocListener("__fnValTableDocClick", pDoc, "click", function(e) {
+            if (pWin.__valTableClickImpl) pWin.__valTableClickImpl(e);
+        }, true);
     })();
     </script>
     """.replace("__USE_PARENT__", "true")
@@ -26333,7 +26309,7 @@ with tab3:
                 "details.cart-sec-card:not([open]) .cart-sec-chev{transform:rotate(180deg);}"
                 ".cart-wrap{width:100%;overflow-x:auto;overflow-y:hidden;margin:0;}"
                 ".cart-table{width:100%;border-collapse:collapse;font-size:13px;line-height:1.4;margin:0;}"
-                ".cart-table th{position:relative!important;user-select:none;background-color:rgba(128,128,128,0.15);text-align:left;padding:9px 48px 9px 10px!important;border-bottom:1px solid rgba(148,163,184,0.28);border-right:1px solid rgba(128,128,128,0.22);font-weight:600;font-size:12px;overflow:hidden;text-overflow:ellipsis;}"
+                ".cart-table th{position:relative!important;user-select:none;background-color:rgba(128,128,128,0.15);text-align:left;padding:9px 28px 9px 10px!important;border-bottom:1px solid rgba(148,163,184,0.28);border-right:1px solid rgba(128,128,128,0.22);font-weight:600;font-size:12px;overflow:hidden;text-overflow:ellipsis;}"
                 ".cart-table td{padding:9px 10px;border-bottom:1px solid rgba(128,128,128,0.18);border-right:1px solid rgba(128,128,128,0.12);vertical-align:middle;overflow-wrap:break-word;}"
                 ".cart-table tbody tr:last-child td{border-bottom:none;}"
                 ".cart-table tr:hover td{background-color:rgba(128,128,128,0.08);}"

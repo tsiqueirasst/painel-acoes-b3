@@ -19023,9 +19023,6 @@ def _emitir_js_tabela_raiox():
                 const prev = parseFloat(cdbInp.getAttribute("data-cur-pct") || "100");
                 if (Math.abs(clamped - prev) < 0.005) return;
                 cdbInp.setAttribute("data-cur-pct", String(clamped));
-                const tb = cdbInp.closest(".cart-toolbar");
-                const okBtn = tb ? tb.querySelector('button[data-role="cdb-apply"]') : null;
-                if (okBtn) okBtn.textContent = "⏳";
                 sendBridgeInput("cart_cdb_pct_bridge_input", String(clamped) + "|" + Date.now());
             }
 
@@ -19064,19 +19061,6 @@ def _emitir_js_tabela_raiox():
 
             pDoc.addEventListener("blur", function(ev) {
                 const inp = ev.target && ev.target.closest ? ev.target.closest('input[data-role="cdb-pct"]') : null;
-                if (inp) {
-                    delete inp.dataset.userEditing;
-                    commitCdbPctEl(inp);
-                }
-            }, true);
-
-            pDoc.addEventListener("click", function(ev) {
-                const btn = ev.target && ev.target.closest ? ev.target.closest('button[data-role="cdb-apply"]') : null;
-                if (!btn) return;
-                ev.preventDefault();
-                ev.stopPropagation();
-                const tb = btn.closest(".cart-toolbar");
-                const inp = tb ? tb.querySelector('input[data-role="cdb-pct"]') : null;
                 if (inp) {
                     delete inp.dataset.userEditing;
                     commitCdbPctEl(inp);
@@ -26153,9 +26137,6 @@ with tab3:
                 "details.cart-sec-card>summary.cart-sec-summary{margin:0!important;}"
                 ".cart-sec-summary.cart-acoes-summary{padding:13px 18px;background:linear-gradient(90deg,rgba(255,255,255,0.04) 0%,rgba(15,23,42,0.50) 100%);"
                 "border-bottom:1px solid rgba(148,163,184,0.22);display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;}"
-                ".cart-cdb-apply-btn{background:rgba(59,130,246,0.18);color:#93c5fd;border:1px solid rgba(59,130,246,0.42);"
-                "border-radius:6px;padding:0 7px;height:32px;font-size:11.5px;font-weight:700;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;transition:all 0.15s ease;}"
-                ".cart-cdb-apply-btn:hover{background:rgba(59,130,246,0.38);color:#ffffff;border-color:#60a5fa;}"
                 ".cart-table tbody tr.cart-raiox-row{cursor:pointer;}"
                 ".cart-table tbody tr.cart-raiox-active td{background-color:rgba(59,130,246,0.16)!important;border-bottom-color:rgba(59,130,246,0.45)!important;}"
                 ".cart-toolbar{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:10px 14px;"
@@ -26847,12 +26828,11 @@ with tab3:
                         f"style='height:32px; padding:0 11px; font-size:12px;' title='{html.escape(cart_rk_tit, quote=True)}'>{cart_rk_lbl}</button>"
                     )
                     cdb_pct_inp_html = (
-                        "<div class='cart-tb-field' title='Informe o % do CDI (ex: 100, 110, 120) para simular na série histórica do DI (BCB). Pressione Enter, saia do campo ou clique em ✓.'>"
+                        "<div class='cart-tb-field' title='Informe o % do CDI (ex: 100, 110, 120) para simular na série histórica do DI (BCB). Pressione Enter ou saia do campo para atualizar.'>"
                         "<span>🏦 CDB (% CDI)</span>"
                         "<span style='display:inline-flex;align-items:center;gap:4px;'>"
                         f"<input type='text' class='cart-tb-input cart-cdb-pct-input' data-role='cdb-pct' data-cur-pct='{pct_cdb_acoes:.2f}' data-init-val='{html.escape(pct_cdb_br, quote=True)}' style='min-width:68px;width:74px;text-align:right;' />"
                         "<span style='font-size:12px;color:#94a3b8;font-weight:600;'>%</span>"
-                        "<button type='button' class='cart-cdb-apply-btn' data-role='cdb-apply' title='Aplicar % do CDI'>✓</button>"
                         "</span>"
                         "</div>"
                     )

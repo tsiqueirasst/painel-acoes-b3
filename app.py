@@ -9800,6 +9800,17 @@ def gerar_relatorio_auditoria_ia_v2(itens: list[dict], ctx: dict) -> str:
     return "\n".join(L)
 
 
+def _th_com_acoes(conteudo: str, extra_attrs: str = "") -> str:
+    btn_acoes = (
+        "<span class='th-col-actions'>"
+        "<button type='button' class='th-col-btn th-hide-btn' onclick='(window.parent.__hideThisCol||window.__hideThisCol)(this,event)' title='Ocultar esta coluna'>✕</button>"
+        "<button type='button' class='th-col-btn th-menu-btn' onclick='(window.parent.__toggleColVis||window.__toggleColVis)(this,event)' title='Ocultar ou desocultar colunas'>👁️</button>"
+        "</span>"
+    )
+    attrs = f" {extra_attrs.strip()}" if extra_attrs.strip() else ""
+    return f"<th{attrs}>{conteudo}{btn_acoes}</th>"
+
+
 def render_grafico_e_tabela_ativo(
     ticker: str,
     nome: str = "",
@@ -11023,16 +11034,6 @@ def render_grafico_e_tabela_ativo(
         if not hist_fund:
             st.info("Histórico anual detalhado indisponível para este ativo.")
         else:
-            def _th_com_acoes(conteudo: str, extra_attrs: str = "") -> str:
-                btn_acoes = (
-                    "<span class='th-col-actions'>"
-                    "<button type='button' class='th-col-btn th-hide-btn' onclick='(window.parent.__hideThisCol||window.__hideThisCol)(this,event)' title='Ocultar esta coluna'>✕</button>"
-                    "<button type='button' class='th-col-btn th-menu-btn' onclick='(window.parent.__toggleColVis||window.__toggleColVis)(this,event)' title='Ocultar ou desocultar colunas'>👁️</button>"
-                    "</span>"
-                )
-                attrs = f" {extra_attrs.strip()}" if extra_attrs.strip() else ""
-                return f"<th{attrs}>{conteudo}{btn_acoes}</th>"
-
             rows_h = []
             media_info_txt = ""
             for h in hist_fund:
@@ -24477,12 +24478,12 @@ with tab2:
                             rows_hf_tbl.append(f"<tr><td class='col-sticky-0' style='font-weight:700;color:#e2e8f0;'>{html.escape(p_hf)}</td>{''.join(tds_p)}</tr>")
                         col0_hf_hdr = f"Período ({met_hf_tbl})"
 
-                    ths_hf = [f"<th class='col-sticky-0'>{html.escape(col0_hf_hdr)}</th>"]
+                    ths_hf = [_th_com_acoes(html.escape(col0_hf_hdr), "class='col-sticky-0'")]
                     for r_c in itens_vis:
                         tk_c = r_c["ticker"]
                         tag_rf = " 🎯 REF" if tk_c == ref_tk else ""
                         cor_c = cor_por_tk.get(tk_c, "#60a5fa")
-                        ths_hf.append(f"<th style='border-top:3px solid {cor_c};'>{html.escape(tk_c)}{tag_rf}</th>")
+                        ths_hf.append(_th_com_acoes(f"{html.escape(tk_c)}{tag_rf}", f"style='border-top:3px solid {cor_c};'"))
                     st.markdown(
                         "<div style='width:100%;overflow-x:auto;border:1px solid rgba(148,163,184,0.24);border-radius:10px;margin-bottom:8px;'>"
                         "<table class='val-table' style='width:100%;margin:0;'>"
@@ -27771,16 +27772,16 @@ with tab3:
                             )
                         tbl_rec_html = (
                             "<div class='prov-tbl-wrap'><table class='prov-tbl'><thead><tr>"
-                            f"<th><span class='prov-th-in'>{_ico_th_play}<span>Ativo</span></span></th>"
-                            f"<th><span class='prov-th-in'>{_ico_th_tag}<span>Tipo</span></span></th>"
-                            f"<th><span class='prov-th-in'>{_ico_th_cal}<span>Data-Com</span></span></th>"
-                            f"<th><span class='prov-th-in'>{_ico_th_cal}<span>Pagamento</span></span></th>"
-                            f"<th><span class='prov-th-in'>{_ico_th_coin}<span>Qtd</span></span></th>"
-                            f"<th><span class='prov-th-in'>{_ico_th_bolt}<span>Por Ação</span></span></th>"
-                            f"<th><span class='prov-th-in'>{_ico_th_coin}<span>Bruto</span></span></th>"
-                            f"<th><span class='prov-th-in'>{_ico_th_pct}<span>IRRF</span></span></th>"
-                            f"<th><span class='prov-th-in'>{_ico_th_dlr}<span>Líquido</span></span></th>"
-                            f"</tr></thead><tbody>{''.join(rows_rec_html)}</tbody></table></div>"
+                            + _th_com_acoes(f"<span class='prov-th-in'>{_ico_th_play}<span>Ativo</span></span>")
+                            + _th_com_acoes(f"<span class='prov-th-in'>{_ico_th_tag}<span>Tipo</span></span>")
+                            + _th_com_acoes(f"<span class='prov-th-in'>{_ico_th_cal}<span>Data-Com</span></span>")
+                            + _th_com_acoes(f"<span class='prov-th-in'>{_ico_th_cal}<span>Pagamento</span></span>")
+                            + _th_com_acoes(f"<span class='prov-th-in'>{_ico_th_coin}<span>Qtd</span></span>")
+                            + _th_com_acoes(f"<span class='prov-th-in'>{_ico_th_bolt}<span>Por Ação</span></span>")
+                            + _th_com_acoes(f"<span class='prov-th-in'>{_ico_th_coin}<span>Bruto</span></span>")
+                            + _th_com_acoes(f"<span class='prov-th-in'>{_ico_th_pct}<span>IRRF</span></span>")
+                            + _th_com_acoes(f"<span class='prov-th-in'>{_ico_th_dlr}<span>Líquido</span></span>")
+                            + f"</tr></thead><tbody>{''.join(rows_rec_html)}</tbody></table></div>"
                         )
                         st.markdown(
                             _seguro_md(f"<div class='prov-panel-card'>{hdr_rec_html}{kpis_rec_html}{tbl_rec_html}</div>"),
@@ -28024,8 +28025,11 @@ with tab3:
                                 "</summary>"
                                 "<div class='prov-resumo-body'>"
                                 "<div class='prov-tbl-wrap'><table class='prov-tbl'><thead><tr>"
-                                "<th>Ativo</th><th>Recebido Bruto</th><th>Recebido Líquido</th><th>% do Total Líq.</th>"
-                                f"</tr></thead><tbody>{''.join(rows_pag_html)}</tbody></table></div>"
+                                + _th_com_acoes("Ativo")
+                                + _th_com_acoes("Recebido Bruto")
+                                + _th_com_acoes("Recebido Líquido")
+                                + _th_com_acoes("% do Total Líq.")
+                                + f"</tr></thead><tbody>{''.join(rows_pag_html)}</tbody></table></div>"
                                 "</div>"
                                 "</details>"
                             )

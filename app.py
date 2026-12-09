@@ -11023,6 +11023,16 @@ def render_grafico_e_tabela_ativo(
         if not hist_fund:
             st.info("Histórico anual detalhado indisponível para este ativo.")
         else:
+            def _th_com_acoes(conteudo: str, extra_attrs: str = "") -> str:
+                btn_acoes = (
+                    "<span class='th-col-actions'>"
+                    "<button type='button' class='th-col-btn th-hide-btn' onclick='(window.parent.__hideThisCol||window.__hideThisCol)(this,event)' title='Ocultar esta coluna'>✕</button>"
+                    "<button type='button' class='th-col-btn th-menu-btn' onclick='(window.parent.__toggleColVis||window.__toggleColVis)(this,event)' title='Ocultar ou desocultar colunas'>👁️</button>"
+                    "</span>"
+                )
+                attrs = f" {extra_attrs.strip()}" if extra_attrs.strip() else ""
+                return f"<th{attrs}>{conteudo}{btn_acoes}</th>"
+
             rows_h = []
             media_info_txt = ""
             for h in hist_fund:
@@ -11109,19 +11119,19 @@ def render_grafico_e_tabela_ativo(
                 f"{css_h}{hdr_hf_html}<div class='hist-box'>"
                 "<div class='hist-mini-bar'><button type='button' class='hist-fit-btn' title='Ajustar automaticamente todas as colunas ao conteúdo (equivalente ao duplo clique em cada coluna)'>↔️ Ajustar colunas</button><button type='button' class='col-vis-btn' data-cv-key='hist' title='Ocultar ou desocultar colunas desta tabela'>👁️ Colunas</button></div>"
                 "<div class='hist-wrap'><table class='hist-table'><thead><tr>"
-                "<th title='Ano do exercício fiscal, ÚLT. 12M (acumulado 12 meses), MÉDIA histórica e ATUAL'>Ano</th>"
-                "<th title='Preço sobre Lucro: quantos anos o lucro do período levaria para pagar o valor de mercado'>P/L</th>"
-                "<th title='Preço sobre Valor Patrimonial: valor de mercado dividido pelo patrimônio líquido'>P/VP</th>"
-                "<th title='Valor Patrimonial por Ação: patrimônio líquido dividido pelo número de ações'>VPA</th>"
-                "<th title='Dívida Líquida: empréstimos e financiamentos menos caixa e aplicações financeiras'>Dívida líquida</th>"
-                "<th title='Margem Líquida: percentual da receita líquida que vira lucro líquido'>Margem líquida</th>"
-                "<th title='EBITDA: geração de caixa operacional antes de juros, impostos, depreciação e amortização'>EBITDA</th>"
-                "<th title='Preço sobre EBITDA: valor de mercado dividido pela geração de caixa operacional'>P/EBITDA</th>"
-                "<th title='Valor de Mercado: cotação multiplicada pelo total de ações'>Valor de mercado</th>"
-                "<th title='Lucro Líquido atribuído aos controladores no período'>Lucro Líq.</th>"
-                "<th title='Lucro Bruto: receita líquida menos o custo dos bens ou serviços vendidos'>Lucro Br.</th>"
-                "<th title='Receita Líquida: faturamento total descontando impostos sobre vendas e devoluções'>Receita Líq.</th>"
-                f"</tr></thead><tbody>{''.join(rows_h)}</tbody></table></div></div>"
+                + _th_com_acoes("Ano", "title='Ano do exercício fiscal, ÚLT. 12M (acumulado 12 meses), MÉDIA histórica e ATUAL'")
+                + _th_com_acoes("P/L", "title='Preço sobre Lucro: quantos anos o lucro do período levaria para pagar o valor de mercado'")
+                + _th_com_acoes("P/VP", "title='Preço sobre Valor Patrimonial: valor de mercado dividido pelo patrimônio líquido'")
+                + _th_com_acoes("VPA", "title='Valor Patrimonial por Ação: patrimônio líquido dividido pelo número de ações'")
+                + _th_com_acoes("Dívida líquida", "title='Dívida Líquida: empréstimos e financiamentos menos caixa e aplicações financeiras'")
+                + _th_com_acoes("Margem líquida", "title='Margem Líquida: percentual da receita líquida que vira lucro líquido'")
+                + _th_com_acoes("EBITDA", "title='EBITDA: geração de caixa operacional antes de juros, impostos, depreciação e amortização'")
+                + _th_com_acoes("P/EBITDA", "title='Preço sobre EBITDA: valor de mercado dividido pela geração de caixa operacional'")
+                + _th_com_acoes("Valor de mercado", "title='Valor de Mercado: cotação multiplicada pelo total de ações'")
+                + _th_com_acoes("Lucro Líq.", "title='Lucro Líquido atribuído aos controladores no período'")
+                + _th_com_acoes("Lucro Br.", "title='Lucro Bruto: receita líquida menos o custo dos bens ou serviços vendidos'")
+                + _th_com_acoes("Receita Líq.", "title='Receita Líquida: faturamento total descontando impostos sobre vendas e devoluções'")
+                + f"</tr></thead><tbody>{''.join(rows_h)}</tbody></table></div></div>"
             )
             st.markdown(html_h, unsafe_allow_html=True)
             if fonte_anual == "CVM":
@@ -18822,31 +18832,23 @@ def render_tabela_e_raiox(
 
     thead_html = (
         "<thead><tr>"
-        "<th class='col-sticky-0' style='text-align:center;' title='Marque os ativos para comparar lado a lado na aba Comparar Ativos'>⚖️</th>"
-        "<th class='col-sticky-1' title='Código na B3, nome da empresa e setor de atuação'>Ticker / Empresa</th>"
-        "<th style='text-align:center;' title='Posição no Ranking, Score Ativo (0 a 100), Veredito do Modelo, IFR 14 dias e Sentimento de Notícias (30d)'>"
-        "<div style='display:flex; flex-direction:column; align-items:center; gap:3px;'>"
-        "<div style='display:flex; align-items:center; justify-content:center; gap:6px; flex-wrap:wrap;'>"
-        "<span>Rank / Score</span>"
-        f"<button type='button' class='{rank_btn_cls}' style='padding:2px 7px; font-size:10.5px;' title='{html.escape(rank_btn_title, quote=True)}'>{rank_btn_lbl}</button>"
-        "</div>"
-        "<small>Veredito | IFR | News</small>"
-        "</div>"
-        "</th>"
-        f"<th title='Cotação atual da ação, variação diária (%) e DY (Dividend Yield 12 meses)'>Cotação &amp; DY<br><small>({datetime.now(BRT).strftime('%d/%m/%Y %H:%M')})</small></th>"
-        "<th title='P/L: Preço/Lucro | P/VP: Preço/Valor Patrimonial | ROE: Retorno sobre Patrimônio Líquido'>Indicadores<br><small>(P/L | P/VP | ROE)</small></th>"
-        "<th title='LPA: Lucro por Ação | VPA: Valor Patrimonial por Ação | DPA: Dividendo por Ação (12m, média 6 anos e projetivo)'>Dados Base<br><small>(LPA | VPA | DPAs)</small></th>"
-        "<th title='Preço-Teto Médio (6a): teto para 6% de yield usando a média de dividendos de 6 anos | MS: Margem de Segurança'>Preço Teto Médio (6a) & MS</th>"
-        "<th title='Preço-Teto Projetivo: teto para 6% de yield considerando o dividendo projetado | MS: Margem de Segurança'>Preço Teto Projetivo & MS</th>"
-        "<th title='Preço-Teto Bazin (12m): DPA dos últimos 12 meses dividido por 6% (método Décio Bazin) | MS: Margem de Segurança'>Preço-Teto Bazin (12m) & MS</th>"
-        "<th title='Preço Justo de Graham: valor intrínseco pela fórmula √(22,5 × LPA × VPA) | MS: Margem de Segurança'>Preço Justo Graham & MS</th>"
-        "</tr></thead>"
+        + _th_com_acoes("⚖️", "class='col-sticky-0' style='text-align:center;' title='Marque os ativos para comparar lado a lado na aba Comparar Ativos'")
+        + _th_com_acoes("Ticker / Empresa", "class='col-sticky-1' title='Código na B3, nome da empresa e setor de atuação'")
+        + _th_com_acoes(f"<div style='display:flex; flex-direction:column; align-items:center; gap:3px;'><div style='display:flex; align-items:center; justify-content:center; gap:6px; flex-wrap:wrap;'><span>Rank / Score</span><button type='button' class='{rank_btn_cls}' style='padding:2px 7px; font-size:10.5px;' title='{html.escape(rank_btn_title, quote=True)}'>{rank_btn_lbl}</button></div><small>Veredito | IFR | News</small></div>", "style='text-align:center;' title='Posição no Ranking, Score Ativo (0 a 100), Veredito do Modelo, IFR 14 dias e Sentimento de Notícias (30d)'")
+        + _th_com_acoes(f"Cotação &amp; DY<br><small>({datetime.now(BRT).strftime('%d/%m/%Y %H:%M')})</small>", "title='Cotação atual da ação, variação diária (%) e DY (Dividend Yield 12 meses)'")
+        + _th_com_acoes("Indicadores<br><small>(P/L | P/VP | ROE)</small>", "title='P/L: Preço/Lucro | P/VP: Preço/Valor Patrimonial | ROE: Retorno sobre Patrimônio Líquido'")
+        + _th_com_acoes("Dados Base<br><small>(LPA | VPA | DPAs)</small>", "title='LPA: Lucro por Ação | VPA: Valor Patrimonial por Ação | DPA: Dividendo por Ação (12m, média 6 anos e projetivo)'")
+        + _th_com_acoes("Preço Teto Médio (6a) & MS", "title='Preço-Teto Médio (6a): teto para 6% de yield usando a média de dividendos de 6 anos | MS: Margem de Segurança'")
+        + _th_com_acoes("Preço Teto Projetivo & MS", "title='Preço-Teto Projetivo: teto para 6% de yield considerando o dividendo projetado | MS: Margem de Segurança'")
+        + _th_com_acoes("Preço-Teto Bazin (12m) & MS", "title='Preço-Teto Bazin (12m): DPA dos últimos 12 meses dividido por 6% (método Décio Bazin) | MS: Margem de Segurança'")
+        + _th_com_acoes("Preço Justo Graham & MS", "title='Preço Justo de Graham: valor intrínseco pela fórmula √(22,5 × LPA × VPA) | MS: Margem de Segurança'")
+        + "</tr></thead>"
     )
 
     fit_bar_val = (
         "<div class='val-table-mini-bar'>"
         f"<button type='button' class='val-fit-btn' data-vt-scope='{scope}' title='Ajustar automaticamente todas as colunas ao conteúdo (equivalente ao duplo clique em cada coluna)'>↔️ Ajustar colunas</button>"
-        f"<button type='button' class='col-vis-btn' data-vt-scope='{scope}' title='Ocultar ou desocultar colunas desta tabela'>👁️ Colunas</button>"
+        f"<button type='button' class='col-vis-btn' onclick='(window.parent.__toggleColVis||window.__toggleColVis)(this,event)' data-vt-scope='{scope}' title='Ocultar ou desocultar colunas desta tabela'>👁️ Colunas</button>"
         "</div>"
     )
     with st.container():
@@ -19173,7 +19175,7 @@ def _emitir_js_tabela_raiox():
                 ".th-col-btn.th-hide-btn:hover{background:rgba(239,68,68,0.45)!important;border-color:#ef4444!important;color:#ffffff!important;}" +
                 ".th-col-btn.th-menu-btn{font-size:10px!important;color:#93c5fd!important;border-color:rgba(59,130,246,0.40)!important;}" +
                 ".th-col-btn.th-menu-btn:hover{background:rgba(59,130,246,0.45)!important;border-color:#60a5fa!important;color:#ffffff!important;}" +
-                ".col-vis-menu-portal{position:fixed!important;z-index:2147483000!important;min-width:260px!important;max-width:340px!important;max-height:410px!important;overflow-y:auto!important;background:#0f172a!important;border:1.5px solid rgba(59,130,246,0.55)!important;border-radius:12px!important;box-shadow:0 16px 36px rgba(0,0,0,0.75), 0 0 18px rgba(37,99,235,0.25)!important;padding:10px 12px!important;color:#f1f5f9!important;font-family:system-ui,-apple-system,sans-serif!important;font-size:13px!important;}" +
+                ".col-vis-menu-portal{position:fixed!important;z-index:2147483000!important;min-width:260px!important;max-width:340px!important;max-height:410px!important;overflow-y:auto!important;background:#0f172a!important;border:1.5px solid rgba(59,130,246,0.55)!important;border-radius:12px!important;box-shadow:0 16px 36px rgba(0,0,0,0.75), 0 0 18px rgba(37,99,235,0.25)!important;padding:10px 12px!important;color:#f1f5f9!important;font-family:system-ui,-apple-system,sans-serif!important;font-size:13px!important;display:block!important;opacity:1!important;visibility:visible!important;}" +
                 ".col-vis-menu-head{display:flex!important;align-items:center!important;justify-content:space-between!important;gap:8px!important;padding:2px 4px 8px 4px!important;margin-bottom:6px!important;border-bottom:1px solid rgba(148,163,184,0.20)!important;font-size:12px!important;font-weight:700!important;color:#93c5fd!important;}" +
                 ".col-vis-show-all{background:rgba(59,130,246,0.18)!important;color:#93c5fd!important;border:1px solid rgba(59,130,246,0.45)!important;border-radius:6px!important;padding:3px 9px!important;font-size:11px!important;font-weight:600!important;cursor:pointer!important;}" +
                 ".col-vis-show-all:hover{background:rgba(59,130,246,0.35)!important;color:#ffffff!important;}" +
@@ -19306,12 +19308,14 @@ def _emitir_js_tabela_raiox():
                 hideBtn.className = "th-col-btn th-hide-btn";
                 hideBtn.title = "Ocultar esta coluna";
                 hideBtn.textContent = "✕";
+                hideBtn.setAttribute("onclick", "(window.parent.__hideThisCol||window.__hideThisCol)(this,event)");
 
                 const menuBtn = pDoc.createElement("button");
                 menuBtn.type = "button";
                 menuBtn.className = "th-col-btn th-menu-btn";
                 menuBtn.title = "Ocultar / Desocultar colunas";
                 menuBtn.textContent = "👁️";
+                menuBtn.setAttribute("onclick", "(window.parent.__toggleColVis||window.__toggleColVis)(this,event)");
 
                 wrap.appendChild(hideBtn);
                 wrap.appendChild(menuBtn);
@@ -19346,7 +19350,10 @@ def _emitir_js_tabela_raiox():
                 }
             }
 
-            [topTbl, botTbl].forEach(function(tbl) {
+            const tablesToApply = [topTbl];
+            if (botTbl && botTbl !== topTbl) tablesToApply.push(botTbl);
+
+            tablesToApply.forEach(function(tbl) {
                 if (!tbl) return;
                 let cg = tbl.querySelector("colgroup");
                 if (!cg) {
@@ -19402,6 +19409,8 @@ def _emitir_js_tabela_raiox():
         }
 
         function openColVisPortal(btn, topTbl, getBotFn, visKey, isValTable, targetColIdx) {
+            if (!btn || !topTbl) return;
+            ensureColVisCss();
             if (pWin.__colVisOpenBtn === btn && pDoc.querySelector(".col-vis-menu-portal")) {
                 closeColVisPortal();
                 return;
@@ -19433,8 +19442,8 @@ def _emitir_js_tabela_raiox():
                 qhBtn.type = "button";
                 qhBtn.className = "col-vis-quick-hide-btn";
                 qhBtn.textContent = "✕ Ocultar coluna \"" + targetLbl + "\"";
-                qhBtn.addEventListener("click", function(ev) {
-                    ev.stopPropagation();
+                qhBtn.onclick = function(e) {
+                    if (e) { e.preventDefault(); e.stopPropagation(); }
                     const hidArr = readHiddenCols(visKey, ths.length);
                     const hidSet = new Set(hidArr);
                     if (hidSet.size + 1 >= ths.length) return;
@@ -19442,7 +19451,7 @@ def _emitir_js_tabela_raiox():
                     writeHiddenCols(visKey, Array.from(hidSet).sort(function(a, b) { return a - b; }));
                     applyColVisForPair(topTbl, getBotFn ? getBotFn() : null, visKey, isValTable);
                     closeColVisPortal();
-                });
+                };
                 menu.appendChild(qhBtn);
             }
 
@@ -19460,12 +19469,12 @@ def _emitir_js_tabela_raiox():
                 tit.textContent = "Colunas (" + nVis + "/" + ths.length + ")";
             }
 
-            showAllBtn.addEventListener("click", function(ev) {
-                ev.stopPropagation();
+            showAllBtn.onclick = function(e) {
+                if (e) { e.preventDefault(); e.stopPropagation(); }
                 writeHiddenCols(visKey, []);
                 applyColVisForPair(topTbl, getBotFn ? getBotFn() : null, visKey, isValTable);
                 syncChecks();
-            });
+            };
 
             const curHiddenSet = new Set(curHid);
             ths.forEach(function(th, idx) {
@@ -19482,7 +19491,7 @@ def _emitir_js_tabela_raiox():
                 chkList.appendChild(row);
                 chkInputs.push({ idx: idx, chk: chk });
 
-                chk.addEventListener("change", function() {
+                chk.onchange = function() {
                     const hidArr = readHiddenCols(visKey, ths.length);
                     const hidSet = new Set(hidArr);
                     if (chk.checked) {
@@ -19497,7 +19506,7 @@ def _emitir_js_tabela_raiox():
                     writeHiddenCols(visKey, Array.from(hidSet).sort(function(a, b) { return a - b; }));
                     applyColVisForPair(topTbl, getBotFn ? getBotFn() : null, visKey, isValTable);
                     syncChecks();
-                });
+                };
             });
 
             pDoc.body.appendChild(menu);
@@ -19509,91 +19518,111 @@ def _emitir_js_tabela_raiox():
             let left = bRect.right - mRect.width;
             if (left < 8) left = Math.max(8, bRect.left);
             if (left + mRect.width > vw - 8) left = Math.max(8, vw - mRect.width - 8);
-            let top = bRect.bottom + 5;
-            if (top + mRect.height > vh - 8 && bRect.top - mRect.height - 5 >= 8) {
-                top = bRect.top - mRect.height - 5;
+            let top = bRect.bottom + 6;
+            if (top + mRect.height > vh - 8 && bRect.top - mRect.height - 6 >= 8) {
+                top = bRect.top - mRect.height - 6;
             }
             menu.style.left = Math.round(left) + "px";
             menu.style.top = Math.round(top) + "px";
         }
 
-        // Delegated global click listener on pDoc for all column visibility buttons
-        if (!pWin.__colVisDelegatedAttached) {
-            pWin.__colVisDelegatedAttached = true;
+        function findTableForColVis(btn) {
+            if (!btn) return null;
+            const th = btn.closest ? btn.closest("th") : null;
+            if (th) return th.closest("table");
+            const tb = btn.closest ? (
+                btn.closest(".cart-toolbar") ||
+                btn.closest(".val-table-mini-bar") ||
+                btn.closest(".hist-mini-bar") ||
+                btn.closest(".col-vis-generic-bar")
+            ) : null;
+            let tbl = null;
+            if (tb && tb.parentElement) {
+                tbl = tb.parentElement.querySelector("table.val-table-top")
+                   || tb.parentElement.querySelector("table.cart-table-top")
+                   || tb.parentElement.querySelector("table.val-table")
+                   || tb.parentElement.querySelector("table.cart-table")
+                   || tb.parentElement.querySelector("table.hist-table")
+                   || tb.parentElement.querySelector("table.prov-tbl")
+                   || tb.parentElement.querySelector("table");
+            }
+            if (!tbl && btn.parentElement) {
+                tbl = btn.parentElement.querySelector("table")
+                   || (btn.closest && (btn.closest('[data-testid="stVerticalBlock"]') || btn.closest('.element-container') || btn.closest('details')) && btn.closest('[data-testid="stVerticalBlock"], .element-container, details').querySelector("table"));
+            }
+            return tbl;
+        }
+
+        pWin.__toggleColVis = function(el, ev) {
+            if (ev) {
+                try { ev.preventDefault(); ev.stopPropagation(); } catch (e) {}
+            }
+            const btn = el || (ev ? ev.target : null);
+            if (!btn) return false;
+            const th = btn.closest ? btn.closest("th") : null;
+            const tbl = findTableForColVis(btn);
+            if (!tbl) return false;
+            const meta = getTableVisMeta(tbl);
+            if (!meta) return false;
+            let targetColIdx = undefined;
+            if (th) {
+                const tr = th.parentElement;
+                const ths = Array.from(tr.querySelectorAll("th"));
+                const idx = ths.indexOf(th);
+                if (idx >= 0) targetColIdx = idx;
+            }
+            openColVisPortal(btn, meta.topTbl, meta.getBotFn, meta.visKey, meta.isValTable, targetColIdx);
+            return true;
+        };
+        window.__toggleColVis = pWin.__toggleColVis;
+
+        pWin.__hideThisCol = function(el, ev) {
+            if (ev) {
+                try { ev.preventDefault(); ev.stopPropagation(); } catch (e) {}
+            }
+            const btn = el || (ev ? ev.target : null);
+            if (!btn) return false;
+            const th = btn.closest ? btn.closest("th") : null;
+            if (!th) return false;
+            const tr = th.parentElement;
+            const ths = Array.from(tr.querySelectorAll("th"));
+            const idx = ths.indexOf(th);
+            if (idx === -1) return false;
+            const tbl = th.closest("table");
+            if (!tbl) return false;
+            const meta = getTableVisMeta(tbl);
+            if (!meta) return false;
+            const hidArr = readHiddenCols(meta.visKey, ths.length);
+            const hidSet = new Set(hidArr);
+            if (hidSet.size + 1 >= ths.length) return false;
+            hidSet.add(idx);
+            writeHiddenCols(meta.visKey, Array.from(hidSet).sort(function(a, b) { return a - b; }));
+            applyColVisForPair(meta.topTbl, meta.getBotFn(), meta.visKey, meta.isValTable);
+            return true;
+        };
+        window.__hideThisCol = pWin.__hideThisCol;
+
+        function attachColVisibility(topTbl, getBotFn, btnParent, insertRef, visKey, isValTable) {
+            if (!topTbl) return;
+            ensureColVisCss();
+            ensureThActions(topTbl);
+            applyColVisForPair(topTbl, getBotFn ? getBotFn() : null, visKey, isValTable);
+        }
+
+        if (!pWin.__colVisCloseAttached) {
+            pWin.__colVisCloseAttached = true;
             pDoc.addEventListener("click", function(ev) {
-                // 1. Click on .th-hide-btn (✕ directly in column header)
-                const hideBtn = ev.target && ev.target.closest ? ev.target.closest(".th-hide-btn") : null;
-                if (hideBtn) {
-                    ev.preventDefault();
-                    ev.stopPropagation();
-                    const th = hideBtn.closest("th");
-                    if (!th) return;
-                    const tr = th.parentElement;
-                    const ths = Array.from(tr.querySelectorAll("th"));
-                    const idx = ths.indexOf(th);
-                    if (idx === -1) return;
-                    const tbl = th.closest("table");
-                    const meta = getTableVisMeta(tbl);
-                    if (!meta) return;
-                    const hidArr = readHiddenCols(meta.visKey, ths.length);
-                    const hidSet = new Set(hidArr);
-                    if (hidSet.size + 1 >= ths.length) return;
-                    hidSet.add(idx);
-                    writeHiddenCols(meta.visKey, Array.from(hidSet).sort(function(a, b) { return a - b; }));
-                    applyColVisForPair(meta.topTbl, meta.getBotFn(), meta.visKey, meta.isValTable);
-                    return;
-                }
-
-                // 2. Click on .th-menu-btn (👁️ directly in column header)
-                const menuBtn = ev.target && ev.target.closest ? ev.target.closest(".th-menu-btn") : null;
-                if (menuBtn) {
-                    ev.preventDefault();
-                    ev.stopPropagation();
-                    const th = menuBtn.closest("th");
-                    if (!th) return;
-                    const tr = th.parentElement;
-                    const ths = Array.from(tr.querySelectorAll("th"));
-                    const idx = ths.indexOf(th);
-                    const tbl = th.closest("table");
-                    const meta = getTableVisMeta(tbl);
-                    if (!meta) return;
-                    openColVisPortal(menuBtn, meta.topTbl, meta.getBotFn, meta.visKey, meta.isValTable, idx);
-                    return;
-                }
-
-                // 3. Click on .col-vis-btn (👁️ Colunas in toolbar or mini-bar)
-                const colVisBtn = ev.target && ev.target.closest ? ev.target.closest(".col-vis-btn") : null;
-                if (colVisBtn) {
-                    ev.preventDefault();
-                    ev.stopPropagation();
-                    const tb = colVisBtn.closest(".cart-toolbar") || colVisBtn.closest(".val-table-mini-bar") || colVisBtn.closest(".hist-mini-bar") || colVisBtn.closest(".col-vis-generic-bar");
-                    let tbl = null;
-                    if (tb) {
-                        tbl = tb.parentElement.querySelector("table.val-table-top") || tb.parentElement.querySelector("table.cart-table-top") || tb.parentElement.querySelector("table.val-table") || tb.parentElement.querySelector("table.cart-table") || tb.parentElement.querySelector("table.hist-table") || tb.parentElement.querySelector("table.prov-tbl") || tb.parentElement.querySelector("table");
-                    }
-                    if (!tbl) {
-                        const blk = colVisBtn.closest('[data-testid="stVerticalBlock"]') || colVisBtn.closest('.element-container');
-                        if (blk) tbl = blk.querySelector("table");
-                    }
-                    if (!tbl) return;
-                    const meta = getTableVisMeta(tbl);
-                    if (!meta) return;
-                    openColVisPortal(colVisBtn, meta.topTbl, meta.getBotFn, meta.visKey, meta.isValTable);
-                    return;
-                }
-
-                // 4. Click outside portal -> close portal
                 const portal = pDoc.querySelector(".col-vis-menu-portal");
-                if (portal) {
-                    if (ev.target && ev.target.closest && (
-                        ev.target.closest(".col-vis-menu-portal") ||
-                        ev.target.closest(".col-vis-btn") ||
-                        ev.target.closest(".th-col-btn")
-                    )) return;
-                    closeColVisPortal();
-                }
+                if (!portal) return;
+                const t = ev.target;
+                if (t && t.closest && (
+                    t.closest(".col-vis-menu-portal") ||
+                    t.closest(".col-vis-btn") ||
+                    t.closest(".th-col-btn") ||
+                    t.closest(".th-col-actions")
+                )) return;
+                closeColVisPortal();
             }, true);
-
             pDoc.addEventListener("keydown", function(ev) {
                 if (ev.key === "Escape") closeColVisPortal();
             });
@@ -26558,7 +26587,7 @@ with tab3:
                     f"<button type='button' class='cart-tb-dir' data-role='dir' data-dir='{def_dir}' title='Alternar direção da ordenação'>↓ Maior → Menor</button>"
                     "<button type='button' class='cart-tb-reset' data-role='reset' title='Limpar filtros e voltar à ordenação padrão'>↺ Limpar</button>"
                     "<button type='button' class='cart-tb-fit' data-role='fit' title='Ajustar automaticamente todas as colunas ao conteúdo (equivalente ao duplo clique em cada coluna)'>↔️ Ajustar colunas</button>"
-                    "<button type='button' class='col-vis-btn' data-role='colvis' title='Ocultar ou desocultar colunas desta tabela'>👁️ Colunas</button>"
+                    "<button type='button' class='col-vis-btn' onclick='(window.parent.__toggleColVis||window.__toggleColVis)(this,event)' data-role='colvis' title='Ocultar ou desocultar colunas desta tabela'>👁️ Colunas</button>"
                     f"{extra_btn_html}"
                     "<span class='cart-tb-count' data-role='count'></span>"
                     "</div>"
@@ -26973,15 +27002,18 @@ with tab3:
                     hdr_inv_vs = "Investido vs Bruto e Líquido"
                     thead_ac_html = (
                         "<thead><tr>"
-                        "<th>Ativo / Setor</th><th>Posição<br><small>(Qtd | PM | Atual)</small></th>"
-                        f"<th>{hdr_inv_vs}<br><small>(Dif. R$/% | Peso | Rent.)</small></th>"
-                        f"<th title='Quanto cada ação teria rendido em um CDB a {pct_cdb_br}% do CDI na série histórica do DI (BCB), com comparações com e sem proventos'>Simulação CDB<br><small>({pct_cdb_br}% CDI · c/ e s/ prov.)</small></th>"
-                        "<th>Indicadores &amp; Rank<br><small>(Dia | P/L | P/VP | ROE | DY)</small></th>"
-                        "<th>Dados Base<br><small>(LPA | VPA | DPAs)</small></th>"
-                        "<th>PT Médio (6a) & MS</th><th>PT Projetivo & MS</th>"
-                        "<th>PT Bazin (12m) & MS</th><th>Graham & MS</th>"
-                        "<th class='cart-col-del'>Editar / Excluir</th>"
-                        "</tr></thead>"
+                        + _th_com_acoes("Ativo / Setor")
+                        + _th_com_acoes("Posição<br><small>(Qtd | PM | Atual)</small>")
+                        + _th_com_acoes(f"{hdr_inv_vs}<br><small>(Dif. R$/% | Peso | Rent.)</small>")
+                        + _th_com_acoes(f"Simulação CDB<br><small>({pct_cdb_br}% CDI · c/ e s/ prov.)</small>", f"title='Quanto cada ação teria rendido em um CDB a {pct_cdb_br}% do CDI na série histórica do DI (BCB), com comparações com e sem proventos'")
+                        + _th_com_acoes("Indicadores &amp; Rank<br><small>(Dia | P/L | P/VP | ROE | DY)</small>")
+                        + _th_com_acoes("Dados Base<br><small>(LPA | VPA | DPAs)</small>")
+                        + _th_com_acoes("PT Médio (6a) & MS")
+                        + _th_com_acoes("PT Projetivo & MS")
+                        + _th_com_acoes("PT Bazin (12m) & MS")
+                        + _th_com_acoes("Graham & MS")
+                        + _th_com_acoes("Editar / Excluir", "class='cart-col-del'")
+                        + "</tr></thead>"
                     )
                     empty_ac_html = "<tr class='cart-empty-filter-row' style='display:none;'><td colspan='11' style='text-align:center;padding:18px;color:#94a3b8;'>Nenhuma ação encontrada para o filtro selecionado.</td></tr>"
                     all_cart_rk = bool(itens_acoes_exib) and all(
@@ -27240,14 +27272,16 @@ with tab3:
                     def_dir="desc",
                 )
                 n_cols_l = 5 if com_prov else 4
+                cab_prov = _th_com_acoes("Proventos<br><small>(DY 12m | DPA 12m | Recebido)</small>") if com_prov else ""
                 return (
                     f"{tb_l}"
                     f"<div class='cart-wrap'><table class='cart-table' data-cart-resize-key='{chave_resize}'><thead><tr>"
-                    "<th>Ativo / Tipo</th><th>Posição<br><small>(Qtd | PM | Atual)</small></th>"
-                    f"<th>{hdr_inv_vs_l}<br><small>(Dif. R$/% | Peso | Rent.)</small></th>"
-                    f"{cab_prov}"
-                    "<th class='cart-col-del'>Editar / Excluir</th>"
-                    f"</tr></thead><tbody>{''.join(_linha_ativo_leve(r, com_prov, i_l) for i_l, r in enumerate(itens))}"
+                    + _th_com_acoes("Ativo / Tipo")
+                    + _th_com_acoes("Posição<br><small>(Qtd | PM | Atual)</small>")
+                    + _th_com_acoes(f"{hdr_inv_vs_l}<br><small>(Dif. R$/% | Peso | Rent.)</small>")
+                    + cab_prov
+                    + _th_com_acoes("Editar / Excluir", "class='cart-col-del'")
+                    + f"</tr></thead><tbody>{''.join(_linha_ativo_leve(r, com_prov, i_l) for i_l, r in enumerate(itens))}"
                     f"<tr class='cart-empty-filter-row' style='display:none;'><td colspan='{n_cols_l}' style='text-align:center;padding:18px;color:#94a3b8;'>Nenhum ativo encontrado para o filtro selecionado.</td></tr>"
                     "</tbody></table></div>"
                 )
@@ -27488,12 +27522,15 @@ with tab3:
                 corpo_rf_html = (
                     f"{tb_rf}"
                     "<div class='cart-wrap'><table class='cart-table' data-cart-resize-key='painel_b3_cart_rf_col_widths_v2'><thead><tr>"
-                    "<th>Título / Instituição</th><th>Rentabilidade & Vencimento</th>"
-                    "<th>Aplicação & Faixa IR</th><th>Valor Aplicado</th>"
-                    "<th>Valor Bruto & Rend.</th><th>IR / IOF Est.</th>"
-                    f"<th>{hdr_rf_final}</th>"
-                    "<th class='cart-col-del'>Editar / Excluir</th>"
-                    f"</tr></thead><tbody>{''.join(rows_rf)}"
+                    + _th_com_acoes("Título / Instituição")
+                    + _th_com_acoes("Rentabilidade & Vencimento")
+                    + _th_com_acoes("Aplicação & Faixa IR")
+                    + _th_com_acoes("Valor Aplicado")
+                    + _th_com_acoes("Valor Bruto & Rend.")
+                    + _th_com_acoes("IR / IOF Est.")
+                    + _th_com_acoes(f"{hdr_rf_final}")
+                    + _th_com_acoes("Editar / Excluir", "class='cart-col-del'")
+                    + f"</tr></thead><tbody>{''.join(rows_rf)}"
                     "<tr class='cart-empty-filter-row' style='display:none;'><td colspan='8' style='text-align:center;padding:18px;color:#94a3b8;'>Nenhum título encontrado para o filtro selecionado.</td></tr>"
                     f"</tbody></table></div>{cdi_rodape_rf}"
                 )

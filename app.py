@@ -19294,7 +19294,6 @@ def _emitir_js_tabela_raiox():
             const ths = Array.from(tbl.querySelectorAll("thead tr th"));
             if (!ths.length) return;
             ths.forEach(function(th) {
-                th.querySelectorAll(".th-menu-btn").forEach(function(mb) { mb.remove(); });
                 if (th.querySelector(".th-col-actions")) {
                     th.style.setProperty("padding-right", "28px", "important");
                     return;

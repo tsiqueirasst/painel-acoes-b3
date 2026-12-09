@@ -18987,6 +18987,34 @@ def _emitir_js_tabela_raiox():
                 if (idx !== "") sendBridgeInput("cart_rf_bank_bridge_input", idx + "|" + val + "|" + Date.now());
             }, true);
         }
+        if (!pWin.__cartCdbPctListener) {
+            pWin.__cartCdbPctListener = true;
+            function commitCdbPct(inp) {
+                if (!inp) return;
+                const raw = String(inp.value || "").replace(",", ".").trim();
+                const num = parseFloat(raw);
+                if (!Number.isFinite(num) || num <= 0) return;
+                const clamped = Math.max(1, Math.min(500, Math.round(num * 100) / 100));
+                const prev = parseFloat(inp.getAttribute("data-cur-pct") || "100");
+                if (Math.abs(clamped - prev) < 0.005) return;
+                inp.setAttribute("data-cur-pct", String(clamped));
+                sendBridgeInput("cart_cdb_pct_bridge_input", String(clamped) + "|" + Date.now());
+            }
+            pDoc.addEventListener("change", function(ev) {
+                const inp = ev.target && ev.target.closest ? ev.target.closest("input.cart-cdb-pct-input") : null;
+                if (!inp) return;
+                if (inp.__cdbTimer) clearTimeout(inp.__cdbTimer);
+                inp.__cdbTimer = setTimeout(function() { commitCdbPct(inp); }, 180);
+            }, true);
+            pDoc.addEventListener("keydown", function(ev) {
+                if (ev.key !== "Enter") return;
+                const inp = ev.target && ev.target.closest ? ev.target.closest("input.cart-cdb-pct-input") : null;
+                if (!inp) return;
+                ev.preventDefault();
+                if (inp.__cdbTimer) clearTimeout(inp.__cdbTimer);
+                commitCdbPct(inp);
+            }, true);
+        }
         if (!pWin.__cartRaioxListener) {
             pWin.__cartRaioxListener = true;
             pDoc.addEventListener("click", function(ev) {
@@ -19731,6 +19759,10 @@ def _emitir_js_tabela_raiox():
                             if (val === "pvp1" && tr.getAttribute("data-f-pvp1") !== "1") { ok = false; break; }
                             if (val === "bazin" && tr.getAttribute("data-f-bazin") !== "1") { ok = false; break; }
                             if (val === "graham" && tr.getAttribute("data-f-graham") !== "1") { ok = false; break; }
+                            if (val === "cdb_win_c" && tr.getAttribute("data-f-cdb_com") !== "win") { ok = false; break; }
+                            if (val === "cdb_lose_c" && tr.getAttribute("data-f-cdb_com") !== "lose") { ok = false; break; }
+                            if (val === "cdb_win_s" && tr.getAttribute("data-f-cdb_sem") !== "win") { ok = false; break; }
+                            if (val === "cdb_lose_s" && tr.getAttribute("data-f-cdb_sem") !== "lose") { ok = false; break; }
                         } else if (attr === "idx_trib") {
                             if (val === "__ISENTO__" && tr.getAttribute("data-f-isento") !== "1") { ok = false; break; }
                             if (val === "__TRIBUTADO__" && tr.getAttribute("data-f-isento") !== "0") { ok = false; break; }
@@ -24928,7 +24960,7 @@ with tab3:
             proventos_por_ativo = prov_liq_por_ativo if descontar_ir_cart else prov_bru_por_ativo
             proventos_a_receber_tot = a_receber_liq_tot if descontar_ir_cart else a_receber_bru_tot
 
-            serie_cdi, cdi_aa = (buscar_historico_cdi_bcb() if lotes_rf_ativos else (pd.Series(dtype=float), None))
+            serie_cdi, cdi_aa = (buscar_historico_cdi_bcb() if (lotes_rf_ativos or posicoes_rv) else (pd.Series(dtype=float), None))
             tem_ipca_rf = any(str(lt.get("indexador") or "") == "IPCA+" for lt in lotes_rf_ativos)
             serie_ipca = buscar_historico_ipca_bcb() if tem_ipca_rf else pd.Series(dtype=float)
 
@@ -25602,12 +25634,12 @@ with tab3:
                 ".cart-sec-cmp{display:flex;align-items:center;gap:16px;flex-wrap:wrap;border-left:1px solid rgba(148,163,184,0.22);padding-left:14px;margin-left:4px;}"
                 ".cart-sec-stat-l{display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-width:64px;}"
                 ".cart-sec-right{display:flex;align-items:center;gap:22px;flex-wrap:wrap;margin-left:auto;}"
-                ".cart-sec-mid{margin:0 auto;padding:3px 10px;border-radius:8px;background:rgba(59,130,246,0.08);border:1px solid rgba(59,130,246,0.24);font-size:11px;line-height:1.25;color:#cbd5e1;display:flex;flex-direction:column;gap:1px;flex:0 1 auto;min-width:0;max-width:100%;}"
+                ".cart-sec-mid{margin:0 auto;padding:4px 10px;border-radius:8px;background:rgba(59,130,246,0.08);border:1px solid rgba(59,130,246,0.24);font-size:11px;line-height:1.28;color:#cbd5e1;display:flex;flex-direction:column;gap:2px;flex:0 1 auto;min-width:0;max-width:100%;}"
                 ".cart-sec-mid>div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}"
                 ".cart-sec-summary:has(.cart-sec-mid){gap:10px;flex-wrap:nowrap;}"
                 ".cart-sec-summary:has(.cart-sec-mid) .cart-sec-cmp{gap:12px;}"
                 ".cart-sec-summary:has(.cart-sec-mid) .cart-sec-right{margin-left:0!important;gap:14px;}"
-                "@media(max-width:1180px){.cart-sec-summary:has(.cart-sec-mid){flex-wrap:wrap;}}"
+                "@media(max-width:1380px){.cart-sec-summary:has(.cart-sec-mid){flex-wrap:wrap;}}"
                 ".cart-sec-stat{display:flex;flex-direction:column;align-items:flex-end;gap:2px;min-width:64px;}"
                 ".cart-sec-stat-lbl{font-size:11px;color:rgba(203,213,225,0.68);line-height:1.15;white-space:nowrap;}"
                 ".cart-sec-stat-val{font-size:14.5px;font-weight:700;color:#f8fafc;line-height:1.2;white-space:nowrap;}"
@@ -25648,7 +25680,9 @@ with tab3:
                 "div[data-testid='stElementContainer']:has(input[aria-label='cart_raiox_bridge_input']),"
                 "div.element-container:has(input[aria-label='cart_raiox_bridge_input']),"
                 "div[data-testid='stElementContainer']:has(input[aria-label='cart_rank_bridge_input']),"
-                "div.element-container:has(input[aria-label='cart_rank_bridge_input']){"
+                "div.element-container:has(input[aria-label='cart_rank_bridge_input']),"
+                "div[data-testid='stElementContainer']:has(input[aria-label='cart_cdb_pct_bridge_input']),"
+                "div.element-container:has(input[aria-label='cart_cdb_pct_bridge_input']){"
                 "position:fixed!important;left:-9999px!important;top:0!important;width:1px!important;height:1px!important;"
                 "opacity:0!important;pointer-events:none!important;overflow:hidden!important;margin:0!important;padding:0!important;}"
                 "div[data-testid='stElementContainer']:has(.cart-acoes-card-host),"
@@ -25883,6 +25917,7 @@ with tab3:
                 def_sort: str,
                 def_dir: str = "desc",
                 extra_btn_html: str = "",
+                extra_left_html: str = "",
             ) -> str:
                 f_html = []
                 for lbl_f, attr_f, opcs_f in filtros:
@@ -25909,6 +25944,7 @@ with tab3:
                     f"<input type='text' class='cart-tb-input' data-role='q' placeholder='{html.escape(placeholder_q, quote=True)}' />"
                     "</label>"
                     f"{''.join(f_html)}"
+                    f"{extra_left_html}"
                     "</div>"
                     "<div class='cart-tb-group'>"
                     f"<label class='cart-tb-field'><span>↕️ Ordenar por</span>"
@@ -25956,6 +25992,22 @@ with tab3:
                     if raw_crk:
                         st.session_state["_abrir_modal_rankear_cart"] = True
 
+                if "cart_acoes_cdb_pct" not in st.session_state:
+                    st.session_state["cart_acoes_cdb_pct"] = 100.0
+
+                def _ao_mudar_cdb_pct_cart():
+                    raw_cp = st.session_state.get("cart_cdb_pct_bridge", "").strip()
+                    st.session_state["cart_cdb_pct_bridge"] = ""
+                    if not raw_cp:
+                        return
+                    val_s = raw_cp.split("|", 1)[0].strip().replace(",", ".")
+                    try:
+                        v_f = float(val_s)
+                        if math.isfinite(v_f):
+                            st.session_state["cart_acoes_cdb_pct"] = max(1.0, min(500.0, round(v_f, 2)))
+                    except ValueError:
+                        pass
+
                 st.text_input(
                     "cart_raiox_bridge_input",
                     key="cart_raiox_bridge",
@@ -25968,8 +26020,102 @@ with tab3:
                     label_visibility="collapsed",
                     on_change=_ao_clicar_rank_cart,
                 )
+                st.text_input(
+                    "cart_cdb_pct_bridge_input",
+                    key="cart_cdb_pct_bridge",
+                    label_visibility="collapsed",
+                    on_change=_ao_mudar_cdb_pct_cart,
+                )
                 if st.session_state.pop("_abrir_modal_rankear_cart", False):
                     modal_confirmar_rankear([x["ticker"] for x in itens_acoes], mesclar=True)
+
+                pct_cdb_acoes = float(st.session_state.get("cart_acoes_cdb_pct", 100.0) or 100.0)
+                pct_cdb_str = f"{pct_cdb_acoes:.2f}".rstrip("0").rstrip(".")
+                pct_cdb_br = pct_cdb_str.replace(".", ",")
+
+                def _simular_cdb_para_acao(ticker_sim: str, lancs_tk: list[dict], inv_atual: float) -> dict:
+                    lotes_sim: list[dict] = []
+                    qtd_acc = 0.0
+                    for l_s in sorted(lancs_tk, key=lambda x: str(x.get("data") or "")):
+                        dt_s = pd.to_datetime(l_s.get("data"), errors="coerce")
+                        dt_n = hoje_norm_dt if pd.isna(dt_s) else dt_s.normalize()
+                        q_s = float(l_s.get("qtd") or 0.0)
+                        p_s = float(l_s.get("preco") or 0.0)
+                        if q_s <= 0.0:
+                            continue
+                        if l_s.get("tipo", "C") == "C":
+                            v_s = q_s * p_s
+                            if v_s > 0.0:
+                                lotes_sim.append({"data": dt_n, "valor": v_s, "qtd": q_s})
+                            qtd_acc += q_s
+                        else:
+                            if qtd_acc > 0.0:
+                                q_v = min(qtd_acc, q_s)
+                                fat_rem = max(0.0, (qtd_acc - q_v) / qtd_acc)
+                                for lt_s in lotes_sim:
+                                    lt_s["valor"] *= fat_rem
+                                    lt_s["qtd"] *= fat_rem
+                                qtd_acc = max(0.0, qtd_acc - q_v)
+                                lotes_sim = [lt_s for lt_s in lotes_sim if lt_s["valor"] > 1e-6 and lt_s["qtd"] > 1e-6]
+                    soma_sim = sum(lt_s["valor"] for lt_s in lotes_sim)
+                    if inv_atual > 0.0 and soma_sim > 0.0:
+                        esc_tax = inv_atual / soma_sim
+                        for lt_s in lotes_sim:
+                            lt_s["valor"] *= esc_tax
+                    elif not lotes_sim and inv_atual > 0.0:
+                        lotes_sim = [{"data": hoje_norm_dt, "valor": inv_atual, "qtd": 1.0}]
+
+                    bru_tot = 0.0
+                    liq_tot = 0.0
+                    iof_tot = 0.0
+                    ir_tot = 0.0
+                    for lt_s in lotes_sim:
+                        vr_s = _valorizar_lote_rf(
+                            {
+                                "ticker": ticker_sim,
+                                "indexador": "CDI",
+                                "taxa": pct_cdb_acoes,
+                                "isento_ir": False,
+                                "data": lt_s["data"],
+                                "valor": lt_s["valor"],
+                            },
+                            hoje_norm_dt,
+                            serie_cdi,
+                            cdi_aa,
+                            None,
+                        )
+                        bru_tot += vr_s["valor_bruto"]
+                        liq_tot += vr_s["valor_liquido"]
+                        iof_tot += vr_s["iof"]
+                        ir_tot += vr_s["ir"]
+
+                    return {
+                        "aplicado": inv_atual,
+                        "bruto": bru_tot,
+                        "liquido": liq_tot,
+                        "iof": iof_tot,
+                        "ir": ir_tot,
+                        "ganho_bruto": bru_tot - inv_atual,
+                        "ganho_liquido": liq_tot - inv_atual,
+                        "rent_bruto_pct": ((bru_tot / inv_atual) - 1.0) * 100.0 if inv_atual > 0.0 else 0.0,
+                        "rent_liquido_pct": ((liq_tot / inv_atual) - 1.0) * 100.0 if inv_atual > 0.0 else 0.0,
+                        "dt_primeira": min((lt_s["data"] for lt_s in lotes_sim), default=hoje_norm_dt),
+                    }
+
+                def _fmt_vs_cdb(dif_ac_menos_cdb: float, base_cdb: float, com_pct: bool = False) -> tuple[str, str]:
+                    rnd = round(float(dif_ac_menos_cdb), 2)
+                    if abs(rnd) < 0.01:
+                        return "Empate (R$ 0,00)", "#94a3b8"
+                    pct_txt = f" ({fmt_num((abs(dif_ac_menos_cdb) / base_cdb) * 100.0, 1)}%)" if (com_pct and base_cdb > 0.01) else ""
+                    if rnd > 0:
+                        return f"Ação +R$ {fmt_num(abs(dif_ac_menos_cdb))}{pct_txt}", "#22c55e"
+                    return f"CDB +R$ {fmt_num(abs(dif_ac_menos_cdb))}{pct_txt}", "#f87171"
+
+                cdb_por_tk: dict[str, dict] = {}
+                for r_ac_c in itens_acoes:
+                    tk_c_s = r_ac_c["ticker"]
+                    lancs_c_t = [l_c for l_c in lanc_ord_rv if l_c["ticker"] == tk_c_s]
+                    cdb_por_tk[tk_c_s] = _simular_cdb_para_acao(tk_c_s, lancs_c_t, float(r_ac_c["inv"]))
 
                 cart_rx_vis = bool(st.session_state.get("cart_raiox_visivel", False))
                 cart_rx_tk = str(st.session_state.get("cart_raiox_ativo_sel") or "").strip().upper()
@@ -25995,6 +26141,43 @@ with tab3:
                 }
 
                 rs_ac = _resumo_secao(itens_acoes)
+                cdb_hdr_ac_html = ""
+                if itens_acoes:
+                    tot_cdb_bru_ac = sum(c["bruto"] for c in cdb_por_tk.values())
+                    tot_cdb_liq_ac = sum(c["liquido"] for c in cdb_por_tk.values())
+                    inv_tot_ac = float(rs_ac["inv"] or 0.0)
+                    cdb_var_b_tot = ((tot_cdb_bru_ac / inv_tot_ac) - 1.0) * 100.0 if inv_tot_ac > 0.0 else 0.0
+                    cdb_var_l_tot = ((tot_cdb_liq_ac / inv_tot_ac) - 1.0) * 100.0 if inv_tot_ac > 0.0 else 0.0
+                    tot_ac_sem_b = float(rs_ac["bl"]["valor_bruto"])
+                    tot_ac_sem_l = float(rs_ac["bl"]["valor_liq"])
+                    tot_div_ac_b = sum(float(r_d.get("div_bruto") or 0.0) for r_d in itens_acoes)
+                    tot_div_ac_l = sum(float(r_d.get("div_liq") or 0.0) for r_d in itens_acoes)
+                    tot_ac_com_b = tot_ac_sem_b + tot_div_ac_b
+                    tot_ac_com_l = tot_ac_sem_l + tot_div_ac_l
+
+                    t_com_l, c_com_l = _fmt_vs_cdb(tot_ac_com_l - tot_cdb_liq_ac, tot_cdb_liq_ac)
+                    t_com_b, c_com_b = _fmt_vs_cdb(tot_ac_com_b - tot_cdb_bru_ac, tot_cdb_bru_ac)
+                    t_sem_l, c_sem_l = _fmt_vs_cdb(tot_ac_sem_l - tot_cdb_liq_ac, tot_cdb_liq_ac)
+                    t_sem_b, c_sem_b = _fmt_vs_cdb(tot_ac_sem_b - tot_cdb_bru_ac, tot_cdb_bru_ac)
+
+                    dica_cdb_hdr = html.escape(
+                        f"Simulação somando todas as {len(itens_acoes)} ações se cada compra tivesse ido para um CDB {pct_cdb_br}% do CDI na série histórica do DI (BCB):\n"
+                        f"• Investido: R$ {fmt_num(inv_tot_ac)}\n"
+                        f"• CDB Bruto: R$ {fmt_num(tot_cdb_bru_ac)} ({cdb_var_b_tot:+.2f}%) | CDB Líquido (c/ IR/IOF): R$ {fmt_num(tot_cdb_liq_ac)} ({cdb_var_l_tot:+.2f}%)\n"
+                        f"• Ações COM proventos: Bruto R$ {fmt_num(tot_ac_com_b)} | Líquido R$ {fmt_num(tot_ac_com_l)} (proventos R$ {fmt_num(tot_div_ac_l)} líq.)\n"
+                        f"• Ações SEM proventos: Bruto R$ {fmt_num(tot_ac_sem_b)} | Líquido R$ {fmt_num(tot_ac_sem_l)}",
+                        quote=True,
+                    )
+                    cdb_hdr_ac_html = (
+                        f"<div class='cart-sec-mid' title='{dica_cdb_hdr}'>"
+                        f"<div>🏦 Se em CDB {pct_cdb_br}% CDI: "
+                        f"Bruto <strong style='color:#fbbf24;'>R$ {fmt_num(tot_cdb_bru_ac)}</strong> <span style='opacity:0.78;'>({cdb_var_b_tot:+.1f}%)</span> · "
+                        f"Líq. <strong style='color:#60a5fa;'>R$ {fmt_num(tot_cdb_liq_ac)}</strong> <span style='opacity:0.78;'>({cdb_var_l_tot:+.1f}%)</span></div>"
+                        f"<div>c/ prov.: Líq. <strong style='color:{c_com_l};'>{t_com_l}</strong> · Bruto <strong style='color:{c_com_b};'>{t_com_b}</strong></div>"
+                        f"<div>s/ prov.: Líq. <strong style='color:{c_sem_l};'>{t_sem_l}</strong> · Bruto <strong style='color:{c_sem_b};'>{t_sem_b}</strong></div>"
+                        "</div>"
+                    )
+
                 idx_split_c = None
                 if itens_acoes_exib:
                     rows_c = []
@@ -26059,6 +26242,42 @@ with tab3:
                         else:
                             var_dia_cell_c = "<span class='cv'>—</span>"
 
+                        cdb_r = cdb_por_tk[r["ticker"]]
+                        cdb_bru_r = float(cdb_r["bruto"])
+                        cdb_liq_r = float(cdb_r["liquido"])
+                        ac_sem_b_r = float(r["saldo_bruto"])
+                        ac_sem_l_r = float(r["saldo_liq"])
+                        ac_com_b_r = ac_sem_b_r + float(r.get("div_bruto") or 0.0)
+                        ac_com_l_r = ac_sem_l_r + float(r.get("div_liq") or 0.0)
+                        dif_com_b_r = ac_com_b_r - cdb_bru_r
+                        dif_com_l_r = ac_com_l_r - cdb_liq_r
+                        dif_sem_b_r = ac_sem_b_r - cdb_bru_r
+                        dif_sem_l_r = ac_sem_l_r - cdb_liq_r
+
+                        tx_com_l, cr_com_l = _fmt_vs_cdb(dif_com_l_r, cdb_liq_r)
+                        tx_com_b, cr_com_b = _fmt_vs_cdb(dif_com_b_r, cdb_bru_r)
+                        tx_sem_l, cr_sem_l = _fmt_vs_cdb(dif_sem_l_r, cdb_liq_r)
+                        tx_sem_b, cr_sem_b = _fmt_vs_cdb(dif_sem_b_r, cdb_bru_r)
+
+                        dica_cdb_cell = html.escape(
+                            f"Simulação CDB {pct_cdb_br}% CDI ({r['ticker']}, desde {cdb_r['dt_primeira'].strftime('%d/%m/%Y')}):\n"
+                            f"• Aplicado: R$ {fmt_num(cdb_r['aplicado'])}\n"
+                            f"• CDB Bruto: R$ {fmt_num(cdb_bru_r)} (ganho {_brl_dif_cart(cdb_r['ganho_bruto'])}, {cdb_r['rent_bruto_pct']:+.2f}%)\n"
+                            f"• IR/IOF CDB: -R$ {fmt_num(cdb_r['iof'] + cdb_r['ir'])}\n"
+                            f"• CDB Líquido: R$ {fmt_num(cdb_liq_r)} (ganho {_brl_dif_cart(cdb_r['ganho_liquido'])}, {cdb_r['rent_liquido_pct']:+.2f}%)\n"
+                            f"• Ação c/ proventos: Bruto R$ {fmt_num(ac_com_b_r)} | Líq. R$ {fmt_num(ac_com_l_r)}\n"
+                            f"• Ação s/ proventos: Bruto R$ {fmt_num(ac_sem_b_r)} | Líq. R$ {fmt_num(ac_sem_l_r)}",
+                            quote=True,
+                        )
+                        cdb_cell_html = (
+                            f"<td title='{dica_cdb_cell}'>"
+                            f"Bruto: <strong>R$ {fmt_num(cdb_bru_r)}</strong> <small style='color:{_cor_sinal_cart(cdb_r['ganho_bruto'])}; font-weight:600;'>({cdb_r['rent_bruto_pct']:+.2f}%)</small>"
+                            f"<br>Líquido: <strong>R$ {fmt_num(cdb_liq_r)}</strong> <small style='color:{_cor_sinal_cart(cdb_r['ganho_liquido'])}; font-weight:600;'>({cdb_r['rent_liquido_pct']:+.2f}%)</small>"
+                            f"<br><small><b>c/ prov.:</b> Líq. <span style='color:{cr_com_l}; font-weight:600;'>{tx_com_l}</span> | Br. <span style='color:{cr_com_b}; font-weight:600;'>{tx_com_b}</span></small>"
+                            f"<br><small><b>s/ prov.:</b> Líq. <span style='color:{cr_sem_l}; font-weight:600;'>{tx_sem_l}</span> | Br. <span style='color:{cr_sem_b}; font-weight:600;'>{tx_sem_b}</span></small>"
+                            "</td>"
+                        )
+
                         rk_info_c = mapa_rk_tab_pos.get(r["ticker"]) or mapa_rk_cart_fb.get(r["ticker"])
                         if rk_info_c:
                             pos_rk_c, tot_rk_c, sc_rk_c, ver_rk_c = rk_info_c
@@ -26084,6 +26303,8 @@ with tab3:
                         f_pvp1_c = "1" if (_ok(pvp_v) and float(pvp_v) < 1.0) else "0"
                         f_bazin_c = "1" if (ms_bazin_v is not None and ms_bazin_v > 0.0) else "0"
                         f_graham_c = "1" if (ms_graham_v is not None and ms_graham_v > 0.0) else "0"
+                        f_cdb_com_c = "win" if round(dif_com_l_r, 2) >= 0 else "lose"
+                        f_cdb_sem_c = "win" if round(dif_sem_l_r, 2) >= 0 else "lose"
                         q_busca_c = _norm_txt(f"{r['ticker']} {r['nome']} {setor_exib_c}")
 
                         attrs_c = (
@@ -26091,12 +26312,15 @@ with tab3:
                             f"data-f-q='{html.escape(q_busca_c, quote=True)}' "
                             f"data-f-setor='{html.escape(setor_exib_c, quote=True)}' "
                             f"data-f-lucro='{f_lucro_c}' data-f-pvp1='{f_pvp1_c}' data-f-bazin='{f_bazin_c}' data-f-graham='{f_graham_c}' "
+                            f"data-f-cdb_com='{f_cdb_com_c}' data-f-cdb_sem='{f_cdb_sem_c}' "
                             f"data-f-liq='{_s_num(r['saldo_liq'])}' "
                             f"data-s-saldo='{_s_num(r['saldo_liq'])}' data-s-saldo_bruto='{_s_num(r['saldo_bruto'])}' "
                             f"data-s-inv='{_s_num(r['inv'])}' data-s-ganho_liq='{_s_num(r['ganho_liq'])}' "
                             f"data-s-var_liq_pct='{_s_num(r['var_liq_pct'])}' data-s-ganho_bruto='{_s_num(r['ganho_bruto'])}' "
                             f"data-s-var_bruto_pct='{_s_num(r['var_bruto_pct'])}' data-s-rent_liq_pct='{_s_num(r['rent_liq_pct'])}' "
                             f"data-s-rent_bruto_pct='{_s_num(r['rent_bruto_pct'])}' data-s-peso='{_s_num(pct_cart)}' "
+                            f"data-s-cdb_liq='{_s_num(cdb_liq_r)}' data-s-cdb_bru='{_s_num(cdb_bru_r)}' "
+                            f"data-s-cdb_dif_com_l='{_s_num(dif_com_l_r)}' data-s-cdb_dif_sem_l='{_s_num(dif_sem_l_r)}' "
                             f"data-s-cotacao='{_s_num(cot)}' data-s-pm='{_s_num(r['pm'])}' data-s-qtd='{_s_num(r['qtd'])}' "
                             f"data-s-var_dia='{_s_num(var_dia_c)}' data-s-rank_pos='{_s_num(pos_rk_sort_c)}' "
                             f"data-s-pl='{_s_num(pl_v)}' data-s-pvp='{_s_num(pvp_v)}' data-s-roe='{_s_num(roe_v)}' data-s-dy='{_s_num(dy_v)}' "
@@ -26121,6 +26345,7 @@ with tab3:
                             f"<br>Dif. bruta: <span style='color:{_cor_sinal_cart(r['ganho_bruto'])}; font-weight:600;'>{_brl_dif_cart(r['ganho_bruto'])}</span> ({_fmt_pct_sinal_cart(r['var_bruto_pct'], 2)})"
                             f"<br>Dif. líq.: <span style='color:{_cor_sinal_cart(r['ganho_liq'])}; font-weight:600;'>{_brl_dif_cart(r['ganho_liq'])}</span> ({_fmt_pct_sinal_cart(r['var_liq_pct'], 2)})"
                             f"<br><small>Peso: {fmt_num(pct_cart, 1)}% | Rent. bruta: {_fmt_pct_sinal_cart(r['rent_bruto_pct'], 2)} | Rent. líq.: {_fmt_pct_sinal_cart(r['rent_liq_pct'], 2)}</small></td>"
+                            f"{cdb_cell_html}"
                             f"<td>Dia: {var_dia_cell_c}<br>P/L: {_cel_num(pl_v, colorir=False)} | P/VP: {pvp_html}<br>ROE: {_cel_num(roe_v, 1, sufixo='%', colorir=False)} | DY: {_cel_num(dy_v, 2, sufixo='%', colorir=False)}{rank_cell_c}</td>"
                             f"<td>LPA: {_cel_num(lpa_v, 2, 'R$ ', colorir=False)} | VPA: {_cel_num(vpa_v, 2, 'R$ ', colorir=False)}<br>12m: {_cel_num(dpa12_v, 2, 'R$ ', colorir=False)} | 6a: {_cel_num(r.get('dpa_med_6a'), 2, 'R$ ', colorir=False)}<br>Proj: {_cel_num(r.get('dpa_proj'), 2, 'R$ ', colorir=False)}</td>"
                             f"<td>{html_preco_ms(r['pt_med'], cot, sufixo_6a)}</td>"
@@ -26135,6 +26360,7 @@ with tab3:
                         "<thead><tr>"
                         "<th>Ativo / Setor</th><th>Posição<br><small>(Qtd | PM | Atual)</small></th>"
                         f"<th>{hdr_inv_vs}<br><small>(Dif. R$/% | Peso | Rent.)</small></th>"
+                        f"<th title='Quanto cada ação teria rendido em um CDB a {pct_cdb_br}% do CDI na série histórica do DI (BCB), com comparações com e sem proventos'>Simulação CDB<br><small>({pct_cdb_br}% CDI · c/ e s/ prov.)</small></th>"
                         "<th>Indicadores &amp; Rank<br><small>(Dia | P/L | P/VP | ROE | DY)</small></th>"
                         "<th>Dados Base<br><small>(LPA | VPA | DPAs)</small></th>"
                         "<th>PT Médio (6a) & MS</th><th>PT Projetivo & MS</th>"
@@ -26142,7 +26368,7 @@ with tab3:
                         "<th class='cart-col-del'>Editar / Excluir</th>"
                         "</tr></thead>"
                     )
-                    empty_ac_html = "<tr class='cart-empty-filter-row' style='display:none;'><td colspan='10' style='text-align:center;padding:18px;color:#94a3b8;'>Nenhuma ação encontrada para o filtro selecionado.</td></tr>"
+                    empty_ac_html = "<tr class='cart-empty-filter-row' style='display:none;'><td colspan='11' style='text-align:center;padding:18px;color:#94a3b8;'>Nenhuma ação encontrada para o filtro selecionado.</td></tr>"
                     all_cart_rk = bool(itens_acoes_exib) and all(
                         (x["ticker"] in mapa_rk_tab_pos or x["ticker"] in mapa_rk_cart_fb)
                         for x in itens_acoes_exib
@@ -26158,6 +26384,15 @@ with tab3:
                         f"<button type='button' class='{cart_rk_cls}' data-rank-scope='cart' "
                         f"style='height:32px; padding:0 11px; font-size:12px;' title='{html.escape(cart_rk_tit, quote=True)}'>{cart_rk_lbl}</button>"
                     )
+                    cdb_pct_inp_html = (
+                        "<label class='cart-tb-field' title='Informe o % do CDI para simular quanto teria rendido em um CDB pela série histórica do DI (BCB). Pressione Enter ou saia do campo para atualizar.'>"
+                        "<span>🏦 CDB (% CDI)</span>"
+                        "<span style='display:inline-flex;align-items:center;gap:4px;'>"
+                        f"<input type='number' class='cart-tb-input cart-cdb-pct-input' data-role='cdb-pct' data-cur-pct='{pct_cdb_acoes:.2f}' min='1' max='500' step='1' value='{pct_cdb_str}' style='min-width:74px;width:78px;text-align:right;' />"
+                        "<span style='font-size:12px;color:#94a3b8;font-weight:600;'>%</span>"
+                        "</span>"
+                        "</label>"
+                    )
                     tb_acoes = _html_toolbar_cart(
                         "acoes",
                         "Código, empresa ou setor...",
@@ -26167,6 +26402,10 @@ with tab3:
                                 ("", "Todas"),
                                 ("lucro", "Em lucro (Dif. líq. > 0)"),
                                 ("prej", "Em prejuízo (Dif. líq. < 0)"),
+                                ("cdb_win_c", "Ação supera CDB (c/ prov. líq.)"),
+                                ("cdb_lose_c", "CDB supera Ação (c/ prov. líq.)"),
+                                ("cdb_win_s", "Ação supera CDB (s/ prov. líq.)"),
+                                ("cdb_lose_s", "CDB supera Ação (s/ prov. líq.)"),
                                 ("pvp1", "P/VP < 1,0"),
                                 ("bazin", "Abaixo do Teto Bazin"),
                                 ("graham", "Abaixo do Preço Graham"),
@@ -26176,6 +26415,10 @@ with tab3:
                             ("saldo", "Valor líquido (R$)", "num", "desc"),
                             ("saldo_bruto", "Valor bruto (R$)", "num", "desc"),
                             ("inv", "Valor investido (R$)", "num", "desc"),
+                            ("cdb_liq", f"Simulação CDB {pct_cdb_br}% Líq. (R$)", "num", "desc"),
+                            ("cdb_bru", f"Simulação CDB {pct_cdb_br}% Bruto (R$)", "num", "desc"),
+                            ("cdb_dif_com_l", "Ação c/ prov. vs CDB Líq. (R$)", "num", "desc"),
+                            ("cdb_dif_sem_l", "Ação s/ prov. vs CDB Líq. (R$)", "num", "desc"),
                             ("ganho_liq", "Diferença líquida (R$)", "num", "desc"),
                             ("var_liq_pct", "Diferença líquida (%)", "num", "desc"),
                             ("ganho_bruto", "Diferença bruta (R$)", "num", "desc"),
@@ -26207,6 +26450,7 @@ with tab3:
                         def_sort="saldo",
                         def_dir="desc",
                         extra_btn_html=cart_rk_btn_html,
+                        extra_left_html=cdb_pct_inp_html,
                     )
                 else:
                     thead_ac_html = ""
@@ -26219,6 +26463,7 @@ with tab3:
                         "S", "background:rgba(245,158,11,0.14); border:1.5px solid rgba(245,158,11,0.55); color:#fbbf24;",
                         "Ações", "Ativos", rs_ac["n"], "Valor total", rs_ac["saldo"], rs_ac["var"], rs_ac["rent"], rs_ac["pct"], "",
                         investido=rs_ac["inv"], modo_liquido=descontar_ir_cart, bl=rs_ac["bl"],
+                        extra_centro_html=cdb_hdr_ac_html,
                     )
                     _hdr_ac_split = re.sub(
                         r"^<details\b[^>]*><summary class='cart-sec-summary'[^>]*>(.*?)</summary></details>$",
@@ -26239,7 +26484,7 @@ with tab3:
                         st.markdown("<span class='cart-acoes-card-host' style='display:none;'></span>", unsafe_allow_html=True)
                         st.markdown(
                             f"{_hdr_ac_split}{tb_acoes}"
-                            f"<div class='cart-wrap cart-wrap-top'><table class='cart-table cart-table-top' data-cart-resize-key='painel_b3_cart_rv_col_widths_v2'>{thead_ac_html}<tbody>{_rows_top_c}{empty_ac_html}</tbody></table></div>",
+                            f"<div class='cart-wrap cart-wrap-top'><table class='cart-table cart-table-top' data-cart-resize-key='painel_b3_cart_rv_col_widths_v3'>{thead_ac_html}<tbody>{_rows_top_c}{empty_ac_html}</tbody></table></div>",
                             unsafe_allow_html=True,
                         )
                         with st.container():
@@ -26258,20 +26503,21 @@ with tab3:
                                 expandir_padrao=False,
                             )
                         st.markdown(
-                            f"<div class='cart-wrap cart-wrap-bot'{_bot_disp_css}><table class='cart-table cart-table-bot' data-cart-resize-key='painel_b3_cart_rv_col_widths_v2'><tbody>{_rows_bot_c}</tbody></table></div>",
+                            f"<div class='cart-wrap cart-wrap-bot'{_bot_disp_css}><table class='cart-table cart-table-bot' data-cart-resize-key='painel_b3_cart_rv_col_widths_v3'><tbody>{_rows_bot_c}</tbody></table></div>",
                             unsafe_allow_html=True,
                         )
                 else:
                     if itens_acoes_exib:
                         corpo_rv_html = (
                             f"{tb_acoes}"
-                            f"<div class='cart-wrap'><table class='cart-table' data-cart-resize-key='painel_b3_cart_rv_col_widths_v2'>{thead_ac_html}<tbody>{''.join(rows_c)}{empty_ac_html}</tbody></table></div>"
+                            f"<div class='cart-wrap'><table class='cart-table' data-cart-resize-key='painel_b3_cart_rv_col_widths_v3'>{thead_ac_html}<tbody>{''.join(rows_c)}{empty_ac_html}</tbody></table></div>"
                         )
                     st.markdown(
                         html_card_secao_carteira(
                             "S", "background:rgba(245,158,11,0.14); border:1.5px solid rgba(245,158,11,0.55); color:#fbbf24;",
                             "Ações", "Ativos", rs_ac["n"], "Valor total", rs_ac["saldo"], rs_ac["var"], rs_ac["rent"], rs_ac["pct"], corpo_rv_html,
                             investido=rs_ac["inv"], modo_liquido=descontar_ir_cart, bl=rs_ac["bl"],
+                            extra_centro_html=cdb_hdr_ac_html,
                         ),
                         unsafe_allow_html=True,
                     )

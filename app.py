@@ -27733,7 +27733,7 @@ with tab3:
 
                 for _lbl_rf, _cor_rf, _ic_rf, _res_rf in (
                     ("Minha RF (Bruto)", "#fbbf24", "🏦", _cdi_real_bru),
-                    ("Minha RF (Líq.)", "#60a5fa", "🛡️", _cdi_real_liq),
+                    ("Minha RF (Líq.)", "#fbbf24", "🛡️", _cdi_real_liq),
                 ):
                     if _res_rf is None:
                         continue
@@ -27748,7 +27748,7 @@ with tab3:
                     _cols_cdi_hdr.append(
                         f"<div style='min-width:0;{_col_sep_css}'>"
                         f"<div>{_ic_rf} {_lbl_rf}: <strong style='color:{_cor_rf};'>{fmt_num(_r_val, 2)}% a.a.</strong></div>"
-                        f"<div style='{_sub_line_css}'>vs. CDI: {_eq_html}</div>"
+                        f"<div style='{_sub_line_css}'>Equiv.: {_eq_html}</div>"
                         f"<div style='{_sub_line_css}'>desc. inflação: {_inf_html}</div>"
                         "</div>"
                     )

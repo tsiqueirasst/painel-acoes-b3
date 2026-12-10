@@ -595,11 +595,52 @@ class _BackgroundLoader:
             gc.collect()
 
 
+def _montar_css_bgc() -> str:
+    """CSS do tempo decorrido contado no navegador. Sem '*', '<' ou '>' (o markdown do Streamlit quebraria o <style>)."""
+    c = (
+        "@property --bgc-s{syntax:\"\\3c integer\\3e\";initial-value:0;inherits:false}"
+        "@property --bgc-m{syntax:\"\\3c integer\\3e\";initial-value:0;inherits:false}"
+        ".bgc-t i{font-style:normal;}"
+        ".bgc-a{display:inline-block;overflow:hidden;white-space:nowrap;vertical-align:bottom;}"
+        ".bgc-b{display:inline-block;overflow:hidden;white-space:nowrap;vertical-align:bottom;max-width:0;visibility:hidden;}"
+        ".bgc-as{counter-reset:bgcas var(--bgc-s);}"
+        ".bgc-as::before{content:counter(bgcas);}"
+        ".bgc-bm{counter-reset:bgcbm var(--bgc-m);}"
+        ".bgc-bm::before{content:counter(bgcbm);}"
+        ".bgc-bs{counter-reset:bgcbs var(--bgc-s);}"
+        ".bgc-bs::before{content:counter(bgcbs,decimal-leading-zero);}"
+    )
+    # Duas versões (p0/p1) das animações: a cada atualização o servidor alterna a versão, o que REINICIA a
+    # animação com o atraso novo. Sem isso, trocar só o atraso soma o tempo já corrido e o relógio andava ~2x.
+    for k in (0, 1):
+        c += (
+            f"@keyframes bgc-s60-{k}{{from{{--bgc-s:0}}to{{--bgc-s:60}}}}"
+            f"@keyframes bgc-s60r-{k}{{from{{--bgc-s:0}}to{{--bgc-s:60}}}}"
+            f"@keyframes bgc-m600-{k}{{from{{--bgc-m:0}}to{{--bgc-m:600}}}}"
+            f"@keyframes bgc-hide-{k}{{to{{visibility:hidden;width:0}}}}"
+            f"@keyframes bgc-show-{k}{{from{{visibility:hidden;max-width:0}}to{{visibility:visible;max-width:20em}}}}"
+            f".bgc-p{k} .bgc-a{{animation:bgc-hide-{k} .001s linear forwards;animation-delay:var(--d2);}}"
+            f".bgc-p{k} .bgc-b{{animation:bgc-show-{k} .001s linear forwards;animation-delay:var(--d2);}}"
+            f".bgc-p{k} .bgc-as{{animation:bgc-s60-{k} 60s steps(60,end) forwards;animation-delay:var(--d1);}}"
+            f".bgc-p{k} .bgc-bm{{animation:bgc-m600-{k} 36000s steps(600,end) forwards;animation-delay:var(--d1);}}"
+            f".bgc-p{k} .bgc-bs{{animation:bgc-s60r-{k} 60s steps(60,end) infinite;animation-delay:var(--d1);}}"
+        )
+    return c
+
+
+_CSS_BGC = _montar_css_bgc()
+_BGC_PARIDADE = [0]
+_BGC_LOCK = threading.Lock()
+
+
 def _html_decorrido_vivo(elapsed: float) -> str:
     """Tempo decorrido contado no navegador (animação CSS): continua correndo mesmo se o servidor estiver ocupado."""
     e = max(0.0, float(elapsed))
+    with _BGC_LOCK:
+        _BGC_PARIDADE[0] ^= 1
+        k = _BGC_PARIDADE[0]
     return (
-        f"<span class='bgc-t' style='--d1:{-e:.1f}s;--d2:{60.0 - e:.1f}s;'>"
+        f"<span class='bgc-t bgc-p{k}' style='--d1:{-e:.1f}s;--d2:{60.0 - e:.1f}s;'>"
         "<span class='bgc-a'><i class='bgc-as'></i>s</span>"
         "<span class='bgc-b'><i class='bgc-bm'></i>m <i class='bgc-bs'></i>s</span>"
         "</span>"
@@ -722,24 +763,7 @@ def _frag_progresso_bg():
             "<style>"
             "div[data-testid='stElementContainer']:has(.bg-prog-card-host),"
             "div.element-container:has(.bg-prog-card-host){display:none!important;margin:0!important;padding:0!important;height:0!important;}"
-            "@property --bgc-s{syntax:\"\\3c integer\\3e\";initial-value:0;inherits:false}"
-            "@property --bgc-m{syntax:\"\\3c integer\\3e\";initial-value:0;inherits:false}"
-            "@keyframes bgc-s60{from{--bgc-s:0}to{--bgc-s:60}}"
-            "@keyframes bgc-s60r{from{--bgc-s:0}to{--bgc-s:60}}"
-            "@keyframes bgc-m600{from{--bgc-m:0}to{--bgc-m:600}}"
-            "@keyframes bgc-hide{to{visibility:hidden;width:0}}"
-            "@keyframes bgc-show{from{visibility:hidden;max-width:0}to{visibility:visible;max-width:20em}}"
-            ".bgc-t i{font-style:normal;}"
-            ".bgc-a{display:inline-block;overflow:hidden;white-space:nowrap;vertical-align:bottom;"
-            "animation:bgc-hide .001s linear forwards;animation-delay:var(--d2);}"
-            ".bgc-b{display:inline-block;overflow:hidden;white-space:nowrap;vertical-align:bottom;max-width:0;visibility:hidden;"
-            "animation:bgc-show .001s linear forwards;animation-delay:var(--d2);}"
-            ".bgc-as{counter-reset:bgcas var(--bgc-s);animation:bgc-s60 60s steps(60,end) forwards;animation-delay:var(--d1);}"
-            ".bgc-as::before{content:counter(bgcas);}"
-            ".bgc-bm{counter-reset:bgcbm var(--bgc-m);animation:bgc-m600 36000s steps(600,end) forwards;animation-delay:var(--d1);}"
-            ".bgc-bm::before{content:counter(bgcbm);}"
-            ".bgc-bs{counter-reset:bgcbs var(--bgc-s);animation:bgc-s60r 60s steps(60,end) infinite;animation-delay:var(--d1);}"
-            ".bgc-bs::before{content:counter(bgcbs,decimal-leading-zero);}"
+            + _CSS_BGC +
             ".st-key-bg_prog_card{"
             "background:linear-gradient(145deg,#0b162a 0%,#070c18 100%)!important;"
             "border:1.5px solid rgba(56,189,248,0.55)!important;border-radius:14px!important;padding:16px 18px!important;"

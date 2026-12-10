@@ -627,10 +627,9 @@ def _frag_progresso_bg():
     )
     n_alvo_bg = int(snap.get("n_alvo") or 0)
 
-    feitos_novos = snap["feitos_itens"]
-    delta_novos = feitos_novos - st.session_state.get("_bg_rendered_itens", 0)
-
     with st.container(border=True):
+        # O host+CSS fica num markdown próprio: a regra abaixo oculta o container que o contém,
+        # e se o card estivesse junto, ele sumiria e só os botões apareceriam.
         st.markdown(
             "<span class='bg-prog-card-host' style='display:none;'></span>"
             "<style>"
@@ -638,17 +637,20 @@ def _frag_progresso_bg():
             "div.element-container:has(.bg-prog-card-host){display:none!important;margin:0!important;padding:0!important;height:0!important;}"
             "div[data-testid='stVerticalBlockBorderWrapper']:has(.bg-prog-card-host){"
             "background:linear-gradient(145deg,rgba(11,22,42,0.96) 0%,rgba(7,12,24,0.98) 100%)!important;"
-            "border:1.5px solid rgba(56,189,248,0.55)!important;border-radius:14px!important;padding:16px 18px 12px 18px!important;"
+            "border:1.5px solid rgba(56,189,248,0.55)!important;border-radius:14px!important;padding:16px 18px!important;"
             "margin-bottom:12px!important;box-shadow:0 0 26px rgba(37,99,235,0.22),inset 0 1px 0 rgba(255,255,255,0.06)!important;}"
             "div[data-testid='stVerticalBlockBorderWrapper']:has(.bg-prog-card-host) [data-testid='stButton'] button{"
             "background:rgba(15,23,42,0.78)!important;border:1px solid rgba(148,163,184,0.30)!important;"
-            "border-radius:10px!important;color:#f1f5f9!important;font-weight:600!important;min-height:40px!important;"
+            "border-radius:10px!important;color:#f1f5f9!important;font-weight:600!important;min-height:42px!important;"
             "transition:all 0.15s ease!important;}"
             "div[data-testid='stVerticalBlockBorderWrapper']:has(.bg-prog-card-host) [data-testid='stButton'] button:hover:not(:disabled){"
             "background:rgba(30,58,138,0.38)!important;border-color:rgba(56,189,248,0.70)!important;color:#ffffff!important;}"
             "div[data-testid='stVerticalBlockBorderWrapper']:has(.bg-prog-card-host) [data-testid='stButton'] button:disabled{"
             "opacity:0.45!important;cursor:not-allowed!important;}"
-            "</style>"
+            "</style>",
+            unsafe_allow_html=True,
+        )
+        st.markdown(
             "<div style='display:flex;flex-direction:column;gap:11px;'>"
             "<div style='display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;'>"
             f"<div style='font-size:19px;font-weight:800;color:#f8fafc;line-height:1.2;display:flex;align-items:center;gap:8px;flex-wrap:wrap;'>{tit_html}</div>"
@@ -680,6 +682,8 @@ def _frag_progresso_bg():
             "</div>",
             unsafe_allow_html=True,
         )
+        feitos_novos = snap["feitos_itens"]
+        delta_novos = feitos_novos - st.session_state.get("_bg_rendered_itens", 0)
         c_b1, c_b2, c_b3 = st.columns(3, gap="small")
         with c_b1:
             if st.button("⏸️ Pausar", key=f"bg_pause_{job_f.job_id}", use_container_width=True):

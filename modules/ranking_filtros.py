@@ -590,3 +590,342 @@ def _calc_alavancagem_e_div_rec(s: dict) -> dict:
         "historico_div_ok": historico_div_ok,
         "dy_rec": dy_rec,
     }
+
+
+def _calc_valuation_e_alertas_lp(d: dict, s: dict, al: dict, pt_bazin: float | None, graham: float | None) -> dict:
+    cot = s["cot"]
+    eh_banco_seg = s["eh_banco_seg"]
+    eh_ciclica = s["eh_ciclica"]
+    eh_real_estate = s["eh_real_estate"]
+    eh_fin_asset_light = s["eh_fin_asset_light"]
+    eh_compounder = s["eh_compounder"]
+    lpa = s["lpa"]
+    vpa = s["vpa"]
+    roe = s["roe"]
+    marg_liq = s["marg_liq"]
+    marg_ebit = s["marg_ebit"]
+    ev_ebitda = s["ev_ebitda"]
+    div_brut_patrim = s["div_brut_patrim"]
+    cresc_lucro_5a = s["cresc_lucro_5a"]
+    fcf_yield = s["fcf_yield"]
+    dy_12m = s["dy_12m"]
+    dpa_12m_v = s["dpa_12m_v"]
+    dpa_med_5a = s["dpa_med_5a"]
+    pt_mult_justo = s["pt_mult_justo"]
+    news_tem_rj = s["news_tem_rj"]
+    news_tem_opa = s["news_tem_opa"]
+    div_liq_efetiva = al["div_liq_efetiva"]
+    ebitda_distorcido = al["ebitda_distorcido"]
+    historico_div_ok = al["historico_div_ok"]
+
+    payout_12m_chk = (dpa_12m_v / float(lpa)) if (lpa is not None and float(lpa) > 0.0) else None
+    bazin_no_tripe = (
+        pt_bazin
+        if (
+            historico_div_ok
+            and pt_bazin is not None
+            and (roe is None or roe > 0.0)
+            and not (cot > 0.0 and float(pt_bazin) < cot * 0.15 and dy_12m < 1.5)
+            and not (eh_compounder and ((payout_12m_chk is not None and payout_12m_chk < 0.45) or dy_12m < 4.0))
+        )
+        else None
+    )
+    pt_compounder = d.get("pt_compounder")
+    pt_pvp_ciclico = d.get("pt_pvp_ciclico")
+    rotulo_slot_graham = "Graham Adj"
+    motivo_graham_excl = None
+    if eh_compounder and pt_compounder is not None and float(pt_compounder) > 0:
+        graham_no_tripe = float(pt_compounder)
+        rotulo_slot_graham = "P/L Justo (Compounder)"
+        if graham is not None:
+            motivo_graham_excl = "perfil Compounder (Graham substituído por P/L Justo)"
+    elif eh_ciclica:
+        graham_no_tripe = float(pt_pvp_ciclico) if (pt_pvp_ciclico is not None and float(pt_pvp_ciclico) > 0) else None
+        rotulo_slot_graham = "P/VP Cíclico"
+        if graham is not None:
+            motivo_graham_excl = "perfil Commodities Cíclicas (Graham substituído por P/VP cíclico)"
+    elif eh_fin_asset_light and roe is not None and float(roe) >= 22.0:
+        graham_no_tripe = None
+        motivo_graham_excl = "perfil Financeiro Asset-Light (VPA não representa ativos geradores)"
+    elif roe is not None and roe < 4.0:
+        graham_no_tripe = None
+        motivo_graham_excl = "lucro deprimido (ROE < 4%)"
+    else:
+        graham_no_tripe = graham
+
+    prej_conflito = bool(d.get("roe_fontes_corrigido")) and (marg_ebit is None or float(marg_ebit) > 0.0)
+    prejuizo_sem_valuation = bool(
+        (roe is not None and float(roe) <= 0.0)
+        or ((not prej_conflito) and (not eh_banco_seg) and (
+            (lpa is not None and float(lpa) <= 0.0) or (marg_liq is not None and float(marg_liq) < 0.0)
+        ))
+    )
+
+    vpa_invalido = (vpa is not None and float(vpa) <= 0.0)
+    bazin_outlier_inf = False
+    if vpa_invalido or news_tem_rj or prejuizo_sem_valuation:
+        bazin_no_tripe = None
+        graham_no_tripe = None
+        pt_mult_no_tripe = None
+        pts_tripe = []
+    else:
+        pt_mult_no_tripe = pt_mult_justo
+        if bazin_no_tripe and graham_no_tripe and pt_mult_no_tripe:
+            min_gm = min(float(graham_no_tripe), float(pt_mult_no_tripe))
+            max_gm = max(float(graham_no_tripe), float(pt_mult_no_tripe))
+            dpa5_lpa_r = (dpa_med_5a / float(lpa)) if (dpa_med_5a > 0 and lpa is not None and float(lpa) > 0) else 1.0
+            if (
+                (max_gm / min_gm <= 2.2)
+                and float(bazin_no_tripe) < 0.35 * min_gm
+                and (
+                    (payout_12m_chk is None or payout_12m_chk < 0.35)
+                    or dpa5_lpa_r < 0.25
+                    or (cresc_lucro_5a is not None and float(cresc_lucro_5a) > 15.0)
+                )
+            ):
+                bazin_no_tripe = None
+                bazin_outlier_inf = True
+        pts_tripe = [float(x) for x in (bazin_no_tripe, graham_no_tripe, pt_mult_no_tripe) if x is not None and float(x) > 0]
+
+    ms_bruta = None
+    n_metodos = len(pts_tripe)
+    fator_confianca = 0.65 if n_metodos == 1 else (0.85 if n_metodos == 2 else 1.0)
+    dispersao = (max(pts_tripe) / min(pts_tripe)) if n_metodos >= 2 else 1.0
+    fator_confianca = min(
+        fator_confianca,
+        _interp(dispersao, ((2.5, 1.0), (3.5, 0.70), (4.5, 0.70), (5.5, 0.55), (7.5, 0.55), (8.5, 0.35))),
+    )
+
+    if pts_tripe and cot > 0:
+        pts_ord = sorted(pts_tripe)
+        if len(pts_ord) == 3:
+            pt_justo_consolidado = pts_ord[1]
+        elif len(pts_ord) == 2:
+            if eh_ciclica and pt_mult_no_tripe and graham_no_tripe and not bazin_no_tripe:
+                pt_justo_consolidado = (0.60 * float(pt_mult_no_tripe)) + (0.40 * float(graham_no_tripe))
+            elif bazin_outlier_inf:
+                pt_justo_consolidado = (0.75 * pts_ord[0]) + (0.25 * pts_ord[1])
+            else:
+                m_lo, m_hi = pts_ord[0], pts_ord[1]
+                peso_hi = _interp(m_hi / m_lo, ((1.5, 0.50), (2.2, 0.35)))
+                pt_justo_consolidado = (1.0 - peso_hi) * m_lo + peso_hi * m_hi
+                if (m_hi / m_lo) > 2.5:
+                    pt_justo_consolidado = min(pt_justo_consolidado, 1.50 * m_lo)
+        else:
+            pt_justo_consolidado = pts_ord[0]
+        if eh_ciclica and bazin_no_tripe and (roe is not None and float(roe) >= 14.0):
+            pt_justo_consolidado = min(pt_justo_consolidado, 1.5 * float(bazin_no_tripe))
+        ms_bruta_raw = ((pt_justo_consolidado - cot) / pt_justo_consolidado) * 100.0 if pt_justo_consolidado > 0 else -100.0
+        ms_bruta = max(-100.0, min(100.0, ms_bruta_raw))
+        ms_consolidada = max(-100.0, min(100.0, ms_bruta_raw))
+        ms_para_pts = max(-40.0, min(35.0 if eh_ciclica else 60.0, ms_consolidada))
+        pts_ms = max(0.0, min(26.0, ((ms_para_pts + 40.0) / 100.0) * 26.0)) * fator_confianca
+    else:
+        pt_justo_consolidado = None
+        ms_consolidada = None
+        pts_ms = 0.0
+
+    cic_saud_fp = eh_ciclica and (div_liq_efetiva is None or float(div_liq_efetiva) <= 1.5) and (fcf_yield is not None and float(fcf_yield) > 0.0)
+    mult_teto, mult_sobre = ((0.80, 1.10) if cic_saud_fp else (0.75, 1.05)) if eh_ciclica else (0.85, 1.15)
+    if pt_justo_consolidado and pt_justo_consolidado > 0:
+        preco_teto_modelo = pt_justo_consolidado * mult_teto
+        preco_sobrepreco = pt_justo_consolidado * mult_sobre
+    else:
+        preco_teto_modelo = None
+        preco_sobrepreco = None
+
+    ebitda_inconsistente = bool(d.get("ebitda_inconsistente", False))
+    alertas_graves = []
+    if dy_12m > 25.0:
+        alertas_graves.append(f"DY de {fmt_num(dy_12m, 1)}% é extraordinário ou dado distorcido")
+    eh_caixa_liq_rec = (div_brut_patrim is not None and float(div_brut_patrim) <= 0.25 and marg_liq is not None and float(marg_liq) <= 35.0)
+    if (not eh_banco_seg) and marg_liq is not None and (
+        marg_liq > 60.0
+        or (
+            (not eh_caixa_liq_rec)
+            and marg_ebit is not None
+            and (
+                (marg_liq > 10.0 and marg_liq > max(marg_ebit, 0.0) * 1.5 and (marg_liq - marg_ebit) > 10.0)
+                or (marg_liq > 25.0 and marg_ebit > 0.0 and marg_liq > marg_ebit * 1.25 and (marg_liq - marg_ebit) > 5.0)
+            )
+            and ((div_brut_patrim is None or float(div_brut_patrim) > 0.25) or float(marg_liq) > 35.0)
+        )
+    ):
+        alertas_graves.append("lucro acima do resultado operacional (possível ganho não recorrente)")
+    if eh_real_estate and (not ebitda_distorcido) and (not ebitda_inconsistente) and div_liq_efetiva is not None and div_liq_efetiva > 6.0:
+        alertas_graves.append(f"Dív.Líq/EBITDA de {fmt_num(div_liq_efetiva)}x muito alta")
+    if (not eh_banco_seg) and (not ebitda_distorcido) and (not ebitda_inconsistente) and div_liq_efetiva is not None and ev_ebitda is not None and ev_ebitda > 0 and div_liq_efetiva > ev_ebitda + 1.0:
+        alertas_graves.append(f"Dív.Líq/EBITDA ({fmt_num(div_liq_efetiva)}x) incompatível com EV/EBITDA ({fmt_num(ev_ebitda)}x)")
+    if (
+        lpa is not None and float(lpa) > 0.0
+        and ((dpa_12m_v > float(lpa) * 1.35 and dy_12m > 6.0) or (dpa_12m_v > float(lpa) * 1.10 and dy_12m > 15.0))
+        and not (eh_ciclica and dpa_med_5a > 0.0 and dpa_12m_v <= dpa_med_5a * 1.10)
+    ):
+        alertas_graves.append(
+            f"DPA 12m (R$ {fmt_num(dpa_12m_v)}) acima do LPA (R$ {fmt_num(float(lpa))}): provento extraordinário ou dado distorcido"
+        )
+
+    split_susp = bool(d.get("split_suspeito"))
+    if split_susp:
+        alertas_graves.append("cotação divergente entre fontes (provável grupamento/desdobramento): múltiplos não confiáveis")
+    if news_tem_opa:
+        alertas_graves.append("possível troca de controle / OPA nas notícias recentes")
+
+    return {
+        "payout_12m_chk": payout_12m_chk,
+        "bazin_no_tripe": bazin_no_tripe,
+        "graham_no_tripe": graham_no_tripe,
+        "pt_mult_no_tripe": pt_mult_no_tripe,
+        "rotulo_slot_graham": rotulo_slot_graham,
+        "motivo_graham_excl": motivo_graham_excl,
+        "prej_conflito": prej_conflito,
+        "prejuizo_sem_valuation": prejuizo_sem_valuation,
+        "vpa_invalido": vpa_invalido,
+        "ms_bruta": ms_bruta,
+        "n_metodos": n_metodos,
+        "fator_confianca": fator_confianca,
+        "dispersao": dispersao,
+        "pt_justo_consolidado": pt_justo_consolidado,
+        "ms_consolidada": ms_consolidada,
+        "pts_ms": pts_ms,
+        "preco_teto_modelo": preco_teto_modelo,
+        "preco_sobrepreco": preco_sobrepreco,
+        "ebitda_inconsistente": ebitda_inconsistente,
+        "alertas_graves": alertas_graves,
+        "split_susp": split_susp,
+    }
+
+
+def _calc_val_e_rent_lp(s: dict, al: dict, vr: dict) -> dict:
+    trilha = s["trilha"]
+    eh_banco_seg = s["eh_banco_seg"]
+    eh_utilities = s["eh_utilities"]
+    eh_ciclica = s["eh_ciclica"]
+    eh_real_estate = s["eh_real_estate"]
+    eh_properties_shopping = s["eh_properties_shopping"]
+    eh_fin_asset_light = s["eh_fin_asset_light"]
+    eh_compounder = s["eh_compounder"]
+    pl, pvp = s["pl"], s["pvp"]
+    roe, roic = s["roe"], s["roic"]
+    marg_liq, marg_ebit, marg_bruta = s["marg_liq"], s["marg_ebit"], s["marg_bruta"]
+    ev_ebitda = s["ev_ebitda"]
+    cresc_rec_5a, cresc_lucro_5a = s["cresc_rec_5a"], s["cresc_lucro_5a"]
+    fcf_yield = s["fcf_yield"]
+    dy_12m, dpa_med_5a, anos_hist = s["dy_12m"], s["dpa_med_5a"], s["anos_hist"]
+    dy_rec = al["dy_rec"]
+    div_liq_efetiva = al["div_liq_efetiva"]
+    ebitda_distorcido = al["ebitda_distorcido"]
+
+    if eh_banco_seg:
+        if eh_fin_asset_light:
+            pts_pl_m = _concava(max(0.0, 22.0 - pl), 12.0, 9.0) if (pl and pl > 0) else 0.0
+            pts_pvp_m = _concava(max(0.0, 6.0 - pvp), 4.0, 3.0) if (pvp and pvp > 0) else 0.0
+        else:
+            pts_pvp_m = (_concava(max(0.0, 2.4 - pvp), 1.4, 5.0) + (1.0 if pvp <= 1.0 else 0.0)) if (pvp and pvp > 0) else 0.0
+            pts_pl_m = _concava(max(0.0, 16.0 - pl), 10.0, 6.0) if (pl and pl > 0) else 0.0
+        pts_mult = min(12.0, pts_pvp_m + pts_pl_m)
+    elif eh_ciclica:
+        if (pl is None or float(pl) > 40.0) and ev_ebitda and float(ev_ebitda) > 0:
+            pts_ev = _concava(max(0.0, 8.5 - ev_ebitda), 4.5, 8.0)
+            pts_pvp_m = _concava(max(0.0, 2.2 - pvp), 1.3, 4.0) if (pvp and pvp > 0) else 0.0
+            pts_mult = min(12.0, pts_ev + pts_pvp_m)
+        else:
+            pts_ev = _concava(max(0.0, 8.5 - ev_ebitda), 4.5, 6.0) if (ev_ebitda and ev_ebitda > 0) else 0.0
+            pts_pl_m = _concava(max(0.0, 16.0 - pl), 10.0, 3.5) if (pl and pl > 0) else 0.0
+            pts_pvp_m = _concava(max(0.0, 2.2 - pvp), 1.3, 2.5) if (pvp and pvp > 0) else 0.0
+            pts_mult = min(12.0, pts_ev + pts_pl_m + pts_pvp_m)
+    elif eh_properties_shopping:
+        if ebitda_distorcido:
+            pts_mult = _concava(max(0.0, 2.2 - pvp), 1.3, 12.0) if (pvp and pvp > 0) else 0.0
+        else:
+            pts_ev = _concava(max(0.0, 15.0 - ev_ebitda), 7.0, 6.0) if (ev_ebitda and ev_ebitda > 0) else 0.0
+            pts_pvp_m = _concava(max(0.0, 2.2 - pvp), 1.3, 6.0) if (pvp and pvp > 0) else 0.0
+            pts_mult = min(12.0, pts_ev + pts_pvp_m)
+    else:
+        pts_pvp_m = (_concava(max(0.0, 2.6 - pvp), 1.4, 3.6) + (1.0 if pvp < 1.0 else 0.0)) if (pvp and pvp > 0) else 0.0
+        pl_teto_g = 28.0 if eh_compounder else 20.0
+        pts_pl_m = _concava(max(0.0, pl_teto_g - pl), 13.0, 5.0) if (pl and pl > 0) else 0.0
+        ev_lim = 11.0 if eh_utilities else (16.0 if eh_compounder else 12.0)
+        pts_ev = _concava(max(0.0, ev_lim - ev_ebitda), 5.5, 2.4) if (ev_ebitda and ev_ebitda > 0) else 0.0
+        pts_mult = min(12.0, pts_pvp_m + pts_pl_m + pts_ev)
+
+    if eh_ciclica and fcf_yield is not None:
+        pts_div = min(7.0, _concava(max(0.0, dy_rec), 7.0, 4.2) + _concava(max(0.0, fcf_yield), 9.0, 2.8))
+    elif dy_12m <= 0.0 and dpa_med_5a <= 0.0 and anos_hist <= 0:
+        pts_div = 0.0
+    else:
+        pts_div = min(7.0, _concava(max(0.0, dy_rec), 7.5, 4.9) + (min(2.1, (min(anos_hist, 5) / 5.0) * 2.1) if anos_hist > 0 else 0.0))
+    if trilha == "GERAL_VAREJO_TECH_IND" and roe is not None:
+        peso_reinv = _interp(roe, ((14.0, 0.0), (18.0, 1.0))) * _interp(dy_12m, ((2.5, 1.0), (4.0, 0.0)))
+        if peso_reinv > 0.0:
+            pts_reinv = min(7.0, _concava(max(0.0, dy_rec), 5.0, 3.0) + (min(anos_hist, 5) / 5.0) * 1.5 + (3.2 if eh_compounder else 2.2))
+            pts_div += peso_reinv * max(0.0, pts_reinv - pts_div)
+    pts_div = min(pts_div, _interp(dy_12m, ((13.0, 7.0), (15.0, 2.8))))
+
+    roe_ref_val = roe
+    if roic is not None and not eh_banco_seg and (roe_ref_val is None or roic > roe_ref_val):
+        roe_ref_val = roic
+    fator_roe_val = 1.0 if (roe_ref_val is None or roe_ref_val >= 12.0) else max(0.50, roe_ref_val / 12.0)
+    isenta_ciclica_vale = bool(
+        eh_ciclica
+        and ev_ebitda is not None and 0.0 < float(ev_ebitda) <= 5.5
+        and (div_liq_efetiva is None or float(div_liq_efetiva) <= 1.5)
+        and (
+            (fcf_yield is not None and float(fcf_yield) > 0.0)
+            or (roic is not None and float(roic) >= 8.0)
+        )
+    )
+    if isenta_ciclica_vale:
+        fator_roe_val = max(fator_roe_val, 0.90 if (roe_ref_val is not None and roe_ref_val < 8.0) else 1.0)
+    pts_val_lp = min(45.0, vr["pts_ms"] + pts_mult * fator_roe_val + pts_div)
+
+    if eh_banco_seg:
+        pts_roe_lp = 0.0 if (roe is None or roe <= 0) else _concava(roe, 18.0, 18.5)
+        cresc_lpa_ref = cresc_lucro_5a if cresc_lucro_5a is not None else cresc_rec_5a
+        if cresc_lpa_ref is not None:
+            pts_estab = max(1.0 if (pl and pl > 0) else 0.0, min(9.5, _concava(max(0.0, cresc_lpa_ref + 5.0), 18.0, 9.5)))
+        elif marg_liq is not None and marg_liq > 0.0:
+            pts_estab = _concava(marg_liq, 18.0, 9.5)
+        else:
+            pts_estab = 6.0 if (pl and pl > 0 and roe and roe >= 10.0) else (3.0 if (pl and pl > 0) else 0.0)
+        pts_rent_lp = min(28.0, pts_roe_lp + pts_estab)
+    elif eh_utilities:
+        pts_roic_lp = _concava(roic, 13.0, 11.0) if (roic and roic > 0) else (_concava(roe, 16.0, 11.0) if (roe and roe > 0) else 0.0)
+        pts_roe_lp = _concava(roe, 16.0, 9.5) if (roe and roe > 0) else 0.0
+        pts_me_lp = _concava(marg_ebit, 26.0, 7.5) if (marg_ebit and marg_ebit > 0) else (_concava(marg_liq, 18.0, 7.5) if (marg_liq and marg_liq > 0) else 0.0)
+        pts_rent_lp = min(28.0, pts_roic_lp + pts_roe_lp + pts_me_lp)
+    elif eh_ciclica:
+        pts_roic_lp = _concava(roic, 18.0, 10.0) if (roic and roic > 0) else (_concava(roe, 20.0, 10.0) if (roe and roe > 0) else 0.0)
+        pts_meb_lp = _concava(marg_ebit, 26.0, 7.0) if (marg_ebit and marg_ebit > 0) else (_concava(marg_liq, 18.0, 7.0) if (marg_liq and marg_liq > 0) else 0.0)
+        roe_ciclo = roe
+        if roic is not None and float(roic) > 0.0:
+            roe_ciclo = max(float(roe or 0.0), min(float(roic) * 0.90, 15.0))
+        pts_roe_lp = _concava(roe_ciclo, 18.0, 11.0) if (roe_ciclo and roe_ciclo > 0) else 0.0
+        pts_rent_lp = min(28.0, pts_roic_lp + pts_meb_lp + pts_roe_lp)
+    elif eh_real_estate:
+        pts_roe_lp = _concava(roe, 18.0, 13.0) if (roe and roe > 0) else 0.0
+        mb_ref = marg_bruta if marg_bruta is not None else marg_ebit
+        pts_mb_lp = _concava(mb_ref, 36.0, 7.5) if (mb_ref and mb_ref > 0) else 0.0
+        if roic is not None and roic > 0:
+            pts_roic_re = _concava(roic, 12.0, 7.5)
+        elif marg_liq is not None and marg_liq > 0:
+            pts_roic_re = _concava(min(marg_liq, 25.0), 18.0, 7.5)
+        else:
+            pts_roic_re = 0.0
+        pts_rent_lp = min(28.0, pts_roe_lp + pts_mb_lp + pts_roic_re)
+    else:
+        pts_roe_lp = _concava(roe, 20.0, 11.5) if (roe and roe > 0) else 0.0
+        pts_roic_lp = _concava(roic, 17.0, 9.5) if (roic and roic > 0) else (_concava(roe, 20.0, 9.5) if (roe and roe > 0) else 0.0)
+        pts_ml_lp = _concava(marg_liq, 15.0, 7.0) if (marg_liq and 0 < marg_liq <= 100.0) else 0.0
+        pts_rent_lp = min(28.0, pts_roe_lp + pts_roic_lp + pts_ml_lp)
+    if (not eh_banco_seg) and marg_liq is not None and float(marg_liq) > 60.0:
+        pts_rent_lp = min(pts_rent_lp, 19.5 if float(marg_liq) <= 100.0 else 16.0)
+
+    return {
+        "pts_mult": pts_mult,
+        "pts_div": pts_div,
+        "fator_roe_val": fator_roe_val,
+        "isenta_ciclica_vale": isenta_ciclica_vale,
+        "pts_val_lp": pts_val_lp,
+        "pts_rent_lp": pts_rent_lp,
+    }

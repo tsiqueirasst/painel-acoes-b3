@@ -196,7 +196,7 @@ def _get_http_session() -> requests.Session:
     sess = getattr(_HTTP_SESS_LOCAL, "sess", None)
     if sess is None:
         sess = requests.Session()
-        adapter = HTTPAdapter(pool_connections=16, pool_maxsize=16)
+        adapter = HTTPAdapter(pool_connections=32, pool_maxsize=32)
         sess.mount("https://", adapter)
         sess.mount("http://", adapter)
         sess.headers.update(HEADERS)

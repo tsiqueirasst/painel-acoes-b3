@@ -1273,36 +1273,44 @@ def _calc_cp_tecnico(d: dict, s: dict) -> dict:
         and razao_volume is not None and float(razao_volume) >= 1.5
         and ret_5d_pct is not None and float(ret_5d_pct) >= 3.0
     )
-    abaixo_mm50 = bool(mm50 is not None and mm50 > 0 and cot > 0 and cot < mm50)
-    abaixo_mm200 = bool(mm200 is not None and mm200 > 0 and cot > 0 and cot < mm200)
-    queda_5d = bool(ret_5d_pct is not None and float(ret_5d_pct) <= -3.0)
+    dist_200_v = float(dist_mm200_pct) if dist_mm200_pct is not None else (((cot / mm200) - 1.0) * 100.0 if (mm200 and mm200 > 0 and cot > 0) else 0.0)
+    dist_50_v = float(dist_mm50_pct) if dist_mm50_pct is not None else (((cot / mm50) - 1.0) * 100.0 if (mm50 and mm50 > 0 and cot > 0) else 0.0)
+    ret5_val = float(ret_5d_pct) if ret_5d_pct is not None else 0.0
+
+    abaixo_mm200_severo = bool(mm200 and mm200 > 0 and dist_200_v <= -4.0)
+    abaixo_mm50_severo = bool(mm50 and mm50 > 0 and dist_50_v <= -8.0 and not mm20_incl_pos)
+    queda_5d_severa = bool(ret_5d_pct is not None and ret5_val <= -7.0)
+    # Ativo acima da MM200 com MM20 inclinada positivamente e ret5d positivo não está em tendência de baixa
+    em_reversao_alta = bool(dist_200_v >= 0.0 and mm20_incl_pos and ret5_val >= 0.0)
+
     trava_tendencia_cp = bool(
-        abaixo_mm200
-        or (abaixo_mm50 and dist_mm50_pct is not None and float(dist_mm50_pct) <= -5.0)
-        or (ret_5d_pct is not None and float(ret_5d_pct) <= -7.0)
+        (not em_reversao_alta)
+        and (abaixo_mm200_severo or abaixo_mm50_severo or queda_5d_severa)
     )
     trava_ifr_mm200 = False
     teto_ifr_aplicado = 25.0
     if ifr_14 is not None:
-        pts_ifr = _interp(ifr_14, (
-            (18.5, 11.5), (30.0, 18.8), (38.0, 23.8), (44.0, 25.0), (50.0, 23.8),
-            (68.0, 7.6), (72.0, 3.8), (85.0, 0.0),
+        # Curva de momentum construtivo: mantém pico alto entre 44 e 62 quando o ativo não está caindo
+        pts_ifr_base = _interp(ifr_14, (
+            (18.5, 11.5), (30.0, 18.8), (38.0, 23.8), (44.0, 25.0),
+            (56.0, 25.0), (62.0, 24.0), (66.0, 19.0), (70.0, 10.0), (75.0, 3.5), (85.0, 0.0),
         ))
-        if mm200 is not None and mm200 > 0 and cot > 0 and cot < (mm200 * 0.95):
+        pts_ifr = pts_ifr_base
+        if mm200 is not None and mm200 > 0 and cot > 0 and dist_200_v < -4.0:
             ratio_m200 = cot / mm200
             if mm50 is not None and mm50 > 0 and cot < mm50:
                 ratio_m200 = min(ratio_m200, (cot / mm50) + 0.04)
             teto_ifr_raw = 10.0 if ratio_m200 <= 0.85 else (10.0 + ((ratio_m200 - 0.85) / 0.10) * 15.0)
             if rompimento_mm20_forte:
-                alivio_romp = 12.0 if (dist_mm200_pct is not None and float(dist_mm200_pct) < -10.0) else 16.0
+                alivio_romp = 12.0 if dist_200_v < -10.0 else 16.0
                 teto_ifr_raw = max(teto_ifr_raw, alivio_romp)
             if pts_ifr > teto_ifr_raw:
                 pts_ifr = teto_ifr_raw
                 teto_ifr_aplicado = min(teto_ifr_aplicado, teto_ifr_raw)
             if ratio_m200 < 0.90 and not rompimento_mm20_forte:
                 trava_ifr_mm200 = True
-        if ret_5d_pct is not None and float(ret_5d_pct) < -3.0 and float(ret_5d_pct) >= -5.0 and mm20 is not None and mm20 > 0 and cot > 0 and cot < mm20:
-            pts_ifr *= 0.75
+        if ret_5d_pct is not None and -5.0 <= ret5_val < -3.0 and mm20 is not None and mm20 > 0 and cot > 0 and cot < mm20:
+            pts_ifr *= 0.80
     else:
         pts_ifr = 0.0
 
@@ -1365,12 +1373,9 @@ def _calc_cp_tecnico(d: dict, s: dict) -> dict:
         pts_ibov = 0.0
 
     trava_momento_cp = False
-    if abaixo_mm200:
+    if (not em_reversao_alta) and dist_200_v < -4.0:
         teto_200_med = 20.0 if rompimento_mm20_forte else 15.0
-        if rompimento_mm20_forte and (dist_mm200_pct is None or float(dist_mm200_pct) >= -10.0):
-            teto_200_ifr = 16.0
-        else:
-            teto_200_ifr = 12.0
+        teto_200_ifr = 16.0 if (rompimento_mm20_forte and dist_200_v >= -10.0) else 12.0
         if pts_medias > teto_200_med:
             pts_medias = teto_200_med
             trava_momento_cp = True
@@ -1378,7 +1383,7 @@ def _calc_cp_tecnico(d: dict, s: dict) -> dict:
             pts_ifr = teto_200_ifr
             teto_ifr_aplicado = min(teto_ifr_aplicado, teto_200_ifr)
             trava_momento_cp = True
-    elif abaixo_mm50 or queda_5d:
+    elif (not em_reversao_alta) and (dist_50_v < -8.0 or ret5_val <= -4.0):
         teto_m_ifr = 20.0 if rompimento_mm20_forte else 18.0
         if pts_ifr > teto_m_ifr:
             pts_ifr = teto_m_ifr
@@ -1482,6 +1487,9 @@ def _calc_cp_final_e_ajustes(d: dict, s: dict, vr: dict, lp_r: dict, cp_t: dict)
         score_cp = round(score_cp * fator_ajuste, 1)
         if ret_5d_pct is not None and float(ret_5d_pct) <= -3.0:
             score_cp = min(score_cp, 69.5)
+        # Volume fraco (< 0.85x) não pode liderar o ranking de curto prazo
+        if razao_volume is not None and float(razao_volume) < 0.85:
+            score_cp = min(score_cp, 72.0)
         eh_esticado_cp = (ifr_14 is not None and ifr_14 >= 70.0) or (
             ifr_14 is not None
             and ifr_14 >= 66.0
@@ -1603,6 +1611,8 @@ def _calc_veredito_e_motivos(
         veredito = "🔴 Crítico (Alavancagem Perigosa)"
     elif alav_dpl_critica:
         veredito = "🔴 Crítico (Alavancagem Perigosa)"
+    elif eh_esticado_cp:
+        veredito = "🟣 Esticado (Alerta Topo/Sobrepreço)"
     elif split_susp:
         veredito = "🟠 Indeciso (Dados Atípicos: Verificar)"
     elif news_tem_opa:
@@ -1611,12 +1621,9 @@ def _calc_veredito_e_motivos(
         veredito = "🟠 Indeciso (Pressão de Notícias Negativas)"
     elif dispersao > 5.0 or (alertas_graves and score_lp >= 50.0):
         veredito = "🟠 Indeciso (Dados Atípicos: Verificar)"
-    elif eh_esticado_cp:
-        veredito = "🟣 Esticado (Alerta Topo/Sobrepreço)"
-    elif (not cp_indisponivel) and score_lp >= 70.0 and (
-        score_cp < 40.0
-        or (trava_tendencia_cp and score_cp < 50.0)
-        or (ret_5d_pct is not None and float(ret_5d_pct) <= -8.0)
+    elif (not cp_indisponivel) and (
+        (score_lp >= 65.0 and dist_mm200_pct is not None and float(dist_mm200_pct) <= -12.0 and score_cp < 50.0)
+        or (score_lp >= 70.0 and (score_cp < 40.0 or (trava_tendencia_cp and score_cp < 50.0) or (ret_5d_pct is not None and float(ret_5d_pct) <= -8.0)))
     ):
         veredito = "🟠 Indeciso (Aguardar Estabilização Técnica)"
     elif score_lp < 50.0 and (not cp_indisponivel) and score_cp >= 70.0:
@@ -1679,19 +1686,29 @@ def _calc_veredito_e_motivos(
         veredito = "🟡 Regular (Liquidez Insuficiente para Selo)"
         liquidez_insuficiente_selo = True
 
+    eh_empresa_lucrativa = bool(
+        (lpa is not None and float(lpa) > 0.0)
+        and (vpa is not None and float(vpa) > 0.0)
+        and (roe is not None and float(roe) > 0.0)
+        and (not eh_value_trap)
+    )
     if veredito.startswith("🔴 Crítico"):
+        prej_ou_pl_neg = (
+            ((lpa is not None and float(lpa) <= 0.0) and (not s["eh_banco_seg"]) and (not prej_conflito))
+            or (vpa is not None and float(vpa) <= 0.0)
+            or (roe is not None and float(roe) <= 0.0)
+        )
         if news_tem_rj:
-            score_lp = round(min(score_lp, 18.0), 1)
-            score_geral = min(score_geral, 15.0)
+            score_lp = round(min(score_lp * 0.30, 9.0 if prej_ou_pl_neg else 12.0), 1)
+            score_geral = min(score_geral * 0.30, 7.5 if prej_ou_pl_neg else 10.0)
         else:
-            prej_ou_pl_neg = (
-                ((lpa is not None and float(lpa) <= 0.0) and (not s["eh_banco_seg"]) and (not prej_conflito))
-                or (vpa is not None and float(vpa) <= 0.0)
-                or (roe is not None and float(roe) <= 0.0)
-            )
-            penal_trap = 0.55 if prej_ou_pl_neg else 0.72
-            score_lp = round(min(score_lp * penal_trap, 32.0), 1)
-            score_geral = min(score_geral, score_lp, 28.0)
+            penal_trap = 0.45 if prej_ou_pl_neg else 0.65
+            score_lp = round(min(score_lp * penal_trap, 24.0 if prej_ou_pl_neg else 30.0), 1)
+            score_geral = min(score_geral, score_lp, 20.0 if prej_ou_pl_neg else 26.0)
+    elif eh_empresa_lucrativa:
+        # Empresa lucrativa e solvente nunca fica abaixo de ativos em falência/RJ
+        score_geral = max(score_geral, 14.5)
+        score_lp = max(score_lp, 16.0)
     elif veredito.startswith("🟡 Regular (Liquidez"):
         score_geral = _teto_suave(score_geral, 59.95, faixa=8.0, topo_in=88.0)
     elif veredito.startswith("🟣 Esticado"):
@@ -2555,6 +2572,10 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
             cp_ref_h = float(res_score["score_cp"]) if res_score["score_cp"] is not None else (lp_anc_hold * 0.85)
             res_score["score_geral"] = round(min(res_score["score_geral"], (0.80 * lp_anc_hold) + (0.20 * cp_ref_h)), 2)
             res_score["motivos"].append(f"Score LP ancorado na controlada {ctrl_tk_h} (LP {fmt_num(ctrl_lp_v, 1)}) com ajuste estrutural de holding")
+            # Reavalia o veredito com o score ancorado para evitar inconsistência com a controlada
+            if res_score["score_geral"] < 60.0 or res_score["score_lp"] < 60.0:
+                if res_score["veredito"].startswith("🔵 Bom"):
+                    res_score["veredito"] = "🟡 Regular (Aguardar Melhor Ponto)"
     item["score_lp"] = res_score["score_lp"]
     item["score_cp"] = res_score["score_cp"]
     item["score_geral"] = res_score["score_geral"]

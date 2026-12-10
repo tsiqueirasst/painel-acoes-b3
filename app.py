@@ -1452,12 +1452,18 @@ _NEWS_POS_REGEX = (
     (re.compile(r"\b(?:reverte|reverteu|sai\s+do|saiu\s+do)\s+(?:o\s+)?prejuizo\b"), 2.5),
     (re.compile(r"\b(?:eleva|sobe|amplia|aumenta)\s+(?:o\s+)?lucro(?:\s+liquido)?\s+em\s+\d+"), 2.2),
     (re.compile(r"\b(?:eleva|melhora|reitera)\s+.{0,35}\bpara\s+compra\b"), 2.5),
+    (re.compile(r"\b(?:lucrou|lucro\s+de)\s+r\$\s*[\d,\.]+\s*(?:mi|bi|milh\w*|bilh\w*).{0,35}\b(?:alta|avanco|crescimento)\s+de\s+\d+"), 2.2),
+    (re.compile(r"\bsurpreende\b.{0,30}\b(?:lucro|receita|expansao|resultado)\b"), 2.0),
+    (re.compile(r"\b(?:consenso\s+otimista|preco\s*alvo\s+revisado|projetam\s+alta\s+de\s+(?:ate\s+)?\d+%)"), 1.6),
+    (re.compile(r"\b(?:receita\s+em\s+forte\s+expansao|margem\s+de\s+r\$)"), 1.4),
     (re.compile(r"\b(?:aposta\s+em|ve\s+alta|projeta\s+valorizacao\s+expressiva|dia\s+de\s+estrela)\b"), 1.6),
     (re.compile(r"\b(?:dispara|salta|sobe|avanca)\s+(?:ate\s+)?(?:\d+(?:[.,\s]\d+)?\s*%|\bcom\s+alivio\b)"), 1.5),
     (re.compile(r"\b(?:registra|apura|reporta)\s+lucro(?:\s+liquido)?\s+de\s+r\$\s*\d+"), 0.8),
     (re.compile(r"\b(?:anuncia|aprova|paga)\s+.{0,30}\b(?:proventos|dividendos|jcp)\s+(?:de\s+)?r\$\s*\d+"), 1.0),
 )
 _NEWS_NEG_REGEX = (
+    (re.compile(r"\b(?:adia(?:\s+novamente)?|atrasa|posterga)\b.{0,35}\b(?:divulgacao\s+de\s+balanco|balancos?|itrs?|dfp|resultados?)\b"), -3.8),
+    (re.compile(r"\b(?:debentures?|emprestimo|capta)\b.{0,35}\bjuros\s+de\s+(?:2\d|[3-9]\d)[,\.]?\d*%\s*(?:ao\s+ano|a\.a\.)"), -2.8),
     (re.compile(r"\b(?:emite|emissao|aumento\s+de\s+capital)\b.*?\b(?:milhoes\s+de\s+acoes|follow\s*on|diluicao)\b"), -1.8),
     (re.compile(r"\b(?:gerar\s+pouco\s+valor|pouco\s+espaco\s+para\s+(?:novas\s+)?altas?|vpl\s+(?:fica\s+)?perto\s+de\s+zero)\b"), -1.4),
     (re.compile(r"\b(?:revela\s+desafios|exige\s+atencao|acende\s+alerta)\b"), -1.2),
@@ -1868,11 +1874,17 @@ def analisar_sentimento_noticias(itens: list[dict], agora_ts: float | None = Non
         t_norm = _norm_txt(titulo)
         t_alvo_opa = _norm_txt(_extrair_trecho_empresa_noticia(titulo, rz_set, al_set))
         if _OPA_CONTROLE_PAT.search(t_alvo_opa) and not re.search(r"opa\s+de\s+permuta|controlador\s+amplia", t_norm):
-            _m_opa_obj = re.search(r"\bopa\s+(?:de\s+permuta\s+)?d[aeo]\s+([a-z0-9]{3,16})\b", t_norm)
+            _m_opa_obj = re.search(r"\bopa\s+(?:de\s+permuta\s+)?d[aeo]\s+([a-z0-9]{3,16})\b|\bopa\s+para\s+acionistas\s+d[aeo]\s+([a-z0-9]{3,16})\b", t_norm)
             _obj_e_outra = False
             if _m_opa_obj and (rz_set or al_set):
-                _w_obj = _m_opa_obj.group(1)
-                if not (_w_obj.upper() in (rz_set or set()) or any(_w_obj in a for a in (al_set or set()))):
+                _w_obj = _m_opa_obj.group(1) or _m_opa_obj.group(2)
+                if _w_obj and not (_w_obj.upper() in (rz_set or set()) or any(_w_obj in a for a in (al_set or set()))):
+                    _obj_e_outra = True
+            # Se a empresa for ofertante ("lança opa para acionistas da...") ou mera assessora financeira, não é o alvo
+            if re.search(r"\b(?:prazo\s+de\s+opa|lanca\s+opa|oferta\s+pela|compra\s+fatia\s+de)\s+(?:para\s+acionistas\s+d[aeo]\s+)?([a-z0-9]{3,16})\b", t_norm):
+                _m_compra = re.search(r"\b(?:prazo\s+de\s+opa|lanca\s+opa|oferta\s+pela|compra\s+fatia\s+de)\s+(?:para\s+acionistas\s+d[aeo]\s+)?([a-z0-9]{3,16})\b", t_norm)
+                _alvo_c = _m_compra.group(1) if _m_compra else ""
+                if _alvo_c and not (_alvo_c.upper() in (rz_set or set()) or any(_alvo_c in a for a in (al_set or set()))):
                     _obj_e_outra = True
             if not _obj_e_outra:
                 tem_opa_controle = True
@@ -1956,10 +1968,16 @@ def analisar_sentimento_noticias(itens: list[dict], agora_ts: float | None = Non
             if any(k in t_norm for k in ("lucro", "resultado", "supera", "recorde", "reverte prejuizo")):
                 tem_balanco_pos = True
 
-    contribs_news = [
-        ev["med_pts"] * (2.0 if ev["ts"] >= limite_7d else 1.0) * ev["ft"] * ev.get("pf", 1.0)
-        for ev in eventos_vistos
-    ]
+    contribs_news = []
+    for ev in eventos_vistos:
+        pts_ev_list = sorted(ev.get("pts_list", [ev["med_pts"]]), key=abs, reverse=True)
+        # Maior impacto do evento entra integral; repetições do mesmo evento têm decaimento de 0.15 no 2º e 0 no restante
+        impacto_acum_ev = pts_ev_list[0]
+        if len(pts_ev_list) >= 2:
+            impacto_acum_ev += pts_ev_list[1] * 0.15
+        fator_t_ev = 2.0 if ev["ts"] >= limite_7d else 1.0
+        contribs_news.append(impacto_acum_ev * fator_t_ev * ev["ft"] * ev.get("pf", 1.0))
+
     pos_c = sorted([c for c in contribs_news if c > 0.0], reverse=True)
     neg_c = sorted([-c for c in contribs_news if c < 0.0], reverse=True)
     soma_pts = sum(c * (0.7 ** i) for i, c in enumerate(pos_c)) - sum(c * (0.7 ** i) for i, c in enumerate(neg_c))

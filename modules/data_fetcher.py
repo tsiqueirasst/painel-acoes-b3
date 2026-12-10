@@ -5,6 +5,7 @@ import csv
 from datetime import datetime, timedelta, timezone
 import gc
 import io
+import json
 import os
 import re
 import tempfile
@@ -13,9 +14,11 @@ import time
 import zipfile
 
 from bs4 import BeautifulSoup
+import pandas as pd
 import requests
 from requests.adapters import HTTPAdapter
 import streamlit as st
+import yfinance as yf
 
 from modules.ranking_filtros import _norm_txt, parse_br_num
 
@@ -556,3 +559,183 @@ def obter_mapa_tk_cnpj_div() -> dict[str, str]:
         return mapa_tk
     except Exception:
         return {}
+
+
+_ARQ_SETORES = os.path.join(tempfile.gettempdir(), "painel_b3_setores.json")
+_PAUSA_FALHA_SETORES = 180
+
+
+def _ler_setores_disco():
+    """Recupera a última lista de setores obtida com sucesso (sobrevive a reinícios do app)."""
+    est = _ESTADO["setores"]
+    with est["lock"]:
+        if est["disco_lido"]:
+            return
+        est["disco_lido"] = True
+        try:
+            with open(_ARQ_SETORES, encoding="utf-8") as f_set:
+                salvo = json.load(f_set)
+            est["por_sid"].update(salvo.get("por_sid") or {})
+            est["por_ticker"].update(salvo.get("por_ticker") or {})
+        except (OSError, ValueError):
+            pass
+
+
+def _salvar_setores_disco():
+    est = _ESTADO["setores"]
+    with est["lock"]:
+        try:
+            tmp_set = f"{_ARQ_SETORES}.tmp"
+            with open(tmp_set, "w", encoding="utf-8") as f_set:
+                json.dump({"por_sid": dict(est["por_sid"]), "por_ticker": dict(est["por_ticker"])}, f_set)
+            os.replace(tmp_set, _ARQ_SETORES)
+        except OSError:
+            pass
+
+
+def _baixar_setores_fundamentus(setor_ids: list[str]):
+    """Baixa os setores um a um, com intervalo. Após 3 falhas seguidas, aguarda antes de tentar de novo."""
+    est = _ESTADO["setores"]
+    if not setor_ids or time.monotonic() < est["proxima_tentativa"]:
+        return
+    houve_sucesso = False
+    with requests.Session() as sess_s:
+        sess_s.headers.update(HEADERS)
+        try:
+            sess_s.get("https://www.fundamentus.com.br/buscaavancada.php", timeout=8)
+        except Exception:
+            pass
+        falhas_seg = 0
+        # Quem já falhou vai para o fim da fila, para não travar os demais setores
+        for sid in sorted(setor_ids, key=lambda x: est["falhas"].get(x, 0)):
+            if _CACHE_SETORES_ID.get(sid) is not _CACHE_MISS:
+                continue
+            papeis_ok = None
+            for tentativa in range(2):
+                try:
+                    linhas = _ler_tabela_fundamentus(
+                        f"https://www.fundamentus.com.br/resultado.php?setor={sid}", session=sess_s, timeout=8
+                    )
+                    papeis_ok = [row.get("Papel", "").strip().upper() for row in linhas if row.get("Papel", "").strip()]
+                    if papeis_ok:
+                        break
+                except Exception:
+                    pass
+                time.sleep(1.0 * (tentativa + 1))
+            if papeis_ok:
+                falhas_seg = 0
+                houve_sucesso = True
+                _CACHE_SETORES_ID.set(sid, papeis_ok)
+                est["por_sid"][sid] = papeis_ok
+            else:
+                falhas_seg += 1
+                est["falhas"][sid] = est["falhas"].get(sid, 0) + 1
+                if falhas_seg >= 3:
+                    est["proxima_tentativa"] = time.monotonic() + _PAUSA_FALHA_SETORES
+                    break
+            time.sleep(0.35)
+    if houve_sucesso:
+        _salvar_setores_disco()
+    gc.collect()
+
+
+def _mapa_dos_setores(setor_ids, setores_dict: dict[str, str]) -> dict[str, str]:
+    """Monta {ticker: setor} com o que já foi baixado (cache atual ou último sucesso)."""
+    id_para_nome = {v: k for k, v in setores_dict.items()}
+    mapa: dict[str, str] = {}
+    for sid in dict.fromkeys(setor_ids):
+        papeis = _CACHE_SETORES_ID.get(sid)
+        if papeis is _CACHE_MISS:
+            papeis = _ESTADO["setores"]["por_sid"].get(sid, [])
+        for papel in papeis:
+            mapa[papel] = id_para_nome.get(sid, f"Setor {sid}")
+    return mapa
+
+
+def carregar_tickers_por_setor(setor_ids: tuple[str, ...]) -> dict[str, str]:
+    """Carga imediata, usada só para os poucos setores necessários agora."""
+    if not setor_ids:
+        return {}
+    _ler_setores_disco()
+    setores_dict = carregar_setores_fundamentus()
+    _baixar_setores_fundamentus([sid for sid in setor_ids if _CACHE_SETORES_ID.get(sid) is _CACHE_MISS])
+    return _mapa_dos_setores(setor_ids, setores_dict)
+
+
+def setores_em_carregamento() -> bool:
+    thread_set = _ESTADO["setores"]["thread"]
+    return thread_set is not None and thread_set.is_alive()
+
+
+def carregar_mapa_todos_setores() -> dict[str, str]:
+    """Responde na hora (CVM + setores já baixados) e completa o Fundamentus em segundo plano."""
+    _ler_setores_disco()
+    est = _ESTADO["setores"]
+    mapa: dict[str, str] = {}
+    try:
+        mapa.update(carregar_setores_cvm_tickers())
+    except Exception:
+        pass
+    mapa.update(est["por_ticker"])
+    try:
+        setores_dict = carregar_setores_fundamentus()
+        ids_todos = list(setores_dict.values())
+        faltam = [sid for sid in ids_todos if _CACHE_SETORES_ID.get(sid) is _CACHE_MISS]
+        with est["lock"]:
+            if faltam and not setores_em_carregamento() and time.monotonic() >= est["proxima_tentativa"]:
+                est["thread"] = threading.Thread(target=_baixar_setores_fundamentus, args=(faltam,), daemon=True)
+                est["thread"].start()
+        mapa.update(_mapa_dos_setores(ids_todos, setores_dict))
+    except Exception:
+        pass
+    return mapa
+
+
+def completar_setores_por_empresa(mapa: dict[str, str], tickers: list[str]):
+    """Classes da mesma empresa (ON, PN, Unit) compartilham o setor: BBDC3 -> BBDC4."""
+    por_raiz = {tk[:4]: setor for tk, setor in mapa.items() if setor}
+    for tk in tickers:
+        if not mapa.get(tk) and tk[:4] in por_raiz:
+            mapa[tk] = por_raiz[tk[:4]]
+
+
+@st.cache_data(ttl=600, show_spinner=False, max_entries=2)
+def buscar_ret_ibov_30d() -> float | None:
+    try:
+        h = yf.Ticker("^BVSP").history(period="3mo", interval="1d", auto_adjust=False)
+        if h is not None and not h.empty and "Close" in h.columns:
+            c = h["Close"].dropna()
+            if len(c) >= 22 and float(c.iloc[-22]) > 0:
+                return ((float(c.iloc[-1]) / float(c.iloc[-22])) - 1.0) * 100.0
+    except Exception:
+        pass
+    return None
+
+
+@st.cache_data(ttl=1800, show_spinner=False, max_entries=10)
+def buscar_serie_max_ajustada(ticker: str) -> pd.Series:
+    tk = yf.Ticker(f"{ticker}.SA")
+    df = tk.history(period="max", interval="1d", auto_adjust=True)
+    if df is None or df.empty:
+        return pd.Series(dtype=float)
+    df.index = pd.to_datetime(df.index).tz_localize(None)
+    return df["Close"].dropna()
+
+
+@st.cache_data(ttl=900, show_spinner=False, max_entries=4)
+def buscar_selic_meta_efetiva_bcb() -> dict:
+    """Selic Meta (Copom, SGS 432) e Selic Efetiva/Over (SGS 1178), ambas em % a.a., via API SGS do Banco Central."""
+    out: dict = {"meta": None, "efetiva": None}
+    for chave, cod in (("meta", 432), ("efetiva", 1178)):
+        try:
+            url = f"https://api.bcb.gov.br/dados/serie/bcdata.sgs.{cod}/dados/ultimos/1?formato=json"
+            with _get_http_session().get(url, headers=HEADERS, timeout=8) as resp:
+                if resp.status_code == 200:
+                    arr = resp.json()
+                    if isinstance(arr, list) and arr:
+                        v = float(arr[-1]["valor"])
+                        if v > 0:
+                            out[chave] = v
+        except Exception:
+            continue
+    return out

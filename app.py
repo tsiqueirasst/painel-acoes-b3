@@ -682,7 +682,7 @@ def _html_card_bg(snap: dict) -> str:
             "<span style='display:inline-flex;align-items:center;gap:7px;padding:5px 13px;border-radius:999px;"
             "background:rgba(37,99,235,0.18);border:1px solid rgba(59,130,246,0.45);color:#93c5fd;font-size:12.5px;font-weight:600;white-space:nowrap;'>"
             "<span style='width:8px;height:8px;border-radius:50%;background:#38bdf8;box-shadow:0 0 8px #38bdf8;display:inline-block;'></span>"
-            "Em andamento...</span>"
+            "Em andamento... <span style='opacity:0.6;font-weight:500;font-size:11px;'>v2 · sem I10</span></span>"
             "</div>"
             "<div style='display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:13.5px;color:rgba(226,232,240,0.86);'>"
             f"<span>📊 para <strong style='color:#f8fafc;'>{n_alvo_bg}</strong> ativo(s)</span>"

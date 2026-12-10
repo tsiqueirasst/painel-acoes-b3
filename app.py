@@ -1097,6 +1097,14 @@ def _eh_pagina_seo_ou_irrelevante(titulo: str, fonte: str = "", link: str = "") 
     if any(p in t for p in padroes_seo_exatos):
         return True
 
+    if re.search(
+        r"(?:imagem\s+do\s+gr[aá]fico|tradingview|melhores\s+\w+\s+em\s+20\d{2}|"
+        r"oportunidade\s+swing\s+trade|alerta\s+estrat[eé]gia\s+radar|"
+        r"onde\s+assistir|anuncia\s+live\s+sobre|irrigador(?:es)?\s+dentais?)",
+        t,
+    ):
+        return True
+
     kws_ficha = ("resultados", "dividendos", "cotacao", "indicadores", "balancos", "graficos", "proventos", "valuation", "historico")
     hits_ficha = sum(1 for k in kws_ficha if re.search(rf"\b{k}\b", t))
     tem_pref_ticker = bool(re.match(r"^[a-z]{4}\d{1,2}\b", t))
@@ -1294,6 +1302,12 @@ _NEWS_POS_REGEX = (
     (re.compile(r"\b(?:inaugura|entrega)\s+expansao\b"), 1.0),
     (re.compile(r"(?:;\s*positivo\b|\bvisao\s+positiva\b|\boutperform\b)"), 2.0),
     (re.compile(r"\b(?:reverte|reverteu|sai\s+do|saiu\s+do)\s+(?:o\s+)?prejuizo\b"), 2.5),
+    (re.compile(r"\b(?:eleva|sobe|amplia|aumenta)\s+(?:o\s+)?lucro(?:\s+l[ií]quido)?\s+em\s+\d+"), 2.2),
+    (re.compile(r"\b(?:eleva|melhora|reitera)\s+.{0,35}\bpara\s+compra\b"), 2.5),
+    (re.compile(r"\b(?:aposta\s+em|v[eê]\s+alta|projeta\s+valoriza[cç][aã]o\s+expressiva|dia\s+de\s+estrela)\b"), 1.6),
+    (re.compile(r"\b(?:dispara|salta|sobe)\s+(?:at[eé]\s+)?(?:\d+(?:[.,]\d+)?\s*%|\bcom\s+al[ií]vio\b)"), 1.5),
+    (re.compile(r"\b(?:registra|apura|reporta)\s+lucro(?:\s+l[ií]quido)?\s+de\s+r\$\s*\d+"), 0.8),
+    (re.compile(r"\b(?:anuncia|aprova|paga)\s+.{0,30}\b(?:proventos|dividendos|jcp)\s+(?:de\s+)?r\$\s*\d+"), 1.0),
 )
 _NEWS_NEG_REGEX = (
     (re.compile(r"\b(?:custos?|despesas?)(?:\s+e\s+despesas?)?\s+pressionam\b"), -1.8),
@@ -1307,11 +1321,15 @@ _NEWS_NEG_REGEX = (
     (re.compile(r"\b(?:sem\s+(?:o\s+)?ganho\s+extraordinario|revela\s+desafios)\b"), -1.2),
     (re.compile(r"\bsem\s+efeito\s+contabil\b(?!\s+(?:e|foi|fica|sobe|cresce|avanca)\s+de\s+\d+)"), -1.2),
     (re.compile(r"\b(?:mordomias|interferencia\s+politica|promete\s+tesourar)\b"), -1.2),
-    (re.compile(r"\b(?:tira|tiram|retira|retiram|exclui|excluem|remove|removem)\b(?:\s+\w+){0,5}\s+\bda\s+carteira\b"), -1.6),
+    (re.compile(r"\b(?:tira|tiram|retira|retiram|exclui|excluem|remove|removem)\s+.{0,35}\b(?:da\s+)?carteira(?:\s+de\s+dividendos|\s+recomendada)?\b"), -1.8),
     (re.compile(r"\b(?:despach(?:a|am|ar|ou)|despej(?:a|am|ar|ou)|desova|desovou|zera\s+posicao|reduz\w*\s+(?:participacao|fatia))\b"), -1.6),
     (re.compile(r"\b(?:preco\s*alvo|alvo)\s+(?:cai\w*|recua\w*|desaba\w*|corta\w*|reduz\w*)\b"), -2.2),
     (re.compile(r"\b(?:alavancagem|divida)\s+(?:chega|sobe|salta|dispara|atinge)\s+(?:a\s+)?\d+(?:\s+\d+)?\s*x\b"), -1.5),
     (re.compile(r"(?:;\s*negativo\b|\bvisao\s+negativa\b|\bunderperform\b)"), -2.5),
+    (re.compile(r"\b(?:risco\s+de\s+dilui[cç][aã]o|aumento\s+de\s+capital\s+com\s+desconto)\b"), -2.0),
+    (re.compile(r"\b(?:vendas|receitas|margens)\s+(?:esfriam|desaceleram|recuam|pressionam)\b"), -1.6),
+    (re.compile(r"\b(?:pouco\s+valor|gera[r]?\s+pouco\s+valor|ponto\s+de\s+aten[cç][aã]o|d[ií]vida\s+exige\s+aten[cç][aã]o)\b"), -1.2),
+    (re.compile(r"\b(?:maiores\s+baixas|recua\s+\d+(?:[.,]\d+)?\s*%|cai\s+\d+(?:[.,]\d+)?\s*%)\b"), -1.4),
 )
 
 _OPA_CONTROLE_PAT = re.compile(
@@ -1321,14 +1339,14 @@ _OPA_CONTROLE_PAT = re.compile(
 
 
 def _extrair_trecho_empresa_noticia(texto: str, rz_set: set[str] | None, al_set: set[str] | None) -> str:
-    """Quando há 2+ empresas na mesma manchete (ex: ISAE4 ... e BBAS3 ..., ou Cogna ... enquanto Ser Educacional cai), isola a cláusula alvo."""
+    """Quando há 2+ empresas na mesma manchete, isola estritamente a cláusula da empresa analisada."""
     if not rz_set and not al_set:
         return texto
-    clausulas = re.split(r"\s*(?:;|\||\benquanto\b|[–—])\s*|\s+e\s+(?=[A-ZÀ-Ú])|,\s+(?=[A-ZÀ-Ú])", texto)
+    clausulas = re.split(r"\s*(?:;|\||\benquanto\b|\bja\b|[–—])\s*|\s+e\s+(?=[A-ZÀ-Ú])|,\s+(?=[A-ZÀ-Ú])", texto)
     if len(clausulas) < 2:
         return texto
     da_empresa = [c.strip() for c in clausulas if c.strip() and _titulo_pertence_empresa(c, rz_set or set(), al_set or set())]
-    if da_empresa and len(da_empresa) < len(clausulas):
+    if da_empresa:
         return " ; ".join(da_empresa)
     return texto
 
@@ -1479,21 +1497,20 @@ def _classificar_sentimento_noticia(
         bonus_cap = 1.2
         t_work = re.sub(r"\breducao\s+(?:de|do)\s+capital\b", " ", t_work)
 
-    # Regra real de adversativa assimétrica (diferencia corte + mantém compra vs lucro + revela desafios)
+    # Regra de adversativa ponderada: se o fato primário é queda de lucro/prejuízo, preserva 70% do impacto negativo
     if re.search(r"\b(?:mas|porem|contudo|entretanto|todavia)\b", t_work):
         p_pre, p_pos = re.split(r"\b(?:mas|porem|contudo|entretanto|todavia)\b", t_work, maxsplit=1)
         s_pre, pe1, pa1 = _pontuar_trecho_news(f" {p_pre.strip()} ")
         s_pos, pe2, pa2 = _pontuar_trecho_news(f" {p_pos.strip()} ")
-        if abs(s_pos) < 0.8 and re.search(r"\b(?:alta|avanco|crescimento|melhora|sobe|subiu|cresce|cresceu)\b", p_pos) and re.search(r"\b(?:lucro|receita|ebitda|margem)\b", p_pre):
-            s_pos = max(s_pos, 1.2)
-        if abs(s_pos) < 0.05 and re.search(r"\b(?:historia\s+nao\s+termina|nao\s+termina\s+ai)\b", p_pos):
-            s_pos = -0.4
-        if (s_pre > 0 and s_pos > 0) or (s_pre < 0 and s_pos < 0):
-            score = bonus_cap + (0.55 * s_pre) + (0.75 * s_pos)
-        elif s_pre > 0 and -1.5 <= s_pos <= 0.0:
-            score = bonus_cap + (0.55 * s_pre) + (0.75 * s_pos)
+        tem_lucro_queda_pre = bool(re.search(r"\b(?:lucro|resultado)\b.*?\b(?:cai|caiu|queda|recua|recuou|tomba|encolhe)\b", p_pre))
+        if tem_lucro_queda_pre and s_pre < 0.0 and s_pos > 0.0:
+            score = bonus_cap + (0.70 * s_pre) + (0.30 * s_pos)
+        elif (s_pre > 0 and s_pos > 0) or (s_pre < 0 and s_pos < 0):
+            score = bonus_cap + (0.55 * s_pre) + (0.65 * s_pos)
+        elif s_pre < 0:
+            score = bonus_cap + (0.65 * s_pre) + (0.35 * s_pos)
         else:
-            score = bonus_cap + (0.35 * s_pre) + (0.85 * s_pos)
+            score = bonus_cap + (0.35 * s_pre) + (0.65 * s_pos)
         prej_encolhendo = pe1 or pe2
         tem_prej_abs = pa1 or pa2
     else:
@@ -1575,6 +1592,8 @@ def _extrair_tema_cluster_noticia(t_norm: str) -> tuple[str | None, str]:
     t_cl = re.sub(r"\bbank\s+of\s+america\b|\bbofa\b", "bofa", t_cl)
     bancos = ("jpmorgan", "santander", "citi", "citigroup", "safra", "itaubba", "bradesco", "btgpactual", "btg", "xp", "goldman", "morganstanley", "bofa", "ubs", "genial")
     banco_hit = next((b for b in bancos if re.search(rf"\b{b}\b", t_cl)), "")
+    if re.search(r"\b(?:grupamento|desdobramento|inplit|split|10\s*para\s*1|1\s*para\s*10)\b", t_cl):
+        return "CORP_SOCIETARIO", "grupamento"
     if banco_hit and re.search(r"\b(?:rebaix\w*|downgrade|upgrade|preco\s*alvo|alvo|recomend\w*|eleva\w*|corta\w*|reduz\w*|carteira|preferidas|top\s*pick|alerta)\b", t_cl):
         return "RATING_BANCO", banco_hit
     if re.search(r"\b(?:[1-4]t2\d|[1-4][o°]?\s*trimestre|lucro|prejuizo|resultado|balanco|ebitda)\b", t_cl):
@@ -1686,14 +1705,17 @@ def analisar_sentimento_noticias(itens: list[dict], agora_ts: float | None = Non
                 if (pts > 0) != (ev["med_pts"] > 0):
                     continue
                 if tema_can and ev["tema"] == tema_can:
-                    jan_lim = 1814400.0 if tema_can == "BALANCO" else 1209600.0
+                    jan_lim = (
+                        1814400.0 if tema_can in ("BALANCO", "CORP_SOCIETARIO")
+                        else 1209600.0
+                    )
                     banco_ok = (not banco_can) or (not ev["banco"]) or (banco_can == ev["banco"])
                     if abs(ts - ev["ts"]) <= jan_lim and banco_ok:
                         mesmo_ev = True
                 if not mesmo_ev and abs(ts - ev["ts"]) <= 1209600.0:
                     uniao_t = len(toks_ev | ev["toks"])
                     jacc_t = (len(toks_ev & ev["toks"]) / uniao_t) if uniao_t > 0 else 0.0
-                    if len(toks_ev & ev["toks"]) >= 2 or jacc_t >= 0.30 or bool(nums_ev & ev["nums"]):
+                    if len(toks_ev & ev["toks"]) >= 2 or jacc_t >= 0.28 or bool(nums_ev & ev["nums"]):
                         mesmo_ev = True
                 if mesmo_ev:
                     ev["ts"] = max(ev["ts"], ts)

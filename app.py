@@ -17633,7 +17633,17 @@ _CSS_TABELA_RAIOX = (
 
 def _executar_rankear(atualizar_noticias: bool, exibir_tks: list[str] | None = None, mesclar: bool = False):
     if exibir_tks is None:
-        exibir_tks = list(st.session_state.get("_tab1_exibir_tickers", []))
+        cands_todos = list(st.session_state.get("_tab1_todos_filtrados_tickers", []))
+        exibir_tks = cands_todos if cands_todos else list(st.session_state.get("_tab1_exibir_tickers", []))
+    # Inclui automaticamente as controladas de holdings puras para manter a coerência
+    ctrl_extras = [
+        _HOLDINGS_PURAS_CTRL[tk_h][0]
+        for tk_h in exibir_tks
+        if tk_h in _HOLDINGS_PURAS_CTRL and _HOLDINGS_PURAS_CTRL[tk_h][0] not in exibir_tks
+    ]
+    if ctrl_extras:
+        exibir_tks = list(dict.fromkeys(exibir_tks + ctrl_extras))
+
     estava_interrompido = st.session_state.get("bg_estado") in ("pausado", "parado")
     st.session_state["bg_estado"] = "running"
     st.session_state.pop("bg_paused_sig", None)
@@ -21236,6 +21246,7 @@ with tab1:
                     reverso,
                     max_linhas,
                 )
+                st.session_state["_tab1_todos_filtrados_tickers"] = [r["ticker"] for r in resultados_tab]
                 st.session_state["_tab1_exibir_tickers"] = [r["ticker"] for r in exibir]
 
                 c_ft_cnt, c_ft_cls, c_ft_limp = st.columns([1.8, 2.0, 1.0], vertical_alignment="center")

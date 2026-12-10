@@ -116,6 +116,7 @@ from modules.data_fetcher import (
     HEADERS,
     TTL_FALHA_YAHOO,
     TTL_NOTICIAS,
+    TTL_RANKEAR_PERSIST,
     _BoundedTTLCache,
     _criar_estado_persistente,
     _ESTADO,
@@ -137,6 +138,9 @@ from modules.data_fetcher import (
     _TODAS_CACHES_MEMORIA,
     _get_http_session,
     _limpar_caches_memoria,
+    carregar_rankear_persistido,
+    salvar_rankear_persistido,
+    atualizar_caches_rankear_disco,
     carregar_setores_fundamentus,
     _ler_tabela_fundamentus,
     buscar_detalhes_fundamentus,
@@ -494,6 +498,8 @@ class _BackgroundLoader:
 
                 _executar_lote_cancelavel_bg(self.falt_nw, _w_nw, 6, _on_nw, self.cancel_ev)
         finally:
+            if not self.cancel_ev.is_set() and (self.tks_yf or self.tks_news or self.tks_i10):
+                atualizar_caches_rankear_disco()
             with self._lock:
                 self.done = True
             gc.collect()
@@ -559,6 +565,14 @@ def _frag_progresso_bg():
                         if _CACHE_YF.get(t) is not _CACHE_MISS
                         and (_CACHE_NEWS.get(t) is not _CACHE_MISS or t in _sem_nw_stop)
                     }
+                    _exp_rk_s = salvar_rankear_persistido(
+                        st.session_state["rankear_tickers"],
+                        _sem_nw_stop,
+                        renovar_ttl=False,
+                    )
+                    st.session_state["_rankear_expira_em"] = _exp_rk_s
+                    if not st.session_state["rankear_tickers"]:
+                        st.session_state["_rank_persist_cleared_nonce"] = str(time.time_ns())
                 st.rerun(scope="app")
         with c_b3:
             delta_novos = feitos_novos - st.session_state.get("_bg_rendered_itens", 0)
@@ -1698,6 +1712,7 @@ def _forcar_atualizacao_noticias(tickers: list[str] | None = None):
         _CACHE_NEWS.clear()
         with meta["lock"]:
             meta["ts_por_ticker"].clear()
+    atualizar_caches_rankear_disco()
     st.session_state["bg_estado"] = "running"
     st.session_state.pop("bg_paused_sig", None)
     st.session_state.pop("_bg_applied_job_id", None)
@@ -15500,10 +15515,19 @@ if "comp_selecionados" not in st.session_state:
     st.session_state["comp_selecionados"] = []
 if "raiox_visivel" not in st.session_state:
     st.session_state["raiox_visivel"] = False
-if "rankear_tickers" not in st.session_state:
+if "rankear_tickers" not in st.session_state or "rankear_sem_news_tickers" not in st.session_state:
+    _rk_tks_p, _rk_snw_p, _rk_exp_p = carregar_rankear_persistido()
+    if "rankear_tickers" not in st.session_state:
+        st.session_state["rankear_tickers"] = _rk_tks_p
+    if "rankear_sem_news_tickers" not in st.session_state:
+        st.session_state["rankear_sem_news_tickers"] = _rk_snw_p
+    if _rk_exp_p > time.time():
+        st.session_state["_rankear_expira_em"] = _rk_exp_p
+elif st.session_state.get("_rankear_expira_em", 0.0) and time.time() >= float(st.session_state["_rankear_expira_em"]):
     st.session_state["rankear_tickers"] = set()
-if "rankear_sem_news_tickers" not in st.session_state:
     st.session_state["rankear_sem_news_tickers"] = set()
+    st.session_state["_rankear_expira_em"] = 0.0
+    salvar_rankear_persistido(set(), set())
 if "fgts_historico" not in st.session_state:
     st.session_state["fgts_historico"] = {}
 if "cart_valor_fgts" not in st.session_state:
@@ -15918,6 +15942,9 @@ with st.sidebar:
             _ESTADO["setores"]["proxima_tentativa"] = 0.0
         st.session_state["rankear_tickers"] = set()
         st.session_state["rankear_sem_news_tickers"] = set()
+        st.session_state["_rankear_expira_em"] = 0.0
+        st.session_state["_rank_persist_cleared_nonce"] = str(time.time_ns())
+        salvar_rankear_persistido(set(), set())
         st.session_state["bg_estado"] = "running"
         st.session_state.pop("bg_paused_sig", None)
         st.session_state.pop("_bg_applied_job_id", None)
@@ -16985,6 +17012,8 @@ _CSS_TABELA_RAIOX = (
     "div.element-container:has(input[aria-label='fav_bridge_input']),"
     "div[data-testid='stElementContainer']:has(input[aria-label='rank_bridge_input']),"
     "div.element-container:has(input[aria-label='rank_bridge_input']),"
+    "div[data-testid='stElementContainer']:has(input[aria-label='rank_persist_bridge_input']),"
+    "div.element-container:has(input[aria-label='rank_persist_bridge_input']),"
     "div[data-testid='stElementContainer']:has(input[aria-label='cart_raiox_bridge_input']),"
     "div.element-container:has(input[aria-label='cart_raiox_bridge_input']),"
     "div[data-testid='stElementContainer']:has(input[aria-label='cart_comp_bridge_input']),"
@@ -17122,6 +17151,13 @@ def _executar_rankear(atualizar_noticias: bool, exibir_tks: list[str] | None = N
         st.session_state["rankear_tickers"] = set(st.session_state.get("rankear_tickers", set())) | set(exibir_tks)
     else:
         st.session_state["rankear_tickers"] = set(exibir_tks)
+    _exp_rk_exec = salvar_rankear_persistido(
+        st.session_state["rankear_tickers"],
+        st.session_state["rankear_sem_news_tickers"],
+        renovar_ttl=True,
+    )
+    st.session_state["_rankear_expira_em"] = _exp_rk_exec
+    st.session_state.pop("_rank_persist_cleared_nonce", None)
 
 @st.dialog("📰 Atualizar Notícias ao Rankear?")
 def modal_confirmar_rankear(exibir_tks: list[str], mesclar: bool = False):
@@ -19669,6 +19705,49 @@ def _emitir_js_tabela_raiox():
         rebindDocListener("__fnValTableDocClick", pDoc, "click", function(e) {
             if (pWin.__valTableClickImpl) pWin.__valTableClickImpl(e);
         }, true);
+
+        (function syncRankPersist() {
+            const stEl = pDoc.getElementById("b3-rank-persist-state");
+            if (!stEl) return;
+            const LS_KEY = "b3_rankear_persist_v1";
+            const clearNonce = stEl.getAttribute("data-clear") || "";
+            if (clearNonce) {
+                try { pWin.localStorage.removeItem(LS_KEY); } catch (e) {}
+                pWin.__rankPersistRestored = false;
+                return;
+            }
+            const tksRaw = stEl.getAttribute("data-tks") || "";
+            const snwRaw = stEl.getAttribute("data-snw") || "";
+            const expNum = Number(stEl.getAttribute("data-exp") || "0");
+            if (tksRaw) {
+                try {
+                    pWin.localStorage.setItem(LS_KEY, JSON.stringify({
+                        tickers: tksRaw.split(",").filter(Boolean),
+                        sem_news: snwRaw ? snwRaw.split(",").filter(Boolean) : [],
+                        exp: expNum
+                    }));
+                } catch (e) {}
+                pWin.__rankPersistRestored = true;
+                return;
+            }
+            if (pWin.__rankPersistRestored) return;
+            try {
+                const rawLs = pWin.localStorage.getItem(LS_KEY);
+                if (!rawLs) return;
+                const parsed = JSON.parse(rawLs);
+                if (!parsed || !Array.isArray(parsed.tickers) || !parsed.tickers.length) return;
+                if (!parsed.exp || (Date.now() / 1000) >= Number(parsed.exp)) {
+                    pWin.localStorage.removeItem(LS_KEY);
+                    return;
+                }
+                pWin.__rankPersistRestored = true;
+                sendBridgeInput("rank_persist_bridge_input", JSON.stringify({
+                    tickers: parsed.tickers,
+                    sem_news: Array.isArray(parsed.sem_news) ? parsed.sem_news : [],
+                    exp: Number(parsed.exp)
+                }));
+            } catch (e) {}
+        })();
     })();
     </script>
     """.replace("__USE_PARENT__", "true")
@@ -19961,6 +20040,14 @@ with tab1:
                                     if _CACHE_YF.get(t) is not _CACHE_MISS
                                     and (_CACHE_NEWS.get(t) is not _CACHE_MISS or t in _sem_nw_sp)
                                 }
+                                _exp_rk_sp = salvar_rankear_persistido(
+                                    st.session_state["rankear_tickers"],
+                                    _sem_nw_sp,
+                                    renovar_ttl=False,
+                                )
+                                st.session_state["_rankear_expira_em"] = _exp_rk_sp
+                                if not st.session_state["rankear_tickers"]:
+                                    st.session_state["_rank_persist_cleared_nonce"] = str(time.time_ns())
                             st.rerun()
             elif not st.session_state.get("bg_aviso_parado_oculto"):
                 with st.container(border=True):
@@ -20203,6 +20290,55 @@ with tab1:
         if st.session_state.pop("_abrir_modal_rankear", False):
             modal_confirmar_rankear(list(st.session_state.get("_tab1_exibir_tickers", [])))
         st.markdown(_CSS_TABELA_RAIOX, unsafe_allow_html=True)
+
+        def _ao_restaurar_rank_persist():
+            raw_rp = st.session_state.get("rank_persist_bridge", "").strip()
+            st.session_state["rank_persist_bridge"] = ""
+            if not raw_rp:
+                return
+            try:
+                obj_rp = json.loads(raw_rp)
+            except Exception:
+                return
+            if not isinstance(obj_rp, dict):
+                return
+            try:
+                exp_rp = float(obj_rp.get("exp") or 0.0)
+            except (TypeError, ValueError):
+                return
+            if exp_rp <= time.time():
+                return
+            tks_rp = {str(t).strip().upper() for t in (obj_rp.get("tickers") or []) if str(t).strip()}
+            snw_rp = {str(t).strip().upper() for t in (obj_rp.get("sem_news") or []) if str(t).strip()}
+            if not tks_rp:
+                return
+            st.session_state["rankear_tickers"] = tks_rp
+            st.session_state["rankear_sem_news_tickers"] = snw_rp
+            st.session_state["_rankear_expira_em"] = salvar_rankear_persistido(
+                tks_rp,
+                snw_rp,
+                expira_em_forcado=exp_rp,
+            )
+
+        st.text_input(
+            "rank_persist_bridge_input",
+            key="rank_persist_bridge",
+            label_visibility="collapsed",
+            on_change=_ao_restaurar_rank_persist,
+        )
+        _rk_tks_ls = ",".join(sorted(rankear_tickers)) if rankear_tickers else ""
+        _rk_snw_ls = ",".join(sorted(st.session_state.get("rankear_sem_news_tickers", set()))) if rankear_tickers else ""
+        _rk_exp_val = float(st.session_state.get("_rankear_expira_em") or 0.0)
+        if rankear_tickers and _rk_exp_val <= time.time():
+            _rk_exp_val = time.time() + TTL_RANKEAR_PERSIST
+        _rk_clr_ls = str(st.session_state.pop("_rank_persist_cleared_nonce", "") or "")
+        st.markdown(
+            f"<span id='b3-rank-persist-state' data-tks='{html.escape(_rk_tks_ls, quote=True)}' "
+            f"data-snw='{html.escape(_rk_snw_ls, quote=True)}' "
+            f"data-exp='{_rk_exp_val:.3f}' "
+            f"data-clear='{html.escape(_rk_clr_ls, quote=True)}' style='display:none;'></span>",
+            unsafe_allow_html=True,
+        )
 
         if len(resultados_rankeados_tab) >= 2:
             with st.expander("📡 Radar de Destaques Rápidos — clique para minimizar/maximizar", expanded=True):

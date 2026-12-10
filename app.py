@@ -27,6 +27,7 @@ import pandas as pd
 import plotly.graph_objects as go
 import requests
 from requests.adapters import HTTPAdapter
+from streamlit.runtime.scriptrunner import add_script_run_ctx, get_script_run_ctx
 import streamlit as st
 import streamlit.components.v1 as components
 import yfinance as yf
@@ -593,20 +594,8 @@ class _BackgroundLoader:
             gc.collect()
 
 
-@st.fragment(run_every=timedelta(seconds=0.5))
-def _frag_progresso_bg():
-    job_f = st.session_state.get("_bg_job")
-    if job_f is None or job_f.cancelled:
-        return
-    if st.session_state.get("bg_estado") != "running":
-        return
-    snap = job_f.snapshot()
-    if snap["done"]:
-        if st.session_state.get("_bg_applied_job_id") != job_f.job_id:
-            st.session_state["_bg_applied_job_id"] = job_f.job_id
-            st.rerun(scope="app")
-        return
-
+def _html_card_bg(snap: dict) -> str:
+    """HTML do card de progresso (usado pelo fragmento e pelo ticker que atualiza durante a execução do script)."""
     frac = min(1.0, max(0.0, snap["peso_feito"] / snap["total_peso"]))
     pct = frac * 100.0
     elapsed = time.monotonic() - snap["inicio"]
@@ -635,33 +624,7 @@ def _frag_progresso_bg():
     )
     n_alvo_bg = int(snap.get("n_alvo") or 0)
 
-    _ph_bg = st.empty()
-    with _ph_bg.container(key="bg_prog_card"):
-        # Estilo via classe da key (st-key-*), que independe da versão do Streamlit.
-        # O host+CSS fica num markdown próprio: o container dele é ocultado, então o card não pode estar junto.
-        st.markdown(
-            "<span class='bg-prog-card-host' style='display:none;'></span>"
-            "<style>"
-            "div[data-testid='stElementContainer']:has(.bg-prog-card-host),"
-            "div.element-container:has(.bg-prog-card-host){display:none!important;margin:0!important;padding:0!important;height:0!important;}"
-            ".st-key-bg_prog_card{"
-            "background:linear-gradient(145deg,#0b162a 0%,#070c18 100%)!important;"
-            "border:1.5px solid rgba(56,189,248,0.55)!important;border-radius:14px!important;padding:16px 18px!important;"
-            "margin-top:28px!important;margin-bottom:12px!important;gap:24px!important;"
-            "box-shadow:0 0 26px rgba(37,99,235,0.22),inset 0 1px 0 rgba(255,255,255,0.06)!important;}"
-            ".st-key-bg_prog_card [data-testid='stHorizontalBlock']{margin-top:24px!important;padding-top:4px!important;}"
-            ".st-key-bg_prog_card [data-testid='stButton'] button{"
-            "background:rgba(15,23,42,0.78)!important;border:1px solid rgba(148,163,184,0.30)!important;"
-            "border-radius:10px!important;color:#f1f5f9!important;font-weight:600!important;min-height:42px!important;"
-            "transition:all 0.15s ease!important;}"
-            ".st-key-bg_prog_card [data-testid='stButton'] button:hover:not(:disabled){"
-            "background:rgba(30,58,138,0.38)!important;border-color:rgba(56,189,248,0.70)!important;color:#ffffff!important;}"
-            ".st-key-bg_prog_card [data-testid='stButton'] button:disabled{"
-            "opacity:0.45!important;cursor:not-allowed!important;}"
-            "</style>",
-            unsafe_allow_html=True,
-        )
-        st.markdown(
+    return (
             "<div style='display:flex;flex-direction:column;gap:11px;'>"
             "<div style='display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;'>"
             f"<div style='font-size:19px;font-weight:800;color:#f8fafc;line-height:1.2;display:flex;align-items:center;gap:8px;flex-wrap:wrap;'>{tit_html}</div>"
@@ -690,9 +653,83 @@ def _frag_progresso_bg():
             "color:#38bdf8;font-size:12px;font-weight:800;font-style:italic;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;'>i</span>"
             "<span style='font-size:13px;font-style:italic;color:rgba(226,232,240,0.88);'>Você já pode clicar e mexer nos ativos abaixo enquanto carrega</span>"
             "</div>"
-            "</div>",
+            "</div>"
+    )
+
+
+def _iniciar_ticker_card(job, ph):
+    """Atualiza o card em thread própria enquanto o script principal ainda está renderizando
+    (o fragmento só roda entre execuções do script, o que fazia a barra ficar parada e depois pular)."""
+    try:
+        ctx = get_script_run_ctx()
+    except Exception:
+        ctx = None
+    job._ui_gen = getattr(job, "_ui_gen", 0) + 1
+    gen = job._ui_gen
+    if ctx is None or getattr(ctx, "fragment_ids_this_run", None):
+        return
+
+    def _loop():
+        while job._ui_gen == gen and not job.done and not job.cancelled:
+            time.sleep(0.4)
+            if job._ui_gen != gen or job.done or job.cancelled:
+                break
+            try:
+                ph.markdown(_html_card_bg(job.snapshot()), unsafe_allow_html=True)
+            except Exception:
+                break
+
+    th = threading.Thread(target=_loop, daemon=True)
+    try:
+        add_script_run_ctx(th, ctx)
+    except Exception:
+        return
+    th.start()
+
+
+@st.fragment(run_every=timedelta(seconds=0.5))
+def _frag_progresso_bg():
+    job_f = st.session_state.get("_bg_job")
+    if job_f is None or job_f.cancelled:
+        return
+    if st.session_state.get("bg_estado") != "running":
+        return
+    snap = job_f.snapshot()
+    if snap["done"]:
+        if st.session_state.get("_bg_applied_job_id") != job_f.job_id:
+            st.session_state["_bg_applied_job_id"] = job_f.job_id
+            st.rerun(scope="app")
+        return
+
+    _ph_bg = st.empty()
+    with _ph_bg.container(key="bg_prog_card"):
+        # Estilo via classe da key (st-key-*), que independe da versão do Streamlit.
+        # O host+CSS fica num markdown próprio: o container dele é ocultado, então o card não pode estar junto.
+        st.markdown(
+            "<span class='bg-prog-card-host' style='display:none;'></span>"
+            "<style>"
+            "div[data-testid='stElementContainer']:has(.bg-prog-card-host),"
+            "div.element-container:has(.bg-prog-card-host){display:none!important;margin:0!important;padding:0!important;height:0!important;}"
+            ".st-key-bg_prog_card{"
+            "background:linear-gradient(145deg,#0b162a 0%,#070c18 100%)!important;"
+            "border:1.5px solid rgba(56,189,248,0.55)!important;border-radius:14px!important;padding:16px 18px!important;"
+            "margin-top:28px!important;margin-bottom:12px!important;gap:24px!important;"
+            "box-shadow:0 0 26px rgba(37,99,235,0.22),inset 0 1px 0 rgba(255,255,255,0.06)!important;}"
+            ".st-key-bg_prog_card [data-testid='stHorizontalBlock']{margin-top:24px!important;padding-top:4px!important;}"
+            ".st-key-bg_prog_card [data-testid='stButton'] button{"
+            "background:rgba(15,23,42,0.78)!important;border:1px solid rgba(148,163,184,0.30)!important;"
+            "border-radius:10px!important;color:#f1f5f9!important;font-weight:600!important;min-height:42px!important;"
+            "transition:all 0.15s ease!important;}"
+            ".st-key-bg_prog_card [data-testid='stButton'] button:hover:not(:disabled){"
+            "background:rgba(30,58,138,0.38)!important;border-color:rgba(56,189,248,0.70)!important;color:#ffffff!important;}"
+            ".st-key-bg_prog_card [data-testid='stButton'] button:disabled{"
+            "opacity:0.45!important;cursor:not-allowed!important;}"
+            "</style>",
             unsafe_allow_html=True,
         )
+        ph_card = st.empty()
+        ph_card.markdown(_html_card_bg(snap), unsafe_allow_html=True)
+        _iniciar_ticker_card(job_f, ph_card)
         feitos_novos = snap["feitos_itens"]
         delta_novos = feitos_novos - st.session_state.get("_bg_rendered_itens", 0)
         c_b1, c_b2, c_b3 = st.columns(3, gap="small")

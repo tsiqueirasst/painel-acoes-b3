@@ -648,10 +648,11 @@ def _calc_valuation_e_alertas_lp(d: dict, s: dict, al: dict, pt_bazin: float | N
         and (fcf_yield is None or float(fcf_yield) < dy_12m)
     )
     # Turnaround recente ou reinvestimento forte: DPA 5a defasado não deve distorcer o tripé
+    roic_sc = s.get("roic")
     turnaround_ou_growth_bazin = bool(
         (dpa_12m_v > 2.0 * dpa_med_5a and dpa_med_5a > 0.0 and lpa is not None and float(lpa) > 0.0 and dpa_med_5a < 0.20 * float(lpa))
         or (payout_med_5a is not None and payout_med_5a < 0.30 and cresc_lucro_5a is not None and float(cresc_lucro_5a) >= 12.0)
-        or (dy_12m < 4.0 and roic is not None and float(roic) >= 12.0 and pt_mult_justo is not None and graham is not None and pt_bazin is not None and float(pt_bazin) < 0.45 * min(float(graham), float(pt_mult_justo)))
+        or (dy_12m < 4.0 and roic_sc is not None and float(roic_sc) >= 12.0 and pt_mult_justo is not None and graham is not None and pt_bazin is not None and float(pt_bazin) < 0.45 * min(float(graham), float(pt_mult_justo)))
     )
     bazin_no_tripe = (
         pt_bazin

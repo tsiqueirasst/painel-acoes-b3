@@ -4079,6 +4079,21 @@ def _fetch_yf_chart_v8(
     return pd.DataFrame(), pd.Series(dtype=float), {}
 
 
+def _prev_close_ajustado_provento(prev_ref: float | None, hist_df, close_s) -> float | None:
+    """Como a B3/Investidor10/Investing: no dia ex-provento o fechamento anterior é reduzido pelo valor do provento
+    (senão a ação 'cai' o valor do dividendo/JCP e a variação do dia sai negativa)."""
+    try:
+        if not prev_ref or prev_ref <= 0 or hist_df is None or "Dividends" not in hist_df.columns or close_s is None or close_s.empty:
+            return prev_ref
+        dv = hist_df["Dividends"].reindex(close_s.index).iloc[-1]
+        dv = float(dv) if dv == dv else 0.0
+        if dv > 0 and (prev_ref - dv) > 0:
+            return prev_ref - dv
+    except Exception:
+        pass
+    return prev_ref
+
+
 def _fetch_yf(ticker: str) -> tuple[str, dict]:
     try:
         tk = yf.Ticker(f"{ticker}.SA")
@@ -4200,10 +4215,13 @@ def _fetch_yf(ticker: str) -> tuple[str, dict]:
                     c_ant = float(close_s.iloc[-2]) if len(close_s) >= 2 else None
                     prev_ref = None
                     px_var = px_ref
+                    _sessao_ult_barra = False
                     if ult_d_h == hoje_brt_d:
                         prev_ref = c_ant
+                        _sessao_ult_barra = True
                     elif c_ant and (hoje_brt_d.weekday() >= 5 or agora_brt.hour < 10):
                         px_var, prev_ref = c_ult, c_ant
+                        _sessao_ult_barra = True
                     elif fi_pc and float(fi_pc) > 0:
                         fi_pc_f = float(fi_pc)
                         if c_ant and abs(fi_pc_f - c_ant) <= max(0.03, c_ant * 0.005):
@@ -4214,6 +4232,8 @@ def _fetch_yf(ticker: str) -> tuple[str, dict]:
                             prev_ref = fi_pc_f
                     else:
                         prev_ref = c_ult
+                    if _sessao_ult_barra:
+                        prev_ref = _prev_close_ajustado_provento(prev_ref, hist_1y, close_s)
                     if prev_ref and prev_ref > 0:
                         var_dia_pct = ((px_var / prev_ref) - 1.0) * 100.0
 
@@ -4678,7 +4698,7 @@ def _fetch_yf_leve(ticker: str) -> tuple[str, dict]:
             ult_d_h = idx_brt[-1].date()
             c_ult = float(close_s.iloc[-1])
             c_ant = float(close_s.iloc[-2])
-            prev_ref = c_ant
+            prev_ref = _prev_close_ajustado_provento(c_ant, hist, close_s)
             if ult_d_h < hoje_brt_d and hoje_brt_d.weekday() < 5 and agora_brt.hour >= 10:
                 try:
                     fi = tk.fast_info

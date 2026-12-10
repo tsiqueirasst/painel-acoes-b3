@@ -494,7 +494,7 @@ class _BackgroundLoader:
                     _CACHE_YF_LEVE.set(tk_r, dados_r, ttl=None if dados_r else TTL_FALHA_YAHOO)
                     self._avancar(1.0, "Cotações")
 
-                _executar_lote_cancelavel_bg(self.falt_leve, _w_leve, 6, _on_leve, self.cancel_ev)
+                _executar_lote_cancelavel_bg(self.falt_leve, _w_leve, 12, _on_leve, self.cancel_ev)
 
             def _run_yf():
                 if not self.falt_yf or self.cancel_ev.is_set():
@@ -515,7 +515,7 @@ class _BackgroundLoader:
                     _CACHE_YF.set(tk_r, dados_r, ttl=None if dados_r else TTL_FALHA_YAHOO)
                     self._avancar(2.0, "Yahoo")
 
-                _executar_lote_cancelavel_bg(self.falt_yf, _w_yf, 8, _on_yf, self.cancel_ev)
+                _executar_lote_cancelavel_bg(self.falt_yf, _w_yf, 14, _on_yf, self.cancel_ev)
 
             def _run_i10():
                 if not self.falt_i10 or self.cancel_ev.is_set():
@@ -536,7 +536,7 @@ class _BackgroundLoader:
                     _CACHE_I10.set(tk_r, dados_r, ttl=None if dados_r else TTL_FALHA_YAHOO)
                     self._avancar(2.0, "Investidor10")
 
-                _executar_lote_cancelavel_bg(self.falt_i10, _w_i10, 10, _on_i10, self.cancel_ev)
+                _executar_lote_cancelavel_bg(self.falt_i10, _w_i10, 14, _on_i10, self.cancel_ev)
 
             def _run_nw():
                 if not self.falt_nw or self.cancel_ev.is_set():
@@ -556,7 +556,7 @@ class _BackgroundLoader:
                     _guardar_noticias(tk_r, itens_r)
                     self._avancar(1.5, "Notícias")
 
-                _executar_lote_cancelavel_bg(self.falt_nw, _w_nw, 10, _on_nw, self.cancel_ev)
+                _executar_lote_cancelavel_bg(self.falt_nw, _w_nw, 14, _on_nw, self.cancel_ev)
 
             etapas_fns = [
                 fn for cond, fn in (
@@ -585,7 +585,7 @@ class _BackgroundLoader:
             gc.collect()
 
 
-@st.fragment(run_every=timedelta(seconds=1.0))
+@st.fragment(run_every=timedelta(seconds=0.5))
 def _frag_progresso_bg():
     job_f = st.session_state.get("_bg_job")
     if job_f is None or job_f.cancelled:
@@ -627,25 +627,27 @@ def _frag_progresso_bg():
     )
     n_alvo_bg = int(snap.get("n_alvo") or 0)
 
-    with st.container(border=True):
-        # O host+CSS fica num markdown próprio: a regra abaixo oculta o container que o contém,
-        # e se o card estivesse junto, ele sumiria e só os botões apareceriam.
+    with st.container(key="bg_prog_card"):
+        # Estilo via classe da key (st-key-*), que independe da versão do Streamlit.
+        # O host+CSS fica num markdown próprio: o container dele é ocultado, então o card não pode estar junto.
         st.markdown(
             "<span class='bg-prog-card-host' style='display:none;'></span>"
             "<style>"
             "div[data-testid='stElementContainer']:has(.bg-prog-card-host),"
             "div.element-container:has(.bg-prog-card-host){display:none!important;margin:0!important;padding:0!important;height:0!important;}"
-            "div[data-testid='stVerticalBlockBorderWrapper']:has(.bg-prog-card-host){"
-            "background:linear-gradient(145deg,rgba(11,22,42,0.96) 0%,rgba(7,12,24,0.98) 100%)!important;"
+            ".st-key-bg_prog_card{"
+            "background:linear-gradient(145deg,#0b162a 0%,#070c18 100%)!important;"
             "border:1.5px solid rgba(56,189,248,0.55)!important;border-radius:14px!important;padding:16px 18px!important;"
-            "margin-bottom:12px!important;box-shadow:0 0 26px rgba(37,99,235,0.22),inset 0 1px 0 rgba(255,255,255,0.06)!important;}"
-            "div[data-testid='stVerticalBlockBorderWrapper']:has(.bg-prog-card-host) [data-testid='stButton'] button{"
+            "margin-bottom:12px!important;gap:16px!important;"
+            "box-shadow:0 0 26px rgba(37,99,235,0.22),inset 0 1px 0 rgba(255,255,255,0.06)!important;}"
+            ".st-key-bg_prog_card [data-testid='stHorizontalBlock']{margin-top:6px!important;}"
+            ".st-key-bg_prog_card [data-testid='stButton'] button{"
             "background:rgba(15,23,42,0.78)!important;border:1px solid rgba(148,163,184,0.30)!important;"
             "border-radius:10px!important;color:#f1f5f9!important;font-weight:600!important;min-height:42px!important;"
             "transition:all 0.15s ease!important;}"
-            "div[data-testid='stVerticalBlockBorderWrapper']:has(.bg-prog-card-host) [data-testid='stButton'] button:hover:not(:disabled){"
+            ".st-key-bg_prog_card [data-testid='stButton'] button:hover:not(:disabled){"
             "background:rgba(30,58,138,0.38)!important;border-color:rgba(56,189,248,0.70)!important;color:#ffffff!important;}"
-            "div[data-testid='stVerticalBlockBorderWrapper']:has(.bg-prog-card-host) [data-testid='stButton'] button:disabled{"
+            ".st-key-bg_prog_card [data-testid='stButton'] button:disabled{"
             "opacity:0.45!important;cursor:not-allowed!important;}"
             "</style>",
             unsafe_allow_html=True,

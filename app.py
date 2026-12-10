@@ -379,9 +379,20 @@ class _BackgroundLoader:
         self.etapa_total_etapas = sum(1 for q in (self.n_leve, self.n_yf, self.n_nw, self.n_i10) if q > 0)
         self.etapa_feitos = 0
         self.etapa_total = 0
+        self.eh_ranking = (self.n_yf > 0 or self.n_nw > 0 or self.n_i10 > 0)
+        self.n_alvo = len(set(self.tks_yf + self.tks_news + self.tks_i10)) if self.eh_ranking else self.n_leve
+        self.etapas_prog: dict[str, list[int]] = {}
+        if self.n_leve > 0:
+            self.etapas_prog["Cotações"] = [0, self.n_leve]
+        if self.n_yf > 0:
+            self.etapas_prog["Yahoo"] = [0, self.n_yf]
+        if self.n_i10 > 0:
+            self.etapas_prog["Investidor10"] = [0, self.n_i10]
+        if self.n_nw > 0:
+            self.etapas_prog["Notícias"] = [0, self.n_nw]
 
-        if self.n_yf > 0 or self.n_nw > 0 or self.n_i10 > 0:
-            self.titulo = f"Calculando Ranking (técnicos e notícias) para {len(set(self.tks_yf + self.tks_news + self.tks_i10))} ativo(s)"
+        if self.eh_ranking:
+            self.titulo = f"Calculando Ranking (técnicos e notícias) para {self.n_alvo} ativo(s)"
         else:
             self.titulo = f"Carregando cotações e dividendos para {self.n_leve} ativo(s)"
 
@@ -401,16 +412,21 @@ class _BackgroundLoader:
             self.etapa_feitos = 0
             self.etapa_total = total
 
-    def _avancar(self, peso: float):
+    def _avancar(self, peso: float, etapa_chave: str | None = None):
         with self._lock:
             self.etapa_feitos += 1
             self.feitos_itens += 1
             self.peso_feito = min(self.total_peso, self.peso_feito + peso)
+            if etapa_chave and etapa_chave in self.etapas_prog:
+                cur_e, tot_e = self.etapas_prog[etapa_chave]
+                self.etapas_prog[etapa_chave][0] = min(tot_e, cur_e + 1)
 
     def snapshot(self) -> dict:
         with self._lock:
             return {
                 "titulo": self.titulo,
+                "eh_ranking": self.eh_ranking,
+                "n_alvo": self.n_alvo,
                 "total_peso": self.total_peso,
                 "peso_feito": self.peso_feito,
                 "feitos_itens": self.feitos_itens,
@@ -419,6 +435,7 @@ class _BackgroundLoader:
                 "etapa_total_etapas": self.etapa_total_etapas,
                 "etapa_feitos": self.etapa_feitos,
                 "etapa_total": self.etapa_total,
+                "etapas_prog": {k: (v[0], v[1]) for k, v in self.etapas_prog.items()},
                 "inicio": self.inicio,
                 "done": self.done,
                 "cancelled": self.cancelled,
@@ -426,7 +443,15 @@ class _BackgroundLoader:
 
     def _run(self):
         try:
-            if self.falt_leve and not self.cancel_ev.is_set():
+            if self.falt_nw and not self.cancel_ev.is_set():
+                try:
+                    _garantir_indice_empresas_noticias()
+                except Exception:
+                    pass
+
+            def _run_leve():
+                if not self.falt_leve or self.cancel_ev.is_set():
+                    return
                 self._set_etapa("Cotações e dividendos", self.n_leve)
 
                 def _w_leve(tk_f: str, ev: threading.Event):
@@ -438,11 +463,13 @@ class _BackgroundLoader:
                 def _on_leve(res):
                     tk_r, dados_r = res
                     _CACHE_YF_LEVE.set(tk_r, dados_r, ttl=None if dados_r else TTL_FALHA_YAHOO)
-                    self._avancar(1.0)
+                    self._avancar(1.0, "Cotações")
 
                 _executar_lote_cancelavel_bg(self.falt_leve, _w_leve, 6, _on_leve, self.cancel_ev)
 
-            if self.falt_yf and not self.cancel_ev.is_set():
+            def _run_yf():
+                if not self.falt_yf or self.cancel_ev.is_set():
+                    return
                 self._set_etapa("Yahoo Finance", self.n_yf)
 
                 def _w_yf(tk_f: str, ev: threading.Event):
@@ -457,11 +484,13 @@ class _BackgroundLoader:
                 def _on_yf(res):
                     tk_r, dados_r = res
                     _CACHE_YF.set(tk_r, dados_r, ttl=None if dados_r else TTL_FALHA_YAHOO)
-                    self._avancar(2.0)
+                    self._avancar(2.0, "Yahoo")
 
-                _executar_lote_cancelavel_bg(self.falt_yf, _w_yf, 4, _on_yf, self.cancel_ev)
+                _executar_lote_cancelavel_bg(self.falt_yf, _w_yf, 8, _on_yf, self.cancel_ev)
 
-            if self.falt_i10 and not self.cancel_ev.is_set():
+            def _run_i10():
+                if not self.falt_i10 or self.cancel_ev.is_set():
+                    return
                 self._set_etapa("Investidor10", self.n_i10)
 
                 def _w_i10(tk_f: str, ev: threading.Event):
@@ -476,11 +505,13 @@ class _BackgroundLoader:
                 def _on_i10(res):
                     tk_r, dados_r = res
                     _CACHE_I10.set(tk_r, dados_r, ttl=None if dados_r else TTL_FALHA_YAHOO)
-                    self._avancar(2.0)
+                    self._avancar(2.0, "Investidor10")
 
-                _executar_lote_cancelavel_bg(self.falt_i10, _w_i10, 6, _on_i10, self.cancel_ev)
+                _executar_lote_cancelavel_bg(self.falt_i10, _w_i10, 10, _on_i10, self.cancel_ev)
 
-            if self.falt_nw and not self.cancel_ev.is_set():
+            def _run_nw():
+                if not self.falt_nw or self.cancel_ev.is_set():
+                    return
                 self._set_etapa("Notícias", self.n_nw)
 
                 def _w_nw(tk_f: str, ev: threading.Event):
@@ -494,9 +525,29 @@ class _BackgroundLoader:
                 def _on_nw(res):
                     tk_r, itens_r = res
                     _guardar_noticias(tk_r, itens_r)
-                    self._avancar(1.5)
+                    self._avancar(1.5, "Notícias")
 
-                _executar_lote_cancelavel_bg(self.falt_nw, _w_nw, 6, _on_nw, self.cancel_ev)
+                _executar_lote_cancelavel_bg(self.falt_nw, _w_nw, 10, _on_nw, self.cancel_ev)
+
+            etapas_fns = [
+                fn for cond, fn in (
+                    (self.falt_leve, _run_leve),
+                    (self.falt_yf, _run_yf),
+                    (self.falt_i10, _run_i10),
+                    (self.falt_nw, _run_nw),
+                )
+                if cond
+            ]
+            if len(etapas_fns) == 1:
+                etapas_fns[0]()
+            elif etapas_fns:
+                with ThreadPoolExecutor(max_workers=len(etapas_fns)) as ex_stg:
+                    futs_stg = [ex_stg.submit(fn) for fn in etapas_fns]
+                    for f_stg in futs_stg:
+                        try:
+                            f_stg.result()
+                        except Exception:
+                            pass
         finally:
             if not self.cancel_ev.is_set() and (self.tks_yf or self.tks_news or self.tks_i10):
                 atualizar_caches_rankear_disco()
@@ -528,24 +579,78 @@ def _frag_progresso_bg():
         eta_txt = _ProgressoLote._fmt_eta(eta_seg)
     else:
         eta_txt = "calculando tempo restante..."
-    etapa_txt = ""
-    if snap["etapa"]:
-        cnt_txt = f" ({snap['etapa_feitos']}/{snap['etapa_total']})" if snap["etapa_total"] > 0 else ""
-        if snap["etapa_num"] > 0 and snap["etapa_total_etapas"] > 0:
-            etapa_lbl = f"Etapa {snap['etapa_num']}/{snap['etapa_total_etapas']}: {snap['etapa']}"
-        else:
-            etapa_lbl = f"Etapa: {snap['etapa']}"
-        etapa_txt = f" · {etapa_lbl}{cnt_txt}"
+
+    etapas_prog = snap.get("etapas_prog") or {}
+    partes_etapa = []
+    for k_ep, (f_ep, t_ep) in etapas_prog.items():
+        if t_ep <= 0:
+            continue
+        cor_ep = "#4ade80" if f_ep >= t_ep else "#e2e8f0"
+        partes_etapa.append(f"<span style='color:{cor_ep};'>{html.escape(k_ep)} ({f_ep}/{t_ep})</span>")
+    etapas_html = " · ".join(partes_etapa) if partes_etapa else html.escape(snap.get("etapa") or "")
+    tit_html = (
+        "🏆 Calculando <span style='color:#38bdf8;'>Ranking</span> "
+        "<span style='font-size:15px; font-weight:500; color:rgba(226,232,240,0.82);'>(técnicos e notícias)</span>"
+        if snap.get("eh_ranking")
+        else "📊 Carregando <span style='color:#38bdf8;'>Cotações</span> "
+        "<span style='font-size:15px; font-weight:500; color:rgba(226,232,240,0.82);'>e dividendos</span>"
+    )
+    n_alvo_bg = int(snap.get("n_alvo") or 0)
 
     with st.container(border=True):
         st.markdown(
-            f"⏳ **{snap['titulo']}** — **{fmt_num(pct, 1)}%** "
-            f"(⏱️ decorrido: {_ProgressoLote._fmt_decorrido(elapsed)} · {eta_txt}{etapa_txt}) "
-            "· _Você já pode clicar e mexer nos ativos abaixo enquanto carrega_"
+            "<span class='bg-prog-card-host' style='display:none;'></span>"
+            "<style>"
+            "div[data-testid='stElementContainer']:has(.bg-prog-card-host),"
+            "div.element-container:has(.bg-prog-card-host){display:none!important;margin:0!important;padding:0!important;height:0!important;}"
+            "div[data-testid='stVerticalBlockBorderWrapper']:has(.bg-prog-card-host){"
+            "background:linear-gradient(145deg,rgba(11,22,42,0.96) 0%,rgba(7,12,24,0.98) 100%)!important;"
+            "border:1px solid rgba(56,189,248,0.45)!important;border-radius:14px!important;"
+            "padding:16px 18px!important;margin-bottom:12px!important;"
+            "box-shadow:0 0 24px rgba(37,99,235,0.18),inset 0 1px 0 rgba(255,255,255,0.06)!important;}"
+            "div[data-testid='stVerticalBlockBorderWrapper']:has(.bg-prog-card-host) [data-testid='stButton'] button{"
+            "background:rgba(15,23,42,0.78)!important;border:1px solid rgba(148,163,184,0.28)!important;"
+            "border-radius:10px!important;color:#f1f5f9!important;font-weight:600!important;min-height:40px!important;"
+            "transition:all 0.15s ease!important;}"
+            "div[data-testid='stVerticalBlockBorderWrapper']:has(.bg-prog-card-host) [data-testid='stButton'] button:hover:not(:disabled){"
+            "background:rgba(30,58,138,0.36)!important;border-color:rgba(56,189,248,0.65)!important;color:#ffffff!important;}"
+            "div[data-testid='stVerticalBlockBorderWrapper']:has(.bg-prog-card-host) [data-testid='stButton'] button:disabled{"
+            "opacity:0.45!important;cursor:not-allowed!important;}"
+            "</style>"
+            "<div style='display:flex;flex-direction:column;gap:11px;'>"
+            "<div style='display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;'>"
+            f"<div style='font-size:19px;font-weight:800;color:#f8fafc;line-height:1.2;display:flex;align-items:center;gap:8px;flex-wrap:wrap;'>{tit_html}</div>"
+            "<span style='display:inline-flex;align-items:center;gap:7px;padding:5px 13px;border-radius:999px;"
+            "background:rgba(37,99,235,0.18);border:1px solid rgba(59,130,246,0.45);color:#93c5fd;font-size:12.5px;font-weight:600;white-space:nowrap;'>"
+            "<span style='width:8px;height:8px;border-radius:50%;background:#38bdf8;box-shadow:0 0 8px #38bdf8;display:inline-block;'></span>"
+            "Em andamento...</span>"
+            "</div>"
+            "<div style='display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:13.5px;color:rgba(226,232,240,0.86);'>"
+            f"<span>📊 para <strong style='color:#f8fafc;'>{n_alvo_bg}</strong> ativo(s)</span>"
+            "<span style='color:rgba(148,163,184,0.32);'>|</span>"
+            f"<span>🎯 <strong style='color:#f8fafc;'>{fmt_num(pct, 2)}%</strong></span>"
+            "<span style='color:rgba(148,163,184,0.32);'>|</span>"
+            f"<span>⏱️ decorrido: <strong style='color:#f8fafc;'>{_ProgressoLote._fmt_decorrido(elapsed)}</strong></span>"
+            "<span style='color:rgba(148,163,184,0.32);'>|</span>"
+            f"<span>⏳ <strong style='color:#f8fafc;'>{html.escape(eta_txt)}</strong></span>"
+            + (f"<span style='color:rgba(148,163,184,0.32);'>|</span><span>🧩 {etapas_html}</span>" if etapas_html else "")
+            + "</div>"
+            "<div style='width:100%;height:10px;border-radius:999px;background:rgba(148,163,184,0.16);overflow:hidden;'>"
+            f"<div style='width:{pct:.2f}%;height:100%;border-radius:999px;background:linear-gradient(90deg,#0284c7 0%,#38bdf8 100%);"
+            "box-shadow:0 0 12px rgba(56,189,248,0.55);transition:width 0.35s ease;'></div>"
+            "</div>"
+            "<div style='background:rgba(255,255,255,0.035);border:1px solid rgba(148,163,184,0.16);border-radius:10px;"
+            "padding:9px 14px;display:flex;align-items:center;gap:10px;'>"
+            "<span style='width:20px;height:20px;border-radius:50%;background:rgba(56,189,248,0.22);border:1px solid rgba(56,189,248,0.55);"
+            "color:#38bdf8;font-size:12px;font-weight:800;font-style:italic;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;'>i</span>"
+            "<span style='font-size:13px;font-style:italic;color:rgba(226,232,240,0.88);'>Você já pode clicar e mexer nos ativos abaixo enquanto carrega</span>"
+            "</div>"
+            "</div>",
+            unsafe_allow_html=True,
         )
-        st.progress(frac)
         feitos_novos = snap["feitos_itens"]
-        c_b1, c_b2, c_b3, _ = st.columns([1.0, 1.0, 1.8, 2.2])
+        delta_novos = feitos_novos - st.session_state.get("_bg_rendered_itens", 0)
+        c_b1, c_b2, c_b3 = st.columns(3, gap="small")
         with c_b1:
             if st.button("⏸️ Pausar", key=f"bg_pause_{job_f.job_id}", use_container_width=True):
                 job_f.stop()
@@ -575,11 +680,12 @@ def _frag_progresso_bg():
                         st.session_state["_rank_persist_cleared_nonce"] = str(time.time_ns())
                 st.rerun(scope="app")
         with c_b3:
-            delta_novos = feitos_novos - st.session_state.get("_bg_rendered_itens", 0)
             if delta_novos > 0:
                 if st.button(f"🔄 Aplicar já carregados (+{delta_novos})", key=f"bg_sync_{job_f.job_id}", use_container_width=True):
                     st.session_state["_bg_rendered_itens"] = feitos_novos
                     st.rerun(scope="app")
+            else:
+                st.button("🔄 Aplicar já carregados (0)", key=f"bg_sync_wait_{job_f.job_id}", use_container_width=True, disabled=True)
 
 
 BESST_SETORES = {
@@ -3806,20 +3912,22 @@ def _fetch_yf(ticker: str) -> tuple[str, dict]:
                 if tent_i == 0:
                     time.sleep(0.4)
 
-        cot_yf = None
+        cot_yf = info.get("currentPrice") or info.get("regularMarketPrice")
+        fi_pc = info.get("previousClose") or info.get("regularMarketPreviousClose")
+        mktcap_yf = info.get("marketCap")
         fi = None
-        fi_pc = None
-        try:
-            fi = tk.fast_info
-            if fi:
-                cot_yf = fi.get("lastPrice") or fi.get("regularMarketPrice")
-                fi_pc = fi.get("previousClose") or fi.get("regularMarketPreviousClose")
-        except Exception:
-            pass
-        if not cot_yf:
-            cot_yf = info.get("currentPrice") or info.get("regularMarketPrice")
-        if not fi_pc:
-            fi_pc = info.get("previousClose") or info.get("regularMarketPreviousClose")
+        if not cot_yf or not fi_pc or not mktcap_yf:
+            try:
+                fi = tk.fast_info
+                if fi:
+                    if not cot_yf:
+                        cot_yf = fi.get("lastPrice") or fi.get("regularMarketPrice")
+                    if not fi_pc:
+                        fi_pc = fi.get("previousClose") or fi.get("regularMarketPreviousClose")
+                    if not mktcap_yf:
+                        mktcap_yf = fi.get("marketCap")
+            except Exception:
+                pass
 
         ifr_14 = None
         mm20 = None
@@ -4006,7 +4114,6 @@ def _fetch_yf(ticker: str) -> tuple[str, dict]:
         roe_raw = info.get("returnOnEquity")
         roe = (roe_raw * 100) if roe_raw is not None else None
 
-        mktcap_yf = info.get("marketCap")
         if not mktcap_yf and fi:
             try:
                 mktcap_yf = fi.get("marketCap")
@@ -4037,8 +4144,11 @@ def _fetch_yf(ticker: str) -> tuple[str, dict]:
                 return float(sum(vals_q)) * (4.0 / 3.0)
             return None
 
+        _ind_yf_chk = str(info.get("industry") or "").lower()
+        _eh_banco_seg_yf = ("bank" in _ind_yf_chk) or ("insurance" in _ind_yf_chk)
+
         # Fallback em demonstrações anuais e trimestrais (TTM) do Yahoo
-        if any(v is None for v in (tot_debt_raw, tot_cash_raw, ebitda_raw, fco_raw, fcf_raw)):
+        if (not _eh_banco_seg_yf) and any(v is None for v in (tot_debt_raw, tot_cash_raw, ebitda_raw, fco_raw, fcf_raw)):
             for bal_src in ("balance_sheet", "quarterly_balance_sheet"):
                 if tot_debt_raw is not None and tot_cash_raw is not None:
                     break
@@ -4142,7 +4252,7 @@ def _fetch_yf(ticker: str) -> tuple[str, dict]:
             fcf_yield_yf = ((float(fcf_raw) * fx_atual_yf) / float(mktcap_yf)) * 100.0
 
         # Fallback algébrico no Fundamentus (EV - MarketCap) / (EV / EV_EBITDA) quando Dív.Líq/EBITDA faltar
-        if div_liq_ebitda_yf is None or div_liq_mktcap_ratio is None:
+        if (not _eh_banco_seg_yf) and (div_liq_ebitda_yf is None or div_liq_mktcap_ratio is None):
             try:
                 det_fd = buscar_detalhes_fundamentus(ticker)
                 if det_fd:
@@ -4184,14 +4294,40 @@ def _fetch_yf(ticker: str) -> tuple[str, dict]:
 
         dist_max_52s_adj_pct = dist_max_52s_pct
         if dist_max_52s_pct is not None and dist_max_52s_pct <= -25.0 and cot_yf:
+            _calc_52_ok = False
+            _adj_col_52 = (
+                "Adj Close" if (hist_1y is not None and "Adj Close" in hist_1y.columns)
+                else ("AdjClose" if (hist_1y is not None and "AdjClose" in hist_1y.columns) else None)
+            )
+            if _adj_col_52:
+                try:
+                    _df_adj_52 = hist_1y[["Close", _adj_col_52]].dropna()
+                    if not _df_adj_52.empty:
+                        _rat_52 = (_df_adj_52[_adj_col_52] / _df_adj_52["Close"].replace(0, float("nan"))).dropna()
+                        if not _rat_52.empty:
+                            if "High" in hist_1y.columns:
+                                _h_adj_s = (hist_1y.loc[_rat_52.index, "High"] * _rat_52).dropna()
+                                _max_adj_52 = float(_h_adj_s.max()) if not _h_adj_s.empty else float(_df_adj_52[_adj_col_52].max())
+                            else:
+                                _max_adj_52 = float(_df_adj_52[_adj_col_52].max())
+                            if _max_adj_52 > 0:
+                                dist_max_52s_adj_pct = ((float(cot_yf) / _max_adj_52) - 1.0) * 100.0
+                                _calc_52_ok = True
+                except Exception:
+                    pass
+            if not _calc_52_ok:
+                try:
+                    _h_adj_52 = tk.history(period="1y", interval="1d", auto_adjust=True)
+                    if _h_adj_52 is not None and not _h_adj_52.empty and "Close" in _h_adj_52.columns:
+                        _c_adj_52 = _h_adj_52["Close"].dropna()
+                        if not _c_adj_52.empty:
+                            _max_adj_52 = float(_h_adj_52["High"].dropna().max()) if "High" in _h_adj_52.columns else float(_c_adj_52.max())
+                            if _max_adj_52 > 0:
+                                dist_max_52s_adj_pct = ((float(cot_yf) / _max_adj_52) - 1.0) * 100.0
+                except Exception:
+                    pass
             try:
-                _h_adj_52 = tk.history(period="1y", interval="1d", auto_adjust=True)
-                if _h_adj_52 is not None and not _h_adj_52.empty and "Close" in _h_adj_52.columns:
-                    _c_adj_52 = _h_adj_52["Close"].dropna()
-                    if not _c_adj_52.empty:
-                        _max_adj_52 = float(_h_adj_52["High"].dropna().max()) if "High" in _h_adj_52.columns else float(_c_adj_52.max())
-                        if _max_adj_52 > 0:
-                            dist_max_52s_adj_pct = ((float(cot_yf) / _max_adj_52) - 1.0) * 100.0
+                pass
             except Exception:
                 pass
 

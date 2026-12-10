@@ -707,7 +707,7 @@ def _calc_valuation_e_alertas_lp(d: dict, s: dict, al: dict, pt_bazin: float | N
         pts_tripe = []
     else:
         pt_mult_no_tripe = pt_mult_justo
-        if bazin_no_tripe and graham_no_tripe and pt_mult_no_tripe and reinvest_growth_bazin:
+        if bazin_no_tripe and graham_no_tripe and pt_mult_no_tripe and turnaround_ou_growth_bazin:
             bazin_no_tripe = None
             bazin_outlier_inf = True
         pts_tripe = [float(x) for x in (bazin_no_tripe, graham_no_tripe, pt_mult_no_tripe) if x is not None and float(x) > 0]

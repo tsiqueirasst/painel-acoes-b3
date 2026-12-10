@@ -1695,6 +1695,616 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
     }
 
 
+def montar_item_completo(a: dict, ctx: dict) -> dict:
+    dados_yf = ctx["dados_yf"]
+    dados_yf_leve = ctx["dados_yf_leve"]
+    dados_news = ctx["dados_news"]
+    dados_i10 = ctx["dados_i10"]
+    nomes_cvm_mapa = ctx["nomes_cvm_mapa"]
+    mapa_nomes_fund_extra = ctx["mapa_nomes_fund_extra"]
+    mapa_setores_ativos = ctx["mapa_setores_ativos"]
+    mapa_fin_seg = ctx["mapa_fin_seg"]
+    mapa_tk_cnpj_div = ctx["mapa_tk_cnpj_div"]
+    best_div_por_emp = ctx["best_div_por_emp"]
+    yield_bazin_din = ctx["yield_bazin_din"]
+    cache_fund_det = ctx.get("cache_fund_det")
+    todos_ativos_mapa = ctx.get("todos_ativos_mapa", {})
+    scores_preliminares = ctx.get("scores_preliminares", {})
+    rankear_tickers = ctx.get("rankear_tickers", set())
+    rankear_sem_news_tickers = ctx.get("rankear_sem_news_tickers", set())
+    ibov_ret_30d_global = ctx.get("ibov_ret_30d_global")
+    transmissoras_b3 = ctx.get("transmissoras_b3", TRANSMISSORAS_B3)
+    miss_obj = ctx.get("miss_obj")
+
+    t = a["ticker"]
+    yf_info = dados_yf.get(t) or dados_yf_leve.get(t, {})
+    news_info = dados_news.get(t, {})
+    i10_info = dados_i10.get(t, {})
+    cot, consenso_br_cot = _escolher_cotacao(
+        yf_info.get("cotacao_yf"), i10_info.get("cotacao_i10"), a.get("cotacao")
+    )
+    cot = cot or 0.0
+    nome_yf = yf_info.get("nome")
+    nome_cvm = nomes_cvm_mapa.get(t)
+    nome_fd = mapa_nomes_fund_extra.get(t)
+    if nome_cvm and (not nome_yf or nome_yf == t or len(nome_cvm) > len(nome_yf)):
+        nome = nome_cvm
+    elif nome_yf and nome_yf != t:
+        nome = nome_yf
+    elif nome_fd:
+        nome = nome_fd
+    elif nome_cvm:
+        nome = nome_cvm
+    else:
+        nome = t
+
+    cot_i10 = i10_info.get("cotacao_i10")
+    split_suspeito = bool(consenso_br_cot)
+    cot_f = float(a.get("cotacao") or 0.0)
+    if cot > 0 and cot_f > 0 and not (0.4 <= cot / cot_f <= 2.5):
+        split_suspeito = True
+    if cot > 0 and cot_i10 and float(cot_i10) > 0 and not (0.4 <= cot / float(cot_i10) <= 2.5):
+        split_suspeito = True
+
+    pl_i10 = i10_info.get("pl_i10")
+    pvp_i10 = i10_info.get("pvp_i10")
+    lpa_i10 = i10_info.get("lpa_i10")
+    vpa_i10 = i10_info.get("vpa_i10")
+    roe_i10 = i10_info.get("roe_i10")
+    dy_i10 = i10_info.get("dy_i10")
+
+    eh_bdr_t = t.endswith(("32", "33", "34", "35"))
+    lpa_f = a.get("lpa")
+    vpa_f = a.get("vpa")
+    if lpa_i10 is not None and lpa_f not in (None, 0):
+        r_lpa = abs(float(lpa_i10) / float(lpa_f))
+        if (float(lpa_i10) * float(lpa_f) <= 0) or r_lpa > 1.6 or r_lpa < (1.0 / 1.6):
+            lpa_i10 = None
+    if vpa_i10 is not None and vpa_f not in (None, 0):
+        r_vpa = abs(float(vpa_i10) / float(vpa_f))
+        if (float(vpa_i10) * float(vpa_f) <= 0) or r_vpa > 1.6 or r_vpa < (1.0 / 1.6):
+            vpa_i10 = None
+    if eh_bdr_t and cot > 0 and vpa_f not in (None, 0) and vpa_i10 not in (None, 0):
+        if (cot / float(vpa_i10)) > 10.0 and (cot / float(vpa_f)) <= 8.0:
+            vpa_i10 = None
+            lpa_i10 = None
+
+    lpa = lpa_i10 if lpa_i10 is not None else (lpa_f if lpa_f is not None else yf_info.get("lpa_yf"))
+    vpa = vpa_i10 if vpa_i10 is not None else (vpa_f if vpa_f is not None else yf_info.get("vpa_yf"))
+    roe_yf_val = yf_info.get("roe_yf")
+    if roe_i10 is not None and abs(float(roe_i10)) > 100.0 and any(x is not None and abs(float(x)) <= 65.0 for x in (a.get("roe"), roe_yf_val)):
+        roe_i10 = None
+    roe = _reconciliar_roe(roe_i10, a.get("roe"), roe_yf_val, lpa, vpa)
+    roe_divergente_fontes = bool(
+        roe_i10 is not None and a.get("roe") is not None
+        and (abs(float(roe_i10) - float(a["roe"])) > 10.0 or (float(roe_i10) * float(a["roe"]) < 0))
+    )
+
+    roe_fontes_corrigido = False
+    roes_pos = [
+        float(x) for x in (roe_i10, roe_yf_val)
+        if x is not None and 5.0 < float(x) <= 150.0
+    ]
+    dy_chk = float(a.get("dy_12m") or 0.0)
+    pvp_f = a.get("pvp")
+    if (
+        roes_pos
+        and ((roe is not None and float(roe) <= 0.0) or (lpa is not None and float(lpa) <= 0.0))
+        and dy_chk > 2.0
+        and pvp_f is not None and float(pvp_f) > 0.5
+    ):
+        roe = min(roes_pos)
+        lpa_yf_chk = yf_info.get("lpa_yf")
+        if lpa is not None and float(lpa) <= 0.0 and lpa_yf_chk is not None and float(lpa_yf_chk) > 0.0:
+            lpa = float(lpa_yf_chk)
+        roe_fontes_corrigido = True
+        roe_divergente_fontes = True
+
+    if (vpa is not None and float(vpa) <= 0.0) or (lpa is not None and float(lpa) <= 0.0):
+        if roe is not None and float(roe) > 0.0:
+            roe = None
+    roe_lv_bdr = (float(lpa) / float(vpa) * 100.0) if (lpa is not None and vpa is not None and float(vpa) > 0.0) else None
+    if eh_bdr_t and roe is not None and float(roe) > 60.0 and cot > 0 and vpa not in (None, 0) and (cot / float(vpa)) > 8.0:
+        if roe_lv_bdr is None or float(roe) > 100.0 or abs(float(roe) - roe_lv_bdr) > 20.0:
+            roe = None
+            roe_divergente_fontes = True
+    if eh_bdr_t and roe is None and _roe_lv_bdr is not None and 0.0 < _roe_lv_bdr <= 100.0:
+        pl_bdr_c = (cot / float(lpa)) if (cot > 0 and lpa and float(lpa) > 0) else a.get("pl")
+        pvp_bdr_c = (cot / float(vpa)) if (cot > 0 and vpa and float(vpa) > 0) else a.get("pvp")
+        if pl_bdr_c and pvp_bdr_c and float(pl_bdr_c) > 0 and float(pvp_bdr_c) > 0:
+            roe_mult_bdr = (float(pvp_bdr_c) / float(pl_bdr_c)) * 100.0
+            if abs(roe_lv_bdr - roe_mult_bdr) <= max(5.0, abs(roe_lv_bdr) * 0.25):
+                roe = roe_lv_bdr
+    if roe is not None and abs(float(roe)) > 150.0:
+        if (
+            roe_yf_val is not None
+            and abs(float(roe_yf_val)) <= 150.0
+            and ((float(roe) < 0.0 and float(roe_yf_val) < 0.0) or (float(roe) > 0.0 and float(roe_yf_val) > 0.0))
+        ):
+            roe = float(roe_yf_val)
+        else:
+            roe = max(-150.0, min(150.0, float(roe)))
+
+    if lpa is not None:
+        pl = (cot / float(lpa)) if (cot > 0 and float(lpa) > 0.0) else None
+    elif pl_i10 is not None and float(pl_i10) > 0 and cot > 0 and cot_i10 and cot_i10 > 0:
+        pl = pl_i10 * (cot / cot_i10)
+    else:
+        pl = a.get("pl") if (a.get("pl") is not None and float(a.get("pl")) > 0) else None
+
+    if vpa is not None:
+        pvp = (cot / float(vpa)) if (cot > 0 and float(vpa) > 0.0) else None
+    elif pvp_i10 is not None and float(pvp_i10) > 0 and cot > 0 and cot_i10 and cot_i10 > 0:
+        pvp = pvp_i10 * (cot / cot_i10)
+    else:
+        pvp = a.get("pvp") if (a.get("pvp") is not None and float(a.get("pvp")) > 0) else None
+
+    pl_residual = False
+    if pvp is not None and vpa is not None and cot > 0 and 0.0 < float(vpa) < 0.05 * cot and (
+        roe is None or float(roe) <= 0.0 or float(pvp) > 50.0
+    ):
+        pvp = None
+        pl_residual = True
+
+    if split_suspeito:
+        pl = None
+        pvp = None
+
+    dy_fund = float(a.get("dy_12m") or 0.0)
+    dpa_confiavel = (cot * (dy_fund / 100.0)) if (cot > 0 and dy_fund > 0) else 0.0
+
+    dpa_12m_yf_chk = yf_info.get("dpa_12m_yf")
+    if dy_i10 is not None and dy_i10 > 0 and cot > 0 and cot_i10 and cot_i10 > 0:
+        dpa_12m = float(cot_i10) * (float(dy_i10) / 100.0)
+        dy_12m = (dpa_12m / cot) * 100.0
+        if dy_fund > 0.0 and dy_12m > dy_fund * 1.40:
+            dpa_12m = dpa_confiavel
+            dy_12m = dy_fund
+        elif dy_fund <= 0.0 and dy_12m > 5.0:
+            dy_yf_chk = (float(dpa_12m_yf_chk) / cot * 100.0) if (dpa_12m_yf_chk is not None and cot > 0) else 0.0
+            if dy_yf_chk > 0.0 and abs(dy_yf_chk - dy_12m) / dy_12m <= 0.35:
+                pass
+            elif 0.0 < dy_yf_chk <= 25.0:
+                dpa_12m = float(dpa_12m_yf_chk)
+                dy_12m = dy_yf_chk
+            else:
+                dpa_12m = 0.0
+                dy_12m = 0.0
+    else:
+        if dpa_12m_yf_chk is not None and cot > 0:
+            dy_yf_12m = (float(dpa_12m_yf_chk) / cot) * 100.0
+            if dy_fund > 0:
+                dpa_12m = dpa_confiavel if (abs(dy_yf_12m - dy_fund) / dy_fund > 0.40) else float(dpa_12m_yf_chk)
+            else:
+                dpa_12m = 0.0 if dy_yf_12m > 1.0 else float(dpa_12m_yf_chk)
+        else:
+            dpa_12m = dpa_confiavel if dpa_confiavel > 0 else float(a.get("dpa_12m") or 0.0)
+        dy_12m = (dpa_12m / cot) * 100.0 if (dpa_12m and cot > 0) else dy_fund
+
+    dpa_med_6a = yf_info.get("dpa_med_6a")
+    anos_hist = yf_info.get("anos_hist", 0)
+    emp_div_k = mapa_tk_cnpj_div.get(t) or t[:4]
+    ref_div_emp = best_div_por_emp.get(emp_div_k)
+    if anos_hist < MIN_ANOS_DIVIDENDOS and ref_div_emp is not None and cot > 0.0:
+        _, ref_dy, ref_anos, ref_dpa6, ref_cot = ref_div_emp
+        if ref_anos >= MIN_ANOS_DIVIDENDOS and ref_dy > 0.0 and ref_cot > 0.0:
+            if dy_12m == 0.0:
+                dy_12m = ref_dy
+                dpa_12m = cot * (dy_12m / 100.0)
+            anos_hist = max(anos_hist, ref_anos)
+            if ref_dpa6 and float(ref_dpa6) > 0.0:
+                dpa6_escala = float(ref_dpa6) * (cot / ref_cot)
+                if dpa_med_6a is None or float(dpa_med_6a) < 0.40 * dpa6_escala:
+                    dpa_med_6a = dpa6_escala
+
+    trilha_div_chk = mapear_trilha(mapa_setores_ativos.get(t, "") or mapa_fin_seg.get(t, ""), ticker=t)
+    dpa_base = min(float(dpa_12m), float(dpa_med_6a) * 1.15) if (dpa_12m and dpa_12m > 0 and dpa_med_6a and dpa_med_6a > 0) else float(dpa_12m or 0.0)
+    bazin_pico = bool(dpa_12m and dpa_med_6a and float(dpa_med_6a) > 0.0 and float(dpa_12m) > 2.0 * float(dpa_med_6a))
+    if bazin_pico:
+        dpa_base = float(dpa_med_6a)
+        if lpa is not None and float(lpa) > 0.0:
+            dpa_base = min(dpa_base, float(lpa) * 0.75)
+
+    ml_div_chk = i10_info.get("marg_liq_i10") if i10_info.get("marg_liq_i10") is not None else a.get("marg_liq")
+    meb_div_chk = i10_info.get("marg_ebit_i10") if i10_info.get("marg_ebit_i10") is not None else a.get("marg_ebit")
+    roic_div_chk = i10_info.get("roic_i10") if i10_info.get("roic_i10") is not None else a.get("roic")
+    dbp_div_chk = i10_info.get("div_brut_patrim_i10") if i10_info.get("div_brut_patrim_i10") is not None else a.get("div_brut_patrim")
+    cx_liq_div_chk = (dbp_div_chk is not None and float(dbp_div_chk) <= 0.25 and ml_div_chk is not None and float(ml_div_chk) <= 35.0)
+    if lpa is not None and float(lpa) > 0.0 and trilha_div_chk != "FINANCEIRO":
+        if ml_div_chk is not None and float(ml_div_chk) > 80.0:
+            lpa_sust = float(lpa) * min(1.0, 60.0 / float(ml_div_chk))
+        elif (
+            not cx_liq_div_chk
+            and ml_div_chk is not None and float(ml_div_chk) > 25.0
+            and meb_div_chk is not None and float(meb_div_chk) > 0.0
+            and float(ml_div_chk) > float(meb_div_chk) * 1.35
+        ):
+            lpa_sust = min(float(lpa), max(float(lpa) * (float(meb_div_chk) / float(ml_div_chk)) * 0.75, 0.01))
+        elif roic_div_chk is not None and float(roic_div_chk) <= 2.0 and roe is not None and float(roe) > 15.0:
+            lpa_sust = float(lpa) * 0.40
+        else:
+            lpa_sust = lpa
+    else:
+        lpa_sust = lpa
+    if lpa_sust is not None and float(lpa_sust) > 0.0 and trilha_div_chk != "COMMODITIES_CICLICAS":
+        if (dpa_12m and float(dpa_12m) > float(lpa_sust)) or (ml_div_chk is not None and float(ml_div_chk) > 80.0):
+            dpa_base = min(dpa_base, float(lpa_sust) * 0.85)
+        elif dpa_base > float(lpa_sust):
+            dpa_base = float(lpa_sust)
+
+    dy_ref_proj = dy_12m if dy_12m > 0 else dy_fund
+    dpa_ref_proj = dpa_base if dpa_base > 0 else (dpa_12m if dpa_12m > 0 else dpa_confiavel)
+    if (lpa is not None and float(lpa) <= 0.0) or (roe is not None and float(roe) <= 0.0):
+        dpa_proj = None
+    else:
+        if lpa is not None and float(lpa) > 0.0 and dpa_ref_proj > float(lpa) and trilha_div_chk != "COMMODITIES_CICLICAS":
+            dpa_ref_proj = float(lpa)
+        dpa_proj_yf = yf_info.get("dpa_proj")
+        if dpa_proj_yf is not None and cot > 0:
+            dy_yf_proj = (float(dpa_proj_yf) / cot) * 100.0
+            if dy_ref_proj > 0:
+                dpa_proj = dpa_ref_proj if (dy_yf_proj > dy_ref_proj * 1.40 or (dy_ref_proj <= 20.0 and dy_yf_proj < dy_ref_proj * 0.40)) else float(dpa_proj_yf)
+            else:
+                dpa_proj = 0.0 if (dpa_12m == 0.0 and dy_yf_proj > 1.0) else float(dpa_proj_yf)
+        else:
+            dpa_proj = dpa_ref_proj if dpa_ref_proj > 0 else None
+        if dpa_proj is not None and dpa_base > 0.0 and float(dpa_proj) > dpa_base * 1.15:
+            dpa_proj = dpa_base * 1.15
+        if dpa_proj is not None and lpa is not None and float(lpa) > 0.0 and float(dpa_proj) > float(lpa) and trilha_div_chk != "COMMODITIES_CICLICAS":
+            dpa_proj = float(lpa)
+
+    pt_med = (dpa_med_6a / yield_bazin_din) if (dpa_med_6a and dpa_med_6a > 0) else None
+    pt_proj = (dpa_proj / yield_bazin_din) if (dpa_proj and dpa_proj > 0) else None
+    pt_bazin = (dpa_base / yield_bazin_din) if dpa_base > 0 else None
+
+    hold_cfg = _HOLDINGS_PURAS_CTRL.get(t)
+    eh_holding_pura = hold_cfg is not None
+    ctrl_tk_h, desc_hold_h = hold_cfg if hold_cfg else ("", 1.0)
+    setor_oficial_t = mapa_setores_ativos.get(t, "") or mapa_fin_seg.get(t, "")
+    if eh_holding_pura:
+        set_ctrl = mapa_setores_ativos.get(ctrl_tk_h, "") or mapa_fin_seg.get(ctrl_tk_h, "")
+        if set_ctrl:
+            setor_oficial_t = set_ctrl
+    setor_exib_t = SETOR_CURTO.get(setor_oficial_t, setor_oficial_t)
+    trilha_t = mapear_trilha(setor_oficial_t, ticker=t)
+    if (not eh_holding_pura and t in mapa_fin_seg) or (eh_holding_pura and ctrl_tk_h in mapa_fin_seg):
+        trilha_t = "FINANCEIRO"
+    eh_banco_seg = (trilha_t == "FINANCEIRO")
+    eh_utilities = (trilha_t == "CONCESSOES_UTILITIES")
+    eh_ciclica = (trilha_t == "COMMODITIES_CICLICAS")
+    eh_transmissora = (t in transmissoras_b3) or ("transmiss" in _norm_txt(setor_oficial_t))
+
+    a_merged = dict(a)
+    for k_base, k_i10 in (
+        ("roic", "roic_i10"),
+        ("marg_bruta", "marg_bruta_i10"),
+        ("marg_liq", "marg_liq_i10"),
+        ("marg_ebit", "marg_ebit_i10"),
+        ("ev_ebitda", "ev_ebitda_i10"),
+        ("ev_ebit", "ev_ebit_i10"),
+        ("liq_corr", "liq_corr_i10"),
+        ("div_brut_patrim", "div_brut_patrim_i10"),
+        ("cresc_rec_5a", "cresc_rec_5a_i10"),
+        ("cresc_lucro_5a", "cresc_lucro_5a_i10"),
+        ("div_liq_ebitda", "div_liq_ebitda_i10"),
+    ):
+        val_i10_k = i10_info.get(k_i10)
+        if val_i10_k is not None:
+            if k_base == "roic" and abs(float(val_i10_k)) > 80.0 and a.get("roic") is not None and abs(float(a["roic"])) <= 55.0:
+                continue
+            if k_base in ("marg_bruta", "marg_ebit", "marg_liq") and abs(float(val_i10_k)) > 100.0:
+                continue
+            a_merged[k_base] = val_i10_k
+    if a_merged.get("div_brut_patrim") is not None and float(a_merged["div_brut_patrim"]) < 0.0:
+        a_merged["div_brut_patrim"] = 0.0 if (vpa is not None and float(vpa) > 0.0) else None
+
+    if eh_banco_seg:
+        for k_nd in ("roic", "marg_bruta", "marg_liq", "marg_ebit", "ev_ebitda", "ev_ebit", "liq_corr", "div_brut_patrim"):
+            if a_merged.get(k_nd) in (0, 0.0):
+                a_merged[k_nd] = None
+
+    div_liq_ebitda = a_merged.get("div_liq_ebitda") if a_merged.get("div_liq_ebitda") is not None else yf_info.get("div_liq_ebitda_yf")
+    div_liq_fco = yf_info.get("div_liq_fco_yf")
+    cresc_lucro_5a = a_merged.get("cresc_lucro_5a") if a_merged.get("cresc_lucro_5a") is not None else yf_info.get("cresc_lucro_yf")
+    marg_bruta = a_merged.get("marg_bruta") if a_merged.get("marg_bruta") is not None else yf_info.get("marg_bruta_yf")
+    ev_eb_val = a_merged.get("ev_ebitda")
+    div_liq_mkt_ratio = yf_info.get("div_liq_mktcap_ratio")
+    fcf_yield_v = yf_info.get("fcf_yield_yf")
+
+    if eh_holding_pura and ctrl_tk_h in todos_ativos_mapa:
+        ctrl_a = todos_ativos_mapa[ctrl_tk_h]
+        ctrl_i10 = dados_i10.get(ctrl_tk_h) or {}
+        ctrl_yf = dados_yf.get(ctrl_tk_h) or dados_yf_leve.get(ctrl_tk_h) or {}
+        for kc, ki in (("ev_ebitda", "ev_ebitda_i10"), ("ev_ebit", "ev_ebit_i10"), ("roic", "roic_i10"), ("marg_ebit", "marg_ebit_i10"), ("marg_bruta", "marg_bruta_i10")):
+            vc = ctrl_i10.get(ki) if ctrl_i10.get(ki) is not None else ctrl_a.get(kc)
+            if vc is not None:
+                a_merged[kc] = vc
+        ev_eb_val = a_merged.get("ev_ebitda")
+        marg_bruta = a_merged.get("marg_bruta") if a_merged.get("marg_bruta") is not None else ctrl_yf.get("marg_bruta_yf")
+        if ctrl_yf.get("fcf_yield_yf") is not None:
+            fcf_yield_v = ctrl_yf.get("fcf_yield_yf")
+        if ctrl_i10.get("div_liq_ebitda_i10") is not None or ctrl_yf.get("div_liq_ebitda_yf") is not None:
+            div_liq_ebitda = ctrl_i10.get("div_liq_ebitda_i10") if ctrl_i10.get("div_liq_ebitda_i10") is not None else ctrl_yf.get("div_liq_ebitda_yf")
+        if ctrl_yf.get("div_liq_mktcap_ratio") is not None:
+            div_liq_mkt_ratio = ctrl_yf.get("div_liq_mktcap_ratio")
+        if ctrl_a.get("roe") is not None and (roe is None or abs(float(roe) - float(ctrl_i10.get("roe_i10") or ctrl_a["roe"])) > 4.0):
+            roe_ctrl = ctrl_i10.get("roe_i10") if ctrl_i10.get("roe_i10") is not None else ctrl_a.get("roe")
+            if roe_ctrl is not None:
+                roe = float(roe_ctrl)
+
+    if (not eh_banco_seg) and (not eh_holding_pura) and (div_liq_ebitda is None or div_liq_mkt_ratio is None):
+        det_fd_c = cache_fund_det.get(t) if cache_fund_det else None
+        if det_fd_c is not None and det_fd_c is not miss_obj and det_fd_c:
+            vm_c = parse_br_num(det_fd_c.get("Valor de mercado"))
+            vf_c = parse_br_num(det_fd_c.get("Valor da firma"))
+            ev_eb_c = parse_br_num(det_fd_c.get("EV / EBITDA")) or ev_eb_val
+            dl_c = parse_br_num(det_fd_c.get("Dív. Líquida"))
+            if dl_c is None and vf_c is not None and vm_c is not None:
+                dl_c = vf_c - vm_c
+            if div_liq_ebitda is None and dl_c is not None and ev_eb_c and ev_eb_c > 0 and vf_c and vf_c > 0:
+                ebitda_c = vf_c / ev_eb_c
+                if ebitda_c > 0:
+                    div_liq_ebitda = dl_c / ebitda_c
+            if div_liq_mkt_ratio is None and dl_c is not None and vm_c and vm_c > 0:
+                div_liq_mkt_ratio = dl_c / vm_c
+
+    ebitda_inconsistente = False
+    if (not eh_banco_seg) and div_liq_ebitda is not None and ev_eb_val is not None and float(ev_eb_val) > 0.0 and float(div_liq_ebitda) > 0.0:
+        if float(ev_eb_val) < float(div_liq_ebitda) * 0.98:
+            reconc_ok = False
+            if div_liq_mkt_ratio is not None and (1.0 + float(div_liq_mkt_ratio)) > 0.05:
+                dl_eb_rec = float(ev_eb_val) * (float(div_liq_mkt_ratio) / (1.0 + float(div_liq_mkt_ratio)))
+                if dl_eb_rec < float(ev_eb_val) * 0.99:
+                    div_liq_ebitda = dl_eb_rec
+                    reconc_ok = True
+            if not reconc_ok:
+                div_liq_ebitda = None
+                ebitda_inconsistente = True
+
+    ml_val_chk = a_merged.get("marg_liq")
+    meb_val_chk = a_merged.get("marg_ebit")
+    dbp_mt = a_merged.get("div_brut_patrim")
+    roic_mt = a_merged.get("roic")
+    cx_liq_lv = (dbp_mt is not None and float(dbp_mt) <= 0.25 and ml_val_chk is not None and float(ml_val_chk) <= 35.0)
+    if lpa is not None and float(lpa) > 0.0 and not eh_banco_seg:
+        if ml_val_chk is not None and float(ml_val_chk) > 80.0:
+            lpa_val = float(lpa) * min(1.0, 60.0 / float(ml_val_chk))
+        elif (
+            not cx_liq_lv
+            and ml_val_chk is not None and float(ml_val_chk) > 25.0
+            and meb_val_chk is not None and float(meb_val_chk) > 0.0
+            and float(ml_val_chk) > float(meb_val_chk) * 1.35
+        ):
+            lpa_val = min(float(lpa), max(float(lpa) * (float(meb_val_chk) / float(ml_val_chk)) * 0.75, 0.01))
+        elif roic_mt is not None and float(roic_mt) <= 2.0 and roe is not None and float(roe) > 15.0:
+            lpa_val = float(lpa) * 0.40
+        else:
+            lpa_val = lpa
+        if (not eh_holding_pura) and fcf_yield_v is not None and float(fcf_yield_v) > 0.0 and cot > 0.0:
+            ey_pct = (float(lpa) / cot) * 100.0
+            if ey_pct > float(fcf_yield_v) * 4.0 and float(roe or 0.0) >= 14.0:
+                lpa_val = min(float(lpa_val), float(lpa) * 0.72)
+    else:
+        lpa_val = lpa
+    if lpa_val is not None and float(lpa_val) > 0.0 and fcf_yield_v is not None and float(fcf_yield_v) >= 20.0:
+        tits_desinv = " ".join(_norm_txt(str(nt.get("titulo") or "")) for nt in (news_info.get("noticias") or [])[:10])
+        if re.search(r"venda\s+de\s+participacao|vende\s+fatia|alienacao\s+de\s+ativos", tits_desinv):
+            lpa_val = min(float(lpa_val), float(lpa_val) * 0.78)
+    if eh_ciclica and lpa_val is not None and float(lpa_val) > 0.0 and vpa is not None and float(vpa) > 0.0 and cot > 0.0:
+        if (cot / float(lpa_val)) > 35.0 and ((fcf_yield_v is not None and float(fcf_yield_v) >= 6.0) or (ev_eb_val is not None and 0.0 < float(ev_eb_val) <= 6.0)):
+            lpa_val = max(float(lpa_val), float(vpa) * 0.10)
+
+    tk4_mt = t[:4].upper()
+    eh_properties_shopping = (tk4_mt in _PROPERTIES_SHOPPINGS_RAIZ) or ("exploracao de imoveis" in _norm_txt(setor_oficial_t))
+    eh_fin_asset_light = (tk4_mt in _FINANCEIRO_ASSET_LIGHT_RAIZ) or ("segur" in _norm_txt(setor_oficial_t) or "previd" in _norm_txt(setor_oficial_t))
+    cr_mt = a_merged.get("cresc_rec_5a")
+    eh_compounder = bool(
+        trilha_t == "GERAL_VAREJO_TECH_IND"
+        and roe is not None and float(roe) >= 18.0
+        and (roic_mt is not None and float(roic_mt) >= 15.0)
+        and (cr_mt is not None and float(cr_mt) >= 10.0)
+        and (cresc_lucro_5a is not None and float(cresc_lucro_5a) >= 10.0)
+        and (ml_val_chk is not None and float(ml_val_chk) >= 8.0)
+        and (dbp_mt is not None and float(dbp_mt) <= 1.0)
+        and (div_liq_ebitda is None or float(div_liq_ebitda) <= 2.0)
+    )
+    ebit_com_equivalencia = bool(
+        a_merged.get("marg_ebit") is not None and marg_bruta is not None
+        and float(a_merged["marg_ebit"]) > float(marg_bruta) * 1.02
+    )
+
+    graham = calcular_graham(lpa_val, vpa, roe, eh_ciclica)
+    pt_compounder = None
+    if eh_compounder and lpa_val is not None and float(lpa_val) > 0.0:
+        roe_mod_cp = min(float(roe), 25.0)
+        g_mod_cp = min(max(0.0, float(cresc_lucro_5a)), 12.0)
+        pl_comp = max(11.0, min(18.0, 8.0 + 0.25 * roe_mod_cp + 0.30 * g_mod_cp))
+        pt_compounder = float(lpa_val) * pl_comp
+        if graham is not None and float(graham) > 0 and cot > 0:
+            pt_compounder = min(pt_compounder, 1.85 * max(float(graham), cot))
+    pt_pvp_ciclico = None
+    if eh_ciclica and vpa is not None and float(vpa) > 0.0:
+        roe_cic_ref = max(float(roe or 0.0), float(roic_mt or 0.0), 6.0)
+        pvp_cic = max(0.75, min(1.55, roe_cic_ref / 12.0))
+        pt_pvp_ciclico = float(vpa) * pvp_cic
+
+    def _calc_pt_ev_ebitda(mult_alvo_ev: float) -> float | None:
+        if cot <= 0 or ev_eb_val is None or float(ev_eb_val) <= 0:
+            return None
+        div_liq_acao = None
+        if div_liq_mkt_ratio is not None:
+            cand_div = cot * float(div_liq_mkt_ratio)
+            ev_acao_cand = cot + cand_div
+            if ev_acao_cand > 0 and (
+                div_liq_ebitda is None
+                or abs((cand_div / (ev_acao_cand / float(ev_eb_val))) - float(div_liq_ebitda)) <= 3.0
+            ):
+                div_liq_acao = cand_div
+        if div_liq_acao is None and div_liq_ebitda is not None and (float(ev_eb_val) - float(div_liq_ebitda)) > 0.5:
+            ebitda_acao_est = cot / (float(ev_eb_val) - float(div_liq_ebitda))
+            div_liq_acao = ebitda_acao_est * float(div_liq_ebitda)
+        if div_liq_acao is not None:
+            ev_acao_atual = cot + div_liq_acao
+            if ev_acao_atual > 0:
+                ebitda_acao = ev_acao_atual / float(ev_eb_val)
+                pt_ev_calc = (mult_alvo_ev * ebitda_acao) - div_liq_acao
+                if pt_ev_calc >= cot * 0.25:
+                    return float(pt_ev_calc)
+        elif div_liq_ebitda is None:
+            return cot * (mult_alvo_ev / float(ev_eb_val))
+        return None
+
+    pt_mult_justo = None
+    if eh_banco_seg:
+        if eh_fin_asset_light and lpa_val is not None and float(lpa_val) > 0:
+            cresc_fal = float(cresc_lucro_5a) if cresc_lucro_5a is not None else float(cr_mt or 5.0)
+            pl_fal = max(7.0, min(18.0, 8.0 + 0.12 * min(float(roe or 15.0), 28.0) + 0.25 * max(-5.0, min(15.0, cresc_fal))))
+            pt_mult_justo = float(lpa_val) * pl_fal
+        elif vpa is not None and float(vpa) > 0:
+            pvp_justo_gordon = max(0.40, min(2.00, (float(roe) - 5.0) / 9.0)) if roe is not None else 1.0
+            pt_mult_justo = float(vpa) * pvp_justo_gordon
+    elif eh_holding_pura and vpa is not None and float(vpa) > 0:
+        pvp_hold = max(0.55, min(1.50, (float(roe or 10.0) / 12.0))) * desc_hold_h
+        pt_mult_justo = float(vpa) * pvp_hold
+    elif trilha_t in ("CONCESSOES_UTILITIES", "COMMODITIES_CICLICAS"):
+        mult_alvo = (9.0 if eh_transmissora else 7.0) if eh_utilities else 4.5
+        pt_mult_justo = _calc_pt_ev_ebitda(mult_alvo)
+        if pt_mult_justo is None and lpa_val is not None and float(lpa_val) > 0:
+            f_roe_uc = max(0.50, min(1.0, float(roe) / 14.0)) if roe is not None else 1.0
+            pl_alvo_uc = (10.0 if eh_utilities else 7.0) * f_roe_uc
+            pt_mult_justo = float(lpa_val) * pl_alvo_uc
+    elif eh_properties_shopping:
+        if div_liq_ebitda is not None and float(div_liq_ebitda) > 4.5 and dbp_mt is not None and float(dbp_mt) < 0.8:
+            pt_mult_justo = float(vpa) * 0.85 if (vpa is not None and float(vpa) > 0) else None
+        else:
+            pt_mult_justo = _calc_pt_ev_ebitda(10.0)
+            if pt_mult_justo is None and vpa is not None and float(vpa) > 0:
+                pt_mult_justo = float(vpa) * 0.85
+    elif eh_compounder:
+        mult_comp_ev = min(10.5, 7.5 + 0.12 * min(float(roic_mt), 25.0))
+        pt_mult_justo = _calc_pt_ev_ebitda(mult_comp_ev)
+        if pt_mult_justo is not None and lpa_val is not None and float(lpa_val) > 0.0:
+            pt_mult_justo = min(pt_mult_justo, 18.0 * float(lpa_val))
+        if pt_mult_justo is None and pt_compounder is not None:
+            pt_mult_justo = float(pt_compounder) * 0.92
+    else:
+        if lpa_val is not None and float(lpa_val) > 0:
+            if cresc_lucro_5a is not None:
+                cresc_peg = float(cresc_lucro_5a)
+            elif a_merged.get("cresc_rec_5a") is not None:
+                cresc_peg = float(a_merged["cresc_rec_5a"]) * 0.6
+            else:
+                cresc_peg = 5.0
+            cresc_peg = max(-10.0, min(15.0, float(cresc_peg)))
+            f_roe_pl = max(0.50, min(1.0, float(roe) / 14.0)) if roe is not None else 1.0
+            teto_pl_justo = 8.0 if "constru" in _norm_txt(setor_oficial_t) else 14.0
+            pl_justo_peg = max(5.0, min(teto_pl_justo, (8.0 + (0.5 * cresc_peg)) * f_roe_pl))
+            pt_mult_justo = float(lpa_val) * pl_justo_peg
+
+    ret_30d_a = yf_info.get("ret_30d_pct")
+    forca_rel_ibov_30d = (
+        (ret_30d_a - ibov_ret_30d_global)
+        if (ret_30d_a is not None and ibov_ret_30d_global is not None and abs(float(ret_30d_a)) <= 300.0)
+        else None
+    )
+
+    item = {
+        **a_merged,
+        "cotacao": cot, "nome": nome, "setor_nome": setor_exib_t, "setor_oficial": setor_oficial_t,
+        "trilha": trilha_t, "eh_banco_seg": eh_banco_seg, "eh_utilities": eh_utilities,
+        "eh_ciclica": eh_ciclica, "eh_transmissora": eh_transmissora,
+        "eh_properties_shopping": eh_properties_shopping, "eh_fin_asset_light": eh_fin_asset_light,
+        "eh_compounder": eh_compounder, "pt_compounder": pt_compounder, "pt_pvp_ciclico": pt_pvp_ciclico,
+        "pl": pl, "pvp": pvp, "lpa": lpa, "vpa": vpa, "roe": roe,
+        "split_suspeito": split_suspeito,
+        "marg_bruta": marg_bruta,
+        "div_liq_ebitda": div_liq_ebitda,
+        "div_liq_fco": div_liq_fco,
+        "cresc_lucro_5a": cresc_lucro_5a,
+        "fcf_yield": fcf_yield_v,
+        "ebitda_inconsistente": ebitda_inconsistente,
+        "eh_holding_pura": eh_holding_pura,
+        "dpa_12m": dpa_12m, "dy_12m": dy_12m,
+        "dpa_med_6a": dpa_med_6a, "dpa_base": dpa_base, "anos_hist": anos_hist, "dpa_proj": dpa_proj,
+        "pt_med": pt_med, "pt_proj": pt_proj, "pt_bazin": pt_bazin, "graham": graham,
+        "pt_mult_justo": pt_mult_justo,
+        "yield_exigido_bazin": yield_bazin_din * 100.0,
+        "logo_i10": i10_info.get("logo_i10", ""),
+        "var_dia_pct": (
+            _var_i10_valida(i10_info.get("var_dia_i10"), yf_info.get("var_dia_pct"))
+            if _var_i10_valida(i10_info.get("var_dia_i10"), yf_info.get("var_dia_pct")) is not None
+            else yf_info.get("var_dia_pct")
+        ),
+        "var_dia_i10": _var_i10_valida(i10_info.get("var_dia_i10"), yf_info.get("var_dia_pct")),
+        "cotacao_i10": cot_i10,
+        "ret_5d_pct": None if (split_suspeito or (yf_info.get("dist_max_52s_pct") is not None and float(yf_info["dist_max_52s_pct"]) <= -95.0)) else yf_info.get("ret_5d_pct"),
+        "ret_30d_pct": None if (split_suspeito or (yf_info.get("dist_max_52s_pct") is not None and float(yf_info["dist_max_52s_pct"]) <= -95.0)) else ret_30d_a,
+        "forca_rel_ibov_30d": None if (split_suspeito or (yf_info.get("dist_max_52s_pct") is not None and float(yf_info["dist_max_52s_pct"]) <= -95.0)) else forca_rel_ibov_30d,
+        "ifr_14": None if (split_suspeito or (yf_info.get("dist_max_52s_pct") is not None and float(yf_info["dist_max_52s_pct"]) <= -95.0)) else yf_info.get("ifr_14"),
+        "mm20": None if (split_suspeito or (yf_info.get("dist_max_52s_pct") is not None and float(yf_info["dist_max_52s_pct"]) <= -95.0)) else yf_info.get("mm20"),
+        "mm50": None if (split_suspeito or (yf_info.get("dist_max_52s_pct") is not None and float(yf_info["dist_max_52s_pct"]) <= -95.0)) else yf_info.get("mm50"),
+        "mm200": None if (split_suspeito or (yf_info.get("dist_max_52s_pct") is not None and float(yf_info["dist_max_52s_pct"]) <= -95.0)) else yf_info.get("mm200"),
+        "mm20_incl_pos": None if (split_suspeito or (yf_info.get("dist_max_52s_pct") is not None and float(yf_info["dist_max_52s_pct"]) <= -95.0)) else yf_info.get("mm20_incl_pos"),
+        "dist_mm20_pct": None if (split_suspeito or (yf_info.get("dist_max_52s_pct") is not None and float(yf_info["dist_max_52s_pct"]) <= -95.0)) else yf_info.get("dist_mm20_pct"),
+        "dist_mm50_pct": None if (split_suspeito or (yf_info.get("dist_max_52s_pct") is not None and float(yf_info["dist_max_52s_pct"]) <= -95.0)) else yf_info.get("dist_mm50_pct"),
+        "dist_mm200_pct": None if (split_suspeito or (yf_info.get("dist_max_52s_pct") is not None and float(yf_info["dist_max_52s_pct"]) <= -95.0)) else yf_info.get("dist_mm200_pct"),
+        "dist_max_52s_pct": None if (split_suspeito or (yf_info.get("dist_max_52s_pct") is not None and float(yf_info["dist_max_52s_pct"]) <= -95.0)) else yf_info.get("dist_max_52s_pct"),
+        "dist_max_52s_adj_pct": None if (split_suspeito or (yf_info.get("dist_max_52s_pct") is not None and float(yf_info["dist_max_52s_pct"]) <= -95.0)) else yf_info.get("dist_max_52s_adj_pct"),
+        "atr_pct": None if (split_suspeito or (yf_info.get("dist_max_52s_pct") is not None and float(yf_info["dist_max_52s_pct"]) <= -95.0)) else yf_info.get("atr_pct"),
+        "roe_divergente_fontes": roe_divergente_fontes,
+        "roe_fontes_corrigido": roe_fontes_corrigido,
+        "pl_residual": pl_residual,
+        "bazin_pico": bazin_pico,
+        "ebit_com_equivalencia": ebit_com_equivalencia,
+        "razao_volume": None if (split_suspeito or (yf_info.get("dist_max_52s_pct") is not None and float(yf_info["dist_max_52s_pct"]) <= -95.0)) else yf_info.get("razao_volume"),
+        "anos_divs_consec": yf_info.get("anos_divs_consec", 0),
+        "meses_dividendos": yf_info.get("meses_dividendos", []),
+        "news_score": news_info.get("news_score", 0.0),
+        "news_resumo": news_info.get("news_resumo", "⚪ Neutro") if (t in dados_news) else "⚠️ Notícias indisponíveis (não coletadas)",
+        "news_qtd_30d": news_info.get("qtd_30d", 0),
+        "news_qtd_7d": news_info.get("qtd_7d", 0),
+        "news_tem_rj": news_info.get("tem_rj", False),
+        "news_tem_opa": news_info.get("tem_opa_controle", False),
+        "news_indisponivel": news_info.get("indisponivel", False),
+        "top_noticia_neg": news_info.get("top_noticia_neg"),
+        "top_noticia_pos": news_info.get("top_noticia_pos"),
+        "noticias_itens": sorted(news_info.get("noticias") or [], key=lambda n_: (0 if float(n_.get("ts") or 0.0) >= (time.time() - 30 * 86400) else 1, -abs(float(n_.get("sentimento_pts") or 0.0)), -float(n_.get("ts") or 0.0))),
+        "cot_fund": a.get("cotacao"),
+        "cot_yf": yf_info.get("cotacao_yf"),
+        "roe_fund": a.get("roe"),
+        "roe_i10": roe_i10,
+        "roe_yf": yf_info.get("roe_yf"),
+        "pl_fund": a.get("pl"),
+        "dy_fund": dy_fund,
+        "dy_i10": dy_i10,
+        "dpa_12m_yf": yf_info.get("dpa_12m_yf"),
+        "fonte_yf": "completo" if dados_yf.get(t) else ("leve" if dados_yf_leve.get(t) else "ausente"),
+        "tem_i10": bool(i10_info),
+        "tem_news": t in dados_news,
+    }
+    res_score = calcular_score(item, pt_med, pt_proj, pt_bazin, graham)
+    item["score_lp"] = res_score["score_lp"]
+    item["score_cp"] = res_score["score_cp"]
+    item["score_geral"] = res_score["score_geral"]
+    item["score"] = res_score["score_geral"]
+    item["avg_ms"] = res_score["avg_ms"]
+    item["pt_justo_consolidado"] = res_score["pt_justo_consolidado"]
+    item["motivos"] = res_score["motivos"]
+    item["veredito"] = res_score["veredito"]
+    item["eh_value_trap"] = res_score["eh_value_trap"]
+    item["preco_teto_modelo"] = res_score["preco_teto_modelo"]
+    item["preco_sobrepreco"] = res_score["preco_sobrepreco"]
+    item["alertas"] = res_score["alertas"]
+    item["detalhes_score"] = res_score["detalhes"]
+    sem_nw_set = rankear_sem_news_tickers
+    item["_rankeado"] = (t in rankear_tickers) and (t in dados_yf) and ((miss_obj is not None and ctx.get("cache_news") and ctx["cache_news"].get(t) is not miss_obj) or (t in sem_nw_set))
+    pre = scores_preliminares.get(t)
+    if pre and not item["_rankeado"]:
+        for k_sc in ("score_geral", "score_lp", "score_cp"):
+            item[f"_ord_{k_sc}"] = pre[k_sc]
+    return item
+
+
 def _calc_cp_final_e_ajustes(d: dict, s: dict, vr: dict, lp_r: dict, cp_t: dict) -> dict:
     cot = s["cot"]
     trilha = s["trilha"]

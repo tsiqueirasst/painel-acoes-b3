@@ -246,27 +246,56 @@ class _ProgressoLote:
             eta_txt = self._fmt_eta(eta_seg)
         else:
             eta_txt = "calculando tempo restante..."
-        etapa_txt = ""
+
+        etapa_str = ""
         if self.etapa:
-            cnt_txt = f" ({self.etapa_feitos}/{self.etapa_total})" if self.etapa_total > 0 else ""
+            cnt_str = f" ({self.etapa_feitos}/{self.etapa_total})" if self.etapa_total > 0 else ""
             if self.etapa_num > 0 and self.etapa_total_etapas > 0:
-                etapa_lbl = f"Etapa {self.etapa_num}/{self.etapa_total_etapas}: {self.etapa}"
+                etapa_str = f"Etapa {self.etapa_num}/{self.etapa_total_etapas}: {self.etapa}{cnt_str}"
             else:
-                etapa_lbl = f"Etapa: {self.etapa}"
-            etapa_txt = f" · {etapa_lbl}{cnt_txt}"
-        msg = f"⏳ **{self.titulo}** — **{fmt_num(pct, 1)}%** ({eta_txt}{etapa_txt})"
-        if self._bar is None:
-            with self._box.container():
-                self._lbl = st.empty()
-                self._bar = st.progress(frac)
-                if self.key_prefix:
-                    c_p1, c_p2, _ = st.columns([1.0, 1.0, 4.0])
-                    with c_p1:
-                        st.button("⏸️ Pausar", key=f"{self.key_prefix}_btn_pause", use_container_width=True)
-                    with c_p2:
-                        st.button("⏹️ Parar", key=f"{self.key_prefix}_btn_stop", use_container_width=True)
-        self._lbl.markdown(msg)
-        self._bar.progress(frac)
+                etapa_str = f"Etapa: {self.etapa}{cnt_str}"
+
+        html_card = (
+            "<div style='background:linear-gradient(145deg,rgba(11,22,42,0.96) 0%,rgba(7,12,24,0.98) 100%);"
+            "border:1px solid rgba(56,189,248,0.45);border-radius:14px;padding:16px 18px;margin-bottom:12px;"
+            "box-shadow:0 0 24px rgba(37,99,235,0.18),inset 0 1px 0 rgba(255,255,255,0.06);display:flex;flex-direction:column;gap:11px;'>"
+            "<div style='display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;'>"
+            f"<div style='font-size:19px;font-weight:800;color:#f8fafc;line-height:1.2;display:flex;align-items:center;gap:8px;flex-wrap:wrap;'>🏆 {html.escape(self.titulo)}</div>"
+            "<span style='display:inline-flex;align-items:center;gap:7px;padding:5px 13px;border-radius:999px;"
+            "background:rgba(37,99,235,0.18);border:1px solid rgba(59,130,246,0.45);color:#93c5fd;font-size:12.5px;font-weight:600;white-space:nowrap;'>"
+            "<span style='width:8px;height:8px;border-radius:50%;background:#38bdf8;box-shadow:0 0 8px #38bdf8;display:inline-block;'></span>"
+            "Em andamento...</span>"
+            "</div>"
+            "<div style='display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:13.5px;color:rgba(226,232,240,0.86);'>"
+            f"<span>📊 para <strong style='color:#f8fafc;'>{int(self.total_peso)}</strong> item(ns)</span>"
+            "<span style='color:rgba(148,163,184,0.32);'>|</span>"
+            f"<span>🎯 <strong style='color:#f8fafc;'>{fmt_num(pct, 2)}%</strong></span>"
+            "<span style='color:rgba(148,163,184,0.32);'>|</span>"
+            f"<span>⏱️ decorrido: <strong style='color:#f8fafc;'>{self._fmt_decorrido(elapsed)}</strong></span>"
+            "<span style='color:rgba(148,163,184,0.32);'>|</span>"
+            f"<span>⏳ <strong style='color:#f8fafc;'>{html.escape(eta_txt)}</strong></span>"
+            + (f"<span style='color:rgba(148,163,184,0.32);'>|</span><span>🧩 {html.escape(etapa_str)}</span>" if etapa_str else "")
+            + "</div>"
+            "<div style='width:100%;height:10px;border-radius:999px;background:rgba(148,163,184,0.16);overflow:hidden;'>"
+            f"<div style='width:{pct:.2f}%;height:100%;border-radius:999px;background:linear-gradient(90deg,#0284c7 0%,#38bdf8 100%);"
+            "box-shadow:0 0 12px rgba(56,189,248,0.55);transition:width 0.35s ease;'></div>"
+            "</div>"
+            "<div style='background:rgba(255,255,255,0.035);border:1px solid rgba(148,163,184,0.16);border-radius:10px;"
+            "padding:9px 14px;display:flex;align-items:center;gap:10px;'>"
+            "<span style='width:20px;height:20px;border-radius:50%;background:rgba(56,189,248,0.22);border:1px solid rgba(56,189,248,0.55);"
+            "color:#38bdf8;font-size:12px;font-weight:800;font-style:italic;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;'>i</span>"
+            "<span style='font-size:13px;font-style:italic;color:rgba(226,232,240,0.88);'>Você já pode clicar e mexer nos ativos abaixo enquanto carrega</span>"
+            "</div>"
+            "</div>"
+        )
+        with self._box.container():
+            st.markdown(html_card, unsafe_allow_html=True)
+            if self.key_prefix:
+                c_p1, c_p2, _ = st.columns([1.0, 1.0, 4.0])
+                with c_p1:
+                    st.button("⏸️ Pausar", key=f"{self.key_prefix}_btn_pause", use_container_width=True)
+                with c_p2:
+                    st.button("⏹️ Parar", key=f"{self.key_prefix}_btn_stop", use_container_width=True)
 
     def definir_etapa(self, etapa: str, total_etapa: int, num_etapa: int = 0, total_etapas: int = 0):
         self.etapa = etapa
@@ -580,58 +609,107 @@ def _frag_progresso_bg():
     else:
         eta_txt = "calculando tempo restante..."
 
-    etapa_txt = ""
-    if snap["etapa"]:
-        cnt_txt = f" ({snap['etapa_feitos']}/{snap['etapa_total']})" if snap["etapa_total"] > 0 else ""
-        if snap["etapa_num"] > 0 and snap["etapa_total_etapas"] > 0:
-            etapa_lbl = f"Etapa {snap['etapa_num']}/{snap['etapa_total_etapas']}: {snap['etapa']}"
-        else:
-            etapa_lbl = f"Etapa: {snap['etapa']}"
-        etapa_txt = f" · {etapa_lbl}{cnt_txt}"
+    etapas_prog = snap.get("etapas_prog") or {}
+    partes_etapa = []
+    for k_ep, (f_ep, t_ep) in etapas_prog.items():
+        if t_ep <= 0:
+            continue
+        cor_ep = "#4ade80" if f_ep >= t_ep else "#e2e8f0"
+        partes_etapa.append(f"<span style='color:{cor_ep};'>{html.escape(k_ep)} ({f_ep}/{t_ep})</span>")
+    etapas_html = " · ".join(partes_etapa) if partes_etapa else html.escape(snap.get("etapa") or "")
 
-    with st.container(border=True):
-        st.markdown(
-            f"⏳ **{snap['titulo']}** — **{fmt_num(pct, 1)}%** "
-            f"(⏱️ decorrido: {_ProgressoLote._fmt_decorrido(elapsed)} · {eta_txt}{etapa_txt}) "
-            "· _Você já pode clicar e mexer nos ativos abaixo enquanto carrega_"
-        )
-        st.progress(frac)
-        feitos_novos = snap["feitos_itens"]
-        delta_novos = feitos_novos - st.session_state.get("_bg_rendered_itens", 0)
-        c_b1, c_b2, c_b3, _ = st.columns([1.0, 1.0, 1.8, 2.2])
-        with c_b1:
-            if st.button("⏸️ Pausar", key=f"bg_pause_{job_f.job_id}", use_container_width=True):
-                job_f.stop()
-                st.session_state["bg_estado"] = "pausado"
-                st.session_state["bg_paused_sig"] = job_f.sig
+    tit_html = (
+        "🏆 Calculando <span style='color:#38bdf8;'>Ranking</span> "
+        "<span style='font-size:15px; font-weight:500; color:rgba(226,232,240,0.82);'>(técnicos e notícias)</span>"
+        if snap.get("eh_ranking")
+        else "📊 Carregando <span style='color:#38bdf8;'>Cotações</span> "
+        "<span style='font-size:15px; font-weight:500; color:rgba(226,232,240,0.82);'>e dividendos</span>"
+    )
+    n_alvo_bg = int(snap.get("n_alvo") or 0)
+
+    st.markdown(
+        "<style>"
+        ".bg-card-wrap{background:linear-gradient(145deg,rgba(11,22,42,0.96) 0%,rgba(7,12,24,0.98) 100%)!important;"
+        "border:1px solid rgba(56,189,248,0.45)!important;border-radius:14px!important;padding:16px 18px!important;"
+        "margin-bottom:12px!important;box-shadow:0 0 24px rgba(37,99,235,0.18),inset 0 1px 0 rgba(255,255,255,0.06)!important;display:flex;flex-direction:column;gap:11px;}"
+        ".bg-card-btn button{background:rgba(15,23,42,0.78)!important;border:1px solid rgba(148,163,184,0.28)!important;"
+        "border-radius:10px!important;color:#f1f5f9!important;font-weight:600!important;min-height:40px!important;"
+        "transition:all 0.15s ease!important;}"
+        ".bg-card-btn button:hover:not(:disabled){background:rgba(30,58,138,0.36)!important;border-color:rgba(56,189,248,0.65)!important;color:#ffffff!important;}"
+        ".bg-card-btn button:disabled{opacity:0.45!important;cursor:not-allowed!important;}"
+        "</style>"
+        "<div class='bg-card-wrap'>"
+        "<div style='display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;'>"
+        f"<div style='font-size:19px;font-weight:800;color:#f8fafc;line-height:1.2;display:flex;align-items:center;gap:8px;flex-wrap:wrap;'>{tit_html}</div>"
+        "<span style='display:inline-flex;align-items:center;gap:7px;padding:5px 13px;border-radius:999px;"
+        "background:rgba(37,99,235,0.18);border:1px solid rgba(59,130,246,0.45);color:#93c5fd;font-size:12.5px;font-weight:600;white-space:nowrap;'>"
+        "<span style='width:8px;height:8px;border-radius:50%;background:#38bdf8;box-shadow:0 0 8px #38bdf8;display:inline-block;'></span>"
+        "Em andamento...</span>"
+        "</div>"
+        "<div style='display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:13.5px;color:rgba(226,232,240,0.86);'>"
+        f"<span>📊 para <strong style='color:#f8fafc;'>{n_alvo_bg}</strong> ativo(s)</span>"
+        "<span style='color:rgba(148,163,184,0.32);'>|</span>"
+        f"<span>🎯 <strong style='color:#f8fafc;'>{fmt_num(pct, 2)}%</strong></span>"
+        "<span style='color:rgba(148,163,184,0.32);'>|</span>"
+        f"<span>⏱️ decorrido: <strong style='color:#f8fafc;'>{_ProgressoLote._fmt_decorrido(elapsed)}</strong></span>"
+        "<span style='color:rgba(148,163,184,0.32);'>|</span>"
+        f"<span>⏳ <strong style='color:#f8fafc;'>{html.escape(eta_txt)}</strong></span>"
+        + (f"<span style='color:rgba(148,163,184,0.32);'>|</span><span>🧩 {etapas_html}</span>" if etapas_html else "")
+        + "</div>"
+        "<div style='width:100%;height:10px;border-radius:999px;background:rgba(148,163,184,0.16);overflow:hidden;'>"
+        f"<div style='width:{pct:.2f}%;height:100%;border-radius:999px;background:linear-gradient(90deg,#0284c7 0%,#38bdf8 100%);"
+        "box-shadow:0 0 12px rgba(56,189,248,0.55);transition:width 0.35s ease;'></div>"
+        "</div>"
+        "<div style='background:rgba(255,255,255,0.035);border:1px solid rgba(148,163,184,0.16);border-radius:10px;"
+        "padding:9px 14px;display:flex;align-items:center;gap:10px;'>"
+        "<span style='width:20px;height:20px;border-radius:50%;background:rgba(56,189,248,0.22);border:1px solid rgba(56,189,248,0.55);"
+        "color:#38bdf8;font-size:12px;font-weight:800;font-style:italic;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;'>i</span>"
+        "<span style='font-size:13px;font-style:italic;color:rgba(226,232,240,0.88);'>Você já pode clicar e mexer nos ativos abaixo enquanto carrega</span>"
+        "</div>"
+        "</div>",
+        unsafe_allow_html=True,
+    )
+    feitos_novos = snap["feitos_itens"]
+    delta_novos = feitos_novos - st.session_state.get("_bg_rendered_itens", 0)
+    c_b1, c_b2, c_b3 = st.columns(3, gap="small")
+    with c_b1:
+        st.markdown("<span class='bg-card-btn'></span>", unsafe_allow_html=True)
+        if st.button("⏸️ Pausar", key=f"bg_pause_{job_f.job_id}", use_container_width=True):
+            job_f.stop()
+            st.session_state["bg_estado"] = "pausado"
+            st.session_state["bg_paused_sig"] = job_f.sig
+            st.rerun(scope="app")
+    with c_b2:
+        st.markdown("<span class='bg-card-btn'></span>", unsafe_allow_html=True)
+        if st.button("⏹️ Parar", key=f"bg_stop_{job_f.job_id}", use_container_width=True):
+            job_f.stop()
+            st.session_state["bg_estado"] = "parado"
+            st.session_state["bg_paused_sig"] = job_f.sig
+            st.session_state["bg_aviso_parado_oculto"] = False
+            if st.session_state.get("rankear_tickers"):
+                _sem_nw_stop = st.session_state.get("rankear_sem_news_tickers", set())
+                st.session_state["rankear_tickers"] = {
+                    t for t in st.session_state["rankear_tickers"]
+                    if _CACHE_YF.get(t) is not _CACHE_MISS
+                    and (_CACHE_NEWS.get(t) is not _CACHE_MISS or t in _sem_nw_stop)
+                }
+                _exp_rk_s = salvar_rankear_persistido(
+                    st.session_state["rankear_tickers"],
+                    _sem_nw_stop,
+                    renovar_ttl=False,
+                )
+                st.session_state["_rankear_expira_em"] = _exp_rk_s
+                if not st.session_state["rankear_tickers"]:
+                    st.session_state["_rank_persist_cleared_nonce"] = str(time.time_ns())
+            st.rerun(scope="app")
+    with c_b3:
+        st.markdown("<span class='bg-card-btn'></span>", unsafe_allow_html=True)
+        if delta_novos > 0:
+            if st.button(f"🔄 Aplicar já carregados (+{delta_novos})", key=f"bg_sync_{job_f.job_id}", use_container_width=True):
+                st.session_state["_bg_rendered_itens"] = feitos_novos
                 st.rerun(scope="app")
-        with c_b2:
-            if st.button("⏹️ Parar", key=f"bg_stop_{job_f.job_id}", use_container_width=True):
-                job_f.stop()
-                st.session_state["bg_estado"] = "parado"
-                st.session_state["bg_paused_sig"] = job_f.sig
-                st.session_state["bg_aviso_parado_oculto"] = False
-                if st.session_state.get("rankear_tickers"):
-                    _sem_nw_stop = st.session_state.get("rankear_sem_news_tickers", set())
-                    st.session_state["rankear_tickers"] = {
-                        t for t in st.session_state["rankear_tickers"]
-                        if _CACHE_YF.get(t) is not _CACHE_MISS
-                        and (_CACHE_NEWS.get(t) is not _CACHE_MISS or t in _sem_nw_stop)
-                    }
-                    _exp_rk_s = salvar_rankear_persistido(
-                        st.session_state["rankear_tickers"],
-                        _sem_nw_stop,
-                        renovar_ttl=False,
-                    )
-                    st.session_state["_rankear_expira_em"] = _exp_rk_s
-                    if not st.session_state["rankear_tickers"]:
-                        st.session_state["_rank_persist_cleared_nonce"] = str(time.time_ns())
-                st.rerun(scope="app")
-        with c_b3:
-            if delta_novos > 0:
-                if st.button(f"🔄 Aplicar já carregados (+{delta_novos})", key=f"bg_sync_{job_f.job_id}", use_container_width=True):
-                    st.session_state["_bg_rendered_itens"] = feitos_novos
-                    st.rerun(scope="app")
+        else:
+            st.button("🔄 Aplicar já carregados (0)", key=f"bg_sync_wait_{job_f.job_id}", use_container_width=True, disabled=True)
 
 
 BESST_SETORES = {

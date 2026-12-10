@@ -32,11 +32,11 @@ def calcular_bazin(dpa: float | None, yield_exigido: float = 0.065) -> float | N
 
 
 def calcular_yield_exigido_bazin_dinamico(selic_aa: float | None) -> float:
-    """Yield exigido para Bazin Dinâmico entre 6,0% e 7,5% (NTN-B 10a estimada + 1,0%)."""
+    """Yield exigido para Bazin Dinâmico entre 8,0% e 10,5% alinhado ao custo de capital."""
     if selic_aa and float(selic_aa) > 0:
         ntnb_est = 0.045 + max(0.0, (float(selic_aa) - 10.0) * 0.004)
-        return max(0.060, min(0.075, ntnb_est + 0.010))
-    return 0.065
+        return max(0.080, min(0.105, ntnb_est + 0.030))
+    return 0.090
 
 
 def calcular_gordon_pvp(vpa: float | None, roe: float | None) -> float | None:

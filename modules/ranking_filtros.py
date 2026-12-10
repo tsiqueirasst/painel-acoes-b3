@@ -929,3 +929,341 @@ def _calc_val_e_rent_lp(s: dict, al: dict, vr: dict) -> dict:
         "pts_val_lp": pts_val_lp,
         "pts_rent_lp": pts_rent_lp,
     }
+
+
+def _calc_saude_e_trava_lp(s: dict, al: dict, vr: dict, val_r: dict) -> dict:
+    trilha = s["trilha"]
+    eh_banco_seg = s["eh_banco_seg"]
+    eh_utilities = s["eh_utilities"]
+    eh_ciclica = s["eh_ciclica"]
+    eh_real_estate = s["eh_real_estate"]
+    eh_transmissora = s["eh_transmissora"]
+    eh_properties_shopping = s["eh_properties_shopping"]
+    lpa, vpa, roe, roic = s["lpa"], s["vpa"], s["roe"], s["roic"]
+    marg_liq = s["marg_liq"]
+    marg_ebit = s["marg_ebit"]
+    liq_corr = s["liq_corr"]
+    div_brut_patrim = s["div_brut_patrim"]
+    div_liq_fco = s["div_liq_fco"]
+    cresc_rec_5a, cresc_lucro_5a = s["cresc_rec_5a"], s["cresc_lucro_5a"]
+    fcf_yield = s["fcf_yield"]
+    dy_12m, dpa_12m_v, anos_divs_consec = s["dy_12m"], s["dpa_12m_v"], s["anos_divs_consec"]
+    news_tem_rj = s["news_tem_rj"]
+
+    div_liq_efetiva = al["div_liq_efetiva"]
+    div_liq_para_trava = al["div_liq_para_trava"]
+    ebitda_distorcido = al["ebitda_distorcido"]
+    alav_dpl_critica = al["alav_dpl_critica"]
+
+    prej_conflito = vr["prej_conflito"]
+    ebitda_inconsistente = vr["ebitda_inconsistente"]
+    dispersao = vr["dispersao"]
+    split_susp = vr["split_susp"]
+    alertas_graves = vr["alertas_graves"]
+
+    if eh_banco_seg:
+        pts_prov = _concava(float(anos_divs_consec), 6.5, 9.0) if anos_divs_consec > 0 else 0.0
+        cresc_b = cresc_rec_5a if cresc_lucro_5a is not None else None
+        pts_cresc = _concava(max(0.0, cresc_b + 5.0), 16.0, 9.0) if cresc_b is not None else 3.5
+        if lpa is None:
+            pts_solv = 4.5
+        elif lpa <= 0.0 or (roe is not None and roe <= 0.0):
+            pts_solv = 0.0
+        elif dpa_12m_v <= 0.0:
+            pts_solv = 3.5
+        else:
+            payout_b = dpa_12m_v / float(lpa)
+            if 0.20 <= payout_b <= 0.90:
+                pts_solv = 9.0
+            elif payout_b < 0.20:
+                pts_solv = 6.3
+            elif payout_b <= 1.10:
+                pts_solv = 4.5
+            else:
+                pts_solv = 1.8
+        f_roe_b = max(0.40, min(1.0, float(roe) / 21.0)) if roe is not None else 0.70
+        pts_saude_lp = min(27.0, ((pts_prov * 0.70 + pts_solv * 0.85) * f_roe_b) + pts_cresc)
+    elif eh_utilities:
+        dl_s = None if (ebitda_distorcido or ebitda_inconsistente) else div_liq_efetiva
+        if dl_s is not None:
+            pts_divida = 12.6 if dl_s <= 1.8 else (12.6 - ((dl_s - 1.8) / 1.7) * 4.5 if dl_s <= 3.5 else (max(0.0, 8.1 - ((dl_s - 3.5) / 1.0) * 8.1)))
+        elif div_brut_patrim is not None:
+            pts_divida = 6.9 if div_brut_patrim <= 1.2 else (4.5 if div_brut_patrim <= 3.0 else max(0.0, 4.5 - (div_brut_patrim - 3.0) * 2.2))
+        else:
+            pts_divida = 6.0
+        pts_liq = _concava(max(0.0, liq_corr - 0.5), 0.9, 3.6) if liq_corr is not None else 1.8
+        pts_marg_estab = 0.0
+        if marg_ebit is not None and marg_ebit > 0.0:
+            pts_marg_estab = _concava(marg_ebit, 22.0, 6.3)
+        elif roic is not None and roic >= 9.0:
+            pts_marg_estab = 4.8
+        pts_cresc_u = _concava(max(0.0, cresc_rec_5a + 5.0), 16.0, 4.5) if cresc_rec_5a is not None else 2.2
+        pts_saude_lp = min(27.0, pts_divida + pts_liq + pts_marg_estab + pts_cresc_u)
+        if dl_s is None:
+            pts_saude_lp = min(pts_saude_lp, 20.5)
+    elif eh_ciclica:
+        dl_s = None if (ebitda_distorcido or ebitda_inconsistente) else div_liq_efetiva
+        if dl_s is not None:
+            pts_divida = 14.4 if dl_s <= 0.8 else (14.4 - ((dl_s - 0.8) / 1.7) * 5.4 if dl_s <= 2.5 else max(0.0, 9.0 - ((dl_s - 2.5) / 1.5) * 9.0))
+        elif div_brut_patrim is not None:
+            pts_divida = 7.6 if div_brut_patrim <= 0.6 else max(0.0, 7.6 - ((div_brut_patrim - 0.6) / 2.4) * 7.6)
+        else:
+            pts_divida = 5.4
+        if fcf_yield is not None:
+            pts_fcf_c = max(0.0, min(9.0, 2.0 + _concava(max(0.0, fcf_yield), 8.5, 7.0)))
+        elif roic is not None and roic > 0:
+            pts_fcf_c = min(4.5, _concava(roic, 16.0, 3.6) + (0.9 if dy_12m >= 5.0 else 0.0))
+        else:
+            pts_fcf_c = 2.7
+        pts_liq = _concava(max(0.0, liq_corr - 0.4), 0.9, 3.6) if liq_corr is not None else 1.8
+        pts_saude_lp = min(27.0, pts_divida + pts_fcf_c + pts_liq)
+        if dl_s is None:
+            pts_saude_lp = min(pts_saude_lp, 20.5)
+    elif eh_real_estate:
+        dl_s = None if (ebitda_distorcido or ebitda_inconsistente) else div_liq_efetiva
+        if eh_properties_shopping:
+            if dl_s is not None:
+                pts_div_re = 13.5 if dl_s <= 2.2 else (13.5 - ((dl_s - 2.2) / 2.0) * 5.5 if dl_s <= 4.2 else max(0.0, 8.0 - (dl_s - 4.2) * 4.0))
+            elif div_brut_patrim is not None:
+                pts_div_re = 7.4 if div_brut_patrim <= 0.8 else max(0.0, 7.4 - (div_brut_patrim - 0.8) * 3.5)
+            else:
+                pts_div_re = 6.0
+        else:
+            if div_brut_patrim is not None:
+                pts_div_re = 13.5 if div_brut_patrim <= 0.3 else (13.5 - ((div_brut_patrim - 0.3) / 1.2) * 6.3 if div_brut_patrim <= 1.5 else max(0.0, 7.2 - (div_brut_patrim - 1.5) * 7.2))
+            else:
+                pts_div_re = 6.7
+            if dl_s is not None and dl_s > 2.5:
+                pts_div_re = max(0.0, pts_div_re - min(7.2, (dl_s - 2.5) * 1.8))
+        pts_liq_re = _concava(max(0.0, liq_corr - 0.6), 1.3, 7.2) if liq_corr is not None else 3.6
+        pts_giro_re = _concava(max(0.0, cresc_rec_5a + 5.0), 18.0, 6.3) if cresc_rec_5a is not None else 3.1
+        pts_saude_lp = min(27.0, pts_div_re + pts_liq_re + pts_giro_re)
+        if dl_s is None:
+            pts_saude_lp = min(pts_saude_lp, 21.0)
+    else:
+        dl_s = None if (ebitda_distorcido or ebitda_inconsistente) else div_liq_efetiva
+        if dl_s is not None:
+            pts_divida = 10.8 if dl_s <= 0.8 else (10.8 - ((dl_s - 0.8) / 2.2) * 6.3 if dl_s <= 3.0 else max(0.0, 4.5 - ((dl_s - 3.0) / 1.5) * 4.5))
+        elif div_brut_patrim is not None:
+            pts_divida = 6.5 if div_brut_patrim <= 0.4 else max(0.0, 6.5 - ((div_brut_patrim - 0.4) / 2.6) * 6.5)
+        else:
+            pts_divida = 4.5
+        pts_liq = _concava(max(0.0, liq_corr - 0.6), 1.1, 7.2) if liq_corr is not None else 3.6
+        pts_cresc = _concava(max(0.0, cresc_rec_5a + 5.0), 18.0, 9.0) if cresc_rec_5a is not None else 3.6
+        pts_saude_lp = min(27.0, pts_divida + pts_liq + pts_cresc)
+        if dl_s is None:
+            pts_saude_lp = min(pts_saude_lp, 20.5)
+
+    pts_news_lp = 0.0
+    score_lp_bruto = val_r["pts_val_lp"] + val_r["pts_rent_lp"] + pts_saude_lp
+
+    armadilha_motivos = []
+    if (not eh_banco_seg) and (not prej_conflito) and ((marg_liq is not None and marg_liq < 0) or (lpa is not None and lpa <= 0)):
+        armadilha_motivos.append("prejuízo operacional (Margem Líq. / LPA ≤ 0)")
+    if vpa is not None and float(vpa) <= 0:
+        armadilha_motivos.append("patrimônio líquido negativo (VPA ≤ 0)")
+    if roe is not None and roe <= 0:
+        armadilha_motivos.append(f"destruição de capital (ROE {fmt_num(roe, 1)}%)")
+    eh_ifrs16_saudavel = bool(
+        trilha == "GERAL_VAREJO_TECH_IND"
+        and div_liq_para_trava is not None
+        and 4.5 < div_liq_para_trava <= 7.0
+        and roe is not None and float(roe) >= 10.0
+        and (marg_liq is None or float(marg_liq) >= 4.0)
+        and (liq_corr is None or float(liq_corr) >= 1.0)
+        and div_brut_patrim is not None and float(div_brut_patrim) <= 2.2
+    )
+    alav_ebitda_critica = bool(
+        (not ebitda_distorcido)
+        and (not ebitda_inconsistente)
+        and div_liq_para_trava is not None
+        and div_liq_para_trava > 4.5
+        and trilha in ("CONCESSOES_UTILITIES", "GERAL_VAREJO_TECH_IND", "COMMODITIES_CICLICAS")
+        and not (eh_transmissora and div_liq_fco is not None and div_liq_fco <= 4.5)
+        and not eh_ifrs16_saudavel
+    )
+    if alav_ebitda_critica:
+        armadilha_motivos.append(f"alavancagem perigosa (Dív.Líq/EBITDA {fmt_num(div_liq_para_trava)}x > 4,5x)")
+    if eh_real_estate and (not ebitda_distorcido) and (not ebitda_inconsistente) and div_liq_para_trava is not None and ((div_liq_para_trava > 6.5 and (roe is None or roe < 8.0)) or div_liq_para_trava > 15.0):
+        armadilha_motivos.append(f"alavancagem perigosa (Dív.Líq/EBITDA {fmt_num(div_liq_para_trava)}x)")
+    if alav_dpl_critica:
+        armadilha_motivos.append(f"alavancagem perigosa (Dív/PL {fmt_num(div_brut_patrim)}x > 3,0x)")
+    if news_tem_rj:
+        armadilha_motivos.append("risco de falência / recuperação judicial")
+
+    eh_value_trap = len(armadilha_motivos) > 0
+    lp_soma_raw = score_lp_bruto
+    teto_lp_instavel = None
+    if dispersao > 4.5 and score_lp_bruto > 80.0:
+        teto_lp_instavel = _interp(dispersao, ((4.5, score_lp_bruto), (5.5, 80.0)))
+    if split_susp:
+        teto_lp_instavel = 45.0 if teto_lp_instavel is None else min(teto_lp_instavel, 45.0)
+    if len(alertas_graves) >= 2:
+        teto_lp_instavel = 70.0 if teto_lp_instavel is None else min(teto_lp_instavel, 70.0)
+    if (not eh_banco_seg) and (not eh_properties_shopping) and roic is not None and float(roic) <= 0.0:
+        teto_lp_instavel = 68.0 if teto_lp_instavel is None else min(teto_lp_instavel, 68.0)
+    if roe is not None and 0.0 < float(roe) < 5.0 and not val_r["isenta_ciclica_vale"]:
+        teto_lp_instavel = 62.0 if teto_lp_instavel is None else min(teto_lp_instavel, 62.0)
+    if teto_lp_instavel is not None and score_lp_bruto > teto_lp_instavel - 8.0:
+        score_lp_bruto = _teto_suave(score_lp_bruto, teto_lp_instavel, faixa=8.0, topo_in=100.0)
+    lp_pos_teto = min(score_lp_bruto, 50.0) if eh_value_trap else min(100.0, score_lp_bruto)
+    fator_alerta = 1.0 if not alertas_graves else (0.92 if len(alertas_graves) == 1 else 0.85)
+    score_lp = round(lp_pos_teto * fator_alerta, 1)
+
+    return {
+        "pts_saude_lp": pts_saude_lp,
+        "pts_news_lp": pts_news_lp,
+        "armadilha_motivos": armadilha_motivos,
+        "alav_ebitda_critica": alav_ebitda_critica,
+        "eh_value_trap": eh_value_trap,
+        "lp_soma_raw": lp_soma_raw,
+        "teto_lp_instavel": teto_lp_instavel,
+        "lp_pos_teto": lp_pos_teto,
+        "fator_alerta": fator_alerta,
+        "score_lp": score_lp,
+    }
+
+
+def _calc_cp_tecnico(d: dict, s: dict) -> dict:
+    cot = s["cot"]
+    mm20, mm50, mm200 = s["mm20"], s["mm50"], s["mm200"]
+    mm20_incl_pos = s["mm20_incl_pos"]
+    dist_mm20_pct, dist_mm50_pct, dist_mm200_pct = s["dist_mm20_pct"], s["dist_mm50_pct"], s["dist_mm200_pct"]
+    ifr_14 = s["ifr_14"]
+    razao_volume = s["razao_volume"]
+    ret_5d_pct, var_dia_pct = s["ret_5d_pct"], s["var_dia_pct"]
+    forca_rel_ibov = s["forca_rel_ibov"]
+    news_score = s["news_score"]
+
+    if mm20 is None and mm50 is None and mm200 is None:
+        pts_medias = 0.0
+    else:
+        if dist_mm200_pct is None:
+            pts_mm200 = 3.3
+        else:
+            pts_mm200 = _interp(dist_mm200_pct, ((-12.0, 0.0), (-8.0, 3.2), (-3.0, 6.2), (1.0, 10.0), (15.0, 10.0), (30.0, 2.5)))
+
+        d50_calc = dist_mm50_pct if dist_mm50_pct is not None else (((cot / mm50) - 1.0) * 100.0 if (mm50 is not None and mm50 > 0 and cot > 0) else None)
+        if d50_calc is None:
+            pts_mm50_al = 3.7
+        else:
+            pts_mm50_al = _interp(d50_calc, ((-6.0, 1.8), (-2.0, 7.5), (8.0, 7.5), (19.25, 1.8)))
+
+        if dist_mm20_pct is None:
+            pts_mm20_tac = 3.7
+        else:
+            pts_mm20_tac = _interp(dist_mm20_pct, ((-5.5, 0.0), (-4.5, 3.75), (-3.0, 3.75), (-2.0, 7.5), (3.5, 7.5), (4.5, 3.75), (6.0, 3.75), (7.0, 0.0)))
+            if mm20_incl_pos is False:
+                pts_mm20_tac = min(3.75, pts_mm20_tac)
+
+        pts_estrut = 0.0
+        if mm20 is not None and mm50 is not None and mm200 is not None and mm20 > 0 and mm50 > 0 and mm200 > 0:
+            if mm20 > mm50 and mm50 > mm200:
+                pts_estrut = 5.0
+            elif mm20 > mm50:
+                pts_estrut = 2.5
+
+        pts_medias = min(30.0, pts_mm200 + pts_mm50_al + pts_mm20_tac + pts_estrut)
+
+    rompimento_mm20_forte = bool(
+        mm20 is not None and mm20 > 0 and cot > mm20 and mm20_incl_pos
+        and razao_volume is not None and float(razao_volume) >= 1.5
+        and ret_5d_pct is not None and float(ret_5d_pct) >= 3.0
+    )
+    trava_ifr_mm200 = False
+    teto_ifr_aplicado = 25.0
+    if ifr_14 is not None:
+        pts_ifr = _interp(ifr_14, (
+            (18.5, 11.5), (30.0, 18.8), (38.0, 23.8), (44.0, 25.0), (50.0, 23.8),
+            (68.0, 7.6), (72.0, 3.8), (85.0, 0.0),
+        ))
+        if mm200 is not None and mm200 > 0 and cot > 0 and cot < (mm200 * 0.95):
+            ratio_m200 = cot / mm200
+            if mm50 is not None and mm50 > 0 and cot < mm50:
+                ratio_m200 = min(ratio_m200, (cot / mm50) + 0.04)
+            teto_ifr_raw = 10.0 if ratio_m200 <= 0.85 else (10.0 + ((ratio_m200 - 0.85) / 0.10) * 15.0)
+            if rompimento_mm20_forte:
+                teto_ifr_raw = max(teto_ifr_raw, 16.0)
+            if pts_ifr > teto_ifr_raw:
+                pts_ifr = teto_ifr_raw
+                teto_ifr_aplicado = min(teto_ifr_aplicado, teto_ifr_raw)
+            if ratio_m200 < 0.90 and not rompimento_mm20_forte:
+                trava_ifr_mm200 = True
+        if ret_5d_pct is not None and float(ret_5d_pct) < -3.0 and mm20 is not None and mm20 > 0 and cot > 0 and cot < mm20:
+            pts_ifr *= 0.60
+    else:
+        pts_ifr = 0.0
+
+    tits_news_txt = " ".join(_norm_txt(str(nt.get("titulo") or "")) for nt in (d.get("noticias_itens") or [])[:10])
+    tem_follow_on_news = bool(re.search(r"follow-on|oferta (?:publica|subsequente)|block trade", tits_news_txt))
+
+    trava_vol_dist = False
+    intensidade_dist = 0.0
+    if razao_volume is not None and ret_5d_pct is not None and ifr_14 is not None:
+        sinais = [0.0]
+        if ret_5d_pct is not None:
+            sinais.append(_interp(razao_volume, ((1.1, 0.0), (1.3, 1.0))) * _interp(-ret_5d_pct, ((1.0, 0.0), (3.0, 1.0))))
+        if mm20 is not None and mm20 > 0 and cot > 0:
+            abaixo_mm20 = (1.0 - cot / mm20) * 100.0
+            if var_dia_pct is not None:
+                sinais.append(_interp(-var_dia_pct, ((1.5, 0.0), (2.5, 1.0))) * _interp(abaixo_mm20, ((0.0, 0.0), (1.0, 1.0))))
+            sinais.append(_interp(abaixo_mm20, ((2.0, 0.0), (4.0, 1.0))) * _interp(-news_score, ((0.0, 0.0), (1.0, 1.0))))
+        intensidade_dist = max(sinais)
+        trava_vol_dist = intensidade_dist >= 0.5
+
+        topo_vol = 15.0 if ret_5d_pct is None else _interp(ret_5d_pct, ((-1.0, 9.0), (0.5, 15.0)))
+        pts_vol = _interp(razao_volume, ((0.33, 3.0), (1.1, 10.1), (1.3, topo_vol)))
+        if razao_volume >= 2.0 and tem_follow_on_news:
+            pts_vol = min(pts_vol, 7.5)
+        pts_vol = pts_vol * (1.0 - intensidade_dist) + 3.0 * intensidade_dist
+    else:
+        pts_vol = 0.0
+    if intensidade_dist > 0.0 and pts_ifr > 12.0:
+        pts_ifr = 12.0 + (pts_ifr - 12.0) * (1.0 - 0.35 * intensidade_dist)
+
+    if forca_rel_ibov is not None:
+        rs_v = float(forca_rel_ibov)
+        if rs_v <= -10.0:
+            pts_ibov = 1.5
+        elif rs_v < 0.0:
+            pts_ibov = 1.5 + ((rs_v + 10.0) / 10.0) * 6.0
+        elif rs_v <= 8.0:
+            pts_ibov = 7.5 + (rs_v / 8.0) * 7.5
+        elif rs_v <= 18.0:
+            pts_ibov = 15.0
+        else:
+            pts_ibov = max(10.5, 15.0 - (rs_v - 18.0) * 0.45)
+    else:
+        pts_ibov = 0.0
+
+    abaixo_mm50 = bool(mm50 is not None and mm50 > 0 and cot > 0 and cot < mm50)
+    abaixo_mm200 = bool(mm200 is not None and mm200 > 0 and cot > 0 and cot < mm200)
+    queda_5d = bool(ret_5d_pct is not None and float(ret_5d_pct) <= -3.0)
+    trava_momento_cp = False
+    if abaixo_mm50 or queda_5d:
+        teto_m_ifr = 18.0 if rompimento_mm20_forte else 12.0
+        if pts_ifr > teto_m_ifr:
+            pts_ifr = teto_m_ifr
+            teto_ifr_aplicado = min(teto_ifr_aplicado, teto_m_ifr)
+            trava_momento_cp = True
+    if abaixo_mm200:
+        teto_200_med = 20.0 if rompimento_mm20_forte else 15.0
+        teto_200_ifr = 16.0 if rompimento_mm20_forte else 12.0
+        if pts_medias > teto_200_med:
+            pts_medias = teto_200_med
+            trava_momento_cp = True
+        if pts_ifr > teto_200_ifr:
+            pts_ifr = teto_200_ifr
+            teto_ifr_aplicado = min(teto_ifr_aplicado, teto_200_ifr)
+            trava_momento_cp = True
+
+    return {
+        "pts_medias": pts_medias,
+        "pts_ifr": pts_ifr,
+        "pts_vol": pts_vol,
+        "pts_ibov": pts_ibov,
+        "trava_ifr_mm200": trava_ifr_mm200,
+        "teto_ifr_aplicado": teto_ifr_aplicado,
+        "trava_vol_dist": trava_vol_dist,
+        "trava_momento_cp": trava_momento_cp,
+    }

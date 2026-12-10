@@ -112,6 +112,7 @@ from modules.charts import (
 )
 
 st.set_page_config(page_title="Painel Valuation B3", page_icon="📈", layout="wide")
+st.session_state["_run_t0"] = time.time()  # início desta execução (usado para validar o "abrir ranking")
 from modules.data_fetcher import (
     BRT,
     HEADERS,
@@ -20479,7 +20480,13 @@ with tab1:
 
         def _marcar_ranking_ativo():
             st.session_state["_scroll_to_ranking"] = True
-            st.session_state["_rank_expanded_once"] = True
+            st.session_state["_rank_expanded_once"] = time.time()
+
+        def _marcar_qtd_ranking():
+            # O "Exibir" é ajustado pelo próprio app quando o total do ranking muda; esse valor não é ação do usuário.
+            if st.session_state.get("qtd_ranking_input") == st.session_state.get("_last_total_rank_rk"):
+                return
+            _marcar_ranking_ativo()
 
         def _sync_ver_rank():
             val = list(st.session_state["tab1_filtro_ver_rank"])
@@ -21102,7 +21109,9 @@ with tab1:
             if total_rank_sem_ver > 0
             else "🏆 Ranking de Atratividade (sob demanda) — clique para minimizar/maximizar"
         )
-        _rk_exp_default = st.session_state.pop("_rank_expanded_once", False)
+        # Só abre se o pedido veio desta execução; um pedido antigo (execução interrompida) é descartado.
+        _ts_rk_exp = st.session_state.pop("_rank_expanded_once", None)
+        _rk_exp_default = bool(_ts_rk_exp) and float(_ts_rk_exp) >= float(st.session_state.get("_run_t0", 0.0)) - 3.0
         st.markdown("<div id='ranking-atratividade-anchor'></div>", unsafe_allow_html=True)
         with st.expander(tit_rank_exp, expanded=_rk_exp_default):
             with st.container(border=True):
@@ -21138,6 +21147,7 @@ with tab1:
                                 st.session_state["tab1_modo_score_rank"] = lbl_full_mrk
                                 st.query_params["modo"] = lbl_full_mrk
                                 _marcar_ranking_ativo()
+                                st.session_state["_rank_expanded_once"] = float("inf")
                                 st.rerun()
 
                 st.markdown("<div style='margin:2px 0; border-top:1px solid rgba(128,128,128,0.22);'></div>", unsafe_allow_html=True)
@@ -21175,7 +21185,7 @@ with tab1:
                         max_value=max(1, total_rank),
                         step=10,
                         key="qtd_ranking_input",
-                        on_change=_marcar_ranking_ativo,
+                        on_change=_marcar_qtd_ranking,
                     )
 
                 opcoes_rank_busca = []

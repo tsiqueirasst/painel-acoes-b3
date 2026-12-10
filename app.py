@@ -2822,28 +2822,114 @@ _I10_PARSE_SEM = threading.BoundedSemaphore(3)  # download em paralelo; parsing 
 _I10_LIXO_RE = re.compile(r"<(script|style|svg|noscript|template)\b[^>]*>.*?</\1\s*>|<!--.*?-->", re.S | re.I)
 
 
-def _fetch_investidor10(ticker: str) -> tuple[str, dict]:
+def _fetch_statusinvest_fallback(ticker: str) -> dict:
+    """Fallback secundário via StatusInvest quando o Investidor10 falhar ou sofrer bloqueio."""
     soup = None
     try:
-        url = f"https://investidor10.com.br/acoes/{ticker.lower()}/"
-        i10_headers = {
+        url = f"https://statusinvest.com.br/acoes/{ticker.lower()}"
+        si_headers = {
             **HEADERS,
-            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
             "Accept-Language": "pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7",
-            "Referer": "https://investidor10.com.br/",
+            "Referer": "https://statusinvest.com.br/",
+            "Sec-Ch-Ua": '"Chromium";v="124", "Google Chrome";v="124", "Not-A.Brand";v="99"',
+            "Sec-Ch-Ua-Mobile": "?0",
+            "Sec-Ch-Ua-Platform": '"Windows"',
+            "Sec-Fetch-Dest": "document",
+            "Sec-Fetch-Mode": "navigate",
+            "Sec-Fetch-Site": "same-origin",
+            "Upgrade-Insecure-Requests": "1",
         }
-        with _get_http_session().get(url, headers=i10_headers, timeout=(4, 10)) as resp:
+        with _get_http_session().get(url, headers=si_headers, timeout=(4, 9)) as resp:
             if resp.status_code != 200 or f"/{ticker.lower()}" not in resp.url.lower():
-                return ticker, {}
+                return {}
             html_txt = resp.text
         if "cf-browser-verification" in html_txt or "Just a moment" in html_txt[:1500]:
-            return ticker, {}
-
-        html_txt = _I10_LIXO_RE.sub("", html_txt)  # scripts/estilos/svg são a maior parte do peso da página
+            return {}
+        html_txt = _I10_LIXO_RE.sub("", html_txt)
+        mapa_si = {
+            "p/l": "pl_i10", "p/vp": "pvp_i10", "lpa": "lpa_i10", "vpa": "vpa_i10",
+            "roe": "roe_i10", "roic": "roic_i10", "d.y": "dy_i10", "dy": "dy_i10",
+            "dividend yield": "dy_i10", "marg. liquida": "marg_liq_i10", "margem liquida": "marg_liq_i10",
+            "marg. ebit": "marg_ebit_i10", "margem ebit": "marg_ebit_i10",
+            "marg. bruta": "marg_bruta_i10", "margem bruta": "marg_bruta_i10",
+            "ev/ebitda": "ev_ebitda_i10", "ev / ebitda": "ev_ebitda_i10",
+            "ev/ebit": "ev_ebit_i10", "ev / ebit": "ev_ebit_i10",
+            "liq. corrente": "liq_corr_i10", "liquidez corrente": "liq_corr_i10",
+            "div. liquida/ebitda": "div_liq_ebitda_i10", "div. liq. / ebitda": "div_liq_ebitda_i10",
+            "div. liquida/pl": "div_liq_pl_i10", "div. liq. / pl": "div_liq_pl_i10",
+            "cagr receitas 5 anos": "cresc_rec_5a_i10", "cagr lucros 5 anos": "cresc_lucro_5a_i10",
+        }
         with _I10_PARSE_SEM:
-            return _parse_investidor10_html(ticker, html_txt)
+            soup = BeautifulSoup(html_txt, "lxml")
+            del html_txt
+            dados: dict[str, float] = {}
+            cot_box = soup.find("div", attrs={"title": re.compile(r"Valor atual do ativo", re.I)})
+            if cot_box:
+                st_v = cot_box.find("strong", class_="value")
+                vc = _parse_i10_num(st_v.get_text(" ", strip=True) if st_v else "")
+                if vc is not None and vc > 0:
+                    dados["cotacao_i10"] = vc
+            for box in soup.find_all("div", class_=re.compile(r"\b(?:info|item)\b")):
+                h_lbl = box.find(["h3", "span"], class_=re.compile(r"\btitle\b"))
+                v_el = box.find("strong", class_=re.compile(r"\bvalue\b"))
+                if not h_lbl or not v_el:
+                    continue
+                lbl_n = _norm_lbl_i10(h_lbl.get_text(" ", strip=True))
+                chave = mapa_si.get(lbl_n)
+                if not chave:
+                    continue
+                v_num = _parse_i10_num(v_el.get_text(" ", strip=True))
+                if v_num is not None:
+                    dados[chave] = v_num
+            return dados
     except Exception:
-        return ticker, {}
+        return {}
+    finally:
+        if soup is not None:
+            soup.decompose()
+
+
+def _fetch_investidor10(ticker: str) -> tuple[str, dict]:
+    i10_headers = {
+        **HEADERS,
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+        "Accept-Language": "pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7",
+        "Cache-Control": "no-cache",
+        "Pragma": "no-cache",
+        "Referer": "https://investidor10.com.br/",
+        "Sec-Ch-Ua": '"Chromium";v="124", "Google Chrome";v="124", "Not-A.Brand";v="99"',
+        "Sec-Ch-Ua-Mobile": "?0",
+        "Sec-Ch-Ua-Platform": '"Windows"',
+        "Sec-Fetch-Dest": "document",
+        "Sec-Fetch-Mode": "navigate",
+        "Sec-Fetch-Site": "same-origin",
+        "Sec-Fetch-User": "?1",
+        "Upgrade-Insecure-Requests": "1",
+    }
+    url = f"https://investidor10.com.br/acoes/{ticker.lower()}/"
+    for tent in range(2):
+        try:
+            with _get_http_session().get(url, headers=i10_headers, timeout=(4, 10)) as resp:
+                if resp.status_code in (429, 502, 503, 504) and tent == 0:
+                    time.sleep(0.6)
+                    continue
+                if resp.status_code != 200 or f"/{ticker.lower()}" not in resp.url.lower():
+                    break
+                html_txt = resp.text
+            if "cf-browser-verification" in html_txt or "Just a moment" in html_txt[:1500]:
+                break
+            html_txt = _I10_LIXO_RE.sub("", html_txt)  # scripts/estilos/svg são a maior parte do peso da página
+            with _I10_PARSE_SEM:
+                tk_out, dados_out = _parse_investidor10_html(ticker, html_txt)
+            if dados_out:
+                return tk_out, dados_out
+            break
+        except Exception:
+            if tent == 0:
+                time.sleep(0.4)
+    dados_fb = _fetch_statusinvest_fallback(ticker)
+    return ticker, dados_fb
 
 
 def _parse_investidor10_html(ticker: str, html_txt: str) -> tuple[str, dict]:
@@ -3033,7 +3119,7 @@ def buscar_investidor10_lote(tickers_tuple: tuple[str, ...], _v: int = 2, on_ste
 
         def _on_item_i10(res):
             tk, dados = res
-            _CACHE_I10.set(tk, dados)
+            _CACHE_I10.set(tk, dados, ttl=None if dados else TTL_FALHA_YAHOO)
             out[tk] = dados
             if on_step:
                 on_step()
@@ -4523,7 +4609,7 @@ def _fetch_yf(ticker: str) -> tuple[str, dict]:
         meses_dividendos: list[int] = []
 
         dist_max_52s_adj_pct = dist_max_52s_pct
-        if dist_max_52s_pct is not None and dist_max_52s_pct <= -25.0 and cot_yf:
+        if dist_max_52s_pct is not None and cot_yf:
             _calc_52_ok = False
             _adj_col_52 = (
                 "Adj Close" if (hist_1y is not None and "Adj Close" in hist_1y.columns)
@@ -4545,7 +4631,7 @@ def _fetch_yf(ticker: str) -> tuple[str, dict]:
                                 _calc_52_ok = True
                 except Exception:
                     pass
-            if not _calc_52_ok:
+            if (not _calc_52_ok) and dist_max_52s_pct <= -25.0:
                 try:
                     _h_adj_52 = tk.history(period="1y", interval="1d", auto_adjust=True)
                     if _h_adj_52 is not None and not _h_adj_52.empty and "Close" in _h_adj_52.columns:
@@ -4554,12 +4640,11 @@ def _fetch_yf(ticker: str) -> tuple[str, dict]:
                             _max_adj_52 = float(_h_adj_52["High"].dropna().max()) if "High" in _h_adj_52.columns else float(_c_adj_52.max())
                             if _max_adj_52 > 0:
                                 dist_max_52s_adj_pct = ((float(cot_yf) / _max_adj_52) - 1.0) * 100.0
+                                _calc_52_ok = True
                 except Exception:
                     pass
-            try:
-                pass
-            except Exception:
-                pass
+            if _calc_52_ok and dist_max_52s_adj_pct is not None:
+                dist_max_52s_pct = dist_max_52s_adj_pct
 
         if divs is not None and not divs.empty:
             divs.index = pd.to_datetime(divs.index).tz_localize(None)
@@ -9088,7 +9173,12 @@ def gerar_relatorio_auditoria_ia_v2(itens: list[dict], ctx: dict) -> str:
         "7) `calcular_score` → LP / CP / Geral, travas e veredito → ordenação.",
         f"- Yield exigido Bazin dinâmico: {_f(ctx.get('yield_bazin'), 2, '%')} | Retorno IBOV 30d: {_f(ctx.get('ibov_30d'), 2, '%')}",
         f"- Estado do processamento em segundo plano: {estado_job}",
-        f"- Cobertura nos {n} ativos: Yahoo completo={cov_full} | Yahoo leve={cov_leve} | Yahoo ausente={cov_aus} | Investidor10={cov_i10} | Notícias OK={cov_news} | Notícias com falha={news_fail} | Notícias NÃO coletadas={news_nao_coletada} | Rankeados={n_rank}",
+        f"- Cobertura nos {n} ativos: Yahoo completo={cov_full} | Yahoo leve={cov_leve} | Yahoo ausente={cov_aus} | Investidor10/Secundária={cov_i10} | Notícias OK={cov_news} | Notícias com falha={news_fail} | Notícias NÃO coletadas={news_nao_coletada} | Rankeados={n_rank}",
+        *(
+            [f"- ⚠️ ALERTA GLOBAL [FONTE_PRIMARIA_OFFLINE]: Investidor10/StatusInvest retornou apenas {cov_i10}/{n_rank} ({fmt_num(100.0 * cov_i10 / max(1, n_rank), 1)}%) dos ativos rankeados; reconciliação operando com cobertura reduzida."]
+            if (n_rank >= 10 and cov_i10 < 0.10 * n_rank)
+            else []
+        ),
         f"- Cobertura por campo: {cov_campos_txt}",
         f"- Sem setor identificado ({len(sem_setor)}): " + (", ".join(sem_setor[:30]) + (" ..." if len(sem_setor) > 30 else "") if sem_setor else "nenhum"),
         *(
@@ -20333,6 +20423,14 @@ with tab1:
 
     if _aviso_cob_setor:
         st.warning(_aviso_cob_setor)
+    _rk_carregados_i10 = [t for t in rankear_tickers if _CACHE_YF.get(t) is not _CACHE_MISS and _CACHE_I10.get(t) is not _CACHE_MISS]
+    if len(_rk_carregados_i10) >= 10:
+        _ok_i10_cnt = sum(1 for t in _rk_carregados_i10 if bool(_CACHE_I10.get(t)))
+        if _ok_i10_cnt < 0.10 * len(_rk_carregados_i10):
+            st.warning(
+                f"⚠️ **Fonte secundária indisponível [FONTE_PRIMARIA_OFFLINE]:** Investidor10/StatusInvest retornou dados para apenas "
+                f"{_ok_i10_cnt}/{len(_rk_carregados_i10)} ativos ranqueados. A reconciliação segue com Fundamentus + Yahoo Finance e penalidade automática nas divergências."
+            )
 
     if resultados:
         _ch_sc_pre = MODO_SCORE_OPCOES.get(st.session_state["tab1_modo_score_val"], "score_geral")
@@ -20373,7 +20471,7 @@ with tab1:
         )
         n_miss_yf = sum(1 for t in tks_rk_bg if _CACHE_YF.get(t) is _CACHE_MISS)
         n_miss_nw = sum(1 for t in tks_nw_bg if _CACHE_NEWS.get(t) is _CACHE_MISS)
-        n_miss_i10 = 0  # Investidor10 fora do ranking em lote (buscado sob demanda no Raio-X / carteira / favoritas)
+        n_miss_i10 = sum(1 for t in tks_rk_bg if _CACHE_I10.get(t) is _CACHE_MISS)
         n_miss_total = n_miss_leve + n_miss_yf + n_miss_nw + n_miss_i10
 
         req_sig_bg = (tuple(tks_leve_bg), tuple(tks_rk_bg), tuple(tks_nw_bg))
@@ -20455,7 +20553,7 @@ with tab1:
             if precisa_novo:
                 if cur_job_bg is not None:
                     cur_job_bg.stop()
-                cur_job_bg = _BackgroundLoader(req_sig_bg, tks_rk_bg, tks_nw_bg, [], tks_leve_bg)
+                cur_job_bg = _BackgroundLoader(req_sig_bg, tks_rk_bg, tks_nw_bg, tks_rk_bg, tks_leve_bg)
                 cur_job_bg.start()
                 st.session_state["_bg_job"] = cur_job_bg
                 st.session_state["_bg_rendered_itens"] = 0

@@ -20353,7 +20353,7 @@ with tab1:
         )
         n_miss_yf = sum(1 for t in tks_rk_bg if _CACHE_YF.get(t) is _CACHE_MISS)
         n_miss_nw = sum(1 for t in tks_nw_bg if _CACHE_NEWS.get(t) is _CACHE_MISS)
-        n_miss_i10 = sum(1 for t in tks_rk_bg if _CACHE_I10.get(t) is _CACHE_MISS)
+        n_miss_i10 = 0  # Investidor10 fora do ranking em lote (buscado sob demanda no Raio-X / carteira / favoritas)
         n_miss_total = n_miss_leve + n_miss_yf + n_miss_nw + n_miss_i10
 
         req_sig_bg = (tuple(tks_leve_bg), tuple(tks_rk_bg), tuple(tks_nw_bg))
@@ -20435,7 +20435,7 @@ with tab1:
             if precisa_novo:
                 if cur_job_bg is not None:
                     cur_job_bg.stop()
-                cur_job_bg = _BackgroundLoader(req_sig_bg, tks_rk_bg, tks_nw_bg, tks_rk_bg, tks_leve_bg)
+                cur_job_bg = _BackgroundLoader(req_sig_bg, tks_rk_bg, tks_nw_bg, [], tks_leve_bg)
                 cur_job_bg.start()
                 st.session_state["_bg_job"] = cur_job_bg
                 st.session_state["_bg_rendered_itens"] = 0

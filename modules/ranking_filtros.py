@@ -39,7 +39,8 @@ _REAL_ESTATE_CONSTR_RAIZ = {
     "MDNE", "LAVV", "MTRE", "TEND", "EVEN", "HBOR", "GFSA", "TCSA", "VIVR",
 }
 _PROPERTIES_SHOPPINGS_RAIZ = {"MULT", "IGTI", "ALOS", "JHSF", "LOGG", "SCAR", "SYNE", "HBRE"}
-_FINANCEIRO_ASSET_LIGHT_RAIZ = {"BBSE", "CXSE", "PSSA", "WIZC", "B3SA"}
+_FINANCEIRO_ASSET_LIGHT_RAIZ = {"BBSE", "CXSE", "PSSA", "WIZC", "B3SA", "BRBI", "IRBR"}
+_NAO_COMPOUNDER_RAIZ = {"LEVE", "TGMA", "MILS", "VAMO", "RENT", "MOVI", "RAPT", "MYPK", "FRAS", "TUPY"}
 
 _HOLDINGS_PURAS_CTRL = {
     "GOAU4": ("GGBR4", 0.82),
@@ -197,7 +198,7 @@ def _score_ordem(x: dict, chave: str):
 
 
 def _reconciliar_roe(roe_i10, roe_fund, roe_yf, lpa, vpa):
-    """Escolhe o ROE mais coerente com LPA/VPA quando as fontes divergem e rejeita valores extremos (>100%) do I10 se outra fonte estiver normal."""
+    """Escolhe o ROE por consenso (2 de 3 fontes dentro de 4 p.p.) ou coerência com LPA/VPA."""
     if roe_i10 is not None and abs(float(roe_i10)) > 100.0 and any(x is not None and abs(float(x)) <= 65.0 for x in (roe_fund, roe_yf)):
         roe_i10 = None
     cands = [float(v) for v in (roe_i10, roe_fund, roe_yf) if v is not None]
@@ -205,8 +206,13 @@ def _reconciliar_roe(roe_i10, roe_fund, roe_yf, lpa, vpa):
         return None
     if len(cands) == 1:
         return cands[0]
+    if len(cands) == 3:
+        pares = ((cands[0], cands[1]), (cands[0], cands[2]), (cands[1], cands[2]))
+        pares_ok = [(abs(a - b), (a + b) / 2.0) for a, b in pares if abs(a - b) <= 4.0]
+        if pares_ok:
+            return min(pares_ok, key=lambda x: x[0])[1]
     if max(cands) - min(cands) <= 8.0 and (min(cands) > 0) == (max(cands) > 0):
-        return cands[0]
+        return sum(cands) / len(cands)
     plausiveis = [v for v in cands if abs(v) <= 100.0]
     if plausiveis:
         cands = plausiveis
@@ -576,11 +582,18 @@ def _calc_alavancagem_e_div_rec(s: dict) -> dict:
 
     anos_hist = s["anos_hist"]
     historico_div_ok = anos_hist >= MIN_ANOS_DIVIDENDOS
-    if historico_div_ok and s["dpa_med_5a"] > 0 and s["cot"] > 0:
-        dy_rec = min(s["dy_12m"], (s["dpa_base"] / s["cot"]) * 100.0)
+    lpa_s = s["lpa"]
+    roe_s = s["roe"]
+    cot_s = s["cot"]
+    if (lpa_s is not None and float(lpa_s) <= 0.0) or (roe_s is not None and float(roe_s) <= 0.0):
+        dy_rec = 0.0
     else:
-        f_hist_curto = 0.45 + 0.15 * min(anos_hist, 2)
-        dy_rec = min(s["dy_12m"], 14.0) * f_hist_curto
+        dy_cap_lucro = ((float(lpa_s) / cot_s) * 100.0 * 0.85) if (lpa_s is not None and float(lpa_s) > 0.0 and cot_s > 0.0) else 14.0
+        if historico_div_ok and s["dpa_med_5a"] > 0 and cot_s > 0:
+            dy_rec = min(s["dy_12m"], (s["dpa_base"] / cot_s) * 100.0, dy_cap_lucro)
+        else:
+            f_hist_curto = 0.35 if anos_hist <= 1 else 0.55
+            dy_rec = f_hist_curto * min(s["dy_12m"], dy_cap_lucro, 10.0)
 
     return {
         "div_liq_efetiva": div_liq_efetiva,
@@ -619,12 +632,21 @@ def _calc_valuation_e_alertas_lp(d: dict, s: dict, al: dict, pt_bazin: float | N
     historico_div_ok = al["historico_div_ok"]
 
     payout_12m_chk = (dpa_12m_v / float(lpa)) if (lpa is not None and float(lpa) > 0.0) else None
+    vale_lucro_payout_extremo = bool(
+        eh_ciclica
+        and lpa is not None and float(lpa) > 0.0 and cot > 0.0
+        and (cot / float(lpa)) > 35.0
+        and (roe is not None and float(roe) < 4.0)
+        and payout_12m_chk is not None and payout_12m_chk > 1.50
+        and (fcf_yield is None or float(fcf_yield) < dy_12m)
+    )
     bazin_no_tripe = (
         pt_bazin
         if (
             historico_div_ok
             and pt_bazin is not None
             and (roe is None or roe > 0.0)
+            and not vale_lucro_payout_extremo
             and not (cot > 0.0 and float(pt_bazin) < cot * 0.15 and dy_12m < 1.5)
             and not (eh_compounder and ((payout_12m_chk is not None and payout_12m_chk < 0.45) or dy_12m < 4.0))
         )
@@ -644,12 +666,14 @@ def _calc_valuation_e_alertas_lp(d: dict, s: dict, al: dict, pt_bazin: float | N
         rotulo_slot_graham = "P/VP Cíclico"
         if graham is not None:
             motivo_graham_excl = "perfil Commodities Cíclicas (Graham substituído por P/VP cíclico)"
-    elif eh_fin_asset_light and roe is not None and float(roe) >= 22.0:
+    elif eh_fin_asset_light and roe is not None and float(roe) >= 16.0:
         graham_no_tripe = None
         motivo_graham_excl = "perfil Financeiro Asset-Light (VPA não representa ativos geradores)"
     elif roe is not None and roe < 4.0:
         graham_no_tripe = None
         motivo_graham_excl = "lucro deprimido (ROE < 4%)"
+    elif eh_real_estate and (not s["eh_properties_shopping"]) and graham is not None and vpa is not None and float(vpa) > 0.0:
+        graham_no_tripe = min(float(graham), max(float(vpa) * 1.45, float(graham) * 0.75))
     else:
         graham_no_tripe = graham
 
@@ -713,20 +737,20 @@ def _calc_valuation_e_alertas_lp(d: dict, s: dict, al: dict, pt_bazin: float | N
                     pt_justo_consolidado = min(pt_justo_consolidado, 1.50 * m_lo)
         else:
             pt_justo_consolidado = pts_ord[0]
-        if eh_ciclica and bazin_no_tripe and (roe is not None and float(roe) >= 14.0):
+        if eh_ciclica and bazin_no_tripe and (roe is not None and float(roe) >= 14.0) and (payout_12m_chk is None or payout_12m_chk >= 0.25) and dy_12m > 0.5:
             pt_justo_consolidado = min(pt_justo_consolidado, 1.5 * float(bazin_no_tripe))
         ms_bruta_raw = ((pt_justo_consolidado - cot) / pt_justo_consolidado) * 100.0 if pt_justo_consolidado > 0 else -100.0
         ms_bruta = max(-100.0, min(100.0, ms_bruta_raw))
         ms_consolidada = max(-100.0, min(100.0, ms_bruta_raw))
-        ms_para_pts = max(-40.0, min(35.0 if eh_ciclica else 60.0, ms_consolidada))
+        ms_para_pts = max(-40.0, min(42.0 if eh_ciclica else 60.0, ms_consolidada))
         pts_ms = max(0.0, min(26.0, ((ms_para_pts + 40.0) / 100.0) * 26.0)) * fator_confianca
     else:
         pt_justo_consolidado = None
         ms_consolidada = None
         pts_ms = 0.0
 
-    cic_saud_fp = eh_ciclica and (div_liq_efetiva is None or float(div_liq_efetiva) <= 1.5) and (fcf_yield is not None and float(fcf_yield) > 0.0)
-    mult_teto, mult_sobre = ((0.80, 1.10) if cic_saud_fp else (0.75, 1.05)) if eh_ciclica else (0.85, 1.15)
+    cic_saud_fp = eh_ciclica and (div_liq_efetiva is None or float(div_liq_efetiva) <= 2.0) and (fcf_yield is not None and float(fcf_yield) > 0.0)
+    mult_teto, mult_sobre = ((0.82, 1.12) if cic_saud_fp else (0.75, 1.05)) if eh_ciclica else (0.85, 1.15)
     if pt_justo_consolidado and pt_justo_consolidado > 0:
         preco_teto_modelo = pt_justo_consolidado * mult_teto
         preco_sobrepreco = pt_justo_consolidado * mult_sobre
@@ -916,10 +940,22 @@ def _calc_val_e_rent_lp(s: dict, al: dict, vr: dict) -> dict:
     else:
         pts_roe_lp = _concava(roe, 20.0, 11.5) if (roe and roe > 0) else 0.0
         pts_roic_lp = _concava(roic, 17.0, 9.5) if (roic and roic > 0) else (_concava(roe, 20.0, 9.5) if (roe and roe > 0) else 0.0)
-        pts_ml_lp = _concava(marg_liq, 15.0, 7.0) if (marg_liq and 0 < marg_liq <= 100.0) else 0.0
+        if (marg_ebit is not None and float(marg_ebit) <= 0.0) or (roe is not None and float(roe) <= 0.0):
+            ml_score_ref = 0.0
+        elif marg_liq is not None and float(marg_liq) > 0.0:
+            ml_v = float(marg_liq)
+            if (not eh_real_estate) and marg_ebit is not None and float(marg_ebit) > 0.0 and ml_v > max(50.0, 1.35 * float(marg_ebit)):
+                ml_score_ref = min(ml_v, float(marg_ebit) * 0.75)
+            else:
+                ml_score_ref = min(ml_v, 60.0) if (ml_v <= 100.0 or eh_real_estate) else 0.0
+        else:
+            ml_score_ref = 0.0
+        pts_ml_lp = _concava(ml_score_ref, 15.0, 7.0) if ml_score_ref > 0.0 else 0.0
         pts_rent_lp = min(28.0, pts_roe_lp + pts_roic_lp + pts_ml_lp)
-    if (not eh_banco_seg) and marg_liq is not None and float(marg_liq) > 60.0:
-        pts_rent_lp = min(pts_rent_lp, 19.5 if float(marg_liq) <= 100.0 else 16.0)
+    if (not eh_banco_seg) and ((marg_ebit is not None and float(marg_ebit) <= 0.0) or (roe is not None and float(roe) <= 0.0)):
+        pts_rent_lp = min(pts_rent_lp, 6.0)
+    elif (not eh_banco_seg) and marg_liq is not None and float(marg_liq) > 60.0:
+        pts_rent_lp = min(pts_rent_lp, 18.0 if float(marg_liq) <= 100.0 else 13.0)
 
     return {
         "pts_mult": pts_mult,
@@ -1854,14 +1890,24 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
     dpa_confiavel = (cot * (dy_fund / 100.0)) if (cot > 0 and dy_fund > 0) else 0.0
 
     dpa_12m_yf_chk = yf_info.get("dpa_12m_yf")
-    if dy_i10 is not None and dy_i10 > 0 and cot > 0 and cot_i10 and cot_i10 > 0:
+    dy_yf_12m_val = (float(dpa_12m_yf_chk) / cot * 100.0) if (dpa_12m_yf_chk is not None and float(dpa_12m_yf_chk) >= 0 and cot > 0) else None
+    i10_valido_dy = bool(dy_i10 is not None and dy_i10 > 0 and cot > 0 and cot_i10 and cot_i10 > 0)
+    if i10_valido_dy:
+        dpa_i10_cand = float(cot_i10) * (float(dy_i10) / 100.0)
+        dy_i10_cand = (dpa_i10_cand / cot) * 100.0
+        # Consenso simétrico: se I10 diverge > 35% (para cima OU para baixo) de Fundamentus/Yahoo concordantes, descartar I10
+        if dy_fund > 0.0 and dy_yf_12m_val is not None and dy_yf_12m_val > 0.0:
+            med_fy = (dy_fund + dy_yf_12m_val) / 2.0
+            if med_fy > 0.0 and abs(dy_fund - dy_yf_12m_val) / med_fy <= 0.25 and not (0.65 <= (dy_i10_cand / med_fy) <= 1.35):
+                i10_valido_dy = False
+        if i10_valido_dy and dy_fund > 0.0 and (dy_i10_cand > dy_fund * 1.40 or dy_i10_cand < dy_fund * 0.65):
+            i10_valido_dy = False
+
+    if i10_valido_dy:
         dpa_12m = float(cot_i10) * (float(dy_i10) / 100.0)
         dy_12m = (dpa_12m / cot) * 100.0
-        if dy_fund > 0.0 and dy_12m > dy_fund * 1.40:
-            dpa_12m = dpa_confiavel
-            dy_12m = dy_fund
-        elif dy_fund <= 0.0 and dy_12m > 5.0:
-            dy_yf_chk = (float(dpa_12m_yf_chk) / cot * 100.0) if (dpa_12m_yf_chk is not None and cot > 0) else 0.0
+        if dy_fund <= 0.0 and dy_12m > 5.0:
+            dy_yf_chk = dy_yf_12m_val or 0.0
             if dy_yf_chk > 0.0 and abs(dy_yf_chk - dy_12m) / dy_12m <= 0.35:
                 pass
             elif 0.0 < dy_yf_chk <= 25.0:
@@ -1872,7 +1918,7 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
                 dy_12m = 0.0
     else:
         if dpa_12m_yf_chk is not None and cot > 0:
-            dy_yf_12m = (float(dpa_12m_yf_chk) / cot) * 100.0
+            dy_yf_12m = float(dy_yf_12m_val or 0.0)
             if dy_fund > 0:
                 dpa_12m = dpa_confiavel if (abs(dy_yf_12m - dy_fund) / dy_fund > 0.40) else float(dpa_12m_yf_chk)
             else:
@@ -1953,10 +1999,6 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
         if dpa_proj is not None and lpa is not None and float(lpa) > 0.0 and float(dpa_proj) > float(lpa) and trilha_div_chk != "COMMODITIES_CICLICAS":
             dpa_proj = float(lpa)
 
-    pt_med = (dpa_med_6a / yield_bazin_din) if (dpa_med_6a and dpa_med_6a > 0) else None
-    pt_proj = (dpa_proj / yield_bazin_din) if (dpa_proj and dpa_proj > 0) else None
-    pt_bazin = (dpa_base / yield_bazin_din) if dpa_base > 0 else None
-
     hold_cfg = _HOLDINGS_PURAS_CTRL.get(t)
     eh_holding_pura = hold_cfg is not None
     ctrl_tk_h, desc_hold_h = hold_cfg if hold_cfg else ("", 1.0)
@@ -1973,6 +2015,15 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
     eh_utilities = (trilha_t == "CONCESSOES_UTILITIES")
     eh_ciclica = (trilha_t == "COMMODITIES_CICLICAS")
     eh_transmissora = (t in transmissoras_b3) or ("transmiss" in _norm_txt(setor_oficial_t))
+
+    yield_bazin_eff = (
+        max(0.080, yield_bazin_din * 0.92)
+        if trilha_t in ("FINANCEIRO", "CONCESSOES_UTILITIES")
+        else max(0.092, yield_bazin_din * 1.05)
+    )
+    pt_med = (dpa_med_6a / yield_bazin_eff) if (dpa_med_6a and dpa_med_6a > 0) else None
+    pt_proj = (dpa_proj / yield_bazin_eff) if (dpa_proj and dpa_proj > 0) else None
+    pt_bazin = (dpa_base / yield_bazin_eff) if dpa_base > 0 else None
 
     a_merged = dict(a)
     for k_base, k_i10 in (
@@ -2067,23 +2118,29 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
     roic_mt = a_merged.get("roic")
     cx_liq_lv = (dbp_mt is not None and float(dbp_mt) <= 0.25 and ml_val_chk is not None and float(ml_val_chk) <= 35.0)
     if lpa is not None and float(lpa) > 0.0 and not eh_banco_seg:
-        if ml_val_chk is not None and float(ml_val_chk) > 80.0:
-            lpa_val = float(lpa) * min(1.0, 60.0 / float(ml_val_chk))
-        elif (
-            not cx_liq_lv
-            and ml_val_chk is not None and float(ml_val_chk) > 25.0
-            and meb_val_chk is not None and float(meb_val_chk) > 0.0
-            and float(ml_val_chk) > float(meb_val_chk) * 1.35
-        ):
-            lpa_val = min(float(lpa), max(float(lpa) * (float(meb_val_chk) / float(ml_val_chk)) * 0.75, 0.01))
+        ey_pct_chk = (float(lpa) / cot * 100.0) if cot > 0.0 else 0.0
+        lucro_nao_rec = (
+            (ml_val_chk is not None and float(ml_val_chk) > 80.0)
+            or (
+                not cx_liq_lv
+                and ml_val_chk is not None and float(ml_val_chk) > 25.0
+                and meb_val_chk is not None and float(meb_val_chk) > 0.0
+                and float(ml_val_chk) > float(meb_val_chk) * 1.35
+            )
+            or ((not eh_holding_pura) and ey_pct_chk > 0.0 and fcf_yield_v is not None and float(fcf_yield_v) >= 0.0 and ey_pct_chk > 4.0 * max(float(fcf_yield_v), 0.5))
+            or ((not eh_holding_pura) and fcf_yield_v is not None and float(fcf_yield_v) < -10.0 and ey_pct_chk > 15.0)
+        )
+        if lucro_nao_rec:
+            lpa_eb_impl = (
+                float(lpa) * (0.65 * float(meb_val_chk) / float(ml_val_chk))
+                if (ml_val_chk is not None and float(ml_val_chk) > 0.0 and meb_val_chk is not None and float(meb_val_chk) > 0.0)
+                else float(lpa) * 0.40
+            )
+            lpa_val = max(0.01, min(float(lpa) * 0.60, lpa_eb_impl))
         elif roic_mt is not None and float(roic_mt) <= 2.0 and roe is not None and float(roe) > 15.0:
             lpa_val = float(lpa) * 0.40
         else:
             lpa_val = lpa
-        if (not eh_holding_pura) and fcf_yield_v is not None and float(fcf_yield_v) > 0.0 and cot > 0.0:
-            ey_pct = (float(lpa) / cot) * 100.0
-            if ey_pct > float(fcf_yield_v) * 4.0 and float(roe or 0.0) >= 14.0:
-                lpa_val = min(float(lpa_val), float(lpa) * 0.72)
     else:
         lpa_val = lpa
     if lpa_val is not None and float(lpa_val) > 0.0 and fcf_yield_v is not None and float(fcf_yield_v) >= 20.0:
@@ -2096,15 +2153,22 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
 
     tk4_mt = t[:4].upper()
     eh_properties_shopping = (tk4_mt in _PROPERTIES_SHOPPINGS_RAIZ) or ("exploracao de imoveis" in _norm_txt(setor_oficial_t))
-    eh_fin_asset_light = (tk4_mt in _FINANCEIRO_ASSET_LIGHT_RAIZ) or ("segur" in _norm_txt(setor_oficial_t) or "previd" in _norm_txt(setor_oficial_t))
+    eh_fin_asset_light = (tk4_mt in _FINANCEIRO_ASSET_LIGHT_RAIZ) or any(
+        k_fal in _norm_txt(setor_oficial_t) for k_fal in ("segur", "previd", "servicos financeiros")
+    )
     cr_mt = a_merged.get("cresc_rec_5a")
+    set_norm_cmp = _norm_txt(setor_oficial_t)
     eh_compounder = bool(
         trilha_t == "GERAL_VAREJO_TECH_IND"
+        and tk4_mt not in _NAO_COMPOUNDER_RAIZ
+        and not any(k_nc in set_norm_cmp for k_nc in ("transporte", "autopeca", "material rodoviario", "locacao"))
         and roe is not None and float(roe) >= 18.0
         and (roic_mt is not None and float(roic_mt) >= 15.0)
-        and (cr_mt is not None and float(cr_mt) >= 10.0)
+        and (cr_mt is not None and float(cr_mt) >= 12.0)
         and (cresc_lucro_5a is not None and float(cresc_lucro_5a) >= 10.0)
         and (ml_val_chk is not None and float(ml_val_chk) >= 8.0)
+        and (fcf_yield_v is None or float(fcf_yield_v) >= 4.0)
+        and (pvp is None or float(pvp) >= 2.0)
         and (dbp_mt is not None and float(dbp_mt) <= 1.0)
         and (div_liq_ebitda is None or float(div_liq_ebitda) <= 2.0)
     )
@@ -2118,14 +2182,17 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
     if eh_compounder and lpa_val is not None and float(lpa_val) > 0.0:
         roe_mod_cp = min(float(roe), 25.0)
         g_mod_cp = min(max(0.0, float(cresc_lucro_5a)), 12.0)
-        pl_comp = max(11.0, min(18.0, 8.0 + 0.25 * roe_mod_cp + 0.30 * g_mod_cp))
+        pl_comp = max(10.0, min(14.0, 8.0 + 0.16 * roe_mod_cp + 0.18 * g_mod_cp))
         pt_compounder = float(lpa_val) * pl_comp
         if graham is not None and float(graham) > 0 and cot > 0:
-            pt_compounder = min(pt_compounder, 1.85 * max(float(graham), cot))
+            pt_compounder = min(pt_compounder, 1.60 * max(float(graham), cot))
     pt_pvp_ciclico = None
     if eh_ciclica and vpa is not None and float(vpa) > 0.0:
-        roe_cic_ref = max(float(roe or 0.0), float(roic_mt or 0.0), 6.0)
-        pvp_cic = max(0.75, min(1.55, roe_cic_ref / 12.0))
+        if roe is not None and roic_mt is not None:
+            roe_cic_ref = 0.5 * float(roe) + 0.5 * float(roic_mt)
+        else:
+            roe_cic_ref = float(roe if roe is not None else (roic_mt or 0.0))
+        pvp_cic = max(0.80, min(2.20, max(6.0, roe_cic_ref) / 11.0))
         pt_pvp_ciclico = float(vpa) * pvp_cic
 
     def _calc_pt_ev_ebitda(mult_alvo_ev: float) -> float | None:
@@ -2160,12 +2227,20 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
             cresc_fal = float(cresc_lucro_5a) if cresc_lucro_5a is not None else float(cr_mt or 5.0)
             pl_fal = max(7.0, min(18.0, 8.0 + 0.12 * min(float(roe or 15.0), 28.0) + 0.25 * max(-5.0, min(15.0, cresc_fal))))
             pt_mult_justo = float(lpa_val) * pl_fal
-        elif vpa is not None and float(vpa) > 0:
+        elif (not eh_fin_asset_light) and vpa is not None and float(vpa) > 0:
             pvp_justo_gordon = max(0.40, min(2.00, (float(roe) - 5.0) / 9.0)) if roe is not None else 1.0
             pt_mult_justo = float(vpa) * pvp_justo_gordon
     elif eh_holding_pura and vpa is not None and float(vpa) > 0:
-        pvp_hold = max(0.55, min(1.50, (float(roe or 10.0) / 12.0))) * desc_hold_h
-        pt_mult_justo = float(vpa) * pvp_hold
+        ctrl_a_h = todos_ativos_mapa.get(ctrl_tk_h) or {}
+        ctrl_cot_h = float(ctrl_a_h.get("cotacao") or 0.0)
+        ctrl_vpa_h = ctrl_a_h.get("vpa")
+        ctrl_pvp_h = (ctrl_cot_h / float(ctrl_vpa_h)) if (ctrl_cot_h > 0.0 and ctrl_vpa_h is not None and float(ctrl_vpa_h) > 0.0) else None
+        pt_ctrl_ev = _calc_pt_ev_ebitda(4.5) if (not eh_banco_seg and ev_eb_val is not None and float(ev_eb_val) > 0.0) else None
+        if pt_ctrl_ev is not None and cot > 0.0 and ctrl_pvp_h is not None:
+            pvp_hold_base = max(0.65, min(1.80, (pt_ctrl_ev / cot) * ctrl_pvp_h))
+        else:
+            pvp_hold_base = max(0.75, min(1.60, (float(roe or 10.0) / 11.0)))
+        pt_mult_justo = float(vpa) * pvp_hold_base * desc_hold_h
     elif trilha_t in ("CONCESSOES_UTILITIES", "COMMODITIES_CICLICAS"):
         mult_alvo = (9.0 if eh_transmissora else 7.0) if eh_utilities else 4.5
         pt_mult_justo = _calc_pt_ev_ebitda(mult_alvo)
@@ -2228,7 +2303,7 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
         "dpa_med_6a": dpa_med_6a, "dpa_base": dpa_base, "anos_hist": anos_hist, "dpa_proj": dpa_proj,
         "pt_med": pt_med, "pt_proj": pt_proj, "pt_bazin": pt_bazin, "graham": graham,
         "pt_mult_justo": pt_mult_justo,
-        "yield_exigido_bazin": yield_bazin_din * 100.0,
+        "yield_exigido_bazin": yield_bazin_eff * 100.0,
         "logo_i10": i10_info.get("logo_i10", ""),
         "var_dia_pct": (
             _var_i10_valida(i10_info.get("var_dia_i10"), yf_info.get("var_dia_pct"))

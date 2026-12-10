@@ -521,6 +521,7 @@ def _extrair_contexto_score(d: dict) -> dict:
         "mm20_incl_pos": d.get("mm20_incl_pos"),
         "dist_mm20_pct": d.get("dist_mm20_pct"), "dist_mm50_pct": d.get("dist_mm50_pct"),
         "dist_mm200_pct": d.get("dist_mm200_pct"), "dist_max_52s_pct": d.get("dist_max_52s_pct"),
+        "dist_max_52s_adj_pct": d.get("dist_max_52s_adj_pct"),
         "razao_volume": d.get("razao_volume"), "ret_5d_pct": d.get("ret_5d_pct"),
         "var_dia_pct": d.get("var_dia_pct"), "forca_rel_ibov": d.get("forca_rel_ibov_30d"),
         "news_score": news_score, "news_resumo": news_resumo,
@@ -1165,7 +1166,7 @@ def _calc_saude_e_trava_lp(s: dict, al: dict, vr: dict, val_r: dict) -> dict:
     eh_value_trap = len(armadilha_motivos) > 0
     lp_soma_raw = score_lp_bruto
     fator_alerta = 1.0 if not alertas_graves else (0.92 if len(alertas_graves) == 1 else 0.85)
-    dist_52s_adj = d.get("dist_max_52s_adj_pct")
+    dist_52s_adj = s.get("dist_max_52s_adj_pct")
     dist_52s_ref = float(dist_52s_adj) if dist_52s_adj is not None else s["dist_max_52s_pct"]
     fator_queda = 1.0
     if (not eh_value_trap) and (not split_susp) and dist_52s_ref is not None:

@@ -1355,6 +1355,7 @@ def _calc_cp_final_e_ajustes(d: dict, s: dict, vr: dict, lp_r: dict, cp_t: dict)
 
     news_disponivel = bool(d.get("tem_news", True)) and not bool(d.get("news_indisponivel"))
     soma_tecnica_cp = cp_t["pts_medias"] + cp_t["pts_ifr"] + cp_t["pts_vol"] + cp_t["pts_ibov"]
+    fator_queda_5d_cp = 0.80 if (ret_5d_pct is not None and float(ret_5d_pct) < -5.0) else 1.0
     if ifr_14 is None:
         pts_news_cp = 0.0
         score_cp_raw = 0.0
@@ -1366,7 +1367,6 @@ def _calc_cp_final_e_ajustes(d: dict, s: dict, vr: dict, lp_r: dict, cp_t: dict)
         else:
             pts_news_cp = 0.0
             score_cp_raw = soma_tecnica_cp / 0.85
-        fator_queda_5d_cp = 0.80 if (ret_5d_pct is not None and float(ret_5d_pct) < -5.0) else 1.0
         score_cp_raw *= fator_queda_5d_cp
         score_cp = round(min(100.0, score_cp_raw), 1)
         if eh_value_trap or (marg_liq is not None and marg_liq < 0 and trilha != "FINANCEIRO"):

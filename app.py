@@ -22493,6 +22493,7 @@ with tab1:
                     )
 
         if st.session_state.pop("_scroll_to_ranking", False):
+            _usa_st_html = hasattr(st, "html") and "unsafe_allow_javascript" in inspect.signature(st.html).parameters
             _js_scroll_rk = """
             <script>
             /* scroll-rk-__NONCE__ */

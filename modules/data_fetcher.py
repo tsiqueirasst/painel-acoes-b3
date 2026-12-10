@@ -1,17 +1,23 @@
 """Camada de busca de dados, sessões HTTP, caches e scrapers B3 (Fundamentus, CVM, Yahoo, BCB)."""
 
 from collections import OrderedDict
-from datetime import timedelta, timezone
+import csv
+from datetime import datetime, timedelta, timezone
 import gc
+import io
+import os
+import re
+import tempfile
 import threading
 import time
+import zipfile
 
 from bs4 import BeautifulSoup
 import requests
 from requests.adapters import HTTPAdapter
 import streamlit as st
 
-from modules.ranking_filtros import parse_br_num
+from modules.ranking_filtros import _norm_txt, parse_br_num
 
 BRT = timezone(timedelta(hours=-3))
 HEADERS = {
@@ -289,3 +295,264 @@ def _carregar_todos_ativos_b3_cached(_v: int = 3) -> list[dict]:
 
 def carregar_todos_ativos_b3() -> list[dict]:
     return _carregar_todos_ativos_b3_cached()
+
+
+def formatar_nome_empresa_completo(nome_bruto: str) -> str:
+    txt = " ".join((nome_bruto or "").split())
+    if not txt:
+        return ""
+    txt = re.sub(r"\((Brasil|Brazil)\)", "", txt, flags=re.IGNORECASE)
+    txt = re.sub(r"(?<!\w)(S\.A\.?|S/A|SA|Ltda\.?|S\.A)(?!\w)", "", txt, flags=re.IGNORECASE)
+    txt = re.sub(r"\s*[-–/.,]+\s*$", "", " ".join(txt.split())).strip()
+    if not txt:
+        return ""
+    minusculas = {"de", "da", "do", "das", "dos", "e", "em", "na", "no", "para", "com"}
+    siglas = {
+        "ISA", "B3", "MG", "SP", "RJ", "PR", "RS", "BA", "CE", "SC", "GO", "ES", "BR",
+        "CPFL", "AES", "EDP", "CCR", "WEG", "BRF", "JBS", "MRV", "CSN", "TIM", "OI",
+        "IRB", "XP", "BTG", "CEMIG", "COPEL", "TAESA", "SANEPAR", "COPASA", "SABESP",
+        "PETROBRAS", "ELETROBRAS", "ENGIE", "KLABIN", "SUZANO", "VALE", "ITAU", "ITAÚ",
+        "II", "III", "IV",
+    }
+    palavras = txt.split()
+    out = []
+    for idx, p in enumerate(palavras):
+        p_clean = re.sub(r"^[^A-Za-zÀ-ÿ0-9]+|[^A-Za-zÀ-ÿ0-9]+$", "", p).upper()
+        if p_clean in siglas:
+            out.append(p.upper())
+        elif idx > 0 and p.lower() in minusculas:
+            out.append(p.lower())
+        else:
+            out.append(p[:1].upper() + p[1:].lower())
+    return " ".join(out)
+
+
+def _mapear_setor_cvm_para_fund(setor_ativ: str, denom_ref: str = "") -> str:
+    s = _norm_txt(setor_ativ)
+    d = _norm_txt(denom_ref)
+    if not s:
+        return ""
+    if any(k in s for k in ("banco", "intermediac", "arrendamento mercantil")):
+        return "Intermediários Financeiros"
+    if any(k in s for k in ("segurad", "previdenc")):
+        return "Previdência e Seguros"
+    if "energia eletrica" in s:
+        return "Energia Elétrica"
+    if "saneamento" in s or "agua" in s:
+        return "Água e Saneamento"
+    if "telecomunicac" in s:
+        return "Telecomunicações"
+    if "petroleo" in s or "combustiv" in s:
+        return "Petróleo, Gás e Biocombustíveis"
+    if "extracao mineral" in s or "minerac" in s:
+        return "Mineração"
+    if "siderurg" in s or "metalurg" in s:
+        return "Siderurgia e Metalurgia"
+    if "papel e celulose" in s or "madeira" in s:
+        return "Madeira e Papel"
+    if "construcao civil" in s or "const. civil" in s or "incorporac" in s:
+        return "Construção Civil"
+    if "imobiliari" in s or "exploracao de imoveis" in s or "shopping" in s or "aluguel de imoveis" in s:
+        return "Exploração de Imóveis"
+    if any(k in s for k in ("agropecuar", "agricultura", "pecuaria", "sucroalcooleiro")):
+        return "Agropecuária"
+    if "alimentos" in s:
+        return "Alimentos Processados"
+    if "bebidas" in s:
+        return "Bebidas"
+    if "comercio" in s or "varejo" in s:
+        return "Comércio"
+    if "transporte" in s or "logistica" in s:
+        return "Transporte"
+    if any(k in s for k in ("textil", "vestuario", "calcad")):
+        return "Tecidos, Vestuário e Calçados"
+    if any(k in s for k in ("farmaceut", "medicament", "saude", "hospital", "servic" and "medic")):
+        return "Serv.Méd.Hospit..Análises e Diagnósticos"
+    if "quimic" in s or "petroquimic" in s:
+        return "Químicos"
+    if any(k in s for k in ("informatica", "software", "tecnologia")):
+        return "Programas e Serviços"
+    if "maquinas" in s or "equipamentos" in s:
+        return "Máquinas e Equipamentos"
+    if any(k in s for k in ("servicos financeiros", "bolsas", "securitiz", "credito")):
+        return "Serviços Financeiros Diversos"
+    if "participac" in s or "holding" in s:
+        if any(k in d for k in ("banco", "itau", "bradesco", "btg", "banrisul")):
+            return "Intermediários Financeiros"
+        if any(k in d for k in ("energia", "eletric", "geracao", "transmiss")):
+            return "Energia Elétrica"
+        if any(k in d for k in ("segur", "previd")):
+            return "Previdência e Seguros"
+        if "saneam" in d:
+            return "Água e Saneamento"
+        if "telecom" in d:
+            return "Telecomunicações"
+        return "Holdings Diversificadas"
+    return setor_ativ.strip()
+
+
+@st.cache_data(ttl=86400, show_spinner=False, max_entries=2)
+def _carregar_cad_cia_aberta_completo() -> tuple[dict[str, str], dict[str, str], dict[str, str], dict[str, tuple[str, str]]]:
+    """Baixa cad_cia_aberta.csv uma única vez e retorna (cd_cvm->cnpj, cnpj->nome, cnpj->setor, cnpj->(soc,com))."""
+    mapa_cod: dict[str, str] = {}
+    mapa_cnpj_nome: dict[str, str] = {}
+    mapa_cnpj_setor: dict[str, str] = {}
+    mapa_cnpj_pares: dict[str, tuple[str, str]] = {}
+    try:
+        with requests.get(
+            "https://dados.cvm.gov.br/dados/CIA_ABERTA/CAD/DADOS/cad_cia_aberta.csv",
+            headers=HEADERS,
+            timeout=20,
+        ) as resp_cad:
+            if resp_cad.status_code != 200:
+                return mapa_cod, mapa_cnpj_nome, mapa_cnpj_setor, mapa_cnpj_pares
+            txt_cad = resp_cad.content.decode("latin-1", errors="replace")
+        reader = csv.DictReader(io.StringIO(txt_cad, newline=""), delimiter=";")
+        for row in reader:
+            cnpj_c = str(row.get("CNPJ_CIA") or "").strip()
+            if not cnpj_c:
+                continue
+            cd_c = str(row.get("CD_CVM") or "").strip().lstrip("0")
+            if cd_c:
+                mapa_cod[cd_c] = cnpj_c
+            soc_raw = str(row.get("DENOM_SOCIAL") or "")
+            com_raw = str(row.get("DENOM_COMERC") or "")
+            soc = formatar_nome_empresa_completo(soc_raw)
+            com = formatar_nome_empresa_completo(com_raw)
+            if soc or com:
+                mapa_cnpj_pares[cnpj_c] = (soc, com)
+            if soc and com:
+                soc_n = _norm_txt(soc)
+                com_n = _norm_txt(com)
+                if com_n in soc_n or len(com) <= 3:
+                    nome_f = soc
+                elif soc_n in com_n:
+                    nome_f = com
+                else:
+                    nome_f = f"{soc} ({com})" if len(soc) <= 38 else com
+            else:
+                nome_f = soc or com
+            if nome_f:
+                mapa_cnpj_nome[cnpj_c] = nome_f
+            setor_cvm = _mapear_setor_cvm_para_fund(str(row.get("SETOR_ATIV") or ""), f"{soc_raw} {com_raw}")
+            if setor_cvm:
+                mapa_cnpj_setor[cnpj_c] = setor_cvm
+        del txt_cad
+    except Exception:
+        pass
+    gc.collect()
+    return mapa_cod, mapa_cnpj_nome, mapa_cnpj_setor, mapa_cnpj_pares
+
+
+def _carregar_cad_cia_aberta_cvm() -> tuple[dict[str, str], dict[str, str]]:
+    """Retorna (mapa_cd_cvm_para_cnpj, mapa_cnpj_para_nome)."""
+    mapa_cod, mapa_cnpj_nome, _, _ = _carregar_cad_cia_aberta_completo()
+    return mapa_cod, mapa_cnpj_nome
+
+
+@st.cache_data(ttl=86400, show_spinner=False, max_entries=2)
+def carregar_pares_nomes_cvm_cnpj() -> dict[str, tuple[str, str]]:
+    _, _, _, mapa_cnpj_pares = _carregar_cad_cia_aberta_completo()
+    return mapa_cnpj_pares
+
+
+@st.cache_data(ttl=86400, show_spinner=False, max_entries=2)
+def carregar_setores_cvm_tickers() -> dict[str, str]:
+    """Retorna mapa {ticker: setor} direto da base cadastral da CVM (fallback confiável)."""
+    mapa_tk, _ = carregar_mapa_cvm_tickers()
+    if not mapa_tk:
+        return {}
+    _, _, mapa_cnpj_setor, _ = _carregar_cad_cia_aberta_completo()
+    if not mapa_cnpj_setor:
+        return {}
+    return {tk: mapa_cnpj_setor[cnpj] for tk, cnpj in mapa_tk.items() if cnpj in mapa_cnpj_setor}
+
+
+@st.cache_data(ttl=86400, show_spinner=False, max_entries=2)
+def carregar_mapa_cvm_tickers() -> tuple[dict[str, str], dict[str, str]]:
+    """Retorna (mapa_ticker_para_cnpj, mapa_cd_cvm_para_cnpj)."""
+    ano_atual = datetime.now(BRT).year
+    mapa_tk: dict[str, str] = {}
+    pat_tk = re.compile(r"^[A-Z]{4}\d{1,2}$")
+
+    for ano in (ano_atual, ano_atual - 1, ano_atual - 2):
+        tmp_fca = None
+        try:
+            url = f"https://dados.cvm.gov.br/dados/CIA_ABERTA/DOC/FCA/DADOS/fca_cia_aberta_{ano}.zip"
+            with requests.get(url, headers=HEADERS, timeout=25, stream=True) as resp:
+                if resp.status_code != 200:
+                    continue
+                with tempfile.NamedTemporaryFile(suffix=".zip", delete=False) as tf:
+                    tmp_fca = tf.name
+                    for chunk in resp.iter_content(chunk_size=1024 * 1024):
+                        if chunk:
+                            tf.write(chunk)
+            with zipfile.ZipFile(tmp_fca) as zf:
+                alvos = [n for n in zf.namelist() if "valor_mobiliario" in n.lower() and n.lower().endswith(".csv")]
+                if not alvos:
+                    continue
+                with zf.open(alvos[0]) as f_raw:
+                    txt_f = io.TextIOWrapper(f_raw, encoding="latin-1", errors="replace", newline="")
+                    reader = csv.reader(txt_f, delimiter=";")
+                    try:
+                        header = next(reader)
+                    except StopIteration:
+                        continue
+                    col_map = {c.strip().lower(): i for i, c in enumerate(header)}
+                    i_tk = col_map.get("codigo_negociacao", -1)
+                    i_cnpj = col_map.get("cnpj_companhia", -1)
+                    i_fim = col_map.get("data_fim_negociacao", -1)
+                    i_ref = col_map.get("data_referencia", -1)
+                    if i_tk < 0 or i_cnpj < 0:
+                        continue
+                    linhas_fca: list[tuple[str, int, str, str, str]] = []
+                    for idx_r, row in enumerate(reader):
+                        if not row:
+                            continue
+                        tk_val = row[i_tk].strip().upper() if i_tk < len(row) else ""
+                        cnpj_val = row[i_cnpj].strip() if i_cnpj < len(row) else ""
+                        if not pat_tk.match(tk_val) or not cnpj_val:
+                            continue
+                        fim_val = row[i_fim].strip() if (i_fim >= 0 and i_fim < len(row)) else ""
+                        ref_val = row[i_ref].strip() if (i_ref >= 0 and i_ref < len(row)) else ""
+                        linhas_fca.append((ref_val, idx_r, tk_val, cnpj_val, fim_val))
+                if i_ref >= 0:
+                    linhas_fca.sort(key=lambda x: (x[0], x[1]))
+                for _, _, tk_val, cnpj_val, fim_val in linhas_fca:
+                    if fim_val and fim_val < f"{ano - 1}-01-01" and tk_val in mapa_tk:
+                        continue
+                    mapa_tk[tk_val] = cnpj_val
+            if mapa_tk:
+                break
+        except Exception:
+            continue
+        finally:
+            if tmp_fca and os.path.exists(tmp_fca):
+                try:
+                    os.unlink(tmp_fca)
+                except OSError:
+                    pass
+
+    mapa_cod, _ = _carregar_cad_cia_aberta_cvm()
+    return mapa_tk, mapa_cod
+
+
+@st.cache_data(ttl=86400, show_spinner=False, max_entries=2)
+def carregar_nomes_cvm_tickers() -> dict[str, str]:
+    """Retorna mapa {ticker: Nome Completo Formatado} direto da base cadastral da CVM."""
+    mapa_tk, _ = carregar_mapa_cvm_tickers()
+    if not mapa_tk:
+        return {}
+    _, mapa_cnpj_nome = _carregar_cad_cia_aberta_cvm()
+    if not mapa_cnpj_nome:
+        return {}
+    return {tk: mapa_cnpj_nome[cnpj] for tk, cnpj in mapa_tk.items() if cnpj in mapa_cnpj_nome}
+
+
+def obter_mapa_tk_cnpj_div() -> dict[str, str]:
+    """Retorna mapa {ticker: CNPJ} com proteção contra falhas de rede."""
+    try:
+        mapa_tk, _ = carregar_mapa_cvm_tickers()
+        return mapa_tk
+    except Exception:
+        return {}

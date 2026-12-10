@@ -98,7 +98,9 @@ def calcular_graham(lpa, vpa, roe, eh_ciclica: bool = False) -> float | None:
 def calc_ms(preco_calc: float | None, cotacao: float) -> float | None:
     if preco_calc is None or preco_calc <= 0:
         return None
-    return ((preco_calc - cotacao) / preco_calc) * 100
+    if preco_calc >= cotacao or cotacao <= 0:
+        return ((preco_calc - cotacao) / preco_calc) * 100
+    return ((preco_calc - cotacao) / cotacao) * 100
 
 
 def mapear_trilha(setor: str, subsetor: str = "", segmento: str = "", ticker: str = "") -> str:
@@ -134,14 +136,12 @@ def _interp(x, pontos) -> float:
     return float(pontos[-1][1])
 
 
-def _concava(val: float, ref: float, max_pts: float, k: float = 2.1) -> float:
-    """Curva côncava assintótica [0, max_pts]: evita saturação no topo mantendo discriminação acima da referência."""
+def _concava(val: float, ref: float, max_pts: float, k: float = 1.65) -> float:
+    """Curva côncava assintótica [0, max_pts]: só o topo extremo encosta no teto, preservando discriminação."""
     if val <= 0.0 or ref <= 0.0:
         return 0.0
     ratio = float(val) / float(ref)
-    num = 1.0 - math.exp(-k * ratio)
-    den = 1.0 - math.exp(-k * 1.5)
-    return max(0.0, min(max_pts, max_pts * (num / den)))
+    return max(0.0, min(max_pts, max_pts * (1.0 - math.exp(-k * ratio))))
 
 
 def _teto_suave(score: float, teto: float, faixa: float = 8.0, topo_in: float = 100.0) -> float:
@@ -220,7 +220,7 @@ def _reconciliar_roe(roe_i10, roe_fund, roe_yf, lpa, vpa):
         mesmo_sinal = [v for v in cands if (v > 0) == (float(lpa) > 0)]
         if mesmo_sinal:
             cands = mesmo_sinal
-    if lpa is not None and vpa is not None and float(lpa) > 0 and float(vpa) > 0:
+    if lpa is not None and vpa is not None and float(lpa) != 0 and float(vpa) > 0:
         roe_calc = float(lpa) / float(vpa) * 100.0
         return min(cands, key=lambda v: abs(v - roe_calc))
     if (min(cands) > 0) != (max(cands) > 0):
@@ -633,6 +633,7 @@ def _calc_valuation_e_alertas_lp(d: dict, s: dict, al: dict, pt_bazin: float | N
     historico_div_ok = al["historico_div_ok"]
 
     payout_12m_chk = (dpa_12m_v / float(lpa)) if (lpa is not None and float(lpa) > 0.0) else None
+    payout_med_5a = (dpa_med_5a / float(lpa)) if (dpa_med_5a > 0.0 and lpa is not None and float(lpa) > 0.0) else payout_12m_chk
     vale_lucro_payout_extremo = bool(
         eh_ciclica
         and lpa is not None and float(lpa) > 0.0 and cot > 0.0
@@ -640,6 +641,12 @@ def _calc_valuation_e_alertas_lp(d: dict, s: dict, al: dict, pt_bazin: float | N
         and (roe is not None and float(roe) < 4.0)
         and payout_12m_chk is not None and payout_12m_chk > 1.50
         and (fcf_yield is None or float(fcf_yield) < dy_12m)
+    )
+    reinvest_growth_bazin = bool(
+        payout_med_5a is not None
+        and payout_med_5a < 0.25
+        and cresc_lucro_5a is not None
+        and float(cresc_lucro_5a) >= 12.0
     )
     bazin_no_tripe = (
         pt_bazin
@@ -649,7 +656,7 @@ def _calc_valuation_e_alertas_lp(d: dict, s: dict, al: dict, pt_bazin: float | N
             and (roe is None or roe > 0.0)
             and not vale_lucro_payout_extremo
             and not (cot > 0.0 and float(pt_bazin) < cot * 0.15 and dy_12m < 1.5)
-            and not (eh_compounder and ((payout_12m_chk is not None and payout_12m_chk < 0.45) or dy_12m < 4.0))
+            and not reinvest_growth_bazin
         )
         else None
     )
@@ -695,59 +702,49 @@ def _calc_valuation_e_alertas_lp(d: dict, s: dict, al: dict, pt_bazin: float | N
         pts_tripe = []
     else:
         pt_mult_no_tripe = pt_mult_justo
-        if bazin_no_tripe and graham_no_tripe and pt_mult_no_tripe:
-            min_gm = min(float(graham_no_tripe), float(pt_mult_no_tripe))
-            max_gm = max(float(graham_no_tripe), float(pt_mult_no_tripe))
-            dpa5_lpa_r = (dpa_med_5a / float(lpa)) if (dpa_med_5a > 0 and lpa is not None and float(lpa) > 0) else 1.0
-            if (
-                (max_gm / min_gm <= 2.2)
-                and float(bazin_no_tripe) < 0.35 * min_gm
-                and (
-                    (payout_12m_chk is None or payout_12m_chk < 0.35)
-                    or dpa5_lpa_r < 0.25
-                    or (cresc_lucro_5a is not None and float(cresc_lucro_5a) > 15.0)
-                )
-            ):
-                bazin_no_tripe = None
-                bazin_outlier_inf = True
+        if bazin_no_tripe and graham_no_tripe and pt_mult_no_tripe and reinvest_growth_bazin:
+            bazin_no_tripe = None
+            bazin_outlier_inf = True
         pts_tripe = [float(x) for x in (bazin_no_tripe, graham_no_tripe, pt_mult_no_tripe) if x is not None and float(x) > 0]
-        if len(pts_tripe) == 3:
-            pts_ord_d = sorted(pts_tripe)
-            if (pts_ord_d[2] / pts_ord_d[0]) > 4.0:
-                if (pts_ord_d[1] / pts_ord_d[0]) <= 2.2 and (pts_ord_d[2] / pts_ord_d[1]) > 2.5:
-                    pts_tripe = [pts_ord_d[0], pts_ord_d[1]]
-                elif (pts_ord_d[2] / pts_ord_d[1]) <= 2.2 and (pts_ord_d[1] / pts_ord_d[0]) > 2.5:
-                    pts_tripe = [pts_ord_d[1], pts_ord_d[2]]
 
     ms_bruta = None
     n_metodos = len(pts_tripe)
-    fator_confianca = 0.65 if n_metodos == 1 else (0.85 if n_metodos == 2 else 1.0)
+    fator_confianca = 0.65 if n_metodos == 1 else (0.80 if n_metodos == 2 else 1.0)
     dispersao = (max(pts_tripe) / min(pts_tripe)) if n_metodos >= 2 else 1.0
     fator_confianca = min(
         fator_confianca,
         _interp(dispersao, ((2.5, 1.0), (3.5, 0.75), (4.5, 0.65), (5.5, 0.55), (7.5, 0.45), (8.5, 0.35))),
     )
+    if d.get("conf_fonte") is not None:
+        fator_confianca *= float(d["conf_fonte"])
 
     if pts_tripe and cot > 0:
         pts_ord = sorted(pts_tripe)
         if len(pts_ord) == 3:
-            pt_justo_consolidado = pts_ord[1]
+            med_t = pts_ord[1]
+            pesos_h = [1.0 / (1.0 + abs(x - med_t) / max(med_t, 0.01)) for x in pts_ord]
+            media_rob = sum(w * x for w, x in zip(pesos_h, pts_ord)) / sum(pesos_h)
+            pt_justo_consolidado = (0.50 * med_t) + (0.50 * media_rob)
         elif len(pts_ord) == 2:
+            m_lo, m_hi = pts_ord[0], pts_ord[1]
             if eh_ciclica and pt_mult_no_tripe and graham_no_tripe and not bazin_no_tripe:
-                pt_justo_consolidado = (0.60 * float(pt_mult_no_tripe)) + (0.40 * float(graham_no_tripe))
+                pt_justo_consolidado = min((0.60 * float(pt_mult_no_tripe)) + (0.40 * float(graham_no_tripe)), 1.25 * m_lo)
             elif bazin_outlier_inf:
-                pt_justo_consolidado = (0.75 * pts_ord[0]) + (0.25 * pts_ord[1])
+                pt_justo_consolidado = min((0.75 * m_lo) + (0.25 * m_hi), 1.15 * m_lo)
             else:
-                m_lo, m_hi = pts_ord[0], pts_ord[1]
-                peso_hi = _interp(m_hi / m_lo, ((1.5, 0.50), (2.2, 0.35)))
-                pt_justo_consolidado = (1.0 - peso_hi) * m_lo + peso_hi * m_hi
-                if (m_hi / m_lo) > 2.5:
-                    pt_justo_consolidado = min(pt_justo_consolidado, 1.50 * m_lo)
+                peso_hi = _interp(m_hi / m_lo, ((1.2, 0.45), (2.2, 0.25)))
+                pt_justo_consolidado = min((1.0 - peso_hi) * m_lo + peso_hi * m_hi, 1.15 * m_lo)
         else:
             pt_justo_consolidado = pts_ord[0]
         if eh_ciclica and bazin_no_tripe and (roe is not None and float(roe) >= 14.0) and (payout_12m_chk is None or payout_12m_chk >= 0.25) and dy_12m > 0.5:
             pt_justo_consolidado = min(pt_justo_consolidado, 1.5 * float(bazin_no_tripe))
-        ms_bruta_raw = ((pt_justo_consolidado - cot) / pt_justo_consolidado) * 100.0 if pt_justo_consolidado > 0 else -100.0
+        if pt_justo_consolidado > 0:
+            if pt_justo_consolidado >= cot:
+                ms_bruta_raw = ((pt_justo_consolidado - cot) / pt_justo_consolidado) * 100.0
+            else:
+                ms_bruta_raw = ((pt_justo_consolidado - cot) / cot) * 100.0
+        else:
+            ms_bruta_raw = -100.0
         ms_bruta = max(-100.0, min(100.0, ms_bruta_raw))
         ms_consolidada = max(-100.0, min(100.0, ms_bruta_raw))
         ms_para_pts = max(-40.0, min(42.0 if eh_ciclica else 60.0, ms_consolidada))
@@ -757,8 +754,8 @@ def _calc_valuation_e_alertas_lp(d: dict, s: dict, al: dict, pt_bazin: float | N
         ms_consolidada = None
         pts_ms = 0.0
 
-    cic_saud_fp = eh_ciclica and (div_liq_efetiva is None or float(div_liq_efetiva) <= 2.0) and (fcf_yield is not None and float(fcf_yield) > 0.0)
-    mult_teto, mult_sobre = ((0.82, 1.12) if cic_saud_fp else (0.75, 1.05)) if eh_ciclica else (0.85, 1.15)
+    cic_saud_fp = eh_ciclica and (div_liq_efetiva is None or float(div_liq_efetiva) <= 1.5) and (fcf_yield is None or float(fcf_yield) >= 0.0)
+    mult_teto, mult_sobre = ((0.85, 1.15) if cic_saud_fp else (0.80, 1.10)) if eh_ciclica else (0.85, 1.15)
     if pt_justo_consolidado and pt_justo_consolidado > 0:
         preco_teto_modelo = pt_justo_consolidado * mult_teto
         preco_sobrepreco = pt_justo_consolidado * mult_sobre
@@ -804,6 +801,17 @@ def _calc_valuation_e_alertas_lp(d: dict, s: dict, al: dict, pt_bazin: float | N
         alertas_graves.append("cotação divergente entre fontes (provável grupamento/desdobramento): múltiplos não confiáveis")
     if news_tem_opa:
         alertas_graves.append("possível troca de controle / OPA nas notícias recentes")
+    if d.get("fonte_divergente_alerta"):
+        alertas_graves.append(str(d["fonte_divergente_alerta"]))
+    if (
+        ms_consolidada is not None
+        and ms_consolidada > 30.0
+        and len(alertas_graves) >= 2
+        and (dy_12m > 25.0 or (payout_12m_chk is not None and payout_12m_chk > 1.10))
+    ):
+        ms_consolidada = 30.0
+        ms_para_pts = max(-40.0, min(42.0 if eh_ciclica else 60.0, ms_consolidada))
+        pts_ms = max(0.0, min(26.0, ((ms_para_pts + 40.0) / 100.0) * 26.0)) * fator_confianca
 
     return {
         "payout_12m_chk": payout_12m_chk,
@@ -1156,9 +1164,17 @@ def _calc_saude_e_trava_lp(s: dict, al: dict, vr: dict, val_r: dict) -> dict:
 
     eh_value_trap = len(armadilha_motivos) > 0
     lp_soma_raw = score_lp_bruto
+    fator_alerta = 1.0 if not alertas_graves else (0.92 if len(alertas_graves) == 1 else 0.85)
+    dist_52s_adj = d.get("dist_max_52s_adj_pct")
+    dist_52s_ref = float(dist_52s_adj) if dist_52s_adj is not None else s["dist_max_52s_pct"]
+    fator_queda = 1.0
+    if (not eh_value_trap) and (not split_susp) and dist_52s_ref is not None:
+        fator_queda = _interp(dist_52s_ref, ((-65.0, 0.85), (-55.0, 0.92), (-50.0, 0.92), (-40.0, 1.0)))
+
+    score_lp_pos_fat = score_lp_bruto * fator_alerta * fator_queda
     teto_lp_instavel = None
-    if dispersao > 4.5 and score_lp_bruto > 80.0:
-        teto_lp_instavel = _interp(dispersao, ((4.5, score_lp_bruto), (5.5, 80.0)))
+    if dispersao > 4.5 and score_lp_pos_fat > 80.0:
+        teto_lp_instavel = _interp(dispersao, ((4.5, score_lp_pos_fat), (5.5, 80.0)))
     if split_susp:
         teto_lp_instavel = 45.0 if teto_lp_instavel is None else min(teto_lp_instavel, 45.0)
     if len(alertas_graves) >= 2:
@@ -1167,11 +1183,10 @@ def _calc_saude_e_trava_lp(s: dict, al: dict, vr: dict, val_r: dict) -> dict:
         teto_lp_instavel = 68.0 if teto_lp_instavel is None else min(teto_lp_instavel, 68.0)
     if roe is not None and 0.0 < float(roe) < 5.0 and not val_r["isenta_ciclica_vale"]:
         teto_lp_instavel = 62.0 if teto_lp_instavel is None else min(teto_lp_instavel, 62.0)
-    if teto_lp_instavel is not None and score_lp_bruto > teto_lp_instavel - 8.0:
-        score_lp_bruto = _teto_suave(score_lp_bruto, teto_lp_instavel, faixa=8.0, topo_in=100.0)
-    lp_pos_teto = min(score_lp_bruto, 50.0) if eh_value_trap else min(100.0, score_lp_bruto)
-    fator_alerta = 1.0 if not alertas_graves else (0.92 if len(alertas_graves) == 1 else 0.85)
-    score_lp = round(lp_pos_teto * fator_alerta, 1)
+    if teto_lp_instavel is not None and score_lp_pos_fat > teto_lp_instavel - 8.0:
+        score_lp_pos_fat = _teto_suave(score_lp_pos_fat, teto_lp_instavel, faixa=8.0, topo_in=100.0)
+    lp_pos_teto = min(score_lp_pos_fat, 50.0) if eh_value_trap else min(100.0, score_lp_pos_fat)
+    score_lp = round(lp_pos_teto, 1)
 
     return {
         "pts_saude_lp": pts_saude_lp,
@@ -1183,6 +1198,7 @@ def _calc_saude_e_trava_lp(s: dict, al: dict, vr: dict, val_r: dict) -> dict:
         "teto_lp_instavel": teto_lp_instavel,
         "lp_pos_teto": lp_pos_teto,
         "fator_alerta": fator_alerta,
+        "fator_queda": fator_queda,
         "score_lp": score_lp,
     }
 

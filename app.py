@@ -19958,34 +19958,29 @@ with tab1:
 
     if resultados:
         _ch_sc_pre = MODO_SCORE_OPCOES.get(st.session_state["tab1_modo_score_val"], "score_geral")
-        _res_pre_ord = sorted(
-            resultados,
-            key=lambda x: (1 if x.get("_rankeado") else 0, _score_ordem(x, _ch_sc_pre), _score_ordem(x, "score_lp"), _score_ordem(x, "score_geral")),
-            reverse=True,
-        )
-        _lista_pre = [
-            {**r, "score_ativo": r[_ch_sc_pre], **({"_ord_score_ativo": _score_ordem(r, _ch_sc_pre)} if not r.get("_rankeado") else {})}
-            for r in _res_pre_ord
-        ]
-        _ver_pre = st.session_state["tab1_filtro_veredito_val"]
-        if _ver_pre:
-            _ver_pref = tuple(" ".join(v.split()[:2]) for v in _ver_pre)
-            _lista_pre = [r for r in _lista_pre if str(r.get("veredito", "")).startswith(_ver_pref)]
         _rst_id_pre = st.session_state.get("tab1_busca_reset", 0)
         _q_key_pre = "busca_live" if _rst_id_pre == 0 else f"busca_live_{_rst_id_pre}"
-        _q_val_pre = st.session_state.get(_q_key_pre, "" if _rst_id_pre > 0 else st.query_params.get("q", ""))
-        if _q_val_pre and str(_q_val_pre).strip():
-            _termo_pre = str(_q_val_pre).strip().upper()
-            _lista_pre = [r for r in _lista_pre if _termo_pre in r["ticker"] or _termo_pre in r["nome"].upper()]
+        _q_val_pre = str(st.session_state.get(_q_key_pre, "" if _rst_id_pre > 0 else st.query_params.get("q", "")) or "").strip()
+        _uma_cls_pre = bool(st.session_state.get("tab1_uma_classe", True))
+        _, _res_tab_pre, _, _ = preparar_resultados_tab(
+            resultados,
+            _ch_sc_pre,
+            _uma_cls_pre,
+            _q_val_pre,
+            busca_tickers,
+            st.session_state["tab1_filtro_veredito_val"],
+            _mapa_tk_cnpj_div,
+        )
         _ch_ord_pre = _TAB1_ORD_OPCOES[st.session_state["tab1_ord_col"]]
         _rev_pre = st.session_state["tab1_ord_dir"].startswith("Decrescente")
-        _rk_pre_exists = any(r.get("_rankeado") for r in _lista_pre)
-        if _ch_ord_pre in ("score_ativo", "score_geral", "score_lp", "score_cp") and _rk_pre_exists:
-            _ord_pre = sort_resultados([r for r in _lista_pre if r.get("_rankeado")], _ch_ord_pre, _rev_pre) + sort_resultados([r for r in _lista_pre if not r.get("_rankeado")], _ch_ord_pre, _rev_pre)
-        else:
-            _ord_pre = sort_resultados(_lista_pre, _ch_ord_pre, _rev_pre)
         _maxl_pre = int(st.session_state["tab1_max_linhas"])
-        _exibir_pre = _ord_pre if _maxl_pre == 0 else _ord_pre[:_maxl_pre]
+        _, _, _exibir_pre = filtrar_e_ordenar_exibicao_tab(
+            _res_tab_pre,
+            _q_val_pre,
+            _ch_ord_pre,
+            _rev_pre,
+            _maxl_pre,
+        )
 
         exibir_tks_bg = list(dict.fromkeys(r["ticker"] for r in _exibir_pre))
         # Sem Rankear: só a carga leve (1 requisição por ativo). Com Rankear: completa + notícias + Investidor10.

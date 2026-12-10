@@ -8447,11 +8447,17 @@ def gerar_justificativa_detalhada(r: dict, modo: str = "score_geral") -> str:
                 frase_rent += f" (Marg.EBIT acima da Marg.Bruta por {_mot_eq})"
 
             _eb_dist_diag = bool(detalhes.get("ebitda_distorcido") or r.get("ebitda_inconsistente"))
+            fcf_y_diag = r.get("fcf_yield")
+            dl_fco_diag = r.get("div_liq_fco")
             if (not eh_banco_seg):
                 if (not _eb_dist_diag) and div_liq_ebitda is not None:
                     lim_div_ok = 2.5 if eh_utilities else 2.0
                     lim_div_mod = 3.5 if eh_utilities else 3.0
-                    if div_liq_ebitda < 0.0:
+                    if fcf_y_diag is not None and float(fcf_y_diag) < -5.0:
+                        frase_rent += f", com Dív.Líq/EBITDA de {fmt_num(div_liq_ebitda)}x, porém exigindo atenção à queima de caixa (FCF Yield de {fmt_num(float(fcf_y_diag), 1)}%)"
+                    elif dl_fco_diag is not None and float(dl_fco_diag) > 5.0:
+                        frase_rent += f", com Dív.Líq/EBITDA de {fmt_num(div_liq_ebitda)}x, porém com Dív.Líq/FCO elevada ({fmt_num(float(dl_fco_diag), 1)}x)"
+                    elif div_liq_ebitda < 0.0:
                         frase_rent += ", aliada a caixa líquido (sem dívida líquida)"
                     elif div_liq_ebitda <= lim_div_ok:
                         frase_rent += f", aliada a alavancagem saudável (Dív.Líq/EBITDA de {fmt_num(div_liq_ebitda)}x)"
@@ -8520,9 +8526,15 @@ def gerar_justificativa_detalhada(r: dict, modo: str = "score_geral") -> str:
     if eh_cp:
         partes = []
         trava_ifr_mm200 = bool(detalhes.get("trava_ifr_mm200", False))
+        trava_momento_cp = bool(detalhes.get("trava_momento_cp", False))
         ret_5d_diag = r.get("ret_5d_pct")
         mm200_diag = r.get("mm200")
-        preco_firme_cp = (mm200_diag is None or mm200_diag <= 0 or cot >= float(mm200_diag) * 0.97) and (ret_5d_diag is None or float(ret_5d_diag) > -2.5)
+        preco_firme_cp = (
+            (mm200_diag is None or mm200_diag <= 0 or cot >= float(mm200_diag) * 0.98)
+            and (ret_5d_diag is None or float(ret_5d_diag) > -2.5)
+            and not trava_ifr_mm200
+            and not trava_momento_cp
+        )
         if ifr_14 is not None:
             if trava_ifr_mm200:
                 partes.append(
@@ -8540,7 +8552,7 @@ def gerar_justificativa_detalhada(r: dict, modo: str = "score_geral") -> str:
                 )
             elif 35.0 <= ifr_14 <= 48.0:
                 partes.append(
-                    f"IFR em {fmt_num(ifr_14, 1)} (região de respiro), porém ainda em recuo recente abaixo das médias (aguardar confirmação de piso)."
+                    f"IFR em {fmt_num(ifr_14, 1)} (região neutra de respiro, porém com trava de médias móveis ou recuo recente de 5d)."
                 )
             elif ifr_14 < 35.0:
                 partes.append(
@@ -8639,7 +8651,7 @@ def gerar_justificativa_detalhada(r: dict, modo: str = "score_geral") -> str:
         sinais_alerta_cp.append(f"forte divergência entre LP ({score_lp}) e CP ({score_cp})")
 
     sinais_pos_cp = []
-    if ifr_14 is not None and 35.0 <= ifr_14 <= 48.0 and not detalhes.get("trava_ifr_mm200"):
+    if ifr_14 is not None and 35.0 <= ifr_14 <= 48.0 and not detalhes.get("trava_ifr_mm200") and not detalhes.get("trava_momento_cp"):
         sinais_pos_cp.append(f"IFR em ponto técnico atrativo ({fmt_num(ifr_14, 1)})")
     if news_score >= 2.0:
         sinais_pos_cp.append(f"notícias recentes positivas ({news_score:+.1f} — {news_resumo})")

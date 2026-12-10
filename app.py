@@ -18,6 +18,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 from collections import Counter, OrderedDict
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from functools import lru_cache
 from datetime import date, datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from urllib.parse import urlencode
@@ -628,23 +629,14 @@ def _montar_css_bgc() -> str:
     return c
 
 
-_CSS_BGC = _montar_css_bgc()
+_CSS_BGC = ""  # relógio agora é texto simples; animação CSS removida (travava em 60s)
 _BGC_PARIDADE = [0]
 _BGC_LOCK = threading.Lock()
 
 
 def _html_decorrido_vivo(elapsed: float) -> str:
-    """Tempo decorrido contado no navegador (animação CSS): continua correndo mesmo se o servidor estiver ocupado."""
-    e = max(0.0, float(elapsed))
-    with _BGC_LOCK:
-        _BGC_PARIDADE[0] ^= 1
-        k = _BGC_PARIDADE[0]
-    return (
-        f"<span class='bgc-t bgc-p{k}' style='--d1:{-e:.1f}s;--d2:{60.0 - e:.1f}s;'>"
-        "<span class='bgc-a'><i class='bgc-as'></i>s</span>"
-        "<span class='bgc-b'><i class='bgc-bm'></i>m <i class='bgc-bs'></i>s</span>"
-        "</span>"
-    )
+    """Tempo decorrido como texto simples (atualizado pelo ticker/fragmento a cada ~0,4-0,5s)."""
+    return html.escape(_ProgressoLote._fmt_decorrido(max(0.0, float(elapsed))))
 
 
 def _html_card_bg(snap: dict) -> str:
@@ -761,6 +753,7 @@ def _frag_progresso_bg():
         st.markdown(
             "<span class='bg-prog-card-host' style='display:none;'></span>"
             "<style>"
+            "[data-testid='stStatusWidget'],[data-testid='stAppRunningIcon']{visibility:hidden!important;display:none!important;}"
             "div[data-testid='stElementContainer']:has(.bg-prog-card-host),"
             "div.element-container:has(.bg-prog-card-host){display:none!important;margin:0!important;padding:0!important;height:0!important;}"
             + _CSS_BGC +
@@ -2789,6 +2782,7 @@ def _parse_i10_num(val: str | None) -> float | None:
 _I10_NUM_RE = re.compile(r"^[-+]?\d{1,3}(?:\.\d{3})*(?:,\d+)?\s*%?$|^[-+]?\d+(?:,\d+)?\s*%?$")
 
 
+@lru_cache(maxsize=4096)
 def _norm_lbl_i10(txt: str) -> str:
     s = _norm_txt(str(txt or "").rstrip("?").strip())
     s = re.sub(r"\s*/\s*", " / ", s)
@@ -2828,7 +2822,7 @@ def _fetch_investidor10(ticker: str) -> tuple[str, dict]:
             "Accept-Language": "pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7",
             "Referer": "https://investidor10.com.br/",
         }
-        with _get_http_session().get(url, headers=i10_headers, timeout=10) as resp:
+        with _get_http_session().get(url, headers=i10_headers, timeout=(4, 10)) as resp:
             if resp.status_code != 200 or f"/{ticker.lower()}" not in resp.url.lower():
                 return ticker, {}
             html_txt = resp.text
@@ -2966,7 +2960,9 @@ def _fetch_investidor10(ticker: str) -> tuple[str, dict]:
                 dados[chave_dst] = val_num
 
         # Fallback independente de layout: rótulo seguido de número na sequência de textos da página
-        _extrair_indicadores_i10_texto(soup, mapa_campos, dados)
+        _chaves_essenciais = {"pl_i10", "pvp_i10", "lpa_i10", "vpa_i10", "roe_i10", "dy_i10", "ev_ebitda_i10"}
+        if not _chaves_essenciais.issubset(dados.keys()):
+            _extrair_indicadores_i10_texto(soup, mapa_campos, dados)
         if (
             "roe_i10" not in dados
             and dados.get("lpa_i10") is not None

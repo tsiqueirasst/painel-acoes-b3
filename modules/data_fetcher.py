@@ -542,7 +542,15 @@ def _mapear_setor_cvm_para_fund(setor_ativ: str, denom_ref: str = "") -> str:
         return "Transporte"
     if any(k in s for k in ("textil", "vestuario", "calcad")):
         return "Tecidos, Vestuário e Calçados"
-    if any(k in s for k in ("farmaceut", "medicament", "saude", "hospital", "servic" and "medic")):
+    if any(k in s for k in ("educac", "ensino", "universid", "escolar")) or any(
+        k in d for k in ("educac", "cogna", "yduqs", "ser educ", "vitru", "anima", "cruzeiro do sul", "bahema")
+    ):
+        return "Educação"
+    if any(k in s for k in ("locac", "aluguel de veiculos", "aluguel de maquinas", "arrendamento operacional")) or any(
+        k in d for k in ("localiza", "movida", "vamos", "mills", "armas", "arml")
+    ):
+        return "Locação e Logística"
+    if any(k in s for k in ("farmaceut", "medicament", "saude", "hospital", "servicos medicos")):
         return "Serv.Méd.Hospit..Análises e Diagnósticos"
     if "quimic" in s or "petroquimic" in s:
         return "Químicos"
@@ -564,6 +572,8 @@ def _mapear_setor_cvm_para_fund(setor_ativ: str, denom_ref: str = "") -> str:
         if "telecom" in d:
             return "Telecomunicações"
         return "Holdings Diversificadas"
+    if s == "diversos":
+        return "Diversos"
     return setor_ativ.strip()
 
 

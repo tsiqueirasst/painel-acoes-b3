@@ -13,6 +13,7 @@ import re
 import secrets
 import tempfile
 import threading
+import sys
 import time
 import xml.etree.ElementTree as ET
 import zipfile
@@ -481,6 +482,11 @@ class _BackgroundLoader:
 
     def _run(self):
         try:
+            try:
+                sys.setswitchinterval(0.001)
+            except Exception:
+                pass
+
             def _run_leve():
                 if not self.falt_leve or self.cancel_ev.is_set():
                     return
@@ -539,7 +545,7 @@ class _BackgroundLoader:
                     _CACHE_I10.set(tk_r, dados_r, ttl=None if dados_r else TTL_FALHA_YAHOO)
                     self._avancar(2.0, "Investidor10")
 
-                _executar_lote_cancelavel_bg(self.falt_i10, _w_i10, 20, _on_i10, self.cancel_ev)
+                _executar_lote_cancelavel_bg(self.falt_i10, _w_i10, 8, _on_i10, self.cancel_ev)
 
             def _run_nw():
                 if not self.falt_nw or self.cancel_ev.is_set():
@@ -2812,6 +2818,10 @@ def _extrair_indicadores_i10_texto(soup, mapa_campos: dict, dados: dict):
                 break
 
 
+_I10_PARSE_SEM = threading.BoundedSemaphore(3)  # download em paralelo; parsing (CPU/GIL) no máx. 3 por vez
+_I10_LIXO_RE = re.compile(r"<(script|style|svg|noscript|template)\b[^>]*>.*?</\1\s*>|<!--.*?-->", re.S | re.I)
+
+
 def _fetch_investidor10(ticker: str) -> tuple[str, dict]:
     soup = None
     try:
@@ -2829,6 +2839,16 @@ def _fetch_investidor10(ticker: str) -> tuple[str, dict]:
         if "cf-browser-verification" in html_txt or "Just a moment" in html_txt[:1500]:
             return ticker, {}
 
+        html_txt = _I10_LIXO_RE.sub("", html_txt)  # scripts/estilos/svg são a maior parte do peso da página
+        with _I10_PARSE_SEM:
+            return _parse_investidor10_html(ticker, html_txt)
+    except Exception:
+        return ticker, {}
+
+
+def _parse_investidor10_html(ticker: str, html_txt: str) -> tuple[str, dict]:
+    soup = None
+    try:
         soup = BeautifulSoup(html_txt, "lxml")
         del html_txt
         dados: dict[str, float] = {}
@@ -2960,7 +2980,7 @@ def _fetch_investidor10(ticker: str) -> tuple[str, dict]:
                 dados[chave_dst] = val_num
 
         # Fallback independente de layout: rótulo seguido de número na sequência de textos da página
-        _chaves_essenciais = {"pl_i10", "pvp_i10", "lpa_i10", "vpa_i10", "roe_i10", "dy_i10", "ev_ebitda_i10"}
+        _chaves_essenciais = {"pl_i10", "pvp_i10", "lpa_i10", "vpa_i10", "roe_i10", "dy_i10"}
         if not _chaves_essenciais.issubset(dados.keys()):
             _extrair_indicadores_i10_texto(soup, mapa_campos, dados)
         if (

@@ -41,6 +41,8 @@ _REAL_ESTATE_CONSTR_RAIZ = {
 _PROPERTIES_SHOPPINGS_RAIZ = {"MULT", "IGTI", "ALOS", "JHSF", "LOGG", "SCAR", "SYNE", "HBRE"}
 _FINANCEIRO_ASSET_LIGHT_RAIZ = {"BBSE", "CXSE", "PSSA", "WIZC", "B3SA", "BRBI", "IRBR"}
 _NAO_COMPOUNDER_RAIZ = {"LEVE", "TGMA", "MILS", "VAMO", "RENT", "MOVI", "RAPT", "MYPK", "FRAS", "TUPY"}
+_EDUCACAO_RAIZ = {"SEER", "VTRU", "YDUQ", "ANIM", "COGN", "CSED", "BAHI"}
+_LOCACAO_RAIZ = {"MILS", "RENT", "MOVI", "VAMO", "ARML"}
 
 _HOLDINGS_PURAS_CTRL = {
     "GOAU4": ("GGBR4", 0.82),
@@ -569,6 +571,8 @@ def _calc_alavancagem_e_div_rec(s: dict) -> dict:
             if float(div_liq_para_trava) > 6.0 and float(div_brut_patrim) <= 0.8:
                 ebitda_distorcido = True
             div_liq_para_trava = None
+    if eh_transmissora and div_liq_para_trava is not None and float(div_liq_para_trava) > 4.5 and (div_liq_fco is None or float(div_liq_fco) <= 6.5) and (div_brut_patrim is None or float(div_brut_patrim) <= 3.0):
+        div_liq_para_trava = None
 
     alav_dpl_critica = bool(
         (not eh_banco_seg)
@@ -1040,8 +1044,12 @@ def _calc_saude_e_trava_lp(s: dict, al: dict, vr: dict, val_r: dict) -> dict:
         pts_saude_lp = min(27.0, ((pts_prov * 0.70 + pts_solv * 0.85) * f_roe_b) + pts_cresc)
     elif eh_utilities:
         dl_s = None if (ebitda_distorcido or ebitda_inconsistente) else div_liq_efetiva
+        if eh_transmissora and dl_s is not None and dl_s > 4.5 and (div_brut_patrim is None or float(div_brut_patrim) <= 2.5):
+            dl_s = None
         if dl_s is not None:
             pts_divida = 12.0 if dl_s <= 1.8 else (12.0 - ((dl_s - 1.8) / 1.7) * 4.5 if dl_s <= 3.5 else (max(0.0, 7.5 - ((dl_s - 3.5) / 1.0) * 7.5)))
+        elif eh_transmissora and div_brut_patrim is not None:
+            pts_divida = 10.5 if float(div_brut_patrim) <= 1.8 else (8.0 if float(div_brut_patrim) <= 2.5 else max(0.0, 5.0 - (float(div_brut_patrim) - 2.5) * 2.5))
         elif div_brut_patrim is not None:
             pts_divida = 6.9 if div_brut_patrim <= 1.2 else (4.5 if div_brut_patrim <= 3.0 else max(0.0, 4.5 - (div_brut_patrim - 3.0) * 2.2))
         else:
@@ -1054,9 +1062,9 @@ def _calc_saude_e_trava_lp(s: dict, al: dict, vr: dict, val_r: dict) -> dict:
             pts_marg_estab = 4.8
         pts_cresc_u = _concava(max(0.0, cresc_rec_5a + 5.0), 16.0, 4.5) if cresc_rec_5a is not None else 2.2
         pts_saude_lp = min(27.0, pts_divida + pts_liq + pts_marg_estab + pts_cresc_u)
-        if eh_transmissora and ((div_liq_fco is not None and float(div_liq_fco) > 5.5) or (fcf_yield is not None and float(fcf_yield) < -0.5)):
+        if eh_transmissora and ((div_liq_fco is not None and float(div_liq_fco) > 6.5) or (fcf_yield is not None and float(fcf_yield) < -2.0)):
             pts_saude_lp = min(pts_saude_lp, 16.5)
-        if dl_s is None:
+        if dl_s is None and not eh_transmissora:
             pts_saude_lp = min(pts_saude_lp, 20.5)
     elif eh_ciclica:
         dl_s = None if (ebitda_distorcido or ebitda_inconsistente) else div_liq_efetiva
@@ -1145,15 +1153,24 @@ def _calc_saude_e_trava_lp(s: dict, al: dict, vr: dict, val_r: dict) -> dict:
         and (liq_corr is None or float(liq_corr) >= 1.0)
         and div_brut_patrim is not None and float(div_brut_patrim) <= 2.2
     )
+    alav_transmissora_critica = bool(
+        eh_transmissora
+        and (
+            (div_liq_fco is not None and float(div_liq_fco) > 6.5)
+            or (div_brut_patrim is not None and float(div_brut_patrim) > 3.0)
+        )
+    )
     alav_ebitda_critica = bool(
-        (not ebitda_distorcido)
+        (not eh_transmissora)
+        and (not ebitda_distorcido)
         and (not ebitda_inconsistente)
         and div_liq_para_trava is not None
         and div_liq_para_trava > 4.5
         and trilha in ("CONCESSOES_UTILITIES", "GERAL_VAREJO_TECH_IND", "COMMODITIES_CICLICAS")
-        and not (eh_transmissora and div_liq_fco is not None and div_liq_fco <= 4.5)
         and not eh_ifrs16_saudavel
     )
+    if alav_transmissora_critica:
+        armadilha_motivos.append("alavancagem elevada em transmissora (Dív.Líq/FCO > 6,5x ou Dív/PL > 3,0x)")
     if alav_ebitda_critica:
         armadilha_motivos.append(f"alavancagem perigosa (Dív.Líq/EBITDA {fmt_num(div_liq_para_trava)}x > 4,5x)")
     if eh_real_estate and (not ebitda_distorcido) and (not ebitda_inconsistente) and div_liq_para_trava is not None and ((div_liq_para_trava > 6.5 and (roe is None or roe < 8.0)) or div_liq_para_trava > 15.0):
@@ -2099,6 +2116,12 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
         set_ctrl = mapa_setores_ativos.get(ctrl_tk_h, "") or mapa_fin_seg.get(ctrl_tk_h, "")
         if set_ctrl:
             setor_oficial_t = set_ctrl
+    _tk4_set = t[:4].upper()
+    if (not setor_oficial_t) or (_norm_txt(setor_oficial_t) == "diversos"):
+        if _tk4_set in _EDUCACAO_RAIZ:
+            setor_oficial_t = "Educação"
+        elif _tk4_set in _LOCACAO_RAIZ:
+            setor_oficial_t = "Locação e Logística"
     setor_exib_t = SETOR_CURTO.get(setor_oficial_t, setor_oficial_t)
     trilha_t = mapear_trilha(setor_oficial_t, ticker=t)
     if (not eh_holding_pura and t in mapa_fin_seg) or (eh_holding_pura and ctrl_tk_h in mapa_fin_seg):
@@ -2392,6 +2415,12 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
             pt_mult_justo = min(pt_mult_justo, 18.0 * float(lpa_val))
         if pt_mult_justo is None and pt_compounder is not None:
             pt_mult_justo = float(pt_compounder) * 0.92
+    elif tk4_mt in _LOCACAO_RAIZ:
+        pt_ev_loc = _calc_pt_ev_ebitda(7.5)
+        if pt_ev_loc is not None:
+            pt_mult_justo = pt_ev_loc
+        elif lpa_val is not None and float(lpa_val) > 0:
+            pt_mult_justo = float(lpa_val) * 10.0
     else:
         if lpa_val is not None and float(lpa_val) > 0:
             if cresc_lucro_5a is not None:

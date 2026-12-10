@@ -1392,7 +1392,7 @@ def _calc_cp_tecnico(d: dict, s: dict) -> dict:
 
     trava_ifr_mm200 = bool(
         trava_ifr_mm200
-        or ((teto_ifr_aplicado < 25.0) and (abaixo_mm200 or (ret_5d_pct is not None and float(ret_5d_pct) <= -7.0)))
+        or ((teto_ifr_aplicado < 25.0) and (abaixo_mm200_severo or queda_5d_severa))
     )
 
     return {

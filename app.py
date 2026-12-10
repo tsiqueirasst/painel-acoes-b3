@@ -472,12 +472,6 @@ class _BackgroundLoader:
 
     def _run(self):
         try:
-            if self.falt_nw and not self.cancel_ev.is_set():
-                try:
-                    _garantir_indice_empresas_noticias()
-                except Exception:
-                    pass
-
             def _run_leve():
                 if not self.falt_leve or self.cancel_ev.is_set():
                     return
@@ -542,6 +536,14 @@ class _BackgroundLoader:
                 if not self.falt_nw or self.cancel_ev.is_set():
                     return
                 self._set_etapa("Notícias", self.n_nw)
+                # O índice de empresas (download pesado) só bloqueia a etapa de notícias;
+                # Yahoo e Investidor10 já correm em paralelo e a barra avança desde o início.
+                try:
+                    _garantir_indice_empresas_noticias()
+                except Exception:
+                    pass
+                if self.cancel_ev.is_set():
+                    return
 
                 def _w_nw(tk_f: str, ev: threading.Event):
                     if ev.is_set():

@@ -8741,8 +8741,9 @@ def gerar_justificativa_detalhada(r: dict, modo: str = "score_geral") -> str:
     if eh_lp:
         partes = []
         if eh_value_trap and riscos_trap:
+            _teto_txt_lp = "18 pontos (risco RJ/falência)" if news_tem_rj else "32 pontos"
             partes.append(
-                "⚠️ Atenção nos fundamentos: o ativo acionou a trava anti-armadilha (score de longo prazo limitado a 50 pontos) "
+                f"⚠️ Atenção nos fundamentos: o ativo acionou a trava anti-armadilha (score de longo prazo limitado a {_teto_txt_lp}) "
                 f"em razão de {', '.join(riscos_trap)}."
             )
         else:
@@ -8842,6 +8843,7 @@ def gerar_justificativa_detalhada(r: dict, modo: str = "score_geral") -> str:
 
         dy_rec_diag = float(detalhes.get("dy_recorrente") or 0.0)
         _anos_hist_diag = int(r.get("anos_hist") or 0)
+        _fcf_y_renda = r.get("fcf_yield")
         if r.get("alertas"):
             partes.append(f"⚠️ Antes de decidir, confirme: {'; '.join(r['alertas'])}.")
         elif eh_value_trap:
@@ -8850,6 +8852,11 @@ def gerar_justificativa_detalhada(r: dict, modo: str = "score_geral") -> str:
             partes.append(
                 f"DY de {fmt_num(dy_12m, 1)}% em 12 meses, porém com histórico curto de dividendos "
                 f"({_anos_hist_diag} {'ano' if _anos_hist_diag == 1 else 'anos'} < {MIN_ANOS_DIVIDENDOS} anos, sem confirmação de recorrência)."
+            )
+        elif dy_rec_diag >= 6.0 and (not eh_banco_seg) and _fcf_y_renda is not None and float(_fcf_y_renda) < 0.0:
+            partes.append(
+                f"DY recorrente estimado de {fmt_num(dy_rec_diag, 1)}% (DY 12m: {fmt_num(dy_12m, 1)}%), "
+                f"porém exige cautela pela queima de caixa livre (FCF Yield de {fmt_num(float(_fcf_y_renda), 1)}%), sugerindo dependência de dívida ou reversões."
             )
         elif dy_rec_diag >= 6.0:
             partes.append(f"Excelente perfil para acúmulo e renda passiva com DY recorrente estimado de {fmt_num(dy_rec_diag, 1)}% (DY 12m total: {fmt_num(dy_12m, 1)}%).")
@@ -8860,12 +8867,25 @@ def gerar_justificativa_detalhada(r: dict, modo: str = "score_geral") -> str:
         else:
             partes.append("Não distribui dividendos no momento (DY de 0%), zerando a parcela de renda na nota.")
 
+        _tits_desinv_diag = " ".join(_norm_txt(str(nt.get("titulo") or "")) for nt in (r.get("noticias_itens") or [])[:10])
+        if (not eh_banco_seg) and re.search(r"venda\s+de\s+participacao|vende\s+fatia|alienacao\s+de\s+ativos", _tits_desinv_diag) and ((_fcf_y_renda is not None and float(_fcf_y_renda) >= 15.0) or (marg_liq is not None and float(marg_liq) > 25.0)):
+            partes.append("Nota: notícia recente de venda de participação/ativos pode distorcer os lucros e múltiplos históricos de 12 meses.")
+
+        _fq_lp = float(detalhes.get("fator_queda") or 1.0)
+        _fa_lp = float(detalhes.get("fator_alerta") or 1.0)
+        _lp_br_d = detalhes.get("lp_bruto")
+        if (_fq_lp < 0.999 or _fa_lp < 0.999) and _lp_br_d is not None:
+            partes.append(
+                f"(Decomposição LP: bruto={fmt_num(float(_lp_br_d), 1)} → pós-fatores ×{fmt_num(_fq_lp * _fa_lp, 2)} = {fmt_num(score_lp, 1)}.)"
+            )
+
         texto_fundamentos = " ".join(partes)
         return f"📝 **Diagnóstico Técnico & Fundamentalista:** {texto_fundamentos}\n\n{bloco_news_linhas}"
 
     if eh_cp:
         partes = []
         trava_ifr_mm200 = bool(detalhes.get("trava_ifr_mm200", False))
+        trava_tendencia_cp = bool(detalhes.get("trava_tendencia_cp", False))
         trava_momento_cp = bool(detalhes.get("trava_momento_cp", False))
         ret_5d_diag = r.get("ret_5d_pct")
         mm200_diag = r.get("mm200")
@@ -8873,12 +8893,13 @@ def gerar_justificativa_detalhada(r: dict, modo: str = "score_geral") -> str:
             (mm200_diag is None or mm200_diag <= 0 or cot >= float(mm200_diag) * 0.98)
             and (ret_5d_diag is None or float(ret_5d_diag) > -2.5)
             and not trava_ifr_mm200
+            and not trava_tendencia_cp
             and not trava_momento_cp
         )
         if ifr_14 is not None:
-            if trava_ifr_mm200:
+            if trava_ifr_mm200 or trava_tendencia_cp:
                 partes.append(
-                    f"IFR em {fmt_num(ifr_14, 1)}, porém com trava de tendência acionada (preço distante abaixo da MM50/MM200), "
+                    f"IFR em {fmt_num(ifr_14, 1)}, porém bloqueado por trava de tendência de baixa (abaixo da MM50/MM200 ou recuo forte em 5d), "
                     "evitando sinal falso de compra em queda."
                 )
             elif 35.0 <= ifr_14 <= 48.0 and eh_value_trap:
@@ -8991,14 +9012,14 @@ def gerar_justificativa_detalhada(r: dict, modo: str = "score_geral") -> str:
         sinais_alerta_cp.append(f"forte divergência entre LP ({score_lp}) e CP ({score_cp})")
 
     sinais_pos_cp = []
-    if ifr_14 is not None and 35.0 <= ifr_14 <= 48.0 and not detalhes.get("trava_ifr_mm200") and not detalhes.get("trava_momento_cp"):
+    if ifr_14 is not None and 35.0 <= ifr_14 <= 48.0 and not detalhes.get("trava_ifr_mm200") and not detalhes.get("trava_tendencia_cp") and not detalhes.get("trava_momento_cp"):
         sinais_pos_cp.append(f"IFR em ponto técnico atrativo ({fmt_num(ifr_14, 1)})")
     if news_score >= 2.0:
         sinais_pos_cp.append(f"notícias recentes positivas ({news_score:+.1f} — {news_resumo})")
-    if razao_vol is not None and razao_vol >= 1.25 and not detalhes.get("trava_vol_dist"):
+    if razao_vol is not None and razao_vol >= 1.25 and not detalhes.get("trava_vol_dist") and (r.get("ret_5d_pct") is None or float(r.get("ret_5d_pct")) > 0.0):
         sinais_pos_cp.append(f"volume em aceleração ({fmt_num(razao_vol, 2)}x)")
 
-    if (not eh_value_trap) and score_lp >= 58.0 and (sinais_alerta_cp or detalhes.get("trava_ifr_mm200") or detalhes.get("trava_momento_cp") or detalhes.get("trava_vol_dist")) and not _ver_diag_g.startswith("🟢 Excelente"):
+    if (not eh_value_trap) and score_lp >= 58.0 and (sinais_alerta_cp or detalhes.get("trava_ifr_mm200") or detalhes.get("trava_tendencia_cp") or detalhes.get("trava_momento_cp") or detalhes.get("trava_vol_dist")) and not _ver_diag_g.startswith("🟢 Excelente"):
         if sinais_alerta_cp:
             mot_caut = sinais_alerta_cp
         elif detalhes.get("trava_momento_cp"):
@@ -9083,7 +9104,7 @@ def gerar_relatorio_auditoria_ia_v2(itens: list[dict], ctx: dict) -> str:
         if _ok_n(lpa) and _num(lpa) > 0.0 and dpa > _num(lpa) * 1.10 and dy > 3.0:
             out.append(("PAYOUT>110%", "DPA 12m " + _rs(dpa) + " > LPA " + _rs(lpa) + " (payout " + _f(dpa / _num(lpa) * 100.0, 0, "%") + ")"))
         dpa6 = r.get("dpa_med_6a")
-        if int(r.get("anos_hist") or 0) >= 3 and _ok_n(dpa6) and _num(dpa6) > 0.0 and dpa > _num(dpa6) * 2.0 and dy > 6.0:
+        if int(r.get("anos_hist") or 0) >= 3 and _ok_n(dpa6) and _num(dpa6) > 0.0 and dpa > _num(dpa6) * 2.0:
             out.append(("BAZIN_PICO", "DPA 12m " + _rs(dpa) + " > 2x média 5a " + _rs(dpa6)))
         ml = r.get("marg_liq")
         if (not eh_bco) and _ok_n(ml) and _num(ml) > 100.0:
@@ -9214,18 +9235,13 @@ def gerar_relatorio_auditoria_ia_v2(itens: list[dict], ctx: dict) -> str:
         "1) Lista B3 e indicadores base: Fundamentus (resultado.php, cache 15 min) — cotação, P/L, P/VP, ROE, DY, Liq.2m, EV/EBITDA, ROIC, margens, Liq.Corr., Dív.Bruta/PL, Cresc.Rec.5a.",
         "2) Setores: CVM (cad_cia_aberta + FCA) → Fundamentus por setor (em segundo plano) → detalhe individual (≤40 ativos). Classes da mesma empresa herdam o setor (ex.: BBDC3→BBDC4). O setor define a TRILHA do score.",
         "3) Score preliminar (só Fundamentus) ordena a tabela antes do ranking; ativos não rankeados não entram em Radar/Ranking.",
-        "4) Ao clicar em 🏆 Rankear (segundo plano): (a) Yahoo leve para não rankeados; (b) Yahoo completo: info/fast_info, histórico 1a (IFR14 de Wilder, MM20/50/200, volume 5d/60d descontando pregão parcial, retornos 5d/30d, máxima 52s), dividendos (DPA 12m, média aparada 5a, anos consecutivos, meses), Dív.Líq/EBITDA, Dív.Líq/FCO e FCF; (c) Investidor10 (cotação, var. dia, P/L, P/VP, LPA, VPA, ROE, ROIC, DY, margens, EV/EBITDA, liquidez, dívida, CAGRs); (d) Google News RSS (janela 30d; até 3 consultas por ativo, até 30 manchetes, priorizando pontuáveis) → classificador léxico → News Score -10..+10.",
-        "5) Fusão por ativo (`montar_item_completo`): cotação = Yahoo > I10 > Fundamentus (sinaliza `split_suspeito` se razão fora de [0,4; 2,5]); LPA/VPA = I10 (descartado se divergir >3x do Fundamentus) > Fundamentus > Yahoo; ROE = `_reconciliar_roe` (I10 > Fund > Yahoo, ou o mais próximo de LPA/VPA se divergirem >8 p.p.; anula ROE positivo se VPA≤0 ou LPA≤0; limita [-150%, +150%]); P/L e P/VP recalculados ao vivo (cotação ÷ LPA/VPA; vazio se ≤0); DY/DPA 12m = I10 (descartado se >1,40× Fundamentus) > Yahoo (tolerância ±40% vs Fundamentus) > Fundamentus (com herança de dividendos entre classes da mesma empresa se `anos_hist=0` e `dy=0`); `dpa_base = min(dpa_12m, dpa_med_6a * 1.25)` travado em `≤ LPA` fora de cíclicas; `lpa_val` atenua lucro se `marg_liq > 80%` fora de bancos.",
-        "6) Preço justo: tripé {Bazin dinâmico (`dpa_base ÷ yield_exigido`; exige ≥3 anos de dividendos e ROE>0), Graham ajustado por ROE (`Ke 14%`, fator 0,40..1,65 em compounders não cíclicos; excluído se ROE < 4%), Múltiplo Justo Setorial (Gordon P/VP em bancos; EV/EBITDA alvo em utilities/commodities com fallback P/L; P/L justo por crescimento+ROE em Real Estate/Geral)}; mediana (3 métodos) ou média conservadora (2 métodos) → Preço Justo Consolidado (cíclicas ≤ 1,5× Bazin) → MS, Teto e Sobrepreço.",
+        "4) Ao clicar em 🏆 Rankear (segundo plano): (a) Yahoo leve para não rankeados; (b) Yahoo completo: info/fast_info, histórico 1a (IFR14 de Wilder, MM20/50/200, volume 5d/60d descontando pregão parcial, retornos 5d/30d, máxima 52s ajustada por proventos/splits), dividendos (DPA 12m, média aparada 5a, anos consecutivos, meses), Dív.Líq/EBITDA, Dív.Líq/FCO e FCF; (c) Investidor10 (com fallback StatusInvest) buscado sob demanda no Raio-X/Carteira/Favoritas (fora do lote do ranking por performance); (d) Google News RSS (janela 30d; até 3 consultas por ativo, até 30 manchetes, priorizando pontuáveis) → classificador léxico → News Score -10..+10.",
+        "5) Fusão por ativo (`montar_item_completo`): cotação = Yahoo > I10 > Fundamentus (sinaliza `split_suspeito` se razão fora de [0,4; 2,5]); LPA/VPA = I10 (descartado se divergir >1,6x do Fundamentus) > Fundamentus > Yahoo; ROE = `_reconciliar_roe` (consenso 2 de 3 ou mais próximo de LPA/VPA; sem I10 aplica `conf_fonte=0.90` quando Fund vs YF divergem >8 p.p.); DY/DPA 12m = I10 > Yahoo > Fundamentus; `dpa_base` usa média 5a no vale de cíclicas saudáveis e `BAZIN_PICO` se DPA12m > 2× média 5a; `lpa_val` atenua lucro não-recorrente (`EY > 2,5×FCF`, `Marg.Líq > 1,15×EBIT`, Real Estate CPC28/FFO).",
+        "6) Preço justo: tripé {Bazin dinâmico diferenciado por risco, Graham ajustado por ROE, Múltiplo Justo Setorial}; 3 métodos usam média Huber ponderada com mediana (Bazin mantido em pagadoras maduras com payout ≥25%); 2 métodos usam média conservadora limitada a 1,15× menor método → Preço Justo Consolidado → MS simétrica.",
         "7) `calcular_score` → LP / CP / Geral, travas e veredito → ordenação.",
         f"- Yield exigido Bazin dinâmico: {_f(ctx.get('yield_bazin'), 2, '%')} | Retorno IBOV 30d: {_f(ctx.get('ibov_30d'), 2, '%')}",
         f"- Estado do processamento em segundo plano: {estado_job}",
-        f"- Cobertura nos {n} ativos: Yahoo completo={cov_full} | Yahoo leve={cov_leve} | Yahoo ausente={cov_aus} | Investidor10/Secundária={cov_i10} | Notícias OK={cov_news} | Notícias com falha={news_fail} | Notícias NÃO coletadas={news_nao_coletada} | Rankeados={n_rank}",
-        *(
-            [f"- ⚠️ ALERTA GLOBAL [FONTE_PRIMARIA_OFFLINE]: Investidor10/StatusInvest retornou apenas {cov_i10}/{n_rank} ({fmt_num(100.0 * cov_i10 / max(1, n_rank), 1)}%) dos ativos rankeados; reconciliação operando com cobertura reduzida."]
-            if (n_rank >= 10 and cov_i10 < 0.10 * n_rank)
-            else []
-        ),
+        f"- Cobertura nos {n} ativos: Yahoo completo={cov_full} | Yahoo leve={cov_leve} | Yahoo ausente={cov_aus} | Investidor10 (sob demanda)={cov_i10} | Notícias OK={cov_news} | Notícias com falha={news_fail} | Notícias NÃO coletadas={news_nao_coletada} | Rankeados={n_rank}",
         f"- Cobertura por campo: {cov_campos_txt}",
         f"- Sem setor identificado ({len(sem_setor)}): " + (", ".join(sem_setor[:30]) + (" ..." if len(sem_setor) > 30 else "") if sem_setor else "nenhum"),
         *(
@@ -9246,17 +9262,14 @@ def gerar_relatorio_auditoria_ia_v2(itens: list[dict], ctx: dict) -> str:
         f"- Filtro de vereditos: {', '.join(ctx.get('vereditos') or []) or 'Todos'}",
         f"- Busca código/tabela: {ctx.get('busca') or 'Nenhuma'}",
         "",
-        "## 3. METODOLOGIA, FÓRMULAS E REGRAS VIGENTES (modelo v5.2)",
-        "- Score Geral = 0,80 × LP + 0,20 × CP (limite `Geral ≤ LP + interp(LP, 55→8, 60→20)`; se ValueTrap: `Geral ≤ LP`; se sem cobertura técnica: `Geral ≤ 0,90×LP`). Tetos contínuos por selo (`_teto_suave`): Crítico 45, Liquidez Insuficiente 59,9, Esticado 64, Indeciso 64,9, Regular Acima do Justo 64..74,5, Regular Sem Cobertura 69,5; em `🔵 Bom`: mapeamento linear estritamente monotônico `[60, 85] → [60, 73,9]`.",
-        "- LP (0–100 exato): Valuation 45 [MS 0–26 × confiança + Múltiplos 12 (curva côncava) × fROE + Div/FCF 7 (histórico < 3 anos usa fator gradual 0,45..0,75 × min(DY,14%))] + Rentabilidade 28 + Saúde 27. `cobertura_dados` não penaliza P/L ou P/VP N/D quando o motivo é prejuízo/PL negativo.",
-        "- Tripé de Valuation por perfil: se `Graham` e `Múltiplo` concordam (`≤ 2,2x`) e `Bazin < 0,35 × min(G, M)` com payout baixo/crescimento alto, `Bazin` sai do tripé por dividendos retidos/turnaround; `MS` limitada a `[-100%, +100%]`. Holdings puras (`GOAU4`, `ITSA4`, `BRAP4`) usam múltiplos operacionais da controlada com desconto estrutural; `lpa_val` atenua lucro não-caixa (`EarningsYield > 4× FCFYield`, `Marg.Líq > 1,35×Marg.EBIT`, `ROIC ≤ 2%`) e normaliza vales de cíclicas (`P/L > 35x` com `FCF ≥ 6%` ou `EV/EBITDA ≤ 6x`).",
-        "- Reconciliação de Dívida: impõe `EV/EBITDA > Dív.Líq/EBITDA` (quando divergente entre fontes, recalcula pela razão `Dív.Líq/MarketCap` ou marca `EBITDA_INCONSISTENTE` e usa `Dív.Brut/PL` / `Dív.Líq/FCO` sem acionar ValueTrap/FatorAlerta).",
-        "- Travas LP: Value Trap (teto LP 50) se Marg.Líq < 0 ou LPA ≤ 0 (não-bancos), VPA ≤ 0, ROE ≤ 0, Dív.Líq/EBITDA > 4,5x (exceções IFRS16 e transmissoras FCO), Real Estate crítico, Dív/PL > 3x não desmentida ou RJ/falência. Cíclicas baratas (EV/EBITDA≤5,5x, Dív.Líq/EBITDA≤1,5x e FCF>0 ou ROIC≥8%) ficam isentas da trava ROE<5%. ROIC≤0 fora de bancos/properties limita LP a 68.",
-        "- CP (0–100): Médias 30 + IFR 14d 25 (trava MM200 até 10 pts, aliviada até 16 pts em rompimento acima da MM20 com Vol≥1,5x e Ret5d≥+3%) + Volume direcional 15 (zerado se Ret5d/IFR=N/D) + Força rel. IBOV 30d 15 + News CP 15. `Esticado` limita CP≤62; `LP<40` aplica ×0,85 no CP.",
-        "- Faixa de preço: Teto = 0,85 × Justo; Sobrepreço = 1,15 × Justo (cíclicas: 0,75/1,05 ou 0,80/1,10 se alavancagem baixa + FCF>0).",
-        "- Vereditos (ordem): Crítico → Esticado (IFR ≥ 70 ou sobrepreço com IFR ≥ 58 próximo da máx 52s) → Regular 'Acima do Valor Justo' → Indeciso (LP≥70 e [CP<40 ou trava MM200 com CP<50] | LP<50 e CP≥70 | Troca de Controle/OPA | News ≤ -4 | alertas graves) → Excelente (Geral≥74, LP≥74, CP≥50 ou ≥46,5 com LP≥82 sem trava MM200, 3 métodos ou 2 métodos com dispersão ≤ 2x se Compounder/Asset-Light/sem Bazin < 3a com FCF≥5% ou ROIC≥12%, ROE≥12%, MS≥10%, cotação ≤ Teto) → Bom → Regular.",
-        "- Notícias: Google News RSS 30d, filtro de atribuição ao ticker/empresa, descarte SEO/ficha e trimestre > 150d, léxico (assunto×direção×intensidade + frases + adversativas), deduplicação de evento em janela 21d, peso 2x para 7d, decaimento `0,7^i` por evento, shrinkage `n/(n+1,5)`.",
-        "- LIMITAÇÃO CONHECIDA: o modelo NÃO possui backtest histórico de retornos.",
+        "## 3. METODOLOGIA, FÓRMULAS E REGRAS VIGENTES (modelo v6.0)",
+        "- Score Geral = 0,80 × LP + 0,20 × CP (limite `Geral ≤ LP + interp(LP, 55→8, 60→20)`; se ValueTrap: `Geral ≤ LP`; se sem cobertura técnica: `Geral ≤ min(0,80×LP + 4, 0,85×LP)`). Tetos reais: RJ (LP≤18, Geral≤15), Crítico prejuízo/PL≤0 (LP×0,55 ≤ 32, Geral≤28), Crítico alavancagem (LP×0,72 ≤ 32, Geral≤28); demais selos via `_teto_suave`.",
+        "- LP (0–100): Valuation 45 + Rentabilidade 28 + Saúde 27 (curva côncava assintótica sem saturação precoce). FatorQueda52s e FatorAlerta aplicados antes do teto final. Holdings puras (`GOAU4`, `ITSA4`, `BRAP4`) ancoram Score LP na controlada.",
+        "- Tripé de Valuation: MS simétrica (`(Justo-P)/Justo` para desconto e `(Justo-P)/P` para sobrepreço); Bazin mantido em pagadoras maduras (`payout ≥ 25%`) e só excluído se `payout < 25%` e `Cresc.Lucro ≥ 12%`; Real Estate usa blend EV/EBITDA + P/VP justo; Cíclicas usam ROE/DPA normalizados quando saudáveis.",
+        "- CP (0–100): Médias 30 + IFR 14d 25 (com `trava_tendencia_cp` unificada à trava IFR×MM200) + Volume direcional 15 (bônus >7,5 só com Ret5d > 0 e Vol ≥ 1,10x) + Força rel. composta (60% 30d + 40% Ret5d) 15 + News CP 15. `Ret5d ≤ -3%` limita CP ≤ 69,5.",
+        "- Faixa de preço: Teto = 0,85 × Justo; Sobrepreço = 1,15 × Justo (cíclicas: 0,80/1,10 ou 0,85/1,15 se Dív.Líq/EBITDA ≤ 1,5x e FCF ≥ 0).",
+        "- Vereditos (ordem): Crítico → Indeciso (Split/OPA/TrocaControle/News≤-4/Dispersão>5x/Alertas graves) → Esticado (IFR≥70 ou IFR≥66 com +20% acima MM200) → Indeciso (LP≥70 com CP<40, trava tendência com CP<50 ou Ret5d≤-8% | LP<50 e CP≥70) → Regular Sem Cobertura → Excelente (proibido com trava CP/tendência, alerta grave, OPA ou FCF<0) → Regular 'Acima do Valor Justo' → Bom → Regular.",
+        "- Notícias: Google News RSS 30d, segmentação por cláusula em manchetes multi-ticker, detecção robusta de Troca de Controle/OPA, ponderação assimétrica de adversativas e deduplicação semântica por `event_key` em janela 21d.",
         "",
     ])
 
@@ -20470,14 +20483,6 @@ with tab1:
 
     if _aviso_cob_setor:
         st.warning(_aviso_cob_setor)
-    _rk_carregados_i10 = [t for t in rankear_tickers if _CACHE_YF.get(t) is not _CACHE_MISS and _CACHE_I10.get(t) is not _CACHE_MISS]
-    if len(_rk_carregados_i10) >= 10:
-        _ok_i10_cnt = sum(1 for t in _rk_carregados_i10 if bool(_CACHE_I10.get(t)))
-        if _ok_i10_cnt < 0.10 * len(_rk_carregados_i10):
-            st.warning(
-                f"⚠️ **Fonte secundária indisponível [FONTE_PRIMARIA_OFFLINE]:** Investidor10/StatusInvest retornou dados para apenas "
-                f"{_ok_i10_cnt}/{len(_rk_carregados_i10)} ativos ranqueados. A reconciliação segue com Fundamentus + Yahoo Finance e penalidade automática nas divergências."
-            )
 
     if resultados:
         _ch_sc_pre = MODO_SCORE_OPCOES.get(st.session_state["tab1_modo_score_val"], "score_geral")
@@ -20518,7 +20523,7 @@ with tab1:
         )
         n_miss_yf = sum(1 for t in tks_rk_bg if _CACHE_YF.get(t) is _CACHE_MISS)
         n_miss_nw = sum(1 for t in tks_nw_bg if _CACHE_NEWS.get(t) is _CACHE_MISS)
-        n_miss_i10 = sum(1 for t in tks_rk_bg if _CACHE_I10.get(t) is _CACHE_MISS)
+        n_miss_i10 = 0  # Investidor10 fora do ranking em lote (buscado sob demanda no Raio-X / carteira / favoritas)
         n_miss_total = n_miss_leve + n_miss_yf + n_miss_nw + n_miss_i10
 
         req_sig_bg = (tuple(tks_leve_bg), tuple(tks_rk_bg), tuple(tks_nw_bg))
@@ -20541,7 +20546,7 @@ with tab1:
             if cur_job_bg is not None and not cur_job_bg.done:
                 cur_job_bg.stop()
             if bg_estado == "pausado":
-                total_etp_p = len(tks_leve_bg) + (len(tks_rk_bg) * 2) + len(tks_nw_bg)
+                total_etp_p = len(tks_leve_bg) + len(tks_rk_bg) + len(tks_nw_bg)
                 feitos_etp_p = total_etp_p - n_miss_total
                 with st.container(border=True):
                     c_ps1, c_ps2, c_ps3 = st.columns([3.0, 1.0, 1.0], vertical_alignment="center")
@@ -20600,7 +20605,7 @@ with tab1:
             if precisa_novo:
                 if cur_job_bg is not None:
                     cur_job_bg.stop()
-                cur_job_bg = _BackgroundLoader(req_sig_bg, tks_rk_bg, tks_nw_bg, tks_rk_bg, tks_leve_bg)
+                cur_job_bg = _BackgroundLoader(req_sig_bg, tks_rk_bg, tks_nw_bg, [], tks_leve_bg)
                 cur_job_bg.start()
                 st.session_state["_bg_job"] = cur_job_bg
                 st.session_state["_bg_rendered_itens"] = 0

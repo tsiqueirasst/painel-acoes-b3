@@ -17788,6 +17788,32 @@ def _escolher_cotacao(yf_p, i10_p, fund_p) -> tuple[float | None, bool]:
 
 
 def montar_item_completo(a: dict) -> dict:
+    ctx = {
+        "dados_yf": dados_yf,
+        "dados_yf_leve": dados_yf_leve,
+        "dados_news": dados_news,
+        "dados_i10": dados_i10,
+        "nomes_cvm_mapa": nomes_cvm_mapa,
+        "mapa_nomes_fund_extra": mapa_nomes_fund_extra,
+        "mapa_setores_ativos": mapa_setores_ativos,
+        "mapa_fin_seg": mapa_fin_seg,
+        "mapa_tk_cnpj_div": _mapa_tk_cnpj_div,
+        "best_div_por_emp": _best_div_por_emp,
+        "yield_bazin_din": yield_bazin_din,
+        "cache_fund_det": _CACHE_FUND_DET,
+        "todos_ativos_mapa": _TODOS_ATIVOS_MAPA_RAW,
+        "scores_preliminares": scores_preliminares,
+        "rankear_tickers": rankear_tickers,
+        "rankear_sem_news_tickers": st.session_state.get("rankear_sem_news_tickers", set()),
+        "ibov_ret_30d_global": ibov_ret_30d_global,
+        "transmissoras_b3": TRANSMISSORAS_B3,
+        "miss_obj": _CACHE_MISS,
+        "cache_news": _CACHE_NEWS,
+    }
+    return _montar_item_completo_mod(a, ctx)
+
+
+def _montar_item_completo_legado(a: dict) -> dict:
     t = a["ticker"]
     yf_info = dados_yf.get(t) or dados_yf_leve.get(t, {})
     news_info = dados_news.get(t, {})
@@ -22067,20 +22093,15 @@ with tab1:
                 elif "q" in st.query_params:
                     del st.query_params["q"]
 
-                lista_tab = resultados_tab
-                if busca_tabela and busca_tabela.strip():
-                    termo = busca_tabela.strip().upper()
-                    lista_tab = [r for r in resultados_tab if termo in r["ticker"] or termo in r["nome"].upper()]
-
                 chave_ord = opcoes_ordenacao[col_escolhida]
                 reverso = direcao.startswith("Decrescente")
-                if chave_ord in ("score_ativo", "score_geral", "score_lp", "score_cp") and resultados_rankeados_tab:
-                    rk_part = sort_resultados([r for r in lista_tab if r.get("_rankeado")], chave_ord, reverso)
-                    un_part = sort_resultados([r for r in lista_tab if not r.get("_rankeado")], chave_ord, reverso)
-                    resultados_ordenados = rk_part + un_part
-                else:
-                    resultados_ordenados = sort_resultados(lista_tab, chave_ord, reverso)
-                exibir = resultados_ordenados if max_linhas == 0 else resultados_ordenados[:int(max_linhas)]
+                lista_tab, resultados_ordenados, exibir = filtrar_e_ordenar_exibicao_tab(
+                    resultados_tab,
+                    busca_tabela,
+                    chave_ord,
+                    reverso,
+                    max_linhas,
+                )
                 st.session_state["_tab1_exibir_tickers"] = [r["ticker"] for r in exibir]
 
                 c_ft_cnt, c_ft_cls, c_ft_limp = st.columns([1.8, 2.0, 1.0], vertical_alignment="center")
@@ -22150,17 +22171,15 @@ with tab1:
             r for r in (lista_tab if (busca_tabela and busca_tabela.strip() and lista_tab) else resultados_tab)
             if r.get("_rankeado")
         ]
-        if st.session_state.get("rank_uma_classe", True):
-            lista_rank_base = deduplicar_por_empresa(lista_rank_base, _mapa_tk_cnpj_div)
+        lista_rank_base, total_rank_sem_ver = preparar_lista_ranking(
+            lista_tab,
+            resultados_tab,
+            resultados_tab_ord,
+            busca_tabela,
+            st.session_state.get("rank_uma_classe", True),
+            _mapa_tk_cnpj_div,
+        )
         total_rank = len(lista_rank_base)
-        _base_rk_sv = resultados_tab_ord
-        if busca_tabela and busca_tabela.strip():
-            _termo_rk_sv = busca_tabela.strip().upper()
-            _base_rk_sv = [r for r in _base_rk_sv if _termo_rk_sv in r["ticker"] or _termo_rk_sv in r["nome"].upper()]
-        _lista_rk_sv = [r for r in _base_rk_sv if r.get("_rankeado")]
-        if st.session_state.get("rank_uma_classe", True):
-            _lista_rk_sv = deduplicar_por_empresa(_lista_rk_sv, _mapa_tk_cnpj_div)
-        total_rank_sem_ver = len(_lista_rk_sv)
         tit_rank_exp = (
             f"🏆 Ranking de Atratividade (Tabela Rankeada — até {total_rank_sem_ver} ativos) — clique para minimizar/maximizar"
             if total_rank_sem_ver > 0

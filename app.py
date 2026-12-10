@@ -104,6 +104,10 @@ from modules.charts import (
     html_grafico_evolucao,
     _CORES_ROSCA,
     html_rosca_carteira,
+    criar_fig_ibov,
+    criar_fig_pilares_juntos,
+    criar_fig_pilares_separado,
+    criar_fig_historico_juntos,
 )
 
 st.set_page_config(page_title="Painel Valuation B3", page_icon="📈", layout="wide")
@@ -7273,30 +7277,6 @@ def render_widget_ibov_google():
                 unsafe_allow_html=True,
             )
 
-            fig_ib = go.Figure()
-            fmt_hv = "%{x|%d/%m %H:%M}" if periodo_sel in ("1 D", "5 D") else "%{x|%d/%m/%Y}"
-            fig_ib.add_trace(
-                go.Scatter(
-                    x=serie.index,
-                    y=serie.values,
-                    mode="lines",
-                    name="IBOV",
-                    line=dict(color=cor_ln, width=2.2),
-                    fill="tozeroy",
-                    fillcolor=fill_ln,
-                    hovertemplate=f"{fmt_hv}<br><b>%{{y:,.2f}} pts</b><extra></extra>",
-                )
-            )
-            fig_ib.add_trace(
-                go.Scatter(
-                    x=[serie.index[-1]],
-                    y=[p_fim],
-                    mode="markers",
-                    marker=dict(color=cor_ln, size=8, line=dict(color="#ffffff", width=2)),
-                    hoverinfo="skip",
-                )
-            )
-
             y_vals_all = list(serie.values) + [ref_val]
             y_min = min(y_vals_all)
             y_max = max(y_vals_all)
@@ -7304,81 +7284,7 @@ def render_widget_ibov_google():
             y_lo = max(0.0, y_min - pad_y)
             y_hi = y_max + pad_y
             ticks_ib = _calc_ticks_y_i10(y_lo, y_hi)
-            ref_lbl = f"Pré-fechamento<br><b>{fmt_num(ref_val)}</b>" if periodo_sel == "1 D" else f"Início<br><b>{fmt_num(ref_val)}</b>"
-
-            fig_ib.add_hline(
-                y=ref_val,
-                line_dash="dot",
-                line_width=1.3,
-                line_color="rgba(154,160,166,0.65)",
-            )
-            fig_ib.update_layout(
-                height=195,
-                margin=dict(l=62, r=70, t=12, b=24),
-                paper_bgcolor="rgba(0,0,0,0)",
-                plot_bgcolor="rgba(0,0,0,0)",
-                separators=",.",
-                showlegend=False,
-                hovermode="x unified",
-                dragmode="pan",
-                xaxis=dict(
-                    showgrid=False,
-                    zeroline=False,
-                    showline=True,
-                    linecolor="rgba(148,163,184,0.28)",
-                    tickfont=dict(size=10),
-                    tickformat="%H:%M" if periodo_sel == "1 D" else ("%d/%m" if periodo_sel in ("5 D", "1 M", "6 M", "YTD") else "%m/%Y"),
-                    nticks=5,
-                    showspikes=True,
-                    spikemode="across",
-                    spikesnap="cursor",
-                    spikethickness=1,
-                    spikecolor="rgba(148,163,184,0.55)",
-                    spikedash="dash",
-                ),
-                yaxis=dict(
-                    side="left",
-                    showgrid=True,
-                    gridcolor="rgba(255,255,255,0.08)",
-                    zeroline=False,
-                    tickfont=dict(size=10),
-                    range=[y_lo, y_hi],
-                    tickmode="array",
-                    tickvals=ticks_ib,
-                    ticktext=[fmt_num(tv, 0) for tv in ticks_ib],
-                    showspikes=True,
-                    spikemode="across",
-                    spikesnap="cursor",
-                    spikethickness=1,
-                    spikecolor="rgba(148,163,184,0.55)",
-                    spikedash="dash",
-                ),
-                annotations=[
-                    dict(
-                        xref="paper",
-                        x=0.99,
-                        y=ref_val,
-                        xanchor="right",
-                        yanchor="bottom",
-                        text=ref_lbl,
-                        showarrow=False,
-                        align="right",
-                        font=dict(size=9.5, color="rgba(200,205,213,0.88)"),
-                    ),
-                    dict(
-                        xref="paper",
-                        x=1.01,
-                        y=p_fim,
-                        xanchor="left",
-                        yanchor="middle",
-                        text=f"<b>{fmt_num(p_fim)}</b>",
-                        showarrow=False,
-                        font=dict(color="white", size=10),
-                        bgcolor=cor_ln,
-                        borderpad=3,
-                    ),
-                ],
-            )
+            fig_ib = criar_fig_ibov(serie, periodo_sel, p_fim, ref_val, cor_ln, fill_ln, y_lo, y_hi, ticks_ib)
             st.plotly_chart(
                 fig_ib,
                 use_container_width=True,
@@ -23729,68 +23635,9 @@ with tab2:
                     pil_cmd = st.session_state.get("comp_pil_vis_cmd", "none")
                     pil_cmd_id = int(st.session_state.get("comp_pil_vis_id", 0))
                     vis_pil_tr = "legendonly" if pil_cmd == "hide_all" else True
-                    xs_pil = [p[0] for p in pilares_spec]
-                    ref_pil_vals = [p[1](ref_item) for p in pilares_spec] if ref_item is not None else None
-
-                    fig_pil = go.Figure()
-                    for r in itens_vis:
-                        tk_r = r["ticker"]
-                        ys_pil = [round(p[1](r), 1) for p in pilares_spec]
-                        cor_s = cor_por_tk.get(tk_r, "#3b82f6")
-                        if ref_pil_vals is not None:
-                            if tk_r == ref_tk:
-                                cd_pil = ["<br><span style='color:#60a5fa'>🎯 Referência</span>" for _ in ys_pil]
-                            else:
-                                cd_pil = []
-                                for y_v, y_rf in zip(ys_pil, ref_pil_vals):
-                                    dv_p, c_p, _ = _calc_diff_cmp(y_v, y_rf, "num1", "maior")
-                                    cd_pil.append(f"<br><span style='color:{c_p}'>vs. {html.escape(ref_tk)}: {html.escape(dv_p)}</span>")
-                        else:
-                            cd_pil = ["" for _ in ys_pil]
-
-                        if tipo_graf_pil == "Radar":
-                            fig_pil.add_trace(
-                                go.Scatterpolar(
-                                    r=ys_pil + [ys_pil[0]],
-                                    theta=xs_pil + [xs_pil[0]],
-                                    fill="toself",
-                                    opacity=0.62,
-                                    name=tk_r,
-                                    visible=vis_pil_tr,
-                                    line=dict(color=cor_s, width=2.2),
-                                    customdata=cd_pil + [cd_pil[0]],
-                                    hovertemplate=f"<b>{html.escape(tk_r)}</b><br>%{{theta}}: <b>%{{r:.1f}}</b>%{{customdata}}<extra></extra>",
-                                )
-                            )
-                        else:
-                            fig_pil.add_trace(
-                                go.Bar(
-                                    x=xs_pil, y=ys_pil, name=tk_r, visible=vis_pil_tr,
-                                    marker_color=cor_s,
-                                    customdata=cd_pil,
-                                    hovertemplate=f"<b>{html.escape(tk_r)}</b><br>%{{x}}: <b>%{{y:.1f}}</b>%{{customdata}}<extra></extra>",
-                                )
-                            )
-                    if tipo_graf_pil == "Radar":
-                        fig_pil.update_layout(
-                            height=380, margin=dict(l=40, r=40, t=40, b=30),
-                            paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
-                            polar=dict(
-                                bgcolor="rgba(0,0,0,0)",
-                                radialaxis=dict(visible=True, range=[0, 100], gridcolor="rgba(148,163,184,0.20)"),
-                                angularaxis=dict(gridcolor="rgba(148,163,184,0.20)"),
-                            ),
-                            legend=dict(orientation="h", yanchor="bottom", y=1.04, xanchor="left", x=0),
-                        )
-                    else:
-                        fig_pil.update_layout(
-                            height=330, barmode="group", margin=dict(l=14, r=14, t=38, b=28),
-                            paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
-                            hovermode="x unified",
-                            yaxis=dict(range=[0, 108], showgrid=True, gridcolor="rgba(148,163,184,0.14)"),
-                            xaxis=dict(showgrid=False),
-                            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
-                        )
+                    fig_pil = criar_fig_pilares_juntos(
+                        itens_vis, pilares_spec, cor_por_tk, ref_item, ref_tk, tipo_graf_pil, vis_pil_tr, _calc_diff_cmp
+                    )
                     st.plotly_chart(fig_pil, use_container_width=True, config={"displaylogo": False}, key=f"comp_pil_juntos_{pil_cmd_id}")
                 else:
                     cols_sep_pil = st.columns(2, gap="medium")
@@ -23798,33 +23645,12 @@ with tab2:
                     ref_pil_vals = [p[1](ref_item) for p in pilares_spec] if ref_item is not None else None
                     for i_sp, r in enumerate(itens_vis):
                         tk_r = r["ticker"]
-                        ys_pil = [round(p[1](r), 1) for p in pilares_spec]
                         cor_s = cor_por_tk.get(tk_r, "#3b82f6")
                         with cols_sep_pil[i_sp % 2]:
                             with st.container(border=True):
                                 tag_p_rf = " · 🎯 Referência" if tk_r == ref_tk else ""
                                 st.markdown(f"**{tk_r}** (Geral: {r['score_geral']}/100{tag_p_rf})")
-                                fig_ps = go.Figure(
-                                    go.Bar(
-                                        x=xs_pil, y=ys_pil, marker_color=cor_s, name=tk_r,
-                                        text=[f"{v:.0f}" for v in ys_pil], textposition="outside",
-                                    )
-                                )
-                                if ref_pil_vals is not None and tk_r != ref_tk:
-                                    fig_ps.add_trace(
-                                        go.Scatter(
-                                            x=xs_pil, y=ref_pil_vals, mode="lines+markers",
-                                            name=f"{ref_tk} (Ref)", line=dict(color="#94a3b8", width=1.6, dash="dot"),
-                                        )
-                                    )
-                                fig_ps.update_layout(
-                                    height=255, margin=dict(l=12, r=12, t=22, b=30),
-                                    paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
-                                    showlegend=(ref_pil_vals is not None and tk_r != ref_tk),
-                                    legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
-                                    yaxis=dict(range=[0, 114], showgrid=True, gridcolor="rgba(148,163,184,0.14)"),
-                                    xaxis=dict(showgrid=False),
-                                )
+                                fig_ps = criar_fig_pilares_separado(r, pilares_spec, cor_s, ref_pil_vals, ref_tk)
                                 st.plotly_chart(fig_ps, use_container_width=True, config={"displaylogo": False}, key=f"comp_pil_sep_{tk_r}")
 
             # --- 9) GRÁFICO 3: HISTÓRICO FUNDAMENTALISTA CVM LADO A LADO ---
@@ -23850,47 +23676,9 @@ with tab2:
                         hf_cmd_id = int(st.session_state.get("comp_hf_vis_id", 0))
                         vis_hf_tr = "legendonly" if hf_cmd == "hide_all" else True
 
-                        fig_hf = go.Figure()
-                        for r in itens_vis:
-                            tk_r = r["ticker"]
-                            mp_r = hf_idx.get(tk_r, {})
-                            ys_hf = [mp_r.get(p, {}).get(ch_hf_g) for p in ordem_pers_hf]
-                            v_med_own_g = mp_r.get("MÉDIA", {}).get(ch_hf_g)
-                            cor_s = cor_por_tk.get(tk_r, "#3b82f6")
-                            cd_hf = []
-                            for p, y_v in zip(ordem_pers_hf, ys_hf):
-                                v_fmt = _fmt_cmp_val(y_v, fmt_hf_g)
-                                if ref_tk and tk_r != ref_tk:
-                                    v_rf = hf_idx.get(ref_tk, {}).get(p, {}).get(ch_hf_g)
-                                    dv_h, c_h, _ = _calc_diff_cmp(y_v, v_rf, fmt_hf_g, dir_hf_g)
-                                    extra_h = f"<br><span style='color:{c_h}'>vs. {html.escape(ref_tk)}: {html.escape(dv_h)}</span>" if dv_h != "—" else ""
-                                elif tk_r == ref_tk:
-                                    extra_h = "<br><span style='color:#60a5fa'>🎯 Referência</span>"
-                                else:
-                                    extra_h = ""
-                                if p != "MÉDIA":
-                                    dm_txt, cm_txt = _fmt_diff_media_cmp(y_v, v_med_own_g, fmt_hf_g, dir_hf_g)
-                                    if dm_txt:
-                                        extra_h += f"<br><span style='color:{cm_txt}'>{html.escape(dm_txt)}</span>"
-                                cd_hf.append(f"{v_fmt}{extra_h}")
-                            fig_hf.add_trace(
-                                go.Bar(
-                                    x=ordem_pers_hf,
-                                    y=[float(v) if _ok_cmp(v) else None for v in ys_hf],
-                                    name=tk_r,
-                                    visible=vis_hf_tr,
-                                    marker_color=cor_s,
-                                    customdata=cd_hf,
-                                    hovertemplate=f"<b>{html.escape(tk_r)}</b><br>%{{x}}: <b>%{{customdata}}</b><extra></extra>",
-                                )
-                            )
-                        fig_hf.update_layout(
-                            height=345, barmode="group", margin=dict(l=14, r=14, t=38, b=28),
-                            paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
-                            separators=",.", hovermode="x unified",
-                            yaxis=dict(showgrid=True, gridcolor="rgba(148,163,184,0.14)"),
-                            xaxis=dict(showgrid=False),
-                            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
+                        fig_hf = criar_fig_historico_juntos(
+                            itens_vis, hf_idx, ordem_pers_hf, ch_hf_g, fmt_hf_g, dir_hf_g,
+                            cor_por_tk, ref_tk, vis_hf_tr, _ok_cmp, _fmt_cmp_val, _calc_diff_cmp, _fmt_diff_media_cmp,
                         )
                         st.plotly_chart(fig_hf, use_container_width=True, config={"displaylogo": False}, key=f"comp_hf_juntos_{hf_cmd_id}")
                     else:

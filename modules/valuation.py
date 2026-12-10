@@ -82,10 +82,12 @@ def calcular_pt_ev_ebitda(
 
 
 def calc_ms(preco_calc: float | None, cotacao: float) -> float | None:
-    """Margem de segurança percentual em relação ao preço justo calculado."""
+    """Margem de segurança percentual (simétrica quando cotação > preço justo)."""
     if preco_calc is None or preco_calc <= 0:
         return None
-    return ((preco_calc - cotacao) / preco_calc) * 100
+    if preco_calc >= cotacao or cotacao <= 0:
+        return ((preco_calc - cotacao) / preco_calc) * 100
+    return ((preco_calc - cotacao) / cotacao) * 100
 
 
 def html_preco_ms(preco_calc: float | None, cotacao: float, sufixo: str = "") -> str:

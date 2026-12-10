@@ -337,6 +337,9 @@ def _executar_lote_cancelavel(itens: list[str], worker_fn, max_workers: int, on_
         ex.shutdown(wait=False, cancel_futures=True)
 
 
+from concurrent.futures import wait as _cf_wait, FIRST_COMPLETED as _CF_FIRST
+
+
 def _executar_lote_cancelavel_bg(
     itens: list[str],
     worker_fn,
@@ -353,16 +356,19 @@ def _executar_lote_cancelavel_bg(
                 return None
             return worker_fn(it, cancel_ev)
 
-        futs = [ex.submit(_run, it) for it in itens]
-        for fut in as_completed(futs):
-            if cancel_ev.is_set():
-                break
-            try:
-                res = fut.result()
-            except Exception:
-                res = None
-            if res is not None and not cancel_ev.is_set():
-                on_item(res)
+        pend = {ex.submit(_run, it) for it in itens}
+        while pend and not cancel_ev.is_set():
+            # Sondagem curta: ao parar, a etapa encerra na hora sem esperar a próxima resposta.
+            done_f, pend = _cf_wait(pend, timeout=0.2, return_when=_CF_FIRST)
+            for fut in done_f:
+                if cancel_ev.is_set():
+                    break
+                try:
+                    res = fut.result()
+                except Exception:
+                    res = None
+                if res is not None and not cancel_ev.is_set():
+                    on_item(res)
     finally:
         ex.shutdown(wait=False, cancel_futures=True)
 
@@ -629,7 +635,8 @@ def _frag_progresso_bg():
     )
     n_alvo_bg = int(snap.get("n_alvo") or 0)
 
-    with st.container(key="bg_prog_card"):
+    _ph_bg = st.empty()
+    with _ph_bg.container(key="bg_prog_card"):
         # Estilo via classe da key (st-key-*), que independe da versão do Streamlit.
         # O host+CSS fica num markdown próprio: o container dele é ocultado, então o card não pode estar junto.
         st.markdown(
@@ -691,12 +698,14 @@ def _frag_progresso_bg():
         c_b1, c_b2, c_b3 = st.columns(3, gap="small")
         with c_b1:
             if st.button("⏸️ Pausar", key=f"bg_pause_{job_f.job_id}", use_container_width=True):
+                _ph_bg.empty()
                 job_f.stop()
                 st.session_state["bg_estado"] = "pausado"
                 st.session_state["bg_paused_sig"] = job_f.sig
                 st.rerun(scope="app")
         with c_b2:
             if st.button("⏹️ Parar", key=f"bg_stop_{job_f.job_id}", use_container_width=True):
+                _ph_bg.empty()  # fecha o "Calculando" na hora, antes do rerun
                 job_f.stop()
                 st.session_state["bg_estado"] = "parado"
                 st.session_state["bg_paused_sig"] = job_f.sig

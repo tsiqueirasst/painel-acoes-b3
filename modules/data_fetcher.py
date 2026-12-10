@@ -32,6 +32,7 @@ HEADERS = {
 
 TTL_FALHA_YAHOO = 300
 TTL_NOTICIAS = 3 * 3600
+TTL_RANKEAR_PERSIST = 86400
 
 
 class _BoundedTTLCache:
@@ -80,13 +81,45 @@ class _BoundedTTLCache:
             for k in keys:
                 self._data.pop(k, None)
 
+    def exportar_valido(self, keys=None, filtro=None) -> dict[str, list]:
+        now_m = time.monotonic()
+        now_w = time.time()
+        alvo = set(keys) if keys is not None else None
+        out: dict[str, list] = {}
+        with self._lock:
+            for k, (exp_m, val) in self._data.items():
+                if now_m >= exp_m:
+                    continue
+                if alvo is not None and k not in alvo:
+                    continue
+                if filtro is not None and not filtro(val):
+                    continue
+                exp_wall = now_w + (exp_m - now_m)
+                out[str(k)] = [round(exp_wall, 3), val]
+        return out
+
+    def importar_valido(self, dados: dict):
+        if not isinstance(dados, dict):
+            return
+        now_w = time.time()
+        for k, item in dados.items():
+            if not isinstance(item, (list, tuple)) or len(item) != 2:
+                continue
+            try:
+                exp_wall = float(item[0])
+            except (TypeError, ValueError):
+                continue
+            rem = exp_wall - now_w
+            if rem > 1.0 and self.get(k) is self.miss:
+                self.set(k, item[1], ttl=rem)
+
 
 @st.cache_resource(show_spinner=False)
-def _criar_estado_persistente(_v: int = 5) -> dict:
+def _criar_estado_persistente(_v: int = 6) -> dict:
     """Criado uma única vez por processo para sobreviver entre reruns e threads."""
     miss = object()
     limites = {
-        "yf": (600, 3600), "yf_leve": (600, 3600), "i10": (600, 3600), "news": (800, 14400),
+        "yf": (600, TTL_RANKEAR_PERSIST), "yf_leve": (600, 3600), "i10": (600, TTL_RANKEAR_PERSIST), "news": (800, TTL_RANKEAR_PERSIST),
         "fund_det": (60, 3600), "divs_cart": (40, 1800), "divs_at": (50, 1800),
         "cambio": (6, 86400), "setores_id": (50, 86400), "i10_chart": (25, 300),
         "ohlcv": (15, 180), "hist_fund": (12, 900), "selic": (8, 43200),
@@ -110,6 +143,13 @@ def _criar_estado_persistente(_v: int = 5) -> dict:
             "lock": threading.Lock(),
             "ts_por_ticker": {},
             "ultima_atualizacao": None,
+        },
+        "rankear": {
+            "lock": threading.Lock(),
+            "disco_lido": False,
+            "tickers": set(),
+            "sem_news": set(),
+            "expira_em": 0.0,
         },
     }
 
@@ -168,6 +208,139 @@ def _limpar_caches_memoria():
     for c_mem in _TODAS_CACHES_MEMORIA:
         c_mem.clear()
     gc.collect()
+
+
+_ARQ_RANKEAR = os.path.join(tempfile.gettempdir(), "painel_b3_rankear.json")
+_ARQ_RANKEAR_IO_LOCK = threading.Lock()
+
+
+def _escrever_rankear_disco(tks_up: set[str], snw_up: set[str], expira_em: float):
+    meta_nw = _ESTADO["news_meta"]
+    with meta_nw["lock"]:
+        ts_por_tk = {
+            str(t): float(ts)
+            for t, ts in meta_nw["ts_por_ticker"].items()
+            if t in tks_up and isinstance(ts, (int, float))
+        }
+        ult_nw = meta_nw.get("ultima_atualizacao")
+    payload = {
+        "expira_em": float(expira_em),
+        "tickers": sorted(tks_up),
+        "sem_news": sorted(snw_up),
+        "cache_yf": _CACHE_YF.exportar_valido(tks_up, filtro=lambda v: bool(v)),
+        "cache_i10": _CACHE_I10.exportar_valido(tks_up, filtro=lambda v: bool(v)),
+        "cache_news": _CACHE_NEWS.exportar_valido(tks_up, filtro=lambda v: not getattr(v, "falhou", False)),
+        "news_meta": {
+            "ts_por_ticker": ts_por_tk,
+            "ultima_atualizacao": float(ult_nw) if ult_nw else None,
+        },
+    }
+    with _ARQ_RANKEAR_IO_LOCK:
+        try:
+            tmp_rk = f"{_ARQ_RANKEAR}.tmp"
+            with open(tmp_rk, "w", encoding="utf-8") as f_rk:
+                json.dump(payload, f_rk, ensure_ascii=False)
+            os.replace(tmp_rk, _ARQ_RANKEAR)
+        except OSError:
+            pass
+
+
+def _remover_rankear_disco():
+    with _ARQ_RANKEAR_IO_LOCK:
+        try:
+            if os.path.exists(_ARQ_RANKEAR):
+                os.unlink(_ARQ_RANKEAR)
+        except OSError:
+            pass
+
+
+def carregar_rankear_persistido() -> tuple[set[str], set[str], float]:
+    """Recupera o estado do rankeamento válido por até 24h (memória do servidor + disco)."""
+    est = _ESTADO["rankear"]
+    agora = time.time()
+    with est["lock"]:
+        if not est["disco_lido"]:
+            est["disco_lido"] = True
+            try:
+                with _ARQ_RANKEAR_IO_LOCK:
+                    with open(_ARQ_RANKEAR, encoding="utf-8") as f_rk:
+                        salvo = json.load(f_rk)
+            except (OSError, ValueError):
+                salvo = None
+            if isinstance(salvo, dict):
+                try:
+                    exp_salvo = float(salvo.get("expira_em") or 0.0)
+                except (TypeError, ValueError):
+                    exp_salvo = 0.0
+                if exp_salvo > agora:
+                    est["tickers"] = {str(t).strip().upper() for t in (salvo.get("tickers") or []) if str(t).strip()}
+                    est["sem_news"] = {str(t).strip().upper() for t in (salvo.get("sem_news") or []) if str(t).strip()}
+                    est["expira_em"] = min(exp_salvo, agora + TTL_RANKEAR_PERSIST)
+                    _CACHE_YF.importar_valido(salvo.get("cache_yf") or {})
+                    _CACHE_I10.importar_valido(salvo.get("cache_i10") or {})
+                    _CACHE_NEWS.importar_valido(salvo.get("cache_news") or {})
+                    nm_s = salvo.get("news_meta")
+                    if isinstance(nm_s, dict):
+                        meta_nw = _ESTADO["news_meta"]
+                        with meta_nw["lock"]:
+                            for t_nm, ts_nm in (nm_s.get("ts_por_ticker") or {}).items():
+                                if t_nm not in meta_nw["ts_por_ticker"]:
+                                    try:
+                                        meta_nw["ts_por_ticker"][str(t_nm)] = float(ts_nm)
+                                    except (TypeError, ValueError):
+                                        pass
+                            if not meta_nw.get("ultima_atualizacao") and nm_s.get("ultima_atualizacao"):
+                                try:
+                                    meta_nw["ultima_atualizacao"] = float(nm_s["ultima_atualizacao"])
+                                except (TypeError, ValueError):
+                                    pass
+        if est["expira_em"] > 0.0 and agora >= est["expira_em"]:
+            est["tickers"] = set()
+            est["sem_news"] = set()
+            est["expira_em"] = 0.0
+            _remover_rankear_disco()
+        return set(est["tickers"]), set(est["sem_news"]), float(est["expira_em"])
+
+
+def salvar_rankear_persistido(
+    tickers,
+    sem_news,
+    renovar_ttl: bool = False,
+    expira_em_forcado: float | None = None,
+) -> float:
+    est = _ESTADO["rankear"]
+    tks_up = {str(t).strip().upper() for t in (tickers or set()) if str(t).strip()}
+    snw_up = {str(t).strip().upper() for t in (sem_news or set()) if str(t).strip()}
+    agora = time.time()
+    with est["lock"]:
+        est["disco_lido"] = True
+        if not tks_up:
+            est["tickers"] = set()
+            est["sem_news"] = set()
+            est["expira_em"] = 0.0
+            _remover_rankear_disco()
+            return 0.0
+        if expira_em_forcado is not None and float(expira_em_forcado) > agora:
+            est["expira_em"] = min(float(expira_em_forcado), agora + TTL_RANKEAR_PERSIST)
+        elif renovar_ttl or est["expira_em"] <= agora:
+            est["expira_em"] = agora + TTL_RANKEAR_PERSIST
+        est["tickers"] = set(tks_up)
+        est["sem_news"] = set(snw_up)
+        expira_em = float(est["expira_em"])
+    _escrever_rankear_disco(tks_up, snw_up, expira_em)
+    return expira_em
+
+
+def atualizar_caches_rankear_disco():
+    est = _ESTADO["rankear"]
+    agora = time.time()
+    with est["lock"]:
+        if not est["tickers"] or est["expira_em"] <= agora:
+            return
+        tks_up = set(est["tickers"])
+        snw_up = set(est["sem_news"])
+        expira_em = float(est["expira_em"])
+    _escrever_rankear_disco(tks_up, snw_up, expira_em)
 
 
 @st.cache_data(ttl=86400, show_spinner=False, max_entries=2)

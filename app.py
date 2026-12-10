@@ -32,6 +32,38 @@ import streamlit.components.v1 as components
 import yfinance as yf
 from bs4 import BeautifulSoup
 from st_keyup import st_keyup
+from modules.ranking_filtros import (
+    BESST_SETORES,
+    SETOR_ALIAS,
+    ALIAS_PARA_SETOR,
+    SETOR_CURTO,
+    MIN_ANOS_DIVIDENDOS,
+    TRANSMISSORAS_B3,
+    _CONCESSOES_TRANSP_RAIZ,
+    _DISTRIB_COMBUSTIVEIS_RAIZ,
+    _REAL_ESTATE_CONSTR_RAIZ,
+    _PROPERTIES_SHOPPINGS_RAIZ,
+    _FINANCEIRO_ASSET_LIGHT_RAIZ,
+    _HOLDINGS_PURAS_CTRL,
+    mapear_trilha,
+    calcular_graham,
+    calc_ms,
+    _interp,
+    _concava,
+    _teto_suave,
+    deduplicar_por_empresa,
+    sort_resultados,
+    _score_ordem,
+    _reconciliar_roe,
+    _escolher_cotacao,
+    montar_indice_melhor_div_empresa,
+    ordenar_e_rankear_resultados,
+    preparar_resultados_tab,
+    filtrar_e_ordenar_exibicao_tab,
+    preparar_lista_ranking,
+    calcular_score,
+    montar_item_completo as _montar_item_completo_mod,
+)
 
 st.set_page_config(page_title="Painel Valuation B3", page_icon="📈", layout="wide")
 
@@ -17723,20 +17755,9 @@ try:
 except Exception:
     _mapa_tk_cnpj_div = {}
 
-_best_div_por_emp: dict[str, tuple] = {}
-for _a_d in todos_ativos:
-    _td = _a_d["ticker"]
-    _emp_d = _mapa_tk_cnpj_div.get(_td) or _td[:4]
-    _yf_d = dados_yf.get(_td) or dados_yf_leve.get(_td, {})
-    _i10_d = dados_i10.get(_td, {})
-    _anos_d = int(_yf_d.get("anos_hist") or 0)
-    _dy_d = float(_i10_d.get("dy_i10") or _a_d.get("dy_12m") or 0.0)
-    _cot_d = float(_yf_d.get("cotacao_yf") or _i10_d.get("cotacao_i10") or _a_d.get("cotacao") or 0.0)
-    _dpa6_d = _yf_d.get("dpa_med_6a")
-    _rank_d = (1 if _anos_d >= 3 else 0, _anos_d, 1 if _dy_d > 0.0 else 0, float(_a_d.get("liq_2m") or 0.0))
-    _cur_d = _best_div_por_emp.get(_emp_d)
-    if _dy_d > 0.0 and _cot_d > 0.0 and (_cur_d is None or _rank_d > _cur_d[0]):
-        _best_div_por_emp[_emp_d] = (_rank_d, _dy_d, _anos_d, _dpa6_d, _cot_d)
+_best_div_por_emp = montar_indice_melhor_div_empresa(
+    todos_ativos, _mapa_tk_cnpj_div, dados_yf, dados_yf_leve, dados_i10
+)
 
 
 _HOLDINGS_PURAS_CTRL = {
@@ -18374,14 +18395,7 @@ def _score_ordem(x: dict, chave: str):
 
 
 resultados = [montar_item_completo(a) for _, a in preliminares]
-resultados.sort(key=lambda x: (1 if x.get("_rankeado") else 0, _score_ordem(x, "score_geral"), _score_ordem(x, "score_lp")), reverse=True)
-idx_pos_r = 0
-for r in resultados:
-    if r.get("_rankeado"):
-        idx_pos_r += 1
-        r["pos_ranking"] = idx_pos_r
-    else:
-        r["pos_ranking"] = None
+resultados = ordenar_e_rankear_resultados(resultados)
 
 MODO_SCORE_OPCOES = {
     "🏆 Geral (Melhor Compra Equilibrada)": "score_geral",
@@ -21596,38 +21610,15 @@ with tab1:
             st.session_state["tab1_uma_classe"] = True
         _rst_id_pre_d = st.session_state.get("tab1_busca_reset", 0)
         _q_val_pre_d = str(st.session_state.get("busca_live" if _rst_id_pre_d == 0 else f"busca_live_{_rst_id_pre_d}", "") or "").strip().upper()
-        _busca_exata_tk = bool(_q_val_pre_d) and any(r["ticker"] == _q_val_pre_d for r in resultados)
-        _base_tab_dedup = (
-            deduplicar_por_empresa(resultados, _mapa_tk_cnpj_div)
-            if (st.session_state["tab1_uma_classe"] and not _busca_exata_tk and not busca_tickers.strip())
-            else resultados
+        resultados_tab_ord, resultados_tab, total_rk_tab_analisados, mapa_rk_tab_pos = preparar_resultados_tab(
+            resultados,
+            chave_score_ativo,
+            st.session_state["tab1_uma_classe"],
+            _q_val_pre_d,
+            busca_tickers,
+            filtro_vereditos,
+            _mapa_tk_cnpj_div,
         )
-        resultados_tab_ord = sorted(
-            _base_tab_dedup,
-            key=lambda x: (1 if x.get("_rankeado") else 0, _score_ordem(x, chave_score_ativo), _score_ordem(x, "score_lp"), _score_ordem(x, "score_geral")),
-            reverse=True,
-        )
-        idx_rk_tab = 0
-        resultados_tab = []
-        for r in resultados_tab_ord:
-            if r.get("_rankeado"):
-                idx_rk_tab += 1
-                pos_rk_tab = idx_rk_tab
-            else:
-                pos_rk_tab = None
-            item_tab = {**r, "pos_ranking": pos_rk_tab, "score_ativo": r[chave_score_ativo]}
-            if not r.get("_rankeado"):
-                item_tab["_ord_score_ativo"] = _score_ordem(r, chave_score_ativo)
-            resultados_tab.append(item_tab)
-        total_rk_tab_analisados = idx_rk_tab
-        mapa_rk_tab_pos = {
-            r["ticker"]: (r["pos_ranking"], total_rk_tab_analisados, float(r.get("score_ativo") or 0.0), str(r.get("veredito") or ""))
-            for r in resultados_tab
-            if r.get("_rankeado") and r.get("pos_ranking")
-        }
-        if filtro_vereditos:
-            ver_prefixos = tuple(" ".join(v.split()[:2]) for v in filtro_vereditos)
-            resultados_tab = [r for r in resultados_tab if str(r.get("veredito", "")).startswith(ver_prefixos)]
 
         resultados_rankeados_tab = [r for r in resultados_tab if r.get("_rankeado")]
         _sem_nw_aud = st.session_state.get("rankear_sem_news_tickers", set())

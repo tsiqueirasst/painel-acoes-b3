@@ -516,7 +516,7 @@ class _BackgroundLoader:
                     _CACHE_YF.set(tk_r, dados_r, ttl=None if dados_r else TTL_FALHA_YAHOO)
                     self._avancar(2.0, "Yahoo")
 
-                _executar_lote_cancelavel_bg(self.falt_yf, _w_yf, 14, _on_yf, self.cancel_ev)
+                _executar_lote_cancelavel_bg(self.falt_yf, _w_yf, 12, _on_yf, self.cancel_ev)
 
             def _run_i10():
                 if not self.falt_i10 or self.cancel_ev.is_set():
@@ -537,7 +537,7 @@ class _BackgroundLoader:
                     _CACHE_I10.set(tk_r, dados_r, ttl=None if dados_r else TTL_FALHA_YAHOO)
                     self._avancar(2.0, "Investidor10")
 
-                _executar_lote_cancelavel_bg(self.falt_i10, _w_i10, 14, _on_i10, self.cancel_ev)
+                _executar_lote_cancelavel_bg(self.falt_i10, _w_i10, 20, _on_i10, self.cancel_ev)
 
             def _run_nw():
                 if not self.falt_nw or self.cancel_ev.is_set():
@@ -594,6 +594,17 @@ class _BackgroundLoader:
             gc.collect()
 
 
+def _html_decorrido_vivo(elapsed: float) -> str:
+    """Tempo decorrido contado no navegador (animação CSS): continua correndo mesmo se o servidor estiver ocupado."""
+    e = max(0.0, float(elapsed))
+    return (
+        f"<span class='bgc-t' style='--e:{e:.1f};'>"
+        "<span class='bgc-a'><i class='bgc-as'></i>s</span>"
+        "<span class='bgc-b'><i class='bgc-bm'></i>m <i class='bgc-bs'></i>s</span>"
+        "</span>"
+    )
+
+
 def _html_card_bg(snap: dict) -> str:
     """HTML do card de progresso (usado pelo fragmento e pelo ticker que atualiza durante a execução do script)."""
     frac = min(1.0, max(0.0, snap["peso_feito"] / snap["total_peso"]))
@@ -638,7 +649,7 @@ def _html_card_bg(snap: dict) -> str:
             "<span style='color:rgba(148,163,184,0.32);'>|</span>"
             f"<span>🎯 <strong style='color:#f8fafc;'>{fmt_num(pct, 2)}%</strong></span>"
             "<span style='color:rgba(148,163,184,0.32);'>|</span>"
-            f"<span>⏱️ decorrido: <strong style='color:#f8fafc;'>{_ProgressoLote._fmt_decorrido(elapsed)}</strong></span>"
+            f"<span>⏱️ decorrido: <strong style='color:#f8fafc;'>{_html_decorrido_vivo(elapsed)}</strong></span>"
             "<span style='color:rgba(148,163,184,0.32);'>|</span>"
             f"<span>⏳ <strong style='color:#f8fafc;'>{html.escape(eta_txt)}</strong></span>"
             + (f"<span style='color:rgba(148,163,184,0.32);'>|</span><span>🧩 {etapas_html}</span>" if etapas_html else "")
@@ -710,12 +721,33 @@ def _frag_progresso_bg():
             "<style>"
             "div[data-testid='stElementContainer']:has(.bg-prog-card-host),"
             "div.element-container:has(.bg-prog-card-host){display:none!important;margin:0!important;padding:0!important;height:0!important;}"
+            "@property --bgc-s{syntax:'<integer>';initial-value:0;inherits:false}"
+            "@property --bgc-m{syntax:'<integer>';initial-value:0;inherits:false}"
+            "@keyframes bgc-s60{from{--bgc-s:0}to{--bgc-s:60}}"
+            "@keyframes bgc-s60r{from{--bgc-s:0}to{--bgc-s:60}}"
+            "@keyframes bgc-m600{from{--bgc-m:0}to{--bgc-m:600}}"
+            "@keyframes bgc-hide{to{visibility:hidden;width:0}}"
+            "@keyframes bgc-show{from{visibility:hidden;max-width:0}to{visibility:visible;max-width:20em}}"
+            ".bgc-t i{font-style:normal;}"
+            ".bgc-a{display:inline-block;overflow:hidden;white-space:nowrap;vertical-align:bottom;"
+            "animation:bgc-hide .001s linear forwards;animation-delay:calc(60s - var(--e)*1s);}"
+            ".bgc-b{display:inline-block;overflow:hidden;white-space:nowrap;vertical-align:bottom;max-width:0;visibility:hidden;"
+            "animation:bgc-show .001s linear forwards;animation-delay:calc(60s - var(--e)*1s);}"
+            ".bgc-as{counter-reset:bgcas var(--bgc-s);animation:bgc-s60 60s steps(60,end) forwards;animation-delay:calc(var(--e)*-1s);}"
+            ".bgc-as::before{content:counter(bgcas);}"
+            ".bgc-bm{counter-reset:bgcbm var(--bgc-m);animation:bgc-m600 36000s steps(600,end) forwards;animation-delay:calc(var(--e)*-1s);}"
+            ".bgc-bm::before{content:counter(bgcbm);}"
+            ".bgc-bs{counter-reset:bgcbs var(--bgc-s);animation:bgc-s60r 60s steps(60,end) infinite;animation-delay:calc(var(--e)*-1s);}"
+            ".bgc-bs::before{content:counter(bgcbs,decimal-leading-zero);}"
             ".st-key-bg_prog_card{"
             "background:linear-gradient(145deg,#0b162a 0%,#070c18 100%)!important;"
             "border:1.5px solid rgba(56,189,248,0.55)!important;border-radius:14px!important;padding:16px 18px!important;"
             "margin-top:28px!important;margin-bottom:12px!important;gap:24px!important;"
             "box-shadow:0 0 26px rgba(37,99,235,0.22),inset 0 1px 0 rgba(255,255,255,0.06)!important;}"
             ".st-key-bg_prog_card [data-testid='stHorizontalBlock']{margin-top:24px!important;padding-top:4px!important;}"
+            "[data-stale='true']:has(.st-key-bg_prog_card),[data-stale='true']:has(.st-key-bg_prog_card) *,"
+            ".st-key-bg_prog_card[data-stale],.st-key-bg_prog_card [data-stale],.st-key-bg_prog_card [data-stale] *{"
+            "opacity:1!important;transition:none!important;animation:none!important;filter:none!important;}"
             ".st-key-bg_prog_card [data-testid='stButton'] button{"
             "background:rgba(15,23,42,0.78)!important;border:1px solid rgba(148,163,184,0.30)!important;"
             "border-radius:10px!important;color:#f1f5f9!important;font-weight:600!important;min-height:42px!important;"
@@ -743,6 +775,7 @@ def _frag_progresso_bg():
         with c_b2:
             if st.button("⏹️ Parar", key=f"bg_stop_{job_f.job_id}", use_container_width=True):
                 _ph_bg.empty()  # fecha o "Calculando" na hora, antes do rerun
+                st.session_state["_bg_resig_stop"] = True
                 job_f.stop()
                 st.session_state["bg_estado"] = "parado"
                 st.session_state["bg_paused_sig"] = job_f.sig
@@ -4009,6 +4042,23 @@ def _fetch_yf(ticker: str) -> tuple[str, dict]:
     try:
         tk = yf.Ticker(f"{ticker}.SA")
         info: dict = {}
+
+        def _baixar_hist_1y():
+            h_out = pd.DataFrame()
+            for tent_h in range(2):
+                try:
+                    h_out = tk.history(period="1y", interval="1d", auto_adjust=False)
+                    if h_out is not None and not h_out.empty and "Close" in h_out.columns:
+                        break
+                except Exception:
+                    if tent_h == 0:
+                        time.sleep(0.4)
+            return h_out
+
+        # O histórico (1 ano) não depende do .info: baixa os dois ao mesmo tempo.
+        _ex_hist = ThreadPoolExecutor(max_workers=1)
+        _fut_hist = _ex_hist.submit(_baixar_hist_1y)
+        _ex_hist.shutdown(wait=False)
         for tent_i in range(2):
             try:
                 info = tk.info or {}
@@ -4055,14 +4105,7 @@ def _fetch_yf(ticker: str) -> tuple[str, dict]:
         divs_v8 = pd.Series(dtype=float)
 
         try:
-            for tent_h in range(2):
-                try:
-                    hist_1y = tk.history(period="1y", interval="1d", auto_adjust=False)
-                    if hist_1y is not None and not hist_1y.empty and "Close" in hist_1y.columns:
-                        break
-                except Exception:
-                    if tent_h == 0:
-                        time.sleep(0.4)
+            hist_1y = _fut_hist.result()
             if hist_1y is None or hist_1y.empty or "Close" not in hist_1y.columns:
                 hist_v8, divs_v8_1y, meta_v8 = _fetch_yf_chart_v8(ticker, "1y", "1d", include_divs=True)
                 if not hist_v8.empty:
@@ -4253,13 +4296,33 @@ def _fetch_yf(ticker: str) -> tuple[str, dict]:
         _ind_yf_chk = str(info.get("industry") or "").lower()
         _eh_banco_seg_yf = ("bank" in _ind_yf_chk) or ("insurance" in _ind_yf_chk)
 
+        # Demonstrações necessárias baixadas em paralelo (antes eram uma a uma)
+        _stm_fut: dict = {}
+        if (not _eh_banco_seg_yf) and any(v is None for v in (tot_debt_raw, tot_cash_raw, ebitda_raw, fco_raw, fcf_raw)):
+            _nomes_stm = []
+            if tot_debt_raw is None or tot_cash_raw is None:
+                _nomes_stm += ["balance_sheet", "quarterly_balance_sheet"]
+            if ebitda_raw is None:
+                _nomes_stm += ["financials", "quarterly_financials"]
+            if fco_raw is None or fcf_raw is None:
+                _nomes_stm += ["quarterly_cashflow", "cashflow"]
+            if _nomes_stm:
+                _ex_stm = ThreadPoolExecutor(max_workers=3)
+                for _n_stm in _nomes_stm:
+                    _stm_fut[_n_stm] = _ex_stm.submit(lambda n_=_n_stm: getattr(tk, n_))
+                _ex_stm.shutdown(wait=False)
+
+        def _stm(nome_stm: str):
+            f_stm = _stm_fut.get(nome_stm)
+            return f_stm.result() if f_stm is not None else getattr(tk, nome_stm)
+
         # Fallback em demonstrações anuais e trimestrais (TTM) do Yahoo
         if (not _eh_banco_seg_yf) and any(v is None for v in (tot_debt_raw, tot_cash_raw, ebitda_raw, fco_raw, fcf_raw)):
             for bal_src in ("balance_sheet", "quarterly_balance_sheet"):
                 if tot_debt_raw is not None and tot_cash_raw is not None:
                     break
                 try:
-                    bal_yf = getattr(tk, bal_src)
+                    bal_yf = _stm(bal_src)
                     if bal_yf is not None and not bal_yf.empty:
                         col_b0 = sorted(list(bal_yf.columns), key=lambda c: pd.to_datetime(c))[-1]
                         if tot_debt_raw is None:
@@ -4280,7 +4343,7 @@ def _fetch_yf(ticker: str) -> tuple[str, dict]:
 
             if ebitda_raw is None:
                 try:
-                    fin_yf = tk.financials
+                    fin_yf = _stm("financials")
                     if fin_yf is not None and not fin_yf.empty:
                         col_f0 = sorted(list(fin_yf.columns), key=lambda c: pd.to_datetime(c))[-1]
                         ebitda_raw = _pick_row(fin_yf, ["EBITDA", "Normalized EBITDA"], col_f0)
@@ -4293,7 +4356,7 @@ def _fetch_yf(ticker: str) -> tuple[str, dict]:
                     pass
                 if ebitda_raw is None:
                     try:
-                        qfin_yf = tk.quarterly_financials
+                        qfin_yf = _stm("quarterly_financials")
                         ebitda_raw = _sum_ttm_q(qfin_yf, ["EBITDA", "Normalized EBITDA"])
                         if ebitda_raw is None:
                             eb_q = _sum_ttm_q(qfin_yf, ["EBIT", "Operating Income"])
@@ -4310,7 +4373,7 @@ def _fetch_yf(ticker: str) -> tuple[str, dict]:
             _capex_cands = ["Capital Expenditure", "Purchase Of PPE", "Capital Expenditures"]
             if fco_raw is None or fcf_raw is None:
                 try:
-                    qcf_yf = tk.quarterly_cashflow
+                    qcf_yf = _stm("quarterly_cashflow")
                     if qcf_yf is not None and not qcf_yf.empty:
                         if fco_raw is None:
                             fco_raw = _sum_ttm_q(qcf_yf, _fco_cands)
@@ -4324,7 +4387,7 @@ def _fetch_yf(ticker: str) -> tuple[str, dict]:
                     pass
                 if fco_raw is None or fcf_raw is None:
                     try:
-                        cf_yf = tk.cashflow
+                        cf_yf = _stm("cashflow")
                         if cf_yf is not None and not cf_yf.empty:
                             col_c0 = sorted(list(cf_yf.columns), key=lambda c: pd.to_datetime(c))[-1]
                             if fco_raw is None:
@@ -20257,6 +20320,11 @@ with tab1:
         bg_paused_sig = st.session_state.get("bg_paused_sig")
         cur_job_bg = st.session_state.get("_bg_job")
 
+        if bg_estado == "parado" and st.session_state.pop("_bg_resig_stop", False):
+            # Ao parar, rankear_tickers é podado e a assinatura muda; sem isto o job reabria sozinho.
+            st.session_state["bg_paused_sig"] = req_sig_bg
+            bg_paused_sig = req_sig_bg
+
         if n_miss_total == 0:
             if cur_job_bg is not None and not cur_job_bg.done:
                 cur_job_bg.stop()
@@ -20281,6 +20349,7 @@ with tab1:
                     with c_ps3:
                         if st.button("⏹️ Parar", key="bg_btn_paused_stop", use_container_width=True):
                             st.session_state["bg_estado"] = "parado"
+                            st.session_state["_bg_resig_stop"] = True
                             st.session_state["bg_aviso_parado_oculto"] = False
                             if st.session_state.get("rankear_tickers"):
                                 _sem_nw_sp = st.session_state.get("rankear_sem_news_tickers", set())

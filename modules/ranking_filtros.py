@@ -277,3 +277,316 @@ def ordenar_e_rankear_resultados(resultados: list[dict]) -> list[dict]:
         else:
             r["pos_ranking"] = None
     return resultados_ord
+
+
+def filtrar_ativos_base(
+    todos_ativos: list[dict],
+    filtro_listas: list[str],
+    filtro_setores: list[str],
+    favoritos: list[str] | set[str],
+    posicoes_carteira: dict,
+    busca_tickers: str,
+    liq_min: float,
+) -> tuple[list[dict], set[str]]:
+    ativos_filtrados = todos_ativos
+
+    if "⭐ Apenas Meus Favoritos" in filtro_listas:
+        fav_set = set(favoritos)
+        ativos_filtrados = [a for a in ativos_filtrados if a["ticker"] in fav_set]
+    if "💼 Apenas Minha Carteira" in filtro_listas:
+        ativos_filtrados = [a for a in ativos_filtrados if a["ticker"] in posicoes_carteira]
+
+    if busca_tickers and busca_tickers.strip():
+        lista_busca = {x.strip().upper().replace(".SA", "") for x in busca_tickers.split(",") if x.strip()}
+        ativos_filtrados = [a for a in ativos_filtrados if a["ticker"] in lista_busca]
+
+    if liq_min > 0:
+        ativos_filtrados = [a for a in ativos_filtrados if a["liq_2m"] >= liq_min]
+
+    setores_alvo: set[str] = set()
+    if "🌟 BESST (Bancos, Energia, Saneamento, Seguros e Telecom)" in filtro_listas:
+        setores_alvo |= BESST_SETORES
+    if filtro_setores:
+        setores_alvo |= {ALIAS_PARA_SETOR.get(s, s) for s in filtro_setores}
+
+    return ativos_filtrados, setores_alvo
+
+
+def filtrar_ativos_por_setor(
+    ativos_filtrados: list[dict],
+    mapa_setores_ativos: dict[str, str],
+    setores_alvo: set[str],
+) -> list[dict]:
+    if not setores_alvo:
+        return ativos_filtrados
+    return [a for a in ativos_filtrados if mapa_setores_ativos.get(a["ticker"]) in setores_alvo]
+
+
+def calcular_preliminares(
+    ativos_filtrados: list[dict],
+    mapa_setores_ativos: dict[str, str],
+    mapa_fin_seg: dict[str, str],
+    yield_bazin_din: float,
+    transmissoras_b3: set[str] | None = None,
+) -> tuple[list[tuple[float, dict]], dict[str, dict]]:
+    transm = TRANSMISSORAS_B3 if transmissoras_b3 is None else transmissoras_b3
+    preliminares: list[tuple[float, dict]] = []
+    scores_preliminares: dict[str, dict] = {}
+    for a in ativos_filtrados:
+        setor_of_pre = mapa_setores_ativos.get(a["ticker"], "") or mapa_fin_seg.get(a["ticker"], "")
+        trilha_pre = mapear_trilha(setor_of_pre, ticker=a["ticker"])
+        roe_pre = a.get("roe")
+        lpa_pre = a.get("lpa")
+        vpa_pre = a.get("vpa")
+        cot_pre = float(a.get("cotacao") or 0.0)
+        pl_pre = (cot_pre / lpa_pre) if (cot_pre > 0 and lpa_pre is not None and lpa_pre > 0) else None
+        pvp_pre = (cot_pre / vpa_pre) if (cot_pre > 0 and vpa_pre is not None and vpa_pre > 0) else None
+        a_pre = {
+            **a,
+            "pl": pl_pre,
+            "pvp": pvp_pre,
+            "setor_nome": setor_of_pre,
+            "setor_oficial": setor_of_pre,
+            "trilha": trilha_pre,
+            "eh_banco_seg": (trilha_pre == "FINANCEIRO") or (a["ticker"] in mapa_fin_seg),
+            "eh_transmissora": a["ticker"] in transm,
+        }
+        pt_bazin = a["dpa_12m"] / yield_bazin_din if a["dpa_12m"] > 0 else None
+        graham = calcular_graham(lpa_pre, vpa_pre, roe_pre, trilha_pre == "COMMODITIES_CICLICAS")
+        res_pre = calcular_score(a_pre, None, None, pt_bazin, graham)
+        preliminares.append((res_pre["score_geral"], a))
+        scores_preliminares[a["ticker"]] = res_pre
+    preliminares.sort(key=lambda x: x[0], reverse=True)
+    return preliminares, scores_preliminares
+
+
+def preparar_resultados_tab(
+    resultados: list[dict],
+    chave_score_ativo: str,
+    uma_classe: bool,
+    busca_live: str,
+    busca_tickers: str,
+    filtro_vereditos: list[str],
+    mapa_tk_cnpj: dict[str, str],
+) -> tuple[list[dict], list[dict], int, dict[str, tuple]]:
+    q_clean = str(busca_live or "").strip().upper()
+    busca_exata_tk = bool(q_clean) and any(r["ticker"] == q_clean for r in resultados)
+    base_tab_dedup = (
+        deduplicar_por_empresa(resultados, mapa_tk_cnpj)
+        if (uma_classe and not busca_exata_tk and not str(busca_tickers or "").strip())
+        else resultados
+    )
+    resultados_tab_ord = sorted(
+        base_tab_dedup,
+        key=lambda x: (1 if x.get("_rankeado") else 0, _score_ordem(x, chave_score_ativo), _score_ordem(x, "score_lp"), _score_ordem(x, "score_geral")),
+        reverse=True,
+    )
+    idx_rk_tab = 0
+    resultados_tab = []
+    for r in resultados_tab_ord:
+        if r.get("_rankeado"):
+            idx_rk_tab += 1
+            pos_rk_tab = idx_rk_tab
+        else:
+            pos_rk_tab = None
+        item_tab = {**r, "pos_ranking": pos_rk_tab, "score_ativo": r[chave_score_ativo]}
+        if not r.get("_rankeado"):
+            item_tab["_ord_score_ativo"] = _score_ordem(r, chave_score_ativo)
+        resultados_tab.append(item_tab)
+    total_rk_tab_analisados = idx_rk_tab
+    mapa_rk_tab_pos = {
+        r["ticker"]: (r["pos_ranking"], total_rk_tab_analisados, float(r.get("score_ativo") or 0.0), str(r.get("veredito") or ""))
+        for r in resultados_tab
+        if r.get("_rankeado") and r.get("pos_ranking")
+    }
+    if filtro_vereditos:
+        ver_prefixos = tuple(" ".join(v.split()[:2]) for v in filtro_vereditos)
+        resultados_tab = [r for r in resultados_tab if str(r.get("veredito", "")).startswith(ver_prefixos)]
+    return resultados_tab_ord, resultados_tab, total_rk_tab_analisados, mapa_rk_tab_pos
+
+
+def filtrar_e_ordenar_exibicao_tab(
+    resultados_base: list[dict],
+    busca_tabela: str | None,
+    chave_ord: str,
+    reverso: bool,
+    max_linhas: int,
+    filtro_vereditos: list[str] | None = None,
+    chave_score_ativo: str | None = None,
+) -> tuple[list[dict], list[dict], list[dict]]:
+    lista_tab = resultados_base
+    if chave_score_ativo is not None:
+        res_ord = sorted(
+            resultados_base,
+            key=lambda x: (1 if x.get("_rankeado") else 0, _score_ordem(x, chave_score_ativo), _score_ordem(x, "score_lp"), _score_ordem(x, "score_geral")),
+            reverse=True,
+        )
+        lista_tab = [
+            {**r, "score_ativo": r[chave_score_ativo], **({"_ord_score_ativo": _score_ordem(r, chave_score_ativo)} if not r.get("_rankeado") else {})}
+            for r in res_ord
+        ]
+    if filtro_vereditos:
+        ver_pref = tuple(" ".join(v.split()[:2]) for v in filtro_vereditos)
+        lista_tab = [r for r in lista_tab if str(r.get("veredito", "")).startswith(ver_pref)]
+    if busca_tabela and str(busca_tabela).strip():
+        termo = str(busca_tabela).strip().upper()
+        lista_tab = [r for r in lista_tab if termo in r["ticker"] or termo in r["nome"].upper()]
+
+    rk_exists = any(r.get("_rankeado") for r in lista_tab)
+    if chave_ord in ("score_ativo", "score_geral", "score_lp", "score_cp") and rk_exists:
+        rk_part = sort_resultados([r for r in lista_tab if r.get("_rankeado")], chave_ord, reverso)
+        un_part = sort_resultados([r for r in lista_tab if not r.get("_rankeado")], chave_ord, reverso)
+        resultados_ordenados = rk_part + un_part
+    else:
+        resultados_ordenados = sort_resultados(lista_tab, chave_ord, reverso)
+    exibir = resultados_ordenados if int(max_linhas) == 0 else resultados_ordenados[:int(max_linhas)]
+    return lista_tab, resultados_ordenados, exibir
+
+
+def preparar_lista_ranking(
+    lista_tab: list[dict],
+    resultados_tab: list[dict],
+    resultados_tab_ord: list[dict],
+    busca_tabela: str | None,
+    rank_uma_classe: bool,
+    mapa_tk_cnpj: dict[str, str],
+) -> tuple[list[dict], int]:
+    tem_busca = bool(busca_tabela and str(busca_tabela).strip())
+    lista_rank_base = [
+        r for r in (lista_tab if (tem_busca and lista_tab) else resultados_tab)
+        if r.get("_rankeado")
+    ]
+    if rank_uma_classe:
+        lista_rank_base = deduplicar_por_empresa(lista_rank_base, mapa_tk_cnpj)
+
+    base_rk_sv = resultados_tab_ord
+    if tem_busca:
+        termo_rk_sv = str(busca_tabela).strip().upper()
+        base_rk_sv = [r for r in base_rk_sv if termo_rk_sv in r["ticker"] or termo_rk_sv in r["nome"].upper()]
+    lista_rk_sv = [r for r in base_rk_sv if r.get("_rankeado")]
+    if rank_uma_classe:
+        lista_rk_sv = deduplicar_por_empresa(lista_rk_sv, mapa_tk_cnpj)
+    return lista_rank_base, len(lista_rk_sv)
+
+
+def _extrair_contexto_score(d: dict) -> dict:
+    cot = float(d.get("cotacao") or 0.0)
+    setor_str = str(d.get("setor_oficial") or d.get("setor_nome") or d.get("setor") or "")
+    trilha = d.get("trilha") or mapear_trilha(setor_str, str(d.get("subsetor") or ""), str(d.get("segmento") or ""), ticker=str(d.get("ticker") or ""))
+    tk4_sc = str(d.get("ticker") or "").strip().upper()[:4]
+    eh_banco_seg = (trilha == "FINANCEIRO") or bool(d.get("eh_banco_seg", False))
+    eh_utilities = (trilha == "CONCESSOES_UTILITIES")
+    eh_ciclica = (trilha == "COMMODITIES_CICLICAS")
+    eh_real_estate = (trilha == "REAL_ESTATE")
+    eh_transmissora = bool(d.get("eh_transmissora", False))
+    eh_properties_shopping = bool(d.get("eh_properties_shopping", False)) or (tk4_sc in _PROPERTIES_SHOPPINGS_RAIZ) or ("exploracao de imoveis" in _norm_txt(setor_str))
+    eh_fin_asset_light = bool(d.get("eh_fin_asset_light", False)) or (tk4_sc in _FINANCEIRO_ASSET_LIGHT_RAIZ)
+    eh_compounder = bool(d.get("eh_compounder", False))
+
+    dy_12m = float(d.get("dy_12m") or 0.0)
+    dpa_12m_v = float(d.get("dpa_12m") or 0.0)
+    dpa_med_5a = float(d.get("dpa_med_6a") or 0.0)
+    dpa_base = float(d.get("dpa_base") or (min(dpa_12m_v, dpa_med_5a * 1.25) if (dpa_12m_v > 0 and dpa_med_5a > 0) else dpa_12m_v))
+    anos_hist = int(d.get("anos_hist") or 0)
+    anos_divs_consec = int(d.get("anos_divs_consec") or anos_hist or 0)
+
+    news_score = float(d.get("news_score") or 0.0)
+    news_resumo = str(d.get("news_resumo") or "⚪ Neutro")
+    news_tem_rj = bool(d.get("news_tem_rj", False)) or ("/ RJ" in news_resumo)
+    news_tem_opa = bool(d.get("news_tem_opa", False))
+
+    return {
+        "cot": cot, "setor_str": setor_str, "trilha": trilha,
+        "eh_banco_seg": eh_banco_seg, "eh_utilities": eh_utilities, "eh_ciclica": eh_ciclica,
+        "eh_real_estate": eh_real_estate, "eh_transmissora": eh_transmissora,
+        "eh_properties_shopping": eh_properties_shopping, "eh_fin_asset_light": eh_fin_asset_light,
+        "eh_compounder": eh_compounder,
+        "pl": d.get("pl"), "pvp": d.get("pvp"), "lpa": d.get("lpa"), "vpa": d.get("vpa"),
+        "roe": d.get("roe"), "roic": d.get("roic"), "marg_liq": d.get("marg_liq"),
+        "marg_ebit": d.get("marg_ebit"), "marg_bruta": d.get("marg_bruta"),
+        "ev_ebitda": d.get("ev_ebitda"), "liq_corr": d.get("liq_corr"),
+        "div_brut_patrim": d.get("div_brut_patrim"), "div_liq_ebitda": d.get("div_liq_ebitda"),
+        "div_liq_fco": d.get("div_liq_fco"), "cresc_rec_5a": d.get("cresc_rec_5a"),
+        "cresc_lucro_5a": d.get("cresc_lucro_5a"), "fcf_yield": d.get("fcf_yield"),
+        "dy_12m": dy_12m, "dpa_12m_v": dpa_12m_v, "dpa_med_5a": dpa_med_5a,
+        "dpa_base": dpa_base, "anos_hist": anos_hist, "anos_divs_consec": anos_divs_consec,
+        "pt_mult_justo": d.get("pt_mult_justo"),
+        "ifr_14": d.get("ifr_14"), "mm20": d.get("mm20"), "mm50": d.get("mm50"), "mm200": d.get("mm200"),
+        "mm20_incl_pos": d.get("mm20_incl_pos"),
+        "dist_mm20_pct": d.get("dist_mm20_pct"), "dist_mm50_pct": d.get("dist_mm50_pct"),
+        "dist_mm200_pct": d.get("dist_mm200_pct"), "dist_max_52s_pct": d.get("dist_max_52s_pct"),
+        "razao_volume": d.get("razao_volume"), "ret_5d_pct": d.get("ret_5d_pct"),
+        "var_dia_pct": d.get("var_dia_pct"), "forca_rel_ibov": d.get("forca_rel_ibov_30d"),
+        "news_score": news_score, "news_resumo": news_resumo,
+        "news_tem_rj": news_tem_rj, "news_tem_opa": news_tem_opa,
+    }
+
+
+def _calc_alavancagem_e_div_rec(s: dict) -> dict:
+    eh_banco_seg = s["eh_banco_seg"]
+    eh_utilities = s["eh_utilities"]
+    eh_transmissora = s["eh_transmissora"]
+    div_liq_ebitda = s["div_liq_ebitda"]
+    div_liq_fco = s["div_liq_fco"]
+    ev_ebitda = s["ev_ebitda"]
+    pvp = s["pvp"]
+    div_brut_patrim = s["div_brut_patrim"]
+    liq_corr = s["liq_corr"]
+    roe = s["roe"]
+
+    div_liq_efetiva = div_liq_ebitda
+    if eh_transmissora and div_liq_fco is not None and div_liq_fco >= 0:
+        div_liq_efetiva = min(div_liq_ebitda, div_liq_fco) if div_liq_ebitda is not None else div_liq_fco
+    if eh_transmissora and div_liq_efetiva is not None:
+        div_liq_efetiva = max(0.0, float(div_liq_efetiva) - 1.5)
+
+    div_liq_para_trava = div_liq_efetiva
+    if (
+        (not eh_banco_seg)
+        and div_liq_efetiva is not None
+        and ev_ebitda is not None
+        and float(ev_ebitda) > 0.0
+        and float(div_liq_efetiva) > 1.1 * float(ev_ebitda) + 0.5
+    ):
+        if pvp is not None and float(pvp) > 0.0 and div_brut_patrim is not None and float(div_brut_patrim) >= 0.0:
+            div_est = float(ev_ebitda) * (float(div_brut_patrim) / (float(pvp) + float(div_brut_patrim)))
+            div_liq_para_trava = min(float(div_liq_efetiva), div_est * 1.25)
+        else:
+            div_liq_para_trava = None
+
+    ebitda_distorcido = False
+    if (not eh_banco_seg) and div_liq_para_trava is not None and float(div_liq_para_trava) > 4.5 and div_brut_patrim is not None:
+        sem_estresse_caixa = (liq_corr is None or float(liq_corr) >= 1.0) and not (div_liq_fco is not None and float(div_liq_fco) < 0.0)
+        if float(div_brut_patrim) <= 1.2 and sem_estresse_caixa:
+            if float(div_liq_para_trava) > 6.0 and float(div_brut_patrim) <= 0.8:
+                ebitda_distorcido = True
+            div_liq_para_trava = None
+
+    alav_dpl_critica = bool(
+        (not eh_banco_seg)
+        and (not eh_utilities)
+        and div_brut_patrim is not None
+        and float(div_brut_patrim) > 3.0
+        and (
+            float(div_liq_para_trava) > 3.5
+            if div_liq_para_trava is not None
+            else (roe is None or float(roe) < 12.0)
+        )
+    )
+
+    anos_hist = s["anos_hist"]
+    historico_div_ok = anos_hist >= MIN_ANOS_DIVIDENDOS
+    if historico_div_ok and s["dpa_med_5a"] > 0 and s["cot"] > 0:
+        dy_rec = min(s["dy_12m"], (s["dpa_base"] / s["cot"]) * 100.0)
+    else:
+        f_hist_curto = 0.45 + 0.15 * min(anos_hist, 2)
+        dy_rec = min(s["dy_12m"], 14.0) * f_hist_curto
+
+    return {
+        "div_liq_efetiva": div_liq_efetiva,
+        "div_liq_para_trava": div_liq_para_trava,
+        "ebitda_distorcido": ebitda_distorcido,
+        "alav_dpl_critica": alav_dpl_critica,
+        "historico_div_ok": historico_div_ok,
+        "dy_rec": dy_rec,
+    }

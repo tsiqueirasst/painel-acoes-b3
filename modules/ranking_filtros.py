@@ -647,11 +647,11 @@ def _calc_valuation_e_alertas_lp(d: dict, s: dict, al: dict, pt_bazin: float | N
         and payout_12m_chk is not None and payout_12m_chk > 1.50
         and (fcf_yield is None or float(fcf_yield) < dy_12m)
     )
-    reinvest_growth_bazin = bool(
-        payout_med_5a is not None
-        and payout_med_5a < 0.25
-        and cresc_lucro_5a is not None
-        and float(cresc_lucro_5a) >= 12.0
+    # Turnaround recente ou reinvestimento forte: DPA 5a defasado não deve distorcer o tripé
+    turnaround_ou_growth_bazin = bool(
+        (dpa_12m_v > 2.0 * dpa_med_5a and dpa_med_5a > 0.0 and lpa is not None and float(lpa) > 0.0 and dpa_med_5a < 0.20 * float(lpa))
+        or (payout_med_5a is not None and payout_med_5a < 0.30 and cresc_lucro_5a is not None and float(cresc_lucro_5a) >= 12.0)
+        or (dy_12m < 4.0 and roic is not None and float(roic) >= 12.0 and pt_mult_justo is not None and graham is not None and pt_bazin is not None and float(pt_bazin) < 0.45 * min(float(graham), float(pt_mult_justo)))
     )
     bazin_no_tripe = (
         pt_bazin
@@ -661,7 +661,7 @@ def _calc_valuation_e_alertas_lp(d: dict, s: dict, al: dict, pt_bazin: float | N
             and (roe is None or roe > 0.0)
             and not vale_lucro_payout_extremo
             and not (cot > 0.0 and float(pt_bazin) < cot * 0.15 and dy_12m < 1.5)
-            and not reinvest_growth_bazin
+            and not turnaround_ou_growth_bazin
         )
         else None
     )
@@ -727,9 +727,14 @@ def _calc_valuation_e_alertas_lp(d: dict, s: dict, al: dict, pt_bazin: float | N
         pts_ord = sorted(pts_tripe)
         if len(pts_ord) == 3:
             med_t = pts_ord[1]
-            pesos_h = [1.0 / (1.0 + abs(x - med_t) / max(med_t, 0.01)) for x in pts_ord]
+            # Se um dos extremos divergir > 3.5x da mediana, atenua fortemente seu peso na média robusta
+            pesos_h = []
+            for x in pts_ord:
+                dist_rel = abs(x - med_t) / max(med_t, 0.01)
+                w_x = (1.0 / (1.0 + dist_rel * 2.0)) if dist_rel > 1.5 else (1.0 / (1.0 + dist_rel))
+                pesos_h.append(w_x)
             media_rob = sum(w * x for w, x in zip(pesos_h, pts_ord)) / sum(pesos_h)
-            pt_justo_consolidado = (0.50 * med_t) + (0.50 * media_rob)
+            pt_justo_consolidado = (0.60 * med_t) + (0.40 * media_rob)
         elif len(pts_ord) == 2:
             m_lo, m_hi = pts_ord[0], pts_ord[1]
             if eh_ciclica and pt_mult_no_tripe and graham_no_tripe and not bazin_no_tripe:
@@ -738,7 +743,7 @@ def _calc_valuation_e_alertas_lp(d: dict, s: dict, al: dict, pt_bazin: float | N
                 pt_justo_consolidado = min((0.75 * m_lo) + (0.25 * m_hi), 1.15 * m_lo)
             else:
                 peso_hi = _interp(m_hi / m_lo, ((1.2, 0.45), (2.2, 0.25)))
-                pt_justo_consolidado = min((1.0 - peso_hi) * m_lo + peso_hi * m_hi, 1.15 * m_lo)
+                pt_justo_consolidado = min((1.0 - peso_hi) * m_lo + peso_hi * m_hi, 1.25 * m_lo)
         else:
             pt_justo_consolidado = pts_ord[0]
         if eh_ciclica and bazin_no_tripe and (roe is not None and float(roe) >= 14.0) and (payout_12m_chk is None or payout_12m_chk >= 0.25) and dy_12m > 0.5:
@@ -2285,14 +2290,19 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
         if (not eh_holding_pura) and ey_pct_chk > 0.0 and fcf_yield_v is not None and ey_pct_chk > 2.5 * max(float(fcf_yield_v), 0.5):
             fcf_pos_r = max(0.0, float(fcf_yield_v))
             fatores_q_lpa.append(max(0.35, min(0.85, 0.50 + 0.50 * (fcf_pos_r / ey_pct_chk))))
-        if eh_properties_shopping and (
-            (ml_val_chk is not None and meb_val_chk is not None and float(meb_val_chk) > 0.0 and float(ml_val_chk) > 0.90 * float(meb_val_chk))
-            or (fcf_yield_v is not None and ey_pct_chk > 0.0 and float(fcf_yield_v) < 0.50 * ey_pct_chk)
-        ):
+        if eh_properties_shopping:
             fcf_pos_p = max(0.0, float(fcf_yield_v or 0.0))
-            fatores_q_lpa.append(max(0.45, min(0.80, 0.55 + 0.30 * (fcf_pos_p / max(ey_pct_chk, 1.0)))))
+            if roe is not None and roic_mt is not None and (float(roe) - float(roic_mt)) > 10.0 and meb_val_chk is not None and float(meb_val_chk) > 35.0:
+                fatores_q_lpa.append(0.70)
+            elif (
+                (ml_val_chk is not None and meb_val_chk is not None and float(meb_val_chk) > 0.0 and float(ml_val_chk) > 0.90 * float(meb_val_chk))
+                or (fcf_yield_v is not None and ey_pct_chk > 0.0 and float(fcf_yield_v) < 0.50 * ey_pct_chk)
+            ):
+                fatores_q_lpa.append(max(0.45, min(0.80, 0.55 + 0.30 * (fcf_pos_p / max(ey_pct_chk, 1.0)))))
         if roic_mt is not None and float(roic_mt) <= 2.0 and roe is not None and float(roe) > 15.0:
             fatores_q_lpa.append(0.40)
+        if fcf_yield_v is not None and float(fcf_yield_v) <= 0.0 and ml_val_chk is not None and meb_val_chk is not None and float(ml_val_chk) > float(meb_val_chk) * 1.15:
+            fatores_q_lpa.append(0.50)
         fator_q_final = min(fatores_q_lpa)
         lpa_val = max(0.01, float(lpa) * fator_q_final) if fator_q_final < 1.0 else lpa
     else:

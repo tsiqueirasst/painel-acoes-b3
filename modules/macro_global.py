@@ -1424,23 +1424,47 @@ def _extrair_json_ia(txt: str):
         return None
 
 
-def _chamar_gemini_macro(api_key: str, lote_paises: list[dict], somente_vazios: bool) -> tuple[list[dict], str | None]:
+COLUNAS_IA_EDITAVEIS = (
+    "pib_total", "pib_pc", "pib_2026", "desemprego", "informalidade",
+    "inflacao", "juros", "juro_real", "primario", "desp_juros", "nominal", "divida_pib",
+    "dif_rg", "div_int_ext", "div_moeda_estr", "prazo_venc", "conta_corrente",
+    "cambio_ytd", "reservas_pib", "reservas_imp", "reservas_cp", "rating", "cds_5y",
+)
+
+
+def _chamar_gemini_macro(
+    api_key: str,
+    lote_paises: list[dict],
+    somente_vazios: bool,
+    cols_alvo: set[str] | None = None,
+) -> tuple[list[dict], str | None]:
     sess = _get_http_session()
     ano_cur = ANO_ALVO_MACRO
     itens_prompt = []
+    base_busca = (
+        "pib_total", "pib_pc", "pib_2026", "desemprego", "informalidade",
+        "inflacao", "juros", "primario", "desp_juros", "nominal", "divida_pib",
+        "div_int_ext", "div_moeda_estr", "prazo_venc", "conta_corrente",
+        "cambio_ytd", "reservas_pib", "reservas_imp", "reservas_cp", "rating", "cds_5y",
+    )
+    alvo_eff = set(cols_alvo) if cols_alvo else set(base_busca)
+    if "juro_real" in alvo_eff:
+        alvo_eff |= {"juros", "inflacao"}
+    if "dif_rg" in alvo_eff:
+        alvo_eff |= {"desp_juros", "divida_pib", "inflacao", "pib_2026", "juros"}
+
     for it in lote_paises:
         cels = it.get("celulas") or {}
         faltantes = []
-        for k_c in (
-            "pib_total", "pib_pc", "pib_2026", "desemprego", "informalidade",
-            "inflacao", "juros", "primario", "desp_juros", "nominal", "divida_pib",
-            "div_int_ext", "div_moeda_estr", "prazo_venc", "conta_corrente",
-            "cambio_ytd", "reservas_pib", "reservas_imp", "reservas_cp", "rating", "cds_5y",
-        ):
+        for k_c in base_busca:
+            if k_c not in alvo_eff:
+                continue
             cel = cels.get(k_c) or {}
-            if not somente_vazios or cel.get("txt") == "—" or cel.get("fora_ano"):
+            if cols_alvo is not None or not somente_vazios or cel.get("txt") == "—" or cel.get("fora_ano"):
                 faltantes.append(k_c)
-        itens_prompt.append(f"- {it['iso3']} ({it['nome_pt']} / {it['nome_en'] if 'nome_en' in it else it['nome_pt']}, moeda {it['moeda']}): campos={','.join(faltantes)}")
+        if not faltantes:
+            faltantes = list(base_busca)
+        itens_prompt.append(f"- {it['iso3']} ({it['nome_pt']}, moeda {it['moeda']}): campos={','.join(faltantes)}")
 
     prompt = (
         f"Pesquise na web dados macroeconômicos e fiscais OFICIAIS e ATUAIS ({ano_cur} ou último dado oficial disponível) "
@@ -1499,11 +1523,13 @@ def completar_macro_global_com_ia(
     api_key: str,
     isos_alvo: list[str],
     somente_vazios: bool = True,
+    cols_alvo: list[str] | None = None,
     on_step=None,
 ) -> tuple[dict, dict]:
     """Enriquece as linhas alvo via Gemini + Google Search e atualiza cache."""
     linhas = pacote.get("linhas") or []
     alvo_set = {str(x).upper() for x in isos_alvo}
+    cols_set = set(cols_alvo) if cols_alvo else None
     mapa_linhas = {l["iso3"]: l for l in linhas if l.get("iso3") in alvo_set}
     lista_alvo = [mapa_linhas[i] for i in isos_alvo if i in mapa_linhas]
     lotes = [lista_alvo[i:i + 5] for i in range(0, len(lista_alvo), 5)]
@@ -1515,7 +1541,7 @@ def completar_macro_global_com_ia(
                 on_step(idx_l, len(lotes), [x["nome_pt"] for x in lote])
             except Exception:
                 pass
-        regs, err = _chamar_gemini_macro(api_key, lote, somente_vazios)
+        regs, err = _chamar_gemini_macro(api_key, lote, somente_vazios, cols_alvo=cols_set)
         if err:
             stats["erros"].append(err)
             continue
@@ -1532,6 +1558,8 @@ def completar_macro_global_com_ia(
             fonte_r = str(reg.get("fonte") or "Gemini Web Search")
 
             def _pode(k_c: str) -> bool:
+                if cols_set is not None:
+                    return k_c in cols_set
                 if not somente_vazios:
                     return True
                 cur = cels.get(k_c) or {}

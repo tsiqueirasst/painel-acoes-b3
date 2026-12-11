@@ -1490,23 +1490,31 @@ def _chamar_gemini_macro(
     hdrs = {"Content-Type": "application/json", "x-goog-api-key": api_key.strip()}
     ultimo_erro = None
     modelos_candidatos = [
+        "gemini-4-hydrogen",
         "gemini-3.8-flash",
         "gemini-2.5-flash",
         "gemini-1.5-flash",
         "gemini-flash-latest",
     ]
-    # Tenta descobrir os modelos habilitados para esta chave na API
+    # Tenta descobrir os modelos habilitados para esta chave na API (com prioridade ao Hydrogen)
     try:
         r_list = sess.get("https://generativelanguage.googleapis.com/v1beta/models", headers=hdrs, timeout=8)
         if r_list.status_code == 200:
             mods = (r_list.json() or {}).get("models") or []
-            mods_flash = [
+            mods_compat = [
                 m["name"].replace("models/", "")
                 for m in mods
-                if "flash" in str(m.get("name") or "").lower() and "generateContent" in (m.get("supportedGenerationMethods") or [])
+                if ("hydrogen" in str(m.get("name") or "").lower() or "flash" in str(m.get("name") or "").lower())
+                and "generateContent" in (m.get("supportedGenerationMethods") or [])
             ]
-            if mods_flash:
-                modelos_candidatos = mods_flash + [m for m in modelos_candidatos if m not in mods_flash]
+            if mods_compat:
+                modelos_candidatos = sorted(
+                    list(dict.fromkeys(mods_compat + modelos_candidatos)),
+                    key=lambda x: (
+                        0 if "hydrogen" in x.lower()
+                        else (1 if "3.8" in x else (2 if "2.5" in x else (3 if "1.5" in x else 4)))
+                    ),
+                )
     except Exception:
         pass
 

@@ -389,3 +389,356 @@ def limpar_cache_macro_global():
             os.remove(_ARQ_CACHE_MACRO)
     except Exception:
         pass
+
+
+def _parse_num_m(txt) -> float | None:
+    if txt is None:
+        return None
+    if isinstance(txt, (int, float)):
+        v = float(txt)
+        return None if (math.isnan(v) or math.isinf(v)) else v
+    s = str(txt).strip()
+    if not s or s in {"-", "—", "–", "N/A", "n/a", "..", "..."}:
+        return None
+    s = re.sub(r"\[.*?\]", "", s).replace("%", "").replace("bps", "").strip()
+    s = s.replace("\u2212", "-").replace(" ", "")
+    if "," in s and "." in s:
+        if s.rfind(",") > s.rfind("."):
+            s = s.replace(".", "").replace(",", ".")
+        else:
+            s = s.replace(",", "")
+    elif "," in s:
+        s = s.replace(",", ".")
+    m = re.search(r"[-+]?\d+(?:\.\d+)?", s)
+    if not m:
+        return None
+    try:
+        v = float(m.group(0))
+        return None if (math.isnan(v) or math.isinf(v)) else v
+    except Exception:
+        return None
+
+
+def _fetch_imf_indicador(codigo: str) -> dict[str, tuple[float, int]]:
+    out: dict[str, tuple[float, int]] = {}
+    url = f"https://www.imf.org/external/datamapper/api/v1/{codigo}"
+    try:
+        sess = _get_http_session()
+        r = sess.get(url, timeout=18)
+        if r.status_code != 200:
+            return out
+        js = r.json()
+        vals = (js.get("values") or {}).get(codigo) or {}
+        anos_busca = [ANO_ALVO_MACRO] + list(range(ANO_ALVO_MACRO - 1, 2018, -1))
+        for iso3, serie in vals.items():
+            if not isinstance(serie, dict) or len(str(iso3)) != 3:
+                continue
+            for yr in anos_busca:
+                v = serie.get(str(yr))
+                if v is not None:
+                    fv = _parse_num_m(v)
+                    if fv is not None:
+                        out[str(iso3).upper()] = (fv, yr)
+                        break
+    except Exception:
+        pass
+    return out
+
+
+def _fetch_wb_indicador(codigo: str) -> dict[str, tuple[float, int]]:
+    out: dict[str, tuple[float, int]] = {}
+    url = f"https://api.worldbank.org/v2/country/all/indicator/{codigo}?format=json&mrnev=1&per_page=400"
+    try:
+        sess = _get_http_session()
+        r = sess.get(url, timeout=20)
+        if r.status_code != 200:
+            return out
+        js = r.json()
+        if not isinstance(js, list) or len(js) < 2 or not isinstance(js[1], list):
+            return out
+        for row in js[1]:
+            if not isinstance(row, dict):
+                continue
+            iso3 = str(row.get("countryiso3code") or "").upper()
+            if len(iso3) != 3 or iso3 not in PAISES_BASE:
+                continue
+            val = _parse_num_m(row.get("value"))
+            if val is None:
+                continue
+            try:
+                yr = int(str(row.get("date") or "0")[:4])
+            except Exception:
+                yr = 0
+            if yr > 0:
+                prev = out.get(iso3)
+                if prev is None or yr > prev[1]:
+                    out[iso3] = (val, yr)
+    except Exception:
+        pass
+    return out
+
+
+def _fetch_juros_bc() -> dict[str, tuple[float, int, bool, str]]:
+    """Retorna {iso3: (taxa_aa, ano, eh_herdada, fonte)}."""
+    out: dict[str, tuple[float, int, bool, str]] = {}
+    sess = _get_http_session()
+    eur_rate: float | None = None
+    usd_rate: float | None = None
+
+    # 1) Wikipedia Central Bank Interest Rates (cobertura ampla ~100 BCs)
+    try:
+        r = sess.get(
+            "https://en.wikipedia.org/wiki/List_of_sovereign_states_by_central_bank_interest_rates",
+            timeout=16,
+            headers=HEADERS,
+        )
+        if r.status_code == 200:
+            soup = BeautifulSoup(r.text, "lxml")
+            for tbl in soup.find_all("table", class_="wikitable"):
+                rows = tbl.find_all("tr")
+                if not rows:
+                    continue
+                hdrs = [th.get_text(" ", strip=True).lower() for th in rows[0].find_all(["th", "td"])]
+                if not any("rate" in h or "interest" in h for h in hdrs):
+                    continue
+                idx_pais = 0
+                idx_rate = 1
+                for i_h, h_txt in enumerate(hdrs):
+                    if "country" in h_txt or "region" in h_txt or "union" in h_txt:
+                        idx_pais = i_h
+                    elif "rate" in h_txt:
+                        idx_rate = i_h
+                        break
+                for tr in rows[1:]:
+                    tds = tr.find_all(["td", "th"])
+                    if len(tds) <= max(idx_pais, idx_rate):
+                        continue
+                    pais_txt = tds[idx_pais].get_text(" ", strip=True)
+                    rate_val = _parse_num_m(tds[idx_rate].get_text(" ", strip=True))
+                    if rate_val is None or abs(rate_val) > 250:
+                        continue
+                    pn = _norm_m(re.sub(r"\[.*?\]", "", pais_txt))
+                    if "eurozone" in pn or "euro area" in pn or "european union" in pn:
+                        eur_rate = rate_val
+                    iso3 = resolver_iso3_pais(pais_txt)
+                    if iso3 and iso3 not in out:
+                        out[iso3] = (rate_val, ANO_ALVO_MACRO, False, "Wikipedia/BC")
+                        if iso3 == "USA":
+                            usd_rate = rate_val
+    except Exception:
+        pass
+
+    # 2) BIS SDMX WS_CBPOL (oficiais ~38 grandes BCs + XM Eurozone)
+    try:
+        r_bis = sess.get(
+            "https://stats.bis.org/api/v1/data/WS_CBPOL/M..?lastNObservations=1&format=csv",
+            timeout=16,
+            headers=HEADERS,
+        )
+        if r_bis.status_code == 200 and "OBS_VALUE" in r_bis.text:
+            df_bis = pd.read_csv(pd.io.common.StringIO(r_bis.text))
+            col_area = "REF_AREA" if "REF_AREA" in df_bis.columns else None
+            if col_area and "OBS_VALUE" in df_bis.columns:
+                mapa_iso2 = {tup[0]: i3 for i3, tup in PAISES_BASE.items()}
+                for _, row_b in df_bis.iterrows():
+                    ar = str(row_b.get(col_area) or "").strip().upper()
+                    val_b = _parse_num_m(row_b.get("OBS_VALUE"))
+                    if val_b is None:
+                        continue
+                    if ar == "XM":
+                        eur_rate = val_b
+                    elif ar in mapa_iso2:
+                        iso3 = mapa_iso2[ar]
+                        out[iso3] = (val_b, ANO_ALVO_MACRO, False, "BIS")
+                        if iso3 == "USA":
+                            usd_rate = val_b
+    except Exception:
+        pass
+
+    # 3) Fallback WorldGovernmentBonds central bank rates
+    if len(out) < 40:
+        try:
+            r_wgb = sess.get("https://www.worldgovernmentbonds.com/central-bank-rates/", timeout=15, headers=HEADERS)
+            if r_wgb.status_code == 200:
+                soup_w = BeautifulSoup(r_wgb.text, "lxml")
+                for tr in soup_w.find_all("tr"):
+                    tds = tr.find_all("td")
+                    if len(tds) < 3:
+                        continue
+                    nome_p = tds[0].get_text(" ", strip=True)
+                    val_r = _parse_num_m(tds[1].get_text(" ", strip=True))
+                    if val_r is None:
+                        continue
+                    pn = _norm_m(nome_p)
+                    if "euro" in pn and eur_rate is None:
+                        eur_rate = val_r
+                    iso3 = resolver_iso3_pais(nome_p)
+                    if iso3 and iso3 not in out:
+                        out[iso3] = (val_r, ANO_ALVO_MACRO, False, "WGB")
+                        if iso3 == "USA" and usd_rate is None:
+                            usd_rate = val_r
+        except Exception:
+            pass
+
+    if usd_rate is None and "USA" in out:
+        usd_rate = out["USA"][0]
+    if eur_rate is not None:
+        for iso3 in EUROZONA_ISO3 | {"AND", "MCO", "SMR", "MNE"}:
+            out.setdefault(iso3, (eur_rate, ANO_ALVO_MACRO, True, "BCE (Zona Euro)*"))
+    if usd_rate is not None:
+        for iso3 in USD_DOLLARIZED_ISO3 - {"USA"}:
+            out.setdefault(iso3, (usd_rate, ANO_ALVO_MACRO, True, "Fed (Dolarizado)*"))
+    return out
+
+
+def _fetch_ratings_soberanos() -> dict[str, dict[str, str]]:
+    """Retorna {iso3: {'sp': ..., 'moodys': ..., 'fitch': ...}}."""
+    out: dict[str, dict[str, str]] = {}
+    sess = _get_http_session()
+    try:
+        r = sess.get("https://en.wikipedia.org/wiki/List_of_countries_by_credit_rating", timeout=16, headers=HEADERS)
+        if r.status_code == 200:
+            soup = BeautifulSoup(r.text, "lxml")
+            for tbl in soup.find_all("table", class_="wikitable"):
+                rows = tbl.find_all("tr")
+                if len(rows) < 5:
+                    continue
+                hdr_txt = " ".join(th.get_text(" ", strip=True).lower() for th in rows[0].find_all(["th", "td"]))
+                agencia = None
+                if "standard" in hdr_txt or "s&p" in hdr_txt:
+                    agencia = "sp"
+                elif "fitch" in hdr_txt:
+                    agencia = "fitch"
+                elif "moody" in hdr_txt:
+                    agencia = "moodys"
+                if not agencia:
+                    cap = tbl.find("caption")
+                    cap_t = cap.get_text(" ", strip=True).lower() if cap else ""
+                    if "s&p" in cap_t or "standard" in cap_t:
+                        agencia = "sp"
+                    elif "fitch" in cap_t:
+                        agencia = "fitch"
+                    elif "moody" in cap_t:
+                        agencia = "moodys"
+                if not agencia:
+                    continue
+                for tr in rows[1:]:
+                    tds = tr.find_all(["td", "th"])
+                    if len(tds) < 2:
+                        continue
+                    iso3 = resolver_iso3_pais(tds[0].get_text(" ", strip=True))
+                    if not iso3:
+                        continue
+                    rt_raw = re.sub(r"\[.*?\]", "", tds[1].get_text(" ", strip=True)).strip()
+                    m_rt = re.search(r"\b(AAA|AA[+-]?|A[+-]?|BBB[+-]?|BB[+-]?|B[+-]?|CCC[+-]?|CC|C|SD|RD|DDD|DD|D|Aaa|Aa[123]|A[123]|Baa[123]|Ba[123]|B[123]|Caa[123]|Ca)\b", rt_raw)
+                    if m_rt:
+                        out.setdefault(iso3, {})[agencia] = m_rt.group(1)
+    except Exception:
+        pass
+
+    # Fallback / complemento via WorldGovernmentBonds
+    if len(out) < 70:
+        try:
+            r_w = sess.get("https://www.worldgovernmentbonds.com/world-credit-ratings/", timeout=15, headers=HEADERS)
+            if r_w.status_code == 200:
+                soup_w = BeautifulSoup(r_w.text, "lxml")
+                for tr in soup_w.find_all("tr"):
+                    tds = tr.find_all("td")
+                    if len(tds) < 4:
+                        continue
+                    iso3 = resolver_iso3_pais(tds[0].get_text(" ", strip=True))
+                    if not iso3:
+                        continue
+                    reg = out.setdefault(iso3, {})
+                    for idx_c, ag in ((1, "sp"), (2, "moodys"), (3, "fitch")):
+                        if ag not in reg:
+                            txt = tds[idx_c].get_text(" ", strip=True)
+                            if txt and txt not in {"-", "—", "N/A"}:
+                                reg[ag] = txt.split()[0]
+        except Exception:
+            pass
+    return out
+
+
+def _fetch_cds_5y() -> dict[str, float]:
+    """Retorna {iso3: cds_5y_bps}."""
+    out: dict[str, float] = {}
+    sess = _get_http_session()
+    try:
+        r = sess.get("https://www.worldgovernmentbonds.com/sovereign-cds/", timeout=16, headers=HEADERS)
+        if r.status_code == 200:
+            soup = BeautifulSoup(r.text, "lxml")
+            for tr in soup.find_all("tr"):
+                tds = tr.find_all("td")
+                if len(tds) < 3:
+                    continue
+                iso3 = resolver_iso3_pais(tds[0].get_text(" ", strip=True))
+                if not iso3:
+                    continue
+                for td in tds[1:4]:
+                    val = _parse_num_m(td.get_text(" ", strip=True))
+                    if val is not None and 1.0 <= val <= 50000.0:
+                        out[iso3] = val
+                        break
+    except Exception:
+        pass
+    return out
+
+
+def _fetch_cambio_ytd_moedas(moedas: list[str]) -> dict[str, tuple[float, bool]]:
+    """Retorna {CCY: (var_ytd_pct_vs_usd, eh_fixa)}. Positivo = moeda valorizou frente ao USD."""
+    out: dict[str, tuple[float, bool]] = {"USD": (0.0, True)}
+    for c_peg in USD_PEGGED_CCY:
+        out[c_peg] = (0.0, True)
+    sess = _get_http_session()
+
+    # 1) Frankfurter (cobre ~30 principais moedas em 1 request desde 2026-01-01)
+    try:
+        r_f = sess.get(f"https://api.frankfurter.app/{ANO_ALVO_MACRO}-01-01..?base=USD", timeout=15)
+        if r_f.status_code == 200:
+            rates = (r_f.json() or {}).get("rates") or {}
+            datas = sorted(rates.keys())
+            if len(datas) >= 2:
+                d_ini, d_fim = rates[datas[0]], rates[datas[-1]]
+                for ccy, v_fim in d_fim.items():
+                    v_ini = d_ini.get(ccy)
+                    if v_ini and v_fim and float(v_fim) > 0:
+                        # USD/CCY caiu => CCY valorizou frente ao USD
+                        pct = ((float(v_ini) / float(v_fim)) - 1.0) * 100.0
+                        out[ccy.upper()] = (pct, False)
+    except Exception:
+        pass
+
+    # 2) Yahoo Finance em paralelo para demais moedas flutuantes
+    faltantes = sorted({c.upper() for c in moedas if c and c.upper() not in out})
+
+    def _one_yf_fx(ccy: str) -> tuple[str, float | None]:
+        for sym, invert in ((f"{ccy}USD=X", False), (f"USD{ccy}=X", True)):
+            try:
+                u = f"https://query1.finance.yahoo.com/v8/finance/chart/{sym}?range=ytd&interval=1d"
+                r = sess.get(u, timeout=8, headers=HEADERS)
+                if r.status_code != 200:
+                    continue
+                res = ((r.json() or {}).get("chart") or {}).get("result") or []
+                if not res:
+                    continue
+                closes = (((res[0].get("indicators") or {}).get("quote") or [{}])[0].get("close")) or []
+                vals = [float(x) for x in closes if x is not None and float(x) > 0]
+                if len(vals) >= 2:
+                    p0, p1 = vals[0], vals[-1]
+                    pct = ((p0 / p1) - 1.0) * 100.0 if invert else ((p1 / p0) - 1.0) * 100.0
+                    return ccy, pct
+            except Exception:
+                continue
+        return ccy, None
+
+    if faltantes:
+        with ThreadPoolExecutor(max_workers=12) as ex:
+            for ccy_r, pct_r in ex.map(_one_yf_fx, faltantes):
+                if pct_r is not None:
+                    out[ccy_r] = (pct_r, False)
+    if "EUR" in out:
+        eur_pct = out["EUR"][0]
+        for c_ep in EUR_PEGGED_CCY:
+            out.setdefault(c_ep, (eur_pct, True))
+    return out

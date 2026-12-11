@@ -1413,6 +1413,7 @@ _NEWS_FRASES = (
 
 
 _NEWS_PRE_OVERRIDE_REGEX = (
+    (re.compile(r"\b(?:dividendos?|proventos?|jcp)(?:\s+extraordinarios?)?\s+(?:como\s+)?(?:improvave(?:l|is)|descartad[oa]s?|cancelad[oa]s?|suspens[oa]s?)\b"), -1.8),
     (re.compile(r"\b(?:perde|perdem|perdeu|retira|retiram|retirou|corta|cortam|cortou|suspende|suspendem|suspendeu|encerra|encerram|encerrou|rebaixa|rebaixam|rebaixou|tira|tiram|tirou|deixa\s+de\s+ter)\s+(?:\w+\s+){0,2}?(?:recomendacao(?:\s+de\s+compra)?|compra|grau\s+de\s+investimento|nota|rating)\b"), -2.5),
     (re.compile(r"\b(?:afunda|afundam|afundou|desaba|desabam|desabou|tomba|tombam|tombou|despenca|despencam|despencou|derrete|derretem|derreteu)\s+(?:na\s+b3|em\s+ny|na\s+bolsa|apos|com)\b"), -2.2),
     (re.compile(r"\b(?:sobe|subiu|salta|saltou|dispara|disparou|avanca|avancou)\s+\d+(?:[.,]\d+)?\s*%.*?\b(?:apos|com|sobre)\b.*?\b(?:acordo(?:\s+com\s+credores)?|reestruturacao(?:\s+de\s+divida)?|venda\b|jcp\b|dividendo\w*)\b"), 1.8),
@@ -1422,11 +1423,14 @@ _NEWS_PRE_OVERRIDE_REGEX = (
 _NEWS_POS_REGEX = (
     (re.compile(r"\b(?:obtem|obteve|conquista|recebe|recebeu|eleva)\b.*?\b(?:grau de investimento|investment grade|rating\s+(?:bbb|a|aa|aaa))\b"), 2.5),
     (re.compile(r"\belevando\s+(?:o\s+|a\s+)?(?:papel|acao|recomendacao)\s+para\s+compra\b"), 2.5),
-    (re.compile(r"\b(?:resultados?|lucros?|numeros?)\s+(?:extrapolaram|superaram|bateram)\s+(?:as\s+)?(?:expectativas?|consenso|projecoes?)\b"), 2.2),
+    (re.compile(r"\b(?:resultados?|lucros?|numeros?)\s+(?:extrapolaram|superaram|bateram|surpreendem|surpreenderam|surpreendentes?)\b"), 2.2),
+    (re.compile(r"\b(?:lucros?\s+surpreendentes?|resultados?\s+surpreendentes?)\b"), 2.0),
     (re.compile(r"\b(?:desalavancagem|reduz(?:iu)?\s+(?:a\s+)?divida\s+liquida)\b"), 1.8),
     (re.compile(r"\b(?:acao\s+favorita|top\s+pick|entra\s+no\s+radar|aposta\s+para\s+202\d)\b"), 1.2),
     (re.compile(r"\b(?:aprova|conclui)\b.*?\b(?:venda|aquisicao)\b.*?\b(?:r\$\s*\d+|bilhoes|milhoes)\b"), 1.0),
-    (re.compile(r"\b(?:anuncia|aprova)\b.*?\b(?:r\$\s*\d+(?:\s+\d+)?\s*(?:bi|mi|bilh\w*|milh\w*))\s+em\s+(?:proventos|dividendos|jcp)\b"), 1.3),
+    (re.compile(r"\b(?:anuncia|aprova|detalha|confirma)\b.*?\b(?:r\$\s*\d+(?:[.,]\d+)?\s*(?:bi|mi|bilh\w*|milh\w*))\s+em\s+(?:proventos|dividendos|jcp)\b"), 1.3),
+    (re.compile(r"\b(?:detalha|confirma|anuncia|aprova|paga)\s+(?:\w+\s+){0,2}?(?:dividendos|jcp|proventos)\s+(?:de\s+)?r\$\s*\d+"), 1.2),
+    (re.compile(r"\b(?:pode\s+pagar|projeta\w*|preve|estima\w*)\s+(?:\w+\s+){0,3}?\d+(?:[.,]\d+)?\s*%\s+(?:em\s+|de\s+)?(?:dividendos?|dy|yield|proventos?)\b"), 1.4),
     (re.compile(r"\b(?:vence|vencem|venceu|arremata|arrematam|arrematou|leva|levam|levou|vitoria)\s+(?:o\s+|no\s+)?leilao\b"), 2.2),
     (re.compile(r"\b(?:vence|vencem|venceu|vira\s+o\s+jogo|virou\s+o\s+jogo|vitoria\s+(?:na\s+justica|judicial)|decisao\s+judicial\s+favoravel|liminar\s+favoravel|ganho\s+de\s+causa|nega\s+reconhecimento\b.*?\bcontra)\b"), 2.2),
     (re.compile(r"\b(?:receita|contrato)\s+(?:anual\s+)?de\s+r\$\s*\d+"), 1.5),
@@ -1436,7 +1440,7 @@ _NEWS_POS_REGEX = (
     (re.compile(r"\b(?:eleva|elevam|elevou|aumenta|aumentam|aumentou|sobe|sobem|subiu|reitera|reiteram|reiterou)\s+(?:os?\s+|as?\s+)?(?:precos?\s*alvos?|alvos?|estimativas?|projecoes?|aposta|recomendacao|compra|nota|rating)\b"), 1.8),
     (re.compile(r"\b(?:eleva|elevam|elevou)\s+(?:[a-z0-9]{4,12}(?:,\s*[a-z0-9]{4,12})*(?:\s+e\s+[a-z0-9]{4,12})?)\b"), 1.6),
     (re.compile(r"\b(?:ve|veem|viu|considera|consideram|aponta|apontam|avalia|avaliam)\s+(?:\w+\s+){0,3}?(?:barat[ao]s?|descontad[ao]s?|atrativ[ao]s?)\b"), 1.5),
-    (re.compile(r"\b(?:vai\s+comprar|compra|comprou|adquire|adquiriu|fecha\s+aquisicao)\b(?:\s+\w+){0,6}?\s+(?:por\s+r\$\s*\d+|\d+(?:\s+\d+)?\s*%)"), 1.4),
+    (re.compile(r"\b(?:vai\s+comprar|compra|comprou|adquire|adquiriu|fecha\s+aquisicao)\b(?:\s+\w+){0,6}?\s+(?:por\s+r\$\s*\d+|\d+(?:[.,]\d+)?\s*%)"), 1.4),
     (re.compile(r"\b(?:vende|vendeu|venda\s+de|conclui|concluiu|fecha|fechou|assina|assinou)\s+(?:a\s+)?(?:venda\s+de\s+)?(?:\w+\s+){0,5}?(?:fatia|participacao|ativo|ativos|unidade)\b(?:\s+\w+){0,5}?\s+(?:por\s+)?r\$\s*\d+"), 1.3),
     (re.compile(r"\b(?:sobe|subiu|sobem|salta|saltou|dispara|disparou)\b(?:\s+\w+){0,6}?\b(?:apos|com)\s+(?:venda|acordo|jcp|dividendo\w*|provento\w*|balanco|resultado\w*|lucro\w*)\b"), 1.5),
     (re.compile(r"\bficam?\s+mais\s+atrativas?\b"), 1.5),
@@ -1445,26 +1449,26 @@ _NEWS_POS_REGEX = (
     (re.compile(r"\bjuros\s+sobre\s+(?:o\s+)?capital(?:\s+proprio)?\b"), 1.2),
     (re.compile(r"\b(?:obtem|obteve|consegue|conseguiu|recebe|recebeu)\s+(?:a\s+|o\s+)?(?:aprovacao|autorizacao|licenca|aval)\b"), 1.5),
     (re.compile(r"\b(?:aprova|aprovam|aprovou|recebe\s+aval)\b(?:\s+\w+){0,4}\s+\b(?:cade|aquisicao|compra\s+de\s+controle)\b"), 1.6),
-    (re.compile(r"\b(?:adquire|adquiriu|incorpora|incorporou|assume\s+(?:o\s+)?controle|compra\s+\d+(?:\s+\d+)?\s*%)\b"), 1.0),
+    (re.compile(r"\b(?:adquire|adquiriu|incorpora|incorporou|assume\s+(?:o\s+)?controle|compra\s+\d+(?:[.,]\d+)?\s*%)\b"), 1.0),
     (re.compile(r"\b(?:exerce|exercera)\s+opcao\s+de\s+(?:compra|venda)\b"), 1.0),
     (re.compile(r"\b(?:inaugura|entrega)\s+expansao\b"), 1.0),
     (re.compile(r"(?:;\s*positivo\b|\bvisao\s+positiva\b|\boutperform\b)"), 2.0),
     (re.compile(r"\b(?:reverte|reverteu|sai\s+do|saiu\s+do)\s+(?:o\s+)?prejuizo\b"), 2.5),
     (re.compile(r"\b(?:eleva|sobe|amplia|aumenta)\s+(?:o\s+)?lucro(?:\s+liquido)?\s+em\s+\d+"), 2.2),
     (re.compile(r"\b(?:eleva|melhora|reitera)\s+.{0,35}\bpara\s+compra\b"), 2.5),
-    (re.compile(r"\b(?:lucrou|lucro\s+de)\s+r\$\s*[\d,\.]+\s*(?:mi|bi|milh\w*|bilh\w*).{0,35}\b(?:alta|avanco|crescimento)\s+de\s+\d+"), 2.2),
+    (re.compile(r"\b(?:lucrou|lucro\s+de)\s+r\$\s*[\d,\.]+\s*(?:mi|bi|milh\w*|bilh\w*).{0,45}\b(?:alta|avanco|crescimento)\s+de\s+\d+(?:[.,]\d+)?\s*%"), 2.2),
     (re.compile(r"\bsurpreende\b.{0,30}\b(?:lucro|receita|expansao|resultado)\b"), 2.0),
     (re.compile(r"\b(?:consenso\s+otimista|preco\s*alvo\s+revisado|projetam\s+alta\s+de\s+(?:ate\s+)?\d+%)"), 1.6),
     (re.compile(r"\b(?:receita\s+em\s+forte\s+expansao|margem\s+de\s+r\$)"), 1.4),
-    (re.compile(r"\b(?:aposta\s+em|ve\s+alta|projeta\s+valorizacao\s+expressiva|dia\s+de\s+estrela)\b"), 1.6),
-    (re.compile(r"\b(?:dispara|salta|sobe|avanca)\s+(?:ate\s+)?(?:\d+(?:[.,\s]\d+)?\s*%|\bcom\s+alivio\b)"), 1.5),
+    (re.compile(r"\b(?:aposta\s+em|ve\s+alta|projeta\s+valorizacao\s+expressiva|dia\s+de\s+estrela|segura\s+ibov\w*\s+no\s+azul)\b"), 1.6),
+    (re.compile(r"\b(?:dispara|salta|sobe|avanca)\s+(?:ate\s+)?(?:\d+(?:[.,]\d+)?\s*%|\bcom\s+alivio\b|\bna\s+bolsa\b)"), 1.5),
     (re.compile(r"\b(?:registra|apura|reporta)\s+lucro(?:\s+liquido)?\s+de\s+r\$\s*\d+"), 0.8),
     (re.compile(r"\b(?:anuncia|aprova|paga)\s+.{0,30}\b(?:proventos|dividendos|jcp)\s+(?:de\s+)?r\$\s*\d+"), 1.0),
 )
 _NEWS_NEG_REGEX = (
     (re.compile(r"\b(?:adia(?:\s+novamente)?|atrasa|posterga)\b.{0,35}\b(?:divulgacao\s+de\s+balanco|balancos?|itrs?|dfp|resultados?)\b"), -3.8),
     (re.compile(r"\b(?:debentures?|emprestimo|capta)\b.{0,35}\bjuros\s+de\s+(?:2\d|[3-9]\d)[,\.]?\d*%\s*(?:ao\s+ano|a\.a\.)"), -2.8),
-    (re.compile(r"\b(?:emite|emissao|aumento\s+de\s+capital)\b.*?\b(?:milhoes\s+de\s+acoes|follow\s*on|diluicao)\b"), -1.8),
+    (re.compile(r"\b(?:emite|emissao|aumento\s+de\s+capital)\b.*?\b(?:milhoes\s+de\s+acoes|follow\s*on|diluicao)\b"), -1.4),
     (re.compile(r"\b(?:gerar\s+pouco\s+valor|pouco\s+espaco\s+para\s+(?:novas\s+)?altas?|vpl\s+(?:fica\s+)?perto\s+de\s+zero)\b"), -1.4),
     (re.compile(r"\b(?:revela\s+desafios|exige\s+atencao|acende\s+alerta)\b"), -1.2),
     (re.compile(r"\b(?:custos?|despesas?)(?:\s+e\s+despesas?)?\s+pressionam\b"), -1.8),
@@ -1473,31 +1477,28 @@ _NEWS_NEG_REGEX = (
     (re.compile(r"\bvpl\b.*?\bperto\s+de\s+zero\b|\bgerar\s+pouco\s+valor\b"), -1.8),
     (re.compile(r"\b(?:vendas?|receita|demanda|fluxo|resultados?)\b(?:\s+\w+){0,5}?\s+(?:esfria\w*|desacelera\w*|fraqueja\w*|perdem\s+folego)\b"), -1.5),
     (re.compile(r"\b(?:perde|perdem|perdeu)\s+(?:a\s+)?preferencia\b|\bpostura\s+(?:mais\s+)?defensiva\b|\bretira\s+d[ae]s\s+(?:favoritas|preferidas|recomendadas)\b"), -1.6),
-    (re.compile(r"\b(?:reduz|reduzem|reduziu|corta|cortam|cortou|rebaixa|rebaixam|rebaixou)\s+(?:os?\s+|as?\s+|a\s+)?(?:[a-z]{4}\d{1,2}|participacao|precos?\s*alvos?|recomendacao|projecoes)\b"), -1.9),
+    (re.compile(r"\b(?:reduz|reduzem|reduziu|corta|cortam|cortou|rebaixa|rebaixam|rebaixou)\s+(?:os?\s+|as?\s+|a\s+)?(?:[a-z]{4}\d{1,2}|precos?\s*alvos?|recomendacao|projecoes)\b"), -1.9),
     (re.compile(r"\bcorta\s+[a-z]{4,14}\b(?!\s+(?:juros|selic|gastos|custos|despesas|emissoes|energia|agua))"), -1.6),
     (re.compile(r"\b(?:sem\s+(?:o\s+)?ganho\s+extraordinario|revela\s+desafios)\b"), -1.2),
     (re.compile(r"\bsem\s+efeito\s+contabil\b(?!\s+(?:e|foi|fica|sobe|cresce|avanca)\s+de\s+\d+)"), -1.2),
     (re.compile(r"\b(?:mordomias|interferencia\s+politica|promete\s+tesourar)\b"), -1.2),
     (re.compile(r"\b(?:tira|tiram|retira|retiram|exclui|excluem|remove|removem)\s+.{0,35}\b(?:da\s+)?carteira(?:\s+de\s+dividendos|\s+recomendada)?\b"), -1.8),
-    (re.compile(r"\b(?:despach(?:a|am|ar|ou)|despej(?:a|am|ar|ou)|desova|desovou|zera\s+posicao|reduz\w*\s+(?:participacao|fatia))\b"), -1.6),
+    (re.compile(r"\b(?:despach(?:a|am|ar|ou)|despej(?:a|am|ar|ou)|desova|desovou|zera\s+posicao)\b"), -1.6),
+    (re.compile(r"\breduz\w*\s+(?:participacao|fatia)\b"), -0.8),
     (re.compile(r"\b(?:preco\s*alvo|alvo)\s+(?:cai\w*|recua\w*|desaba\w*|corta\w*|reduz\w*)\b"), -2.2),
-    (re.compile(r"\b(?:alavancagem|divida)\s+(?:chega|sobe|salta|dispara|atinge)\s+(?:a\s+)?\d+(?:\s+\d+)?\s*x\b"), -1.5),
+    (re.compile(r"\b(?:alavancagem|divida)\s+(?:chega|sobe|salta|dispara|atinge)\s+(?:a\s+)?\d+(?:[.,]\d+)?\s*x\b"), -1.5),
     (re.compile(r"(?:;\s*negativo\b|\bvisao\s+negativa\b|\bunderperform\b)"), -2.5),
     (re.compile(r"\b(?:risco\s+de\s+diluicao|aumento\s+de\s+capital\s+com\s+desconto)\b"), -2.0),
     (re.compile(r"\b(?:vendas|receitas|margens)\s+(?:esfriam|desaceleram|recuam|pressionam)\b"), -1.6),
     (re.compile(r"\b(?:pouco\s+valor|gerar?\s+pouco\s+valor|ponto\s+de\s+atencao|divida\s+exige\s+atencao)\b"), -1.2),
-    (re.compile(r"\b(?:cai|recua|tomba|desaba|afunda|despenca|derrete)\s+(?:ate\s+)?(?:[5-9]|[1-9]\d+)(?:[.,\s]\d+)?\s*%"), -2.2),
-    (re.compile(r"\b(?:maiores\s+baixas|(?:recua|cai|tomba|desaba|afunda)\s+(?:ate\s+)?\d+(?:[.,\s]\d+)?\s*%)\b"), -1.4),
+    (re.compile(r"\b(?:cai|recua|tomba|desaba|afunda|despenca|derrete)\s+(?:ate\s+)?(?:[5-9]|[1-9]\d+)(?:[.,]\d+)?\s*%"), -2.2),
+    (re.compile(r"\b(?:recua|cai|tomba|desaba|afunda)\s+(?:ate\s+)?\d+(?:[.,]\d+)?\s*%"), -1.4),
 )
 
 _OPA_CONTROLE_PAT = re.compile(
     r"(?:"
-    r"\b(?:assume\s+o\s+controle|passa\s+a\s+ser\s+controlad[ao]|troca\s+de\s+controle|"
-    r"alienacao\s+de\s+controle|aquisicao\s+(?:do|de)\s+controle|"
-    r"compra\s+(?:de\s+)?(?:[5-9]\d|100)(?:[.,]\d+)?\s*%|\bopa\b(?!\s+de\s+permuta)|"
-    r"oferta\s+publica\s+de\s+aquisicao|fechamento\s+de\s+capital|tag\s+along)\b"
-    r"|\b(?:aprova|aprovam|aprovou|recebe\s+aval|anuncia|anunciam|anunciou|conclui|concluiu|fecha|fechou)\b"
-    r"(?:\s+[\w\d%.,/-]+){0,8}\s+(?:venda\s+(?:de\s+(?:[3-9]\d|100)(?:[.,]\d+)?%?\s+do\s+capital|do\s+controle))"
+    r"\b(?:troca\s+de\s+controle|alienacao\s+de\s+controle|aquisicao\s+(?:do|de)\s+controle|"
+    r"\bopa\b(?!\s+de\s+permuta)|oferta\s+publica\s+de\s+aquisicao|fechamento\s+de\s+capital|tag\s+along)\b"
     r")",
     re.IGNORECASE,
 )
@@ -1507,12 +1508,12 @@ def _extrair_trecho_empresa_noticia(texto: str, rz_set: set[str] | None, al_set:
     """Quando há 2+ empresas em cláusulas independentes da mesma manchete, isola a cláusula da empresa analisada."""
     if not rz_set and not al_set:
         return texto
-    clausulas_prim = re.split(r"\s*(?:;|\||\benquanto\b|\bja\b|[–—])\s*", texto)
+    clausulas_prim = re.split(r"\s*(?:;|\||\benquanto\b|\bja\b|[–—]|:\s+(?=[A-ZÀ-Ú]))\s*", texto)
     partes_finais: list[str] = []
-    _pred_re = re.compile(r"%|\b(?:sobe|salta|avanca|dispara|cai|recua|tomba|desaba|afunda|eleva|corta|rebaixa|lucr\w*|preju\w*|vende\w*|compra\w*)\b", re.I)
+    _pred_re = re.compile(r"%|\b(?:sobe|sobem|salta|saltam|avanca|avancam|dispara|disparam|cai|caem|recua|recuam|tomba|desaba|afunda|eleva|corta|rebaixa|lucr\w*|preju\w*|vende\w*|compra\w*|segura)\b", re.I)
     for cl in clausulas_prim:
         sub = re.split(r"\s+e\s+(?=[A-ZÀ-Ú])|,\s+(?=[A-ZÀ-Ú])", cl)
-        if len(sub) >= 2 and all(_pred_re.search(_norm_txt(s_)) for s_ in sub if s_.strip()):
+        if len(sub) >= 2 and sum(1 for s_ in sub if s_.strip() and _pred_re.search(_norm_txt(s_))) >= 2:
             partes_finais.extend(sub)
         else:
             partes_finais.append(cl)
@@ -1640,7 +1641,8 @@ def _classificar_sentimento_noticia(
         return "📰 Notícia", "neutro", 0.0
 
     t = _norm_txt(texto)
-    t_work = f" {' '.join(re.sub(r'[^a-z0-9%$]+', ' ', t).split())} "
+    t_num = re.sub(r"(?<=\d),(?=\d)", ".", t)
+    t_work = f" {' '.join(re.sub(r'(?<!\d)\.(?!\d)|[^a-z0-9%$.]+', ' ', t_num).split())} "
 
     critico_kw = (
         "recuperacao judicial", "pedido de falencia", "falencia", "fraude",
@@ -1650,15 +1652,24 @@ def _classificar_sentimento_noticia(
     )
     if any(k in t_work for k in critico_kw) and not _RJ_SAIDA.search(t_work):
         return "🚨 Risco Crítico", "critico", -7.0
-    if re.search(r"\bopa\b|oferta publica", t_work):
+    if re.search(r"\bopa\b|oferta publica de aquisicao", t_work):
         return "🏛️ Fato/Corporativo", "corporativo", 0.0
+    _tem_fato_direcional_emp = bool(
+        re.search(
+            r"\b(?:sobe|subiu|sobem|salta|saltou|dispara|disparou|avanca|avancou|cai|caiu|caem|recua|recuou|tomba|desaba|afunda|dia de estrela|segura ibov\w* no azul|lucro|dividendo|jcp|provento)\b",
+            t_work,
+        )
+    )
     if re.search(
-        r"maiores (?:altas|baixas)|giro semanal|analise de fechamento|resumo da semana|"
-        r"\bibovespa\b|\bibov\b|\bdolar\b|na bolsa hoje|nas acoes hoje|na abertura|"
-        r"\bfii\b|\bfiis\b|fundos? imobiliarios?|\bbitcoin\b|comparacao de pares|\bforum\b",
+        r"giro semanal|analise de fechamento|resumo da semana|comparacao de pares|\bforum\b|"
+        r"\bfii\b|\bfiis\b|fundos? imobiliarios?|\bbitcoin\b",
         t_work,
+    ) or (
+        not _tem_fato_direcional_emp
+        and re.search(r"maiores (?:altas|baixas)|\bibovespa\b|\bibov\b|\bdolar\b|na bolsa hoje|nas acoes hoje|na abertura", t_work)
     ):
         return "📰 Notícia", "neutro", 0.0
+    t_work = re.sub(r"\b(?:ibovespa|ibov|dolar)\s+(?:sobe|subiu|cai|caiu|recua|recuou|avanca|avancou|fecha em (?:alta|queda))\s+(?:de\s+)?\d+(?:\.\d+)?\s*%?", " ", t_work)
 
     # Pré-limpeza idiomática (antes do léxico para evitar falsos negativos/positivos)
     t_work = re.sub(r"\b(?:quanto|quando|dinheiro|dividendos?|proventos?|jcp|valor|grana)\s+cai\s+na\s+conta\b", " provento pago na conta ", t_work)
@@ -1873,7 +1884,11 @@ def analisar_sentimento_noticias(itens: list[dict], agora_ts: float | None = Non
 
         t_norm = _norm_txt(titulo)
         t_alvo_opa = _norm_txt(_extrair_trecho_empresa_noticia(titulo, rz_set, al_set))
-        if _OPA_CONTROLE_PAT.search(t_alvo_opa) and not re.search(r"opa\s+de\s+permuta|controlador\s+amplia", t_norm):
+        _opa_concluida_ou_irrel = bool(
+            re.search(r"opa\s+de\s+permuta|controlador\s+amplia|passa\s+a\s+ser\s+controlad|cade\s+aprova|conclui\s+venda|encerra\s+acordo", t_norm)
+            and not re.search(r"\bopa\b|fechamento\s+de\s+capital|oferta\s+publica\s+de\s+aquisicao|tag\s+along", t_norm)
+        )
+        if _OPA_CONTROLE_PAT.search(t_alvo_opa) and not _opa_concluida_ou_irrel:
             _m_opa_obj = re.search(r"\bopa\s+(?:de\s+permuta\s+)?d[aeo]\s+([a-z0-9]{3,16})\b|\bopa\s+para\s+acionistas\s+d[aeo]\s+([a-z0-9]{3,16})\b", t_norm)
             _obj_e_outra = False
             if _m_opa_obj and (rz_set or al_set):
@@ -9336,14 +9351,14 @@ def gerar_relatorio_auditoria_ia_v2(itens: list[dict], ctx: dict) -> str:
         f"- Filtro de vereditos: {', '.join(ctx.get('vereditos') or []) or 'Todos'}",
         f"- Busca código/tabela: {ctx.get('busca') or 'Nenhuma'}",
         "",
-        "## 3. METODOLOGIA, FÓRMULAS E REGRAS VIGENTES (modelo v6.0)",
-        "- Score Geral = 0,80 × LP + 0,20 × CP (limite `Geral ≤ LP + interp(LP, 55→8, 60→20)`; se ValueTrap: `Geral ≤ LP`; se sem cobertura técnica: `Geral ≤ min(0,80×LP + 4, 0,85×LP)`). Tetos reais: RJ (LP≤18, Geral≤15), Crítico prejuízo/PL≤0 (LP×0,55 ≤ 32, Geral≤28), Crítico alavancagem (LP×0,72 ≤ 32, Geral≤28); demais selos via `_teto_suave`.",
-        "- LP (0–100): Valuation 45 + Rentabilidade 28 + Saúde 27 (curva côncava assintótica sem saturação precoce). FatorQueda52s e FatorAlerta aplicados antes do teto final. Holdings puras (`GOAU4`, `ITSA4`, `BRAP4`) ancoram Score LP na controlada.",
-        "- Tripé de Valuation: MS simétrica (`(Justo-P)/Justo` para desconto e `(Justo-P)/P` para sobrepreço); Bazin mantido em pagadoras maduras (`payout ≥ 25%`) e só excluído se `payout < 25%` e `Cresc.Lucro ≥ 12%`; Real Estate usa blend EV/EBITDA + P/VP justo; Cíclicas usam ROE/DPA normalizados quando saudáveis.",
-        "- CP (0–100): Médias 30 + IFR 14d 25 (com `trava_tendencia_cp` unificada à trava IFR×MM200) + Volume direcional 15 (bônus >7,5 só com Ret5d > 0 e Vol ≥ 1,10x) + Força rel. composta (60% 30d + 40% Ret5d) 15 + News CP 15. `Ret5d ≤ -3%` limita CP ≤ 69,5.",
+        "## 3. METODOLOGIA, FÓRMULAS E REGRAS VIGENTES (modelo v6.1)",
+        "- Score Geral = 0,80 × LP + 0,20 × CP sem penalidade oculta adicional (limite `Geral ≤ LP + interp(LP, 55→8, 60→20)`; se ValueTrap: `Geral ≤ LP`; se sem cobertura técnica: `Geral ≤ min(0,80×LP + 4, 0,85×LP)`). Tetos reais: RJ (LP≤12, Geral≤10), Crítico prejuízo/PL≤0 (LP×0,45 ≤ 24, Geral≤20), Crítico alavancagem (LP×0,65 ≤ 30, Geral≤26); demais selos via `_teto_suave`.",
+        "- LP (0–100): Valuation 45 + Rentabilidade 28 + Saúde 27 (curva côncava assintótica, penalidade gradual para MS < -20% e teto 5,5x em concessões saudáveis). FatorQueda52s e FatorAlerta aplicados antes do teto final. Holdings puras (`GOAU4`, `ITSA4`, `BRAP4`) ancoram Score LP na controlada.",
+        "- Tripé de Valuation: MS simétrica (`(Justo-P)/Justo` para desconto e `(Justo-P)/P` para sobrepreço); Bazin preservado em pagadoras recorrentes (`DY ≥ 4,5%` ou `payout ≥ 35%`), dispersão robusta entre pares quando 2 de 3 concordam, CPC 28 atenuado em properties e piso P/VP adaptativo para ROE < 8%; Cíclicas usam blend conservador no vale apenas se `DY < 6%`.",
+        "- CP (0–100): Médias 30 + IFR 14d 25 (rampa gradual abaixo da MM200 entre -5% e -15%, trava severa em -7,5%) + Volume direcional 15 (trava de distribuição exige confirmação de volume ≥ 0,95x..1,15x) + Força rel. composta (60% 30d + 40% Ret5d) 15 + News CP 15. `Ret5d ≤ -3%` limita CP ≤ 69,5; `Vol < 0,75x` limita CP ≤ 74,0 (explícito).",
         "- Faixa de preço: Teto = 0,85 × Justo; Sobrepreço = 1,15 × Justo (cíclicas: 0,80/1,10 ou 0,85/1,15 se Dív.Líq/EBITDA ≤ 1,5x e FCF ≥ 0).",
-        "- Vereditos (ordem): Crítico → Indeciso (Split/OPA/TrocaControle/News≤-4/Dispersão>5x/Alertas graves) → Esticado (IFR≥70 ou IFR≥66 com +20% acima MM200) → Indeciso (LP≥70 com CP<40, trava tendência com CP<50 ou Ret5d≤-8% | LP<50 e CP≥70) → Regular Sem Cobertura → Excelente (proibido com trava CP/tendência, alerta grave, OPA ou FCF<0) → Regular 'Acima do Valor Justo' → Bom → Regular.",
-        "- Notícias: Google News RSS 30d, segmentação por cláusula em manchetes multi-ticker, detecção robusta de Troca de Controle/OPA, ponderação assimétrica de adversativas e deduplicação semântica por `event_key` em janela 21d.",
+        "- Vereditos (ordem): Crítico → Esticado (IFR≥70 ou IFR≥66 com +20% acima MM200) → Indeciso (Split/OPA ativa/News≤-5,5/Dispersão>5x/Alertas graves/Queda técnica forte CP<32 ou MM200≤-12%) → Regular Sem Cobertura → Excelente (Geral/LP≥72, CP≥50, MS≥10%, sem travas/alertas) → Regular 'Acima do Valor Justo' → Bom (exige MS≥0% e ROE≥8%; inclui `Bom - Aguardar Gatilho Técnico` se LP≥72 e CP<50) → Regular.",
+        "- Notícias: Google News RSS 30d, preservação de decimais em regex, segmentação multi-ticker aprimorada, filtro de OPA apenas para eventos ativos/incertos, negação de dividendos improváveis e deduplicação semântica por `event_key` em janela 21d.",
         "",
     ])
 

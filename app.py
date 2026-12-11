@@ -20348,7 +20348,7 @@ def _emitir_js_tabela_raiox():
             // Garantir botoes em cada th e sincronizar visibilidade apenas em tabelas visiveis
             pDoc.querySelectorAll("table").forEach(function(tbl) {
                 try {
-                    if (tbl.offsetParent === null || tbl.closest(".tv-measure-card") || tbl.closest(".col-vis-menu-portal")) return;
+                    if (tbl.offsetParent === null || tbl.id === "mg-table" || tbl.classList.contains("mg-tbl") || tbl.closest(".tv-measure-card") || tbl.closest(".col-vis-menu-portal")) return;
                     const ths = tbl.querySelectorAll("thead tr th");
                     if (ths.length >= 2) {
                         ensureThActions(tbl);
@@ -29238,145 +29238,235 @@ with tab4:
     def _frag_macro_global():
         st.markdown(
             "<style>"
-            ".mg-wrap{width:100%;max-height:73vh;overflow:auto;border:1px solid rgba(148,163,184,0.22);"
-            "border-radius:10px;background:#0d1017;margin-top:8px;}"
+            "div[data-testid='stElementContainer']:has(.mg-hero-anc),"
+            "div.element-container:has(.mg-hero-anc){display:none!important;height:0!important;margin:0!important;}"
+            "[data-testid='stVerticalBlock']:has(> div .mg-hero-anc),"
+            "[data-testid='stVerticalBlock']:has(> div > div .mg-hero-anc){"
+            "background:linear-gradient(180deg,rgba(13,22,42,0.92) 0%,rgba(8,13,26,0.96) 100%)!important;"
+            "border:1px solid rgba(56,189,248,0.38)!important;border-radius:14px!important;"
+            "padding:14px 18px 14px 18px!important;margin-bottom:10px!important;"
+            "box-shadow:0 0 24px rgba(37,99,235,0.16),inset 0 1px 0 rgba(147,197,253,0.14)!important;}"
+            ".mg-pills-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:2px 0 8px 0;}"
+            ".mg-pill{display:inline-flex;align-items:center;gap:7px;padding:6px 12px;border-radius:9px;"
+            "background:rgba(15,23,42,0.85);border:1px solid rgba(148,163,184,0.22);font-size:11.5px;color:#cbd5e1;}"
+            ".mg-dot-b{width:15px;height:15px;border-radius:50%;background:#0ea5e9;color:#082f49;font-weight:800;font-size:10px;"
+            "display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;}"
+            ".mg-dot-r{width:10px;height:10px;border-radius:50%;background:#ef4444;box-shadow:0 0 8px rgba(239,68,68,0.6);display:inline-block;flex-shrink:0;}"
+            ".mg-top-scroll{width:100%;overflow-x:auto;overflow-y:hidden;height:14px;margin-top:6px;border-radius:7px;"
+            "background:rgba(15,23,42,0.75);border:1px solid rgba(56,189,248,0.22);}"
+            ".mg-top-scroll-in{height:1px;}"
+            ".mg-top-scroll::-webkit-scrollbar,.mg-wrap::-webkit-scrollbar{height:10px;width:10px;}"
+            ".mg-top-scroll::-webkit-scrollbar-thumb,.mg-wrap::-webkit-scrollbar-thumb{background:rgba(56,189,248,0.45);border-radius:999px;}"
+            ".mg-top-scroll::-webkit-scrollbar-track,.mg-wrap::-webkit-scrollbar-track{background:rgba(15,23,42,0.65);border-radius:999px;}"
+            ".mg-wrap{width:100%;max-height:68vh;overflow:auto;border:1px solid rgba(56,189,248,0.24);"
+            "border-radius:10px;background:#0b0f18;margin-top:4px;}"
             ".mg-tbl{width:100%;border-collapse:separate;border-spacing:0;font-size:12.5px;line-height:1.32;color:#e5e7eb;}"
-            ".mg-tbl thead th{position:sticky;top:0;z-index:20;background:#151a24;color:#cbd5e1;"
-            "font-weight:600;font-size:11.5px;text-align:left;padding:9px 10px;border-bottom:1.5px solid rgba(148,163,184,0.28);"
+            ".mg-tbl thead th{position:sticky!important;top:0!important;z-index:25!important;background:#141b29!important;color:#cbd5e1;"
+            "font-weight:600;font-size:11.5px;text-align:left;padding:9px 11px;border-bottom:1.5px solid rgba(56,189,248,0.28);"
             "border-right:1px solid rgba(148,163,184,0.10);white-space:nowrap;cursor:pointer;user-select:none;}"
-            ".mg-tbl thead th:hover{background:#1d2433;color:#ffffff;}"
-            ".mg-tbl thead th.mg-sort-asc::after{content:' ▲';color:#60a5fa;font-size:10px;}"
-            ".mg-tbl thead th.mg-sort-desc::after{content:' ▼';color:#60a5fa;font-size:10px;}"
-            ".mg-tbl tbody td{padding:7px 10px;border-bottom:1px solid rgba(148,163,184,0.10);"
+            ".mg-tbl thead th:hover{background:#1b2538!important;color:#ffffff;}"
+            ".mg-tbl thead th.mg-sort-asc::after{content:' ▲';color:#38bdf8;font-size:10px;}"
+            ".mg-tbl thead th.mg-sort-desc::after{content:' ▼';color:#38bdf8;font-size:10px;}"
+            ".mg-tbl tbody td{padding:7px 11px;border-bottom:1px solid rgba(148,163,184,0.10);"
             "border-right:1px solid rgba(148,163,184,0.06);white-space:nowrap;vertical-align:middle;}"
-            ".mg-tbl tbody tr:hover td{background:rgba(59,130,246,0.09);}"
-            ".mg-tbl th:first-child,.mg-tbl td:first-child{position:sticky;left:0;z-index:15;background:#10141d;"
-            "border-right:1.5px solid rgba(148,163,184,0.22);min-width:142px;}"
-            ".mg-tbl thead th:first-child{z-index:30;background:#151a24;}"
-            ".mg-tbl tbody tr:hover td:first-child{background:#172033;}"
+            ".mg-tbl tbody tr:hover td{background:rgba(59,130,246,0.10);}"
+            ".mg-tbl th:first-child,.mg-tbl td:first-child{position:sticky!important;left:0!important;z-index:18;background:#101521;"
+            "border-right:1.5px solid rgba(56,189,248,0.26);min-width:146px;box-shadow:3px 0 8px rgba(0,0,0,0.32);}"
+            ".mg-tbl thead th:first-child{z-index:35!important;background:#141b29!important;}"
+            ".mg-tbl tbody tr:hover td:first-child{background:#172238;}"
             ".mg-sub{color:#94a3b8;font-size:11px;font-weight:500;}"
             ".mg-pos{color:#4ade80;font-weight:500;}"
             ".mg-neg{color:#f87171;font-weight:500;}"
             ".mg-old{color:#f87171!important;font-weight:600;}"
             ".mg-yr{font-size:9.5px;color:#fca5a5;opacity:0.9;margin-left:3px;}"
-            ".mg-leg{font-size:11.5px;color:#94a3b8;margin:4px 0 2px 0;}"
+            ".mg-nav-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:4px;}"
+            ".mg-nav-btns{display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap;}"
+            ".mg-nav-btn{background:rgba(15,23,42,0.9);color:#cbd5e1;border:1px solid rgba(56,189,248,0.35);border-radius:7px;"
+            "padding:4px 10px;font-size:11.5px;font-weight:600;cursor:pointer;transition:all 0.14s ease;}"
+            ".mg-nav-btn:hover{background:rgba(37,99,235,0.32);color:#ffffff;border-color:#60a5fa;}"
             "</style>",
             unsafe_allow_html=True,
         )
 
-        c_t1, c_t2 = st.columns([3.2, 1.2], vertical_alignment="center")
-        with c_t1:
-            st.markdown(
-                f"<div style='font-size:21px;font-weight:800;color:#f8fafc;'>🌍 Panorama Macro, Fiscal &amp; Soberano Global ({ANO_ALVO_MACRO})</div>"
-                "<div style='font-size:12.5px;color:#94a3b8;'>Todos os países do mundo em 25 indicadores — passe o mouse nos valores para ver fórmula, fonte e ano de referência.</div>",
-                unsafe_allow_html=True,
-            )
-        with c_t2:
-            if st.session_state.get("mg_ativado"):
-                if st.button("🔄 Atualizar Dados Globais", key="mg_btn_refresh", use_container_width=True):
-                    limpar_cache_macro_global()
-                    with st.spinner("Atualizando dados globais (FMI, Banco Mundial, BCs, Câmbio, Ratings e CDS)..."):
-                        st.session_state["mg_dados"] = carregar_macro_global(forcar=True)
+        def _rodar_carga_com_card(forcar_carga: bool):
+            ph_card = st.empty()
+            t0_mg = time.monotonic()
+
+            def _on_mg_step(feitos_s: int, total_s: int, etapas_s: dict):
+                frac_s = min(1.0, max(0.0, feitos_s / max(1, total_s)))
+                pct_s = frac_s * 100.0
+                elap_s = time.monotonic() - t0_mg
+                if feitos_s >= 2 and elap_s >= 0.6:
+                    rate_s = feitos_s / elap_s
+                    eta_s = max(0.0, (total_s - feitos_s) / rate_s) if rate_s > 0 else 0.0
+                    eta_str = _ProgressoLote._fmt_eta(eta_s)
+                else:
+                    eta_str = "calculando tempo restante..."
+                partes_e = []
+                for k_e, (f_e, t_e) in etapas_s.items():
+                    cor_e = "#4ade80" if f_e >= t_e else "#e2e8f0"
+                    partes_e.append(f"<span style='color:{cor_e};'>{html.escape(k_e)} ({f_e}/{t_e})</span>")
+                card_h = (
+                    "<div style='border:1px solid rgba(56,189,248,0.45);border-radius:14px;padding:16px 20px;"
+                    "background:linear-gradient(135deg,rgba(12,20,38,0.96) 0%,rgba(7,12,24,0.98) 100%);"
+                    "box-shadow:0 0 24px rgba(37,99,235,0.22);display:flex;flex-direction:column;gap:11px;margin:8px 0;'>"
+                    "<div style='display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;'>"
+                    f"<div style='font-size:19px;font-weight:800;color:#f8fafc;'>🌍 Carregando <span style='color:#38bdf8;'>Macro Global</span> "
+                    f"<span style='font-size:14px;font-weight:500;color:rgba(226,232,240,0.8);'>(FMI, Banco Mundial, BCs, Ratings &amp; CDS {ANO_ALVO_MACRO})</span></div>"
+                    "<span style='display:inline-flex;align-items:center;gap:7px;padding:5px 13px;border-radius:999px;"
+                    "background:rgba(37,99,235,0.18);border:1px solid rgba(59,130,246,0.45);color:#93c5fd;font-size:12.5px;font-weight:600;'>"
+                    "<span style='width:8px;height:8px;border-radius:50%;background:#38bdf8;box-shadow:0 0 8px #38bdf8;display:inline-block;'></span>"
+                    "Em andamento...</span></div>"
+                    "<div style='display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:13.5px;color:rgba(226,232,240,0.88);'>"
+                    "<span>🌐 para <strong style='color:#f8fafc;'>~193</strong> países</span>"
+                    f"<span style='color:rgba(148,163,184,0.32);'>|</span><span>🎯 <strong style='color:#f8fafc;'>{fmt_num(pct_s, 2)}%</strong></span>"
+                    f"<span style='color:rgba(148,163,184,0.32);'>|</span><span>⏱️ decorrido: <strong style='color:#f8fafc;'>{_ProgressoLote._fmt_decorrido(elap_s)}</strong></span>"
+                    f"<span style='color:rgba(148,163,184,0.32);'>|</span><span>⏳ <strong style='color:#f8fafc;'>{html.escape(eta_str)}</strong></span>"
+                    f"<span style='color:rgba(148,163,184,0.32);'>|</span><span>🧩 {' · '.join(partes_e)}</span></div>"
+                    "<div style='width:100%;height:10px;border-radius:999px;background:rgba(148,163,184,0.16);overflow:hidden;'>"
+                    f"<div style='width:{pct_s:.2f}%;height:100%;border-radius:999px;background:linear-gradient(90deg,#0284c7 0%,#38bdf8 100%);"
+                    "box-shadow:0 0 12px rgba(56,189,248,0.55);transition:width 0.25s ease;'></div></div>"
+                    "<div style='background:rgba(255,255,255,0.035);border:1px solid rgba(148,163,184,0.16);border-radius:10px;"
+                    "padding:8px 14px;display:flex;align-items:center;gap:10px;'>"
+                    "<span class='mg-dot-b'>i</span>"
+                    "<span style='font-size:12.5px;font-style:italic;color:rgba(226,232,240,0.86);'>Consultando APIs oficiais em paralelo (após a 1ª carga fica em cache por 6h)</span>"
+                    "</div></div>"
+                )
+                ph_card.markdown(card_h, unsafe_allow_html=True)
+
+            dados_novo = carregar_macro_global(forcar=forcar_carga, on_step=_on_mg_step)
+            ph_card.empty()
+            return dados_novo
 
         if not st.session_state.get("mg_ativado"):
-            st.info(
-                "Para não sobrecarregar o painel ao abrir o site, o carregamento global fica desativado até você clicar abaixo. "
-                "Ao ativar, serão consultadas fontes abertas (FMI DataMapper, Banco Mundial, BIS/BCs, Frankfurter/Yahoo Câmbio, Ratings e CDS 5Y)."
-            )
-            if st.button("🚀 Ativar e Carregar Macro Global", type="primary", key="mg_btn_ativar"):
-                with st.spinner("Buscando indicadores globais para ~195 países (primeira carga leva alguns segundos)..."):
-                    st.session_state["mg_dados"] = carregar_macro_global(forcar=False)
+            with st.container():
+                st.markdown("<span class='mg-hero-anc'></span>", unsafe_allow_html=True)
+                st.markdown(
+                    f"<div style='font-size:22px;font-weight:800;color:#f8fafc;'>🌍 Panorama Macro, Fiscal &amp; Soberano Global ({ANO_ALVO_MACRO})</div>"
+                    "<div style='font-size:13px;color:#94a3b8;margin:4px 0 10px 0;'>Para não sobrecarregar o painel ao abrir o site, o carregamento global fica desativado até você clicar abaixo.</div>",
+                    unsafe_allow_html=True,
+                )
+                if st.button("🚀 Ativar e Carregar Macro Global", type="primary", key="mg_btn_ativar"):
+                    st.session_state["mg_dados"] = _rodar_carga_com_card(False)
                     st.session_state["mg_ativado"] = True
-                st.rerun()
+                    st.rerun()
             return
+
+        if st.session_state.pop("mg_forcar_refresh", False):
+            limpar_cache_macro_global()
+            st.session_state["mg_dados"] = _rodar_carga_com_card(True)
 
         dados_mg = st.session_state.get("mg_dados")
         if not dados_mg:
-            with st.spinner("Carregando cache Macro Global..."):
-                dados_mg = carregar_macro_global(forcar=False)
-                st.session_state["mg_dados"] = dados_mg
+            st.session_state["mg_dados"] = _rodar_carga_com_card(False)
+            dados_mg = st.session_state["mg_dados"]
 
         linhas_todas = dados_mg.get("linhas") or []
         res_f = dados_mg.get("resumo_fontes") or {}
-        st.markdown(
-            f"<div class='mg-leg'>Atualizado em <b>{html.escape(str(dados_mg.get('atualizado_em') or ''))}</b> · "
-            f"Cobertura: {len(linhas_todas)} países | FMI: {res_f.get('fmi_pib', 0)} | BCs: {res_f.get('juros_bc', 0)} | "
-            f"Ratings: {res_f.get('ratings', 0)} | CDS 5Y: {res_f.get('cds_5y', 0)} | "
-            "<span style='color:#f87171;font-weight:600;'>Vermelho + (ano)</span> = dado anterior a 2026 · "
-            "<b>*</b> = taxa/câmbio herdado (Zona Euro / Dolarizado / Peg) · Clique no cabeçalho da coluna para ordenar.</div>",
-            unsafe_allow_html=True,
-        )
 
-        # Controles de filtro, visao e ordenacao
-        f1, f2, f3, f4 = st.columns([1.2, 1.8, 1.3, 1.3], vertical_alignment="bottom")
-        with f1:
-            grupos_disp = ["Todos", "G20", "BRICS", "América Latina", "Europa", "Zona do Euro", "Emergentes", "Desenvolvidos"]
-            grp_sel = st.selectbox("Bloco / Região", grupos_disp, index=0, key="mg_grp_sel")
-        with f2:
-            pool_paises = [l["nome_pt"] for l in linhas_todas if grp_sel == "Todos" or grp_sel in l.get("grupos", [])]
-            paises_sel = st.multiselect(
-                "Filtrar países (vazio = todos do bloco)",
-                options=pool_paises,
-                default=[],
-                placeholder="Ex: Brasil, China, Argentina...",
-                key="mg_paises_sel",
+        with st.container():
+            st.markdown("<span class='mg-hero-anc'></span>", unsafe_allow_html=True)
+            c_t1, c_t2 = st.columns([3.3, 1.1], vertical_alignment="center")
+            with c_t1:
+                st.markdown(
+                    f"<div style='font-size:22px;font-weight:800;color:#f8fafc;letter-spacing:-0.2px;'>🌍 Panorama Macro, Fiscal &amp; Soberano Global ({ANO_ALVO_MACRO})</div>"
+                    "<div style='font-size:12.5px;color:#94a3b8;'>Todos os países do mundo em 25 indicadores — passe o mouse nos valores para ver fórmula, fonte e ano de referência.</div>",
+                    unsafe_allow_html=True,
+                )
+            with c_t2:
+                if st.button("🔄 Atualizar Dados Globais", key="mg_btn_refresh", use_container_width=True):
+                    st.session_state["mg_forcar_refresh"] = True
+                    st.rerun()
+
+            st.markdown(
+                "<div class='mg-pills-row'>"
+                f"<div class='mg-pill'><span class='mg-dot-b'>i</span>"
+                f"<span>Atualizado em <b>{html.escape(str(dados_mg.get('atualizado_em') or ''))}</b> · Cobertura: <b>{len(linhas_todas)}</b> países · "
+                f"FMI: <b>{res_f.get('fmi_pib', 0)}</b> · BCs: <b>{res_f.get('juros_bc', 0)}</b> · "
+                f"Ratings: <b>{res_f.get('ratings', 0)}</b> · CDS 5Y: <b>{res_f.get('cds_5y', 0)}</b></span></div>"
+                "<div class='mg-pill'><span class='mg-dot-r'></span>"
+                "<span><b>Vermelho + (ano)</b> = anterior a 2026 · <b>*</b> = herdado (Zona Euro / Dolarizado / Peg) · Clique no cabeçalho p/ ordenar</span></div>"
+                "</div>",
+                unsafe_allow_html=True,
             )
-        with f3:
-            visao_sel = st.selectbox("Visão de colunas", list(VISOES_COLUNAS_MACRO.keys()), index=0, key="mg_visao_sel")
-        with f4:
-            opcoes_ord = {c["lbl"].replace("<br>", " "): c["k"] for c in COLUNAS_MACRO}
-            c_ord_1, c_ord_2 = st.columns([2.1, 1.0])
-            with c_ord_1:
-                ord_lbl = st.selectbox("Ordenar por", list(opcoes_ord.keys()), index=0, key="mg_ord_lbl")
-            with c_ord_2:
-                ord_desc = st.checkbox("Desc", value=(opcoes_ord[ord_lbl] != "pais"), key="mg_ord_desc")
 
-        ch_ord = opcoes_ord[ord_lbl]
-        filtradas = [
-            l for l in linhas_todas
-            if (grp_sel == "Todos" or grp_sel in l.get("grupos", []))
-            and (not paises_sel or l["nome_pt"] in paises_sel)
-        ]
+            f1, f2, f3, f4 = st.columns([1.15, 1.85, 1.25, 1.35], vertical_alignment="bottom")
+            with f1:
+                grupos_disp = ["Todos", "G20", "BRICS", "América Latina", "Europa", "Zona do Euro", "Emergentes", "Desenvolvidos"]
+                grp_sel = st.selectbox("🧩 Bloco / Região", grupos_disp, index=0, key="mg_grp_sel")
+            with f2:
+                pool_paises = [l["nome_pt"] for l in linhas_todas if grp_sel == "Todos" or grp_sel in l.get("grupos", [])]
+                paises_sel = st.multiselect(
+                    "🌐 Filtrar países (vazio = todos do bloco)",
+                    options=pool_paises,
+                    default=[],
+                    placeholder="Ex: Brasil, China, Argentina...",
+                    key="mg_paises_sel",
+                )
+            with f3:
+                visao_sel = st.selectbox("👁️ Visão de colunas", list(VISOES_COLUNAS_MACRO.keys()), index=0, key="mg_visao_sel")
+            with f4:
+                opcoes_ord = {c["lbl"].replace("<br>", " "): c["k"] for c in COLUNAS_MACRO}
+                c_ord_1, c_ord_2 = st.columns([2.1, 1.0])
+                with c_ord_1:
+                    ord_lbl = st.selectbox("↕️ Ordenar por", list(opcoes_ord.keys()), index=0, key="mg_ord_lbl")
+                with c_ord_2:
+                    ord_desc = st.checkbox("Desc", value=(opcoes_ord[ord_lbl] != "pais"), key="mg_ord_desc")
 
-        def _key_sort(item: dict):
-            c = (item.get("celulas") or {}).get(ch_ord) or {}
-            sv = c.get("sort")
-            if sv is None:
-                return (1, 0.0 if ch_ord != "pais" else "")
-            if isinstance(sv, (int, float)):
-                return (0, -float(sv) if ord_desc else float(sv))
-            s_t = str(sv).lower()
-            return (0, s_t)
+            ch_ord = opcoes_ord[ord_lbl]
+            filtradas = [
+                l for l in linhas_todas
+                if (grp_sel == "Todos" or grp_sel in l.get("grupos", []))
+                and (not paises_sel or l["nome_pt"] in paises_sel)
+            ]
 
-        if isinstance(((filtradas[0]["celulas"][ch_ord]["sort"]) if filtradas else None), str) and ord_desc:
-            filtradas.sort(key=lambda it: (it["celulas"][ch_ord]["sort"] is None, str(it["celulas"][ch_ord]["sort"] or "").lower()), reverse=True)
-            filtradas.sort(key=lambda it: it["celulas"][ch_ord]["sort"] is None)
-        else:
-            filtradas.sort(key=_key_sort)
+            def _key_sort(item: dict):
+                c = (item.get("celulas") or {}).get(ch_ord) or {}
+                sv = c.get("sort")
+                if sv is None:
+                    return (1, 0.0 if ch_ord != "pais" else "")
+                if isinstance(sv, (int, float)):
+                    return (0, -float(sv) if ord_desc else float(sv))
+                return (0, str(sv).lower())
 
-        cols_ativas_k = set(VISOES_COLUNAS_MACRO.get(visao_sel, [c["k"] for c in COLUNAS_MACRO]))
-        cols_ativas = [c for c in COLUNAS_MACRO if c["k"] in cols_ativas_k]
+            if isinstance(((filtradas[0]["celulas"][ch_ord]["sort"]) if filtradas else None), str) and ord_desc:
+                filtradas.sort(key=lambda it: (it["celulas"][ch_ord]["sort"] is None, str(it["celulas"][ch_ord]["sort"] or "").lower()), reverse=True)
+                filtradas.sort(key=lambda it: it["celulas"][ch_ord]["sort"] is None)
+            else:
+                filtradas.sort(key=_key_sort)
 
-        # Botao CSV leve
-        c_inf, c_csv = st.columns([3.5, 1.0], vertical_alignment="center")
-        with c_inf:
-            st.caption(f"Exibindo **{len(filtradas)}** países · **{len(cols_ativas)}** colunas ({visao_sel})")
-        with c_csv:
-            rows_csv = []
-            for it in filtradas:
-                r_c = {}
-                for col in cols_ativas:
-                    hdr_c = col["lbl"].replace("<br>", " ")
-                    cel = it["celulas"][col["k"]]
-                    val_c = cel["txt"]
-                    if cel.get("fora_ano") and cel.get("ano"):
-                        val_c = f"{val_c} ({cel['ano']})"
-                    r_c[hdr_c] = val_c
-                rows_csv.append(r_c)
-            csv_bytes = pd.DataFrame(rows_csv).to_csv(index=False, sep=";").encode("utf-8-sig")
-            st.download_button("⬇️ Baixar CSV", data=csv_bytes, file_name=f"macro_global_{ANO_ALVO_MACRO}.csv", mime="text/csv", use_container_width=True, key="mg_csv_btn")
+            cols_ativas_k = set(VISOES_COLUNAS_MACRO.get(visao_sel, [c["k"] for c in COLUNAS_MACRO]))
+            cols_ativas = [c for c in COLUNAS_MACRO if c["k"] in cols_ativas_k]
 
-        # Montagem HTML enxuta
+            c_inf, c_csv = st.columns([3.7, 1.0], vertical_alignment="center")
+            with c_inf:
+                st.markdown(
+                    "<div class='mg-nav-bar'>"
+                    f"<div class='mg-pill'>📊 Exibindo <b>{len(filtradas)}</b> países · <b>{len(cols_ativas)}</b> colunas ({html.escape(visao_sel)})</div>"
+                    "<div class='mg-nav-btns'>"
+                    "<button type='button' class='mg-nav-btn' data-mg-nav='start' title='Ir ao início horizontal'>⏮ Início</button>"
+                    "<button type='button' class='mg-nav-btn' data-mg-nav='left' title='Rolar colunas para esquerda'>◀ Esquerda</button>"
+                    "<button type='button' class='mg-nav-btn' data-mg-nav='right' title='Rolar colunas para direita'>Direita ▶</button>"
+                    "<button type='button' class='mg-nav-btn' data-mg-nav='end' title='Ir ao fim horizontal'>Fim ⏭</button>"
+                    "</div></div>",
+                    unsafe_allow_html=True,
+                )
+            with c_csv:
+                rows_csv = []
+                for it in filtradas:
+                    r_c = {}
+                    for col in cols_ativas:
+                        hdr_c = col["lbl"].replace("<br>", " ")
+                        cel = it["celulas"][col["k"]]
+                        val_c = cel["txt"]
+                        if cel.get("fora_ano") and cel.get("ano"):
+                            val_c = f"{val_c} ({cel['ano']})"
+                        r_c[hdr_c] = val_c
+                    rows_csv.append(r_c)
+                csv_bytes = pd.DataFrame(rows_csv).to_csv(index=False, sep=";").encode("utf-8-sig")
+                st.download_button("⬇️ Baixar CSV", data=csv_bytes, file_name=f"macro_global_{ANO_ALVO_MACRO}.csv", mime="text/csv", use_container_width=True, key="mg_csv_btn")
+
+        # Montagem HTML enxuta + barra de rolagem horizontal sincronizada no topo
         ths = "".join(
             f"<th data-col='{c['k']}' data-tp='{c['tp']}' title='Clique para ordenar'>{c['lbl']}</th>"
             for c in cols_ativas
@@ -29405,7 +29495,8 @@ with tab4:
             trs_list.append(f"<tr>{''.join(tds)}</tr>")
 
         st.markdown(
-            f"<div class='mg-wrap'><table id='mg-table' class='mg-tbl'><thead><tr>{ths}</tr></thead>"
+            "<div id='mg-top-scroll' class='mg-top-scroll'><div id='mg-top-scroll-in' class='mg-top-scroll-in'></div></div>"
+            f"<div id='mg-wrap' class='mg-wrap'><table id='mg-table' class='mg-tbl'><thead><tr>{ths}</tr></thead>"
             f"<tbody>{''.join(trs_list)}</tbody></table></div>",
             unsafe_allow_html=True,
         )
@@ -29417,6 +29508,41 @@ with tab4:
               const pDoc = window.parent && window.parent.document;
               if (!pDoc) return;
               const tbl = pDoc.getElementById("mg-table");
+              const wrap = pDoc.getElementById("mg-wrap");
+              const topScr = pDoc.getElementById("mg-top-scroll");
+              const topScrIn = pDoc.getElementById("mg-top-scroll-in");
+              if (tbl && wrap && topScr && topScrIn) {
+                const syncW = () => { topScrIn.style.width = tbl.scrollWidth + "px"; };
+                syncW();
+                setTimeout(syncW, 120);
+                if (topScr.dataset.bound !== "1") {
+                  topScr.dataset.bound = "1";
+                  let lockScr = false;
+                  topScr.addEventListener("scroll", () => {
+                    if (lockScr) { lockScr = false; return; }
+                    lockScr = true;
+                    wrap.scrollLeft = topScr.scrollLeft;
+                  });
+                  wrap.addEventListener("scroll", () => {
+                    if (lockScr) { lockScr = false; return; }
+                    lockScr = true;
+                    topScr.scrollLeft = wrap.scrollLeft;
+                  });
+                }
+              }
+              pDoc.querySelectorAll("[data-mg-nav]").forEach(btn => {
+                if (btn.dataset.bound === "1") return;
+                btn.dataset.bound = "1";
+                btn.addEventListener("click", () => {
+                  const w = pDoc.getElementById("mg-wrap");
+                  if (!w) return;
+                  const act = btn.getAttribute("data-mg-nav");
+                  if (act === "start") w.scrollTo({ left: 0, behavior: "smooth" });
+                  else if (act === "end") w.scrollTo({ left: w.scrollWidth, behavior: "smooth" });
+                  else if (act === "left") w.scrollBy({ left: -360, behavior: "smooth" });
+                  else if (act === "right") w.scrollBy({ left: 360, behavior: "smooth" });
+                });
+              });
               if (!tbl || tbl.dataset.sortBound === "1") return;
               tbl.dataset.sortBound = "1";
               const ths = tbl.querySelectorAll("thead th");

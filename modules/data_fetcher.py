@@ -119,7 +119,7 @@ def _criar_estado_persistente(_v: int = 6) -> dict:
     """Criado uma única vez por processo para sobreviver entre reruns e threads."""
     miss = object()
     limites = {
-        "yf": (600, TTL_RANKEAR_PERSIST), "yf_leve": (600, 3600), "i10": (600, TTL_RANKEAR_PERSIST), "news": (800, TTL_RANKEAR_PERSIST),
+        "yf": (600, TTL_RANKEAR_PERSIST), "yf_leve": (600, 900), "i10": (600, TTL_RANKEAR_PERSIST), "news": (800, TTL_RANKEAR_PERSIST),
         "fund_det": (60, 3600), "divs_cart": (40, 1800), "divs_at": (50, 1800),
         "cambio": (6, 86400), "setores_id": (50, 86400), "i10_chart": (25, 300),
         "ohlcv": (15, 180), "hist_fund": (12, 900), "selic": (8, 43200),

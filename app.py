@@ -29284,6 +29284,11 @@ with tab4:
             ".mg-nav-btn{background:rgba(15,23,42,0.9);color:#cbd5e1;border:1px solid rgba(56,189,248,0.35);border-radius:7px;"
             "padding:4px 10px;font-size:11.5px;font-weight:600;cursor:pointer;transition:all 0.14s ease;}"
             ".mg-nav-btn:hover{background:rgba(37,99,235,0.32);color:#ffffff;border-color:#60a5fa;}"
+            ".mg-fs-btn{background:rgba(37,99,235,0.22);color:#93c5fd;border-color:rgba(96,165,250,0.65);}"
+            ".mg-fs-shell.mg-fullscreen{position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;"
+            "z-index:2147483000!important;background:#0b0f18!important;padding:12px 18px!important;"
+            "display:flex!important;flex-direction:column!important;gap:4px!important;box-sizing:border-box!important;}"
+            ".mg-fs-shell.mg-fullscreen .mg-wrap{flex:1 1 auto!important;max-height:none!important;height:100%!important;}"
             "</style>",
             unsafe_allow_html=True,
         )
@@ -29441,14 +29446,7 @@ with tab4:
             c_inf, c_csv = st.columns([3.7, 1.0], vertical_alignment="center")
             with c_inf:
                 st.markdown(
-                    "<div class='mg-nav-bar'>"
-                    f"<div class='mg-pill'>📊 Exibindo <b>{len(filtradas)}</b> países · <b>{len(cols_ativas)}</b> colunas ({html.escape(visao_sel)})</div>"
-                    "<div class='mg-nav-btns'>"
-                    "<button type='button' class='mg-nav-btn' data-mg-nav='start' title='Ir ao início horizontal'>⏮ Início</button>"
-                    "<button type='button' class='mg-nav-btn' data-mg-nav='left' title='Rolar colunas para esquerda'>◀ Esquerda</button>"
-                    "<button type='button' class='mg-nav-btn' data-mg-nav='right' title='Rolar colunas para direita'>Direita ▶</button>"
-                    "<button type='button' class='mg-nav-btn' data-mg-nav='end' title='Ir ao fim horizontal'>Fim ⏭</button>"
-                    "</div></div>",
+                    f"<div class='mg-pill'>📊 Exibindo <b>{len(filtradas)}</b> países · <b>{len(cols_ativas)}</b> colunas ({html.escape(visao_sel)})</div>",
                     unsafe_allow_html=True,
                 )
             with c_csv:
@@ -29466,9 +29464,9 @@ with tab4:
                 csv_bytes = pd.DataFrame(rows_csv).to_csv(index=False, sep=";").encode("utf-8-sig")
                 st.download_button("⬇️ Baixar CSV", data=csv_bytes, file_name=f"macro_global_{ANO_ALVO_MACRO}.csv", mime="text/csv", use_container_width=True, key="mg_csv_btn")
 
-        # Montagem HTML enxuta + barra de rolagem horizontal sincronizada no topo
+        # Montagem HTML enxuta + barra de rolagem horizontal sincronizada + modo expandir tela cheia
         ths = "".join(
-            f"<th data-col='{c['k']}' data-tp='{c['tp']}' title='Clique para ordenar'>{c['lbl']}</th>"
+            f"<th data-col='{c['k']}' data-tp='{c['tp']}' title='{html.escape(c.get('desc') or '', quote=True)}'>{c['lbl']}</th>"
             for c in cols_ativas
         )
         trs_list: list[str] = []
@@ -29495,9 +29493,19 @@ with tab4:
             trs_list.append(f"<tr>{''.join(tds)}</tr>")
 
         st.markdown(
+            "<div id='mg-fs-shell' class='mg-fs-shell'>"
+            "<div class='mg-nav-bar'>"
+            f"<div class='mg-pill'>🌍 <b>{len(filtradas)}</b> países · <b>{len(cols_ativas)}</b> colunas · <span style='color:#94a3b8;'>Clique no cabeçalho para ordenar</span></div>"
+            "<div class='mg-nav-btns'>"
+            "<button type='button' class='mg-nav-btn' data-mg-nav='start' title='Ir ao início horizontal'>⏮ Início</button>"
+            "<button type='button' class='mg-nav-btn' data-mg-nav='left' title='Rolar colunas para esquerda'>◀ Esquerda</button>"
+            "<button type='button' class='mg-nav-btn' data-mg-nav='right' title='Rolar colunas para direita'>Direita ▶</button>"
+            "<button type='button' class='mg-nav-btn' data-mg-nav='end' title='Ir ao fim horizontal'>Fim ⏭</button>"
+            "<button type='button' id='mg-fs-btn' class='mg-nav-btn mg-fs-btn' title='Expandir somente a tabela em tela cheia (Esc para sair)'>⛶ Expandir Tabela</button>"
+            "</div></div>"
             "<div id='mg-top-scroll' class='mg-top-scroll'><div id='mg-top-scroll-in' class='mg-top-scroll-in'></div></div>"
             f"<div id='mg-wrap' class='mg-wrap'><table id='mg-table' class='mg-tbl'><thead><tr>{ths}</tr></thead>"
-            f"<tbody>{''.join(trs_list)}</tbody></table></div>",
+            f"<tbody>{''.join(trs_list)}</tbody></table></div></div>",
             unsafe_allow_html=True,
         )
 
@@ -29511,8 +29519,8 @@ with tab4:
               const wrap = pDoc.getElementById("mg-wrap");
               const topScr = pDoc.getElementById("mg-top-scroll");
               const topScrIn = pDoc.getElementById("mg-top-scroll-in");
+              const syncW = () => { if (tbl && topScrIn) topScrIn.style.width = tbl.scrollWidth + "px"; };
               if (tbl && wrap && topScr && topScrIn) {
-                const syncW = () => { topScrIn.style.width = tbl.scrollWidth + "px"; };
                 syncW();
                 setTimeout(syncW, 120);
                 if (topScr.dataset.bound !== "1") {
@@ -29527,6 +29535,33 @@ with tab4:
                     if (lockScr) { lockScr = false; return; }
                     lockScr = true;
                     topScr.scrollLeft = wrap.scrollLeft;
+                  });
+                }
+              }
+              const fsBtn = pDoc.getElementById("mg-fs-btn");
+              const fsShell = pDoc.getElementById("mg-fs-shell");
+              if (fsBtn && fsShell && fsBtn.dataset.bound !== "1") {
+                fsBtn.dataset.bound = "1";
+                const setFsLabel = () => {
+                  const ativo = fsShell.classList.contains("mg-fullscreen");
+                  fsBtn.textContent = ativo ? "✕ Fechar Tela Cheia" : "⛶ Expandir Tabela";
+                };
+                fsBtn.addEventListener("click", () => {
+                  fsShell.classList.toggle("mg-fullscreen");
+                  setFsLabel();
+                  setTimeout(syncW, 60);
+                });
+                if (!pDoc.__mgEscBound) {
+                  pDoc.__mgEscBound = true;
+                  pDoc.addEventListener("keydown", (ev) => {
+                    if (ev.key === "Escape") {
+                      const sh = pDoc.getElementById("mg-fs-shell");
+                      const fb = pDoc.getElementById("mg-fs-btn");
+                      if (sh && sh.classList.contains("mg-fullscreen")) {
+                        sh.classList.remove("mg-fullscreen");
+                        if (fb) fb.textContent = "⛶ Expandir Tabela";
+                      }
+                    }
                   });
                 }
               }

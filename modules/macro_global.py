@@ -742,3 +742,439 @@ def _fetch_cambio_ytd_moedas(moedas: list[str]) -> dict[str, tuple[float, bool]]
         for c_ep in EUR_PEGGED_CCY:
             out.setdefault(c_ep, (eur_pct, True))
     return out
+
+
+# Estrutura de divida publica (FMI Fiscal Monitor / OCDE / Tesouros Nacionais - ref. 2025/2026)
+# Formato: iso3 -> (pct_int, pct_ext, pct_moeda_estr, prazo_medio_anos, venc_12m_pct, ano_ref, fonte)
+_ESTRUTURA_DIVIDA_REF: dict[str, tuple[float, float, float, float | None, float | None, int, str]] = {
+    "USA": (70.0, 30.0, 0.0, 5.9, 28.5, 2025, "US Treasury / FMI"),
+    "JPN": (99.8, 0.2, 0.0, 9.1, 14.8, 2025, "MoF Japan / FMI"),
+    "DEU": (52.0, 48.0, 0.0, 7.6, 15.2, 2025, "Bundesbank / Eurostat"),
+    "FRA": (48.0, 52.0, 0.0, 8.5, 13.4, 2025, "AFT / Eurostat"),
+    "ITA": (72.5, 27.5, 0.2, 7.0, 14.9, 2025, "MEF / Eurostat"),
+    "ESP": (57.0, 43.0, 0.1, 7.9, 13.8, 2025, "Tesoro / Eurostat"),
+    "GBR": (69.5, 30.5, 0.0, 13.8, 7.9, 2025, "UK DMO / ONS"),
+    "CAN": (98.0, 2.0, 2.0, 6.2, 21.0, 2025, "Bank of Canada"),
+    "AUS": (68.0, 32.0, 0.0, 6.8, 12.0, 2025, "AOFM"),
+    "KOR": (99.0, 1.0, 1.0, 12.1, 8.5, 2025, "MOEF Korea"),
+    "CHN": (97.5, 2.5, 1.8, 6.7, 15.0, 2025, "FMI / Arslanalp-Tsuda"),
+    "IND": (94.8, 5.2, 4.5, 12.2, 6.8, 2025, "RBI / FMI"),
+    "BRA": (95.4, 4.6, 4.6, 4.1, 17.8, 2026, "Tesouro Nacional"),
+    "MEX": (83.5, 16.5, 16.2, 7.8, 10.5, 2025, "SHCP / FMI"),
+    "ARG": (47.3, 52.7, 68.5, 7.4, 14.2, 2025, "Secretaria Finanzas / FMI"),
+    "CHL": (65.0, 35.0, 34.0, 10.4, 7.5, 2025, "Hacienda Chile"),
+    "COL": (64.0, 36.0, 35.0, 8.9, 8.2, 2025, "MinHacienda"),
+    "PER": (54.0, 46.0, 44.0, 11.5, 5.4, 2025, "MEF Peru"),
+    "URY": (46.0, 54.0, 51.0, 12.8, 6.1, 2025, "MEF Uruguay"),
+    "TUR": (48.7, 51.3, 55.8, 3.6, 23.5, 2025, "TR Treasury"),
+    "ZAF": (88.5, 11.5, 11.2, 11.4, 8.1, 2025, "National Treasury SA"),
+    "IDN": (71.5, 28.5, 26.8, 8.1, 9.6, 2025, "MoF Indonesia"),
+    "THA": (98.2, 1.8, 1.5, 9.0, 9.2, 2025, "PDMO Thailand"),
+    "MYS": (97.2, 2.8, 2.8, 8.6, 9.5, 2025, "BNM / FMI"),
+    "PHL": (68.5, 31.5, 30.8, 8.0, 8.8, 2025, "BTr Philippines"),
+    "POL": (76.0, 24.0, 23.0, 4.5, 15.8, 2025, "MinFin Poland"),
+    "HUN": (72.0, 28.0, 27.5, 6.1, 14.5, 2025, "AKK Hungary"),
+    "CZE": (91.0, 9.0, 8.8, 6.3, 13.0, 2025, "MFCR"),
+    "ROU": (48.0, 52.0, 51.5, 7.1, 12.1, 2025, "MinFin Romania"),
+    "CHE": (95.0, 5.0, 0.0, 10.6, 8.0, 2025, "FFA Switzerland"),
+    "SWE": (86.0, 14.0, 12.0, 5.1, 18.0, 2025, "Riksgalden"),
+    "NOR": (88.0, 12.0, 0.0, 4.9, 14.0, 2025, "Norges Bank"),
+    "DNK": (84.0, 16.0, 5.0, 7.5, 11.0, 2025, "Nationalbanken"),
+    "NLD": (58.0, 42.0, 0.0, 8.1, 14.5, 2025, "DSTA / Eurostat"),
+    "BEL": (51.0, 49.0, 0.0, 10.2, 11.2, 2025, "Belgian Debt Agency"),
+    "AUT": (45.0, 55.0, 0.0, 11.3, 10.0, 2025, "OeBFA / Eurostat"),
+    "PRT": (56.0, 44.0, 0.0, 7.4, 12.5, 2025, "IGCP / Eurostat"),
+    "GRC": (28.0, 72.0, 0.0, 18.8, 4.5, 2025, "PDMA / Eurostat"),
+    "IRL": (42.0, 58.0, 0.0, 10.5, 9.0, 2025, "NTMA"),
+    "FIN": (46.0, 54.0, 0.0, 7.7, 13.5, 2025, "State Treasury FI"),
+    "ISR": (84.0, 16.0, 15.5, 6.5, 12.0, 2025, "MinFin Israel"),
+    "SAU": (59.0, 41.0, 39.5, 9.2, 7.0, 2025, "NDMC Saudi"),
+    "ARE": (55.0, 45.0, 45.0, 8.4, 8.0, 2025, "FMI"),
+    "QAT": (48.0, 52.0, 52.0, 8.0, 8.5, 2025, "FMI"),
+    "SGP": (98.0, 2.0, 0.0, 7.2, 16.0, 2025, "MAS"),
+    "HKG": (96.0, 4.0, 2.0, 5.5, 18.0, 2025, "HKMA"),
+    "TWN": (99.5, 0.5, 0.0, 9.8, 8.5, 2025, "MoF Taiwan"),
+    "RUS": (85.0, 15.0, 14.5, 6.8, 11.0, 2025, "MinFin / FMI"),
+    "EGY": (74.0, 26.0, 26.0, 3.2, 34.0, 2025, "MoF Egypt / FMI"),
+    "NGA": (62.0, 38.0, 38.0, 7.5, 16.0, 2025, "DMO Nigeria"),
+    "SLV": (44.0, 56.0, 100.0, 9.5, 10.5, 2025, "FMI (Dolarizado)"),
+    "HTI": (85.4, 14.6, 14.6, None, None, 2025, "FMI"),
+}
+
+_RATING_ESCALA_SP = {
+    "AAA": 21, "AA+": 20, "AA": 19, "AA-": 18,
+    "A+": 17, "A": 16, "A-": 15,
+    "BBB+": 14, "BBB": 13, "BBB-": 12,
+    "BB+": 11, "BB": 10, "BB-": 9,
+    "B+": 8, "B": 7, "B-": 6,
+    "CCC+": 5, "CCC": 4, "CCC-": 3,
+    "CC": 2, "C": 1.5, "SD": 1, "RD": 1, "DDD": 1, "DD": 1, "D": 1,
+}
+_RATING_ESCALA_MD = {
+    "Aaa": 21, "Aa1": 20, "Aa2": 19, "Aa3": 18,
+    "A1": 17, "A2": 16, "A3": 15,
+    "Baa1": 14, "Baa2": 13, "Baa3": 12,
+    "Ba1": 11, "Ba2": 10, "Ba3": 9,
+    "B1": 8, "B2": 7, "B3": 6,
+    "Caa1": 5, "Caa2": 4, "Caa3": 3,
+    "Ca": 2, "C": 1,
+}
+
+
+def _score_rating_soberano(reg: dict[str, str]) -> float | None:
+    vals: list[float] = []
+    for ag in ("sp", "fitch"):
+        rt = reg.get(ag)
+        if rt and rt.upper() in _RATING_ESCALA_SP:
+            vals.append(float(_RATING_ESCALA_SP[rt.upper()]))
+    md = reg.get("moodys")
+    if md and md in _RATING_ESCALA_MD:
+        vals.append(float(_RATING_ESCALA_MD[md]))
+    return (sum(vals) / len(vals)) if vals else None
+
+
+COLUNAS_MACRO: list[dict[str, str]] = [
+    {"k": "pais", "lbl": "País (Moeda)", "grp": "Base", "tp": "txt"},
+    {"k": "pib_total", "lbl": "PIB Total<br>(US$)", "grp": "Macro", "tp": "num"},
+    {"k": "pib_pc", "lbl": "PIB per Capita<br>(US$)", "grp": "Macro", "tp": "num"},
+    {"k": "regime", "lbl": "Regime Cambial /<br>Monetário", "grp": "Macro", "tp": "txt"},
+    {"k": "pib_2026", "lbl": "PIB 2026<br>(%)", "grp": "Macro", "tp": "num"},
+    {"k": "desemprego", "lbl": "Taxa de<br>Desemprego (%)", "grp": "Macro", "tp": "num"},
+    {"k": "informalidade", "lbl": "Taxa de<br>Informalidade (%)", "grp": "Macro", "tp": "num"},
+    {"k": "inflacao", "lbl": "Inflação<br>2026 (%)", "grp": "Macro", "tp": "num"},
+    {"k": "juros", "lbl": "Juros atuais<br>(% a.a.)", "grp": "Monetario", "tp": "num"},
+    {"k": "juro_real", "lbl": "Juro Real<br>(% a.a.)", "grp": "Monetario", "tp": "num"},
+    {"k": "primario", "lbl": "Primário<br>(% PIB)", "grp": "Fiscal", "tp": "num"},
+    {"k": "desp_juros", "lbl": "Despesa c/ Juros<br>(% PIB)", "grp": "Fiscal", "tp": "num"},
+    {"k": "nominal", "lbl": "Nominal<br>(% PIB)", "grp": "Fiscal", "tp": "num"},
+    {"k": "divida_pib", "lbl": "Dívida/PIB<br>(%)", "grp": "Fiscal", "tp": "num"},
+    {"k": "dif_rg", "lbl": "Diferencial<br>r - g", "grp": "Fiscal", "tp": "num"},
+    {"k": "div_int_ext", "lbl": "Dívida:<br>Int. / Ext.", "grp": "Divida", "tp": "num"},
+    {"k": "div_moeda_estr", "lbl": "Dívida Moeda<br>Estrangeira (%)", "grp": "Divida", "tp": "num"},
+    {"k": "prazo_venc", "lbl": "Prazo Médio /<br>Venc. 12m", "grp": "Divida", "tp": "num"},
+    {"k": "conta_corrente", "lbl": "Conta Corrente<br>(% PIB)", "grp": "Externo", "tp": "num"},
+    {"k": "cambio_ytd", "lbl": "Câmbio YTD<br>vs USD", "grp": "Externo", "tp": "num"},
+    {"k": "reservas_pib", "lbl": "Reservas/PIB<br>(%)", "grp": "Externo", "tp": "num"},
+    {"k": "reservas_imp", "lbl": "Reservas<br>(Meses Imp.)", "grp": "Externo", "tp": "num"},
+    {"k": "reservas_cp", "lbl": "Reservas / Dív.<br>Ext. Curto Prazo", "grp": "Externo", "tp": "num"},
+    {"k": "rating", "lbl": "Rating Soberano<br>(S&P / Moody's / Fitch)", "grp": "Risco", "tp": "num"},
+    {"k": "cds_5y", "lbl": "CDS 5 anos (bps)<br>/ Spread EMBI", "grp": "Risco", "tp": "num"},
+]
+
+VISOES_COLUNAS_MACRO: dict[str, list[str]] = {
+    "Todas (25)": [c["k"] for c in COLUNAS_MACRO],
+    "Resumo": [
+        "pais", "primario", "nominal", "divida_pib", "div_int_ext",
+        "reservas_pib", "pib_2026", "cambio_ytd", "inflacao", "juros", "juro_real", "rating",
+    ],
+    "Fiscal & Dívida": [
+        "pais", "primario", "desp_juros", "nominal", "divida_pib", "dif_rg",
+        "div_int_ext", "div_moeda_estr", "prazo_venc", "rating", "cds_5y",
+    ],
+    "Monetário & Macro": [
+        "pais", "pib_total", "pib_pc", "regime", "pib_2026",
+        "desemprego", "informalidade", "inflacao", "juros", "juro_real", "cambio_ytd",
+    ],
+    "Externo & Risco": [
+        "pais", "conta_corrente", "cambio_ytd", "reservas_pib", "reservas_imp",
+        "reservas_cp", "div_int_ext", "div_moeda_estr", "rating", "cds_5y",
+    ],
+}
+
+
+def _fmt_br_num(v: float | None, casas: int = 1, sinal: bool = False, suf: str = "") -> str:
+    if v is None:
+        return "—"
+    fmt = f"{v:+.{casas}f}" if sinal else f"{v:.{casas}f}"
+    fmt = fmt.replace(".", ",")
+    return f"{fmt}{suf}"
+
+
+def _fmt_usd_compacto(usd_val: float | None) -> str:
+    if usd_val is None or usd_val <= 0:
+        return "—"
+    if usd_val >= 1e12:
+        return f"${usd_val / 1e12:.2f} Tri".replace(".", ",")
+    if usd_val >= 1e9:
+        return f"${usd_val / 1e9:.1f} Bi".replace(".", ",")
+    if usd_val >= 1e6:
+        return f"${usd_val / 1e6:.0f} Mi".replace(".", ",")
+    return f"${usd_val:,.0f}".replace(",", ".")
+
+
+def _mk_cell(txt: str, sort_val, tip: str, ano: int | None = None, cls: str = "", html_txt: str | None = None) -> dict:
+    ano_dif = (ano is not None and ano > 0 and ano < ANO_ALVO_MACRO)
+    return {
+        "txt": txt,
+        "html": html_txt if html_txt is not None else txt,
+        "sort": sort_val,
+        "tip": tip,
+        "ano": ano,
+        "fora_ano": ano_dif,
+        "cls": cls,
+    }
+
+
+def carregar_macro_global(forcar: bool = False) -> dict:
+    if not forcar:
+        cached = obter_macro_global_cache()
+        if cached is not None:
+            return cached
+
+    tarefas_imf = {
+        "imf_gdp": "NGDPD",
+        "imf_gdppc": "NGDPDPC",
+        "imf_gdp_g": "NGDP_RPCH",
+        "imf_unemp": "LUR",
+        "imf_cpi": "PCPIPCH",
+        "imf_cpi_eop": "PCPIEPCH",
+        "imf_prim": "GGXONLB_NGDP",
+        "imf_nom": "GGXCNL_NGDP",
+        "imf_debt": "GGXWDG_NGDP",
+        "imf_ca": "BCA_NGDPD",
+    }
+    tarefas_wb = {
+        "wb_gdp": "NY.GDP.MKTP.CD",
+        "wb_gdppc": "NY.GDP.PCAP.CD",
+        "wb_unemp": "SL.UEM.TOTL.ZS",
+        "wb_inf": "SL.ISV.IFRM.ZS",
+        "wb_cpi": "FP.CPI.TOTL.ZG",
+        "wb_int_exp": "GC.XPN.INTP.ZS",
+        "wb_exp_gdp": "GC.XPN.TOTL.GD.ZS",
+        "wb_res_usd": "FI.RES.TOTL.CD",
+        "wb_res_mo": "FI.RES.TOTL.MO",
+        "wb_st_res": "DT.DOD.DSTC.IR.ZS",
+        "wb_ext_pub": "DT.DOD.DPPG.CD",
+        "wb_st_ext": "DT.DOD.DSTC.DT.ZS",
+        "wb_ca": "BN.CAB.XOKA.GD.ZS",
+    }
+    res_map: dict[str, dict] = {}
+    moedas_todas = [t[3] for t in PAISES_BASE.values()]
+
+    with ThreadPoolExecutor(max_workers=16) as ex:
+        futs = {}
+        for k_i, cod_i in tarefas_imf.items():
+            futs[ex.submit(_fetch_imf_indicador, cod_i)] = k_i
+        for k_w, cod_w in tarefas_wb.items():
+            futs[ex.submit(_fetch_wb_indicador, cod_w)] = k_w
+        futs[ex.submit(_fetch_juros_bc)] = "juros_bc"
+        futs[ex.submit(_fetch_ratings_soberanos)] = "ratings"
+        futs[ex.submit(_fetch_cds_5y)] = "cds_5y"
+        futs[ex.submit(_fetch_cambio_ytd_moedas, moedas_todas)] = "cambio_ytd"
+
+        for fut in as_completed(futs):
+            chave = futs[fut]
+            try:
+                res_map[chave] = fut.result()
+            except Exception:
+                res_map[chave] = {}
+
+    juros_map = res_map.get("juros_bc") or {}
+    ratings_map = res_map.get("ratings") or {}
+    cds_map = res_map.get("cds_5y") or {}
+    fx_map = res_map.get("cambio_ytd") or {}
+
+    def _pick(chave_imf: str, chave_wb: str | None, iso3: str, mult_imf: float = 1.0) -> tuple[float | None, int | None, str]:
+        d_i = (res_map.get(chave_imf) or {}).get(iso3)
+        if d_i is not None:
+            return d_i[0] * mult_imf, d_i[1], f"FMI WEO ({d_i[1]})"
+        if chave_wb:
+            d_w = (res_map.get(chave_wb) or {}).get(iso3)
+            if d_w is not None:
+                return d_w[0], d_w[1], f"Banco Mundial ({d_w[1]})"
+        return None, None, "Sem dado oficial aberto"
+
+    linhas: list[dict] = []
+    for iso3, (iso2, nome_pt, nome_en, moeda, regiao, regime) in sorted(PAISES_BASE.items(), key=lambda x: x[1][1]):
+        pib_usd, ano_pib, f_pib = _pick("imf_gdp", "wb_gdp", iso3, mult_imf=1e9)
+        pib_pc, ano_pc, f_pc = _pick("imf_gdppc", "wb_gdppc", iso3)
+        pib_g, ano_g, f_g = _pick("imf_gdp_g", None, iso3)
+        desemp, ano_des, f_des = _pick("imf_unemp", "wb_unemp", iso3)
+        inf_d = (res_map.get("wb_inf") or {}).get(iso3)
+        informal, ano_inf = (inf_d[0], inf_d[1]) if inf_d else (None, None)
+
+        infl, ano_infl, f_infl = _pick("imf_cpi", None, iso3)
+        if infl is None:
+            infl, ano_infl, f_infl = _pick("imf_cpi_eop", "wb_cpi", iso3)
+
+        prim, ano_prim, f_prim = _pick("imf_prim", None, iso3)
+        nom, ano_nom, f_nom = _pick("imf_nom", None, iso3)
+        div_pib, ano_div, f_div = _pick("imf_debt", None, iso3)
+        ca, ano_ca, f_ca = _pick("imf_ca", "wb_ca", iso3)
+
+        # Juros do BC
+        jur_t = juros_map.get(iso3)
+        juro_val, ano_jur, jur_herd, f_jur = jur_t if jur_t else (None, None, False, "Sem BC/dado aberto")
+
+        # Juro Real (Fisher)
+        juro_real = None
+        if juro_val is not None and infl is not None and (1.0 + infl / 100.0) > 0.05:
+            juro_real = (((1.0 + juro_val / 100.0) / (1.0 + infl / 100.0)) - 1.0) * 100.0
+        elif juro_val is not None and infl is not None:
+            juro_real = juro_val - infl
+
+        # Despesa com Juros (% PIB): Primario - Nominal (identidade fiscal) ou fallback WB
+        desp_juros = None
+        ano_dj = None
+        f_dj = ""
+        if prim is not None and nom is not None:
+            desp_juros = prim - nom
+            ano_dj = ano_prim if ano_prim == ano_nom else min(a for a in (ano_prim, ano_nom) if a)
+            f_dj = f"Identidade Fiscal FMI: Primário ({_fmt_br_num(prim, 2, True)}%) − Nominal ({_fmt_br_num(nom, 2, True)}%)"
+        else:
+            w_ie = (res_map.get("wb_int_exp") or {}).get(iso3)
+            w_eg = (res_map.get("wb_exp_gdp") or {}).get(iso3)
+            if w_ie and w_eg:
+                desp_juros = (w_ie[0] * w_eg[0]) / 100.0
+                ano_dj = min(w_ie[1], w_eg[1])
+                f_dj = f"Banco Mundial ({ano_dj}): Juros % Desp × Desp % PIB"
+
+        # Diferencial r - g (ponto porcentual): r_real_implicito (DespJuros/Divida deflacionado) - g_real
+        dif_rg = None
+        ano_rg = None
+        tip_rg = "Sem base suficiente para calcular r − g"
+        if pib_g is not None:
+            r_real_uso = None
+            origem_r = ""
+            if desp_juros is not None and div_pib is not None and div_pib > 1.0 and infl is not None and (1.0 + infl / 100.0) > 0.05:
+                r_nom_imp = (desp_juros / div_pib) * 100.0
+                r_real_uso = (((1.0 + r_nom_imp / 100.0) / (1.0 + infl / 100.0)) - 1.0) * 100.0
+                ano_rg = min(a for a in (ano_dj, ano_div, ano_infl, ano_g) if a)
+                origem_r = f"r implícito real = {r_real_uso:.2f}% (Juros/Dívida={r_nom_imp:.2f}% deflacionado por Inflação {infl:.1f}%)"
+            elif juro_real is not None:
+                r_real_uso = juro_real
+                ano_rg = min(a for a in (ano_jur, ano_infl, ano_g) if a)
+                origem_r = f"r (Juro Real) = {r_real_uso:.2f}%"
+            if r_real_uso is not None:
+                dif_rg = r_real_uso - pib_g
+                tip_rg = f"Cálculo: r − g = ({origem_r}) − g (PIB Real={pib_g:.2f}%)"
+
+        # Reservas
+        res_usd_d = (res_map.get("wb_res_usd") or {}).get(iso3)
+        res_pib = None
+        ano_rp = None
+        if res_usd_d and pib_usd and pib_usd > 0:
+            res_pib = (res_usd_d[0] / pib_usd) * 100.0
+            ano_rp = res_usd_d[1]
+        res_mo_d = (res_map.get("wb_res_mo") or {}).get(iso3)
+        res_mo, ano_rmo = (res_mo_d[0], res_mo_d[1]) if res_mo_d else (None, None)
+        res_cp_d = (res_map.get("wb_st_res") or {}).get(iso3)
+        res_cp = (100.0 / res_cp_d[0]) if (res_cp_d and res_cp_d[0] > 0) else None
+        ano_rcp = res_cp_d[1] if res_cp_d else None
+
+        # Estrutura da divida (Int/Ext, Moeda Estrangeira, Prazo/Venc 12m)
+        ref_est = _ESTRUTURA_DIVIDA_REF.get(iso3)
+        pct_int = pct_ext = pct_fx = prazo_m = venc_12m = None
+        ano_est = None
+        fonte_est = ""
+        if ref_est:
+            pct_int, pct_ext, pct_fx, prazo_m, venc_12m, ano_est, fonte_est = ref_est
+        else:
+            ext_pub_d = (res_map.get("wb_ext_pub") or {}).get(iso3)
+            if ext_pub_d and div_pib and pib_usd and div_pib > 0 and pib_usd > 0:
+                div_tot_usd = (div_pib / 100.0) * pib_usd
+                if div_tot_usd > 0:
+                    pct_ext = max(0.0, min(100.0, (ext_pub_d[0] / div_tot_usd) * 100.0))
+                    pct_int = 100.0 - pct_ext
+                    pct_fx = pct_ext
+                    ano_est = ext_pub_d[1]
+                    fonte_est = f"Banco Mundial IDS ({ano_est}): Dív. Pública Externa / Dív. Total FMI"
+            st_ext_d = (res_map.get("wb_st_ext") or {}).get(iso3)
+            if st_ext_d:
+                venc_12m = st_ext_d[0]
+                if ano_est is None:
+                    ano_est = st_ext_d[1]
+
+        # Cambio YTD
+        fx_t = fx_map.get(moeda)
+        fx_pct, fx_fixa = fx_t if fx_t else (None, False)
+        if iso3 in USD_DOLLARIZED_ISO3:
+            fx_pct, fx_fixa = 0.0, True
+
+        # Rating & CDS
+        reg_rt = ratings_map.get(iso3) or {}
+        rt_score = _score_rating_soberano(reg_rt)
+        cds_val = cds_map.get(iso3)
+
+        grupos = {"Todos"}
+        if iso3 in G20_ISO3:
+            grupos.add("G20")
+        if iso3 in BRICS_ISO3:
+            grupos.add("BRICS")
+        if iso3 in LATAM_ISO3:
+            grupos.add("América Latina")
+        if "Europa" in regiao:
+            grupos.add("Europa")
+        if iso3 in EUROZONA_ISO3:
+            grupos.add("Zona do Euro")
+        if iso3 in EMERGENTES_ISO3:
+            grupos.add("Emergentes")
+        if iso3 in DESENVOLVIDOS_ISO3:
+            grupos.add("Desenvolvidos")
+
+        # Formatacao celulas
+        rt_txt = " / ".join([reg_rt.get("sp") or "—", reg_rt.get("moodys") or "—", reg_rt.get("fitch") or "—"]) if reg_rt else "—"
+        div_ie_html = f"{_fmt_br_num(pct_int, 1, suf='%')} /<br>{_fmt_br_num(pct_ext, 1, suf='%')}" if pct_int is not None else "—"
+        div_ie_txt = f"{_fmt_br_num(pct_int, 1, suf='%')} / {_fmt_br_num(pct_ext, 1, suf='%')}" if pct_int is not None else "—"
+        pv_html = f"{_fmt_br_num(prazo_m, 1, suf=' a') if prazo_m is not None else '—'} /<br>{_fmt_br_num(venc_12m, 1, suf='%') if venc_12m is not None else '—'}" if (prazo_m is not None or venc_12m is not None) else "—"
+        pv_txt = f"{_fmt_br_num(prazo_m, 1, suf=' a') if prazo_m is not None else '—'} / {_fmt_br_num(venc_12m, 1, suf='%') if venc_12m is not None else '—'}" if (prazo_m is not None or venc_12m is not None) else "—"
+
+        celulas = {
+            "pais": _mk_cell(
+                f"{nome_pt} ({moeda})", nome_pt,
+                f"{nome_pt} ({nome_en}) | ISO3: {iso3} | Moeda: {moeda} | Região: {regiao}",
+                html_txt=f"<b>{nome_pt}</b><br><span class='mg-sub'>({moeda})</span>",
+            ),
+            "pib_total": _mk_cell(_fmt_usd_compacto(pib_usd), pib_usd, f"PIB Nominal {ano_pib or ''} — {f_pib}", ano_pib),
+            "pib_pc": _mk_cell(f"${pib_pc:,.0f}".replace(",", ".") if pib_pc else "—", pib_pc, f"PIB per Capita {ano_pc or ''} — {f_pc}", ano_pc),
+            "regime": _mk_cell(regime, regime, f"Classificação cambial/monetária (FMI AREAER): {regime}"),
+            "pib_2026": _mk_cell(_fmt_br_num(pib_g, 1, True, "%"), pib_g, f"Crescimento Real do PIB ({ano_g or ''}) — {f_g}", ano_g, "pos" if (pib_g or 0) > 0 else ("neg" if (pib_g or 0) < 0 else "")),
+            "desemprego": _mk_cell(_fmt_br_num(desemp, 1, False, "%"), desemp, f"Taxa de Desemprego ({ano_des or ''}) — {f_des}", ano_des),
+            "informalidade": _mk_cell(_fmt_br_num(informal, 1, False, "%"), informal, f"Emprego Informal ({ano_inf or ''}) — Banco Mundial / OIT", ano_inf),
+            "inflacao": _mk_cell(_fmt_br_num(infl, 1, False, "%"), infl, f"Inflação CPI média ({ano_infl or ''}) — {f_infl}", ano_infl),
+            "juros": _mk_cell(
+                _fmt_br_num(juro_val, 2, False, "%" + ("*" if jur_herd else "")),
+                juro_val, f"Taxa básica do Banco Central ({f_jur})", ano_jur,
+            ),
+            "juro_real": _mk_cell(
+                _fmt_br_num(juro_real, 2, True, "%"),
+                juro_real,
+                f"Fisher: (1 + Juro { _fmt_br_num(juro_val, 2, suf='%') }) / (1 + Inflação { _fmt_br_num(infl, 1, suf='%') }) − 1",
+                ano_infl,
+                "pos" if (juro_real or 0) > 0 else ("neg" if (juro_real or 0) < 0 else ""),
+            ),
+            "primario": _mk_cell(_fmt_br_num(prim, 2, True, "%"), prim, f"Resultado Primário % PIB ({ano_prim or ''}) — {f_prim}", ano_prim, "pos" if (prim or 0) > 0 else ("neg" if (prim or 0) < 0 else "")),
+            "desp_juros": _mk_cell(_fmt_br_num(desp_juros, 2, False, "%"), desp_juros, f_dj or "Sem dado", ano_dj),
+            "nominal": _mk_cell(_fmt_br_num(nom, 1, True, "%"), nom, f"Resultado Nominal % PIB ({ano_nom or ''}) — {f_nom}", ano_nom, "pos" if (nom or 0) > 0 else ("neg" if (nom or 0) < 0 else "")),
+            "divida_pib": _mk_cell(_fmt_br_num(div_pib, 1, False, "%"), div_pib, f"Dívida Bruta do Governo Geral % PIB ({ano_div or ''}) — {f_div}", ano_div),
+            "dif_rg": _mk_cell(_fmt_br_num(dif_rg, 2, True, " p.p."), dif_rg, tip_rg, ano_rg, "neg" if (dif_rg or 0) > 0 else ("pos" if (dif_rg or 0) < 0 else "")),
+            "div_int_ext": _mk_cell(div_ie_txt, pct_ext, f"Dívida Interna / Externa ({ano_est or ''}) — {fonte_est or 'Sem dado'}", ano_est, html_txt=div_ie_html),
+            "div_moeda_estr": _mk_cell(_fmt_br_num(pct_fx, 1, False, "%"), pct_fx, f"Parcela da dívida em moeda estrangeira ({ano_est or ''}) — {fonte_est or 'Sem dado'}", ano_est),
+            "prazo_venc": _mk_cell(pv_txt, prazo_m if prazo_m is not None else venc_12m, f"Prazo médio (anos) / Vencimentos em 12 meses ou curto prazo ({ano_est or ''}) — {fonte_est or 'WB IDS'}", ano_est, html_txt=pv_html),
+            "conta_corrente": _mk_cell(_fmt_br_num(ca, 1, True, "%"), ca, f"Saldo em Conta Corrente % PIB ({ano_ca or ''}) — {f_ca}", ano_ca, "pos" if (ca or 0) > 0 else ("neg" if (ca or 0) < 0 else "")),
+            "cambio_ytd": _mk_cell(_fmt_br_num(fx_pct, 1, True, "%" + ("*" if fx_fixa else "")), fx_pct, f"Variação YTD {ANO_ALVO_MACRO} da moeda ({moeda}) frente ao USD (+ = valorizou vs USD)", ANO_ALVO_MACRO, "pos" if (fx_pct or 0) > 0 else ("neg" if (fx_pct or 0) < 0 else "")),
+            "reservas_pib": _mk_cell(_fmt_br_num(res_pib, 1, False, "%"), res_pib, f"Reservas Internacionais / PIB ({ano_rp or ''}) — Banco Mundial / FMI", ano_rp),
+            "reservas_imp": _mk_cell(_fmt_br_num(res_mo, 1, False, " m"), res_mo, f"Reservas em meses de importação ({ano_rmo or ''}) — Banco Mundial", ano_rmo),
+            "reservas_cp": _mk_cell(_fmt_br_num(res_cp, 2, False, "x"), res_cp, f"Cobertura Reservas / Dívida Externa de Curto Prazo ({ano_rcp or ''}) — Banco Mundial", ano_rcp),
+            "rating": _mk_cell(rt_txt, rt_score, f"Rating Soberano (S&P / Moody's / Fitch) — Ordenação por qualidade creditícia ({rt_txt})", ANO_ALVO_MACRO if reg_rt else None),
+            "cds_5y": _mk_cell(_fmt_br_num(cds_val, 0, False, " bps") if cds_val else "—", cds_val, "CDS Soberano 5 anos em bps (WorldGovernmentBonds) — países sem contrato líquido exibem —", ANO_ALVO_MACRO if cds_val else None),
+        }
+        linhas.append({"iso3": iso3, "nome_pt": nome_pt, "moeda": moeda, "regiao": regiao, "grupos": sorted(grupos), "celulas": celulas})
+
+    pacote = {
+        "atualizado_em": datetime.now(timezone.utc).strftime("%d/%m/%Y %H:%M UTC"),
+        "ano_alvo": ANO_ALVO_MACRO,
+        "linhas": linhas,
+        "resumo_fontes": {
+            "fmi_pib": len(res_map.get("imf_gdp") or {}),
+            "juros_bc": len(juros_map),
+            "ratings": len(ratings_map),
+            "cds_5y": len(cds_map),
+            "moedas_fx": len(fx_map),
+        },
+    }
+    with _CACHE_LOCK:
+        _CACHE_MEM["ts"] = time.monotonic()
+        _CACHE_MEM["dados"] = pacote
+    _salvar_cache_disco_macro(pacote)
+    return pacote

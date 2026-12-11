@@ -183,6 +183,13 @@ from modules.data_fetcher import (
     buscar_serie_max_ajustada,
     buscar_selic_meta_efetiva_bcb,
 )
+from modules.macro_global import (
+    ANO_ALVO_MACRO,
+    COLUNAS_MACRO,
+    VISOES_COLUNAS_MACRO,
+    carregar_macro_global,
+    limpar_cache_macro_global,
+)
 
 
 # --- CAMADA RESPONSIVA (centralizada em modules/responsividade.py) ---
@@ -20575,10 +20582,11 @@ def _emitir_js_tabela_raiox():
 with slot_topo_abas:
     st.markdown("<span class='topo-abas-anchor' style='display:none;'></span>", unsafe_allow_html=True)
     _lbl_carteira_tab = f"{len(posicoes_carteira)}" if usuario_atual else "Login"
-    tab1, tab2, tab3 = st.tabs([
+    tab1, tab2, tab3, tab4 = st.tabs([
         f"📊 Tabela & Raio-X :blue-background[({len(resultados)} ativos)]",
         "⚖️ Comparar Ativos",
         f"🔒 Minha Carteira :red-background[({_lbl_carteira_tab})]",
+        "🌍 Macro Global",
     ])
 
 
@@ -29222,6 +29230,230 @@ with tab3:
 
         with st.expander("🏦 Comparador de CDB — Simule Taxas, Vencimentos, Liquidez e Reinvestimento", expanded=False):
             _frag_comparador_cdb()
+
+
+# ==================== ABA 4: MACRO GLOBAL (CARGA SOB DEMANDA) ====================
+with tab4:
+    @st.fragment
+    def _frag_macro_global():
+        st.markdown(
+            "<style>"
+            ".mg-wrap{width:100%;max-height:73vh;overflow:auto;border:1px solid rgba(148,163,184,0.22);"
+            "border-radius:10px;background:#0d1017;margin-top:8px;}"
+            ".mg-tbl{width:100%;border-collapse:separate;border-spacing:0;font-size:12.5px;line-height:1.32;color:#e5e7eb;}"
+            ".mg-tbl thead th{position:sticky;top:0;z-index:20;background:#151a24;color:#cbd5e1;"
+            "font-weight:600;font-size:11.5px;text-align:left;padding:9px 10px;border-bottom:1.5px solid rgba(148,163,184,0.28);"
+            "border-right:1px solid rgba(148,163,184,0.10);white-space:nowrap;cursor:pointer;user-select:none;}"
+            ".mg-tbl thead th:hover{background:#1d2433;color:#ffffff;}"
+            ".mg-tbl thead th.mg-sort-asc::after{content:' ▲';color:#60a5fa;font-size:10px;}"
+            ".mg-tbl thead th.mg-sort-desc::after{content:' ▼';color:#60a5fa;font-size:10px;}"
+            ".mg-tbl tbody td{padding:7px 10px;border-bottom:1px solid rgba(148,163,184,0.10);"
+            "border-right:1px solid rgba(148,163,184,0.06);white-space:nowrap;vertical-align:middle;}"
+            ".mg-tbl tbody tr:hover td{background:rgba(59,130,246,0.09);}"
+            ".mg-tbl th:first-child,.mg-tbl td:first-child{position:sticky;left:0;z-index:15;background:#10141d;"
+            "border-right:1.5px solid rgba(148,163,184,0.22);min-width:142px;}"
+            ".mg-tbl thead th:first-child{z-index:30;background:#151a24;}"
+            ".mg-tbl tbody tr:hover td:first-child{background:#172033;}"
+            ".mg-sub{color:#94a3b8;font-size:11px;font-weight:500;}"
+            ".mg-pos{color:#4ade80;font-weight:500;}"
+            ".mg-neg{color:#f87171;font-weight:500;}"
+            ".mg-old{color:#f87171!important;font-weight:600;}"
+            ".mg-yr{font-size:9.5px;color:#fca5a5;opacity:0.9;margin-left:3px;}"
+            ".mg-leg{font-size:11.5px;color:#94a3b8;margin:4px 0 2px 0;}"
+            "</style>",
+            unsafe_allow_html=True,
+        )
+
+        c_t1, c_t2 = st.columns([3.2, 1.2], vertical_alignment="center")
+        with c_t1:
+            st.markdown(
+                f"<div style='font-size:21px;font-weight:800;color:#f8fafc;'>🌍 Panorama Macro, Fiscal &amp; Soberano Global ({ANO_ALVO_MACRO})</div>"
+                "<div style='font-size:12.5px;color:#94a3b8;'>Todos os países do mundo em 25 indicadores — passe o mouse nos valores para ver fórmula, fonte e ano de referência.</div>",
+                unsafe_allow_html=True,
+            )
+        with c_t2:
+            if st.session_state.get("mg_ativado"):
+                if st.button("🔄 Atualizar Dados Globais", key="mg_btn_refresh", use_container_width=True):
+                    limpar_cache_macro_global()
+                    with st.spinner("Atualizando dados globais (FMI, Banco Mundial, BCs, Câmbio, Ratings e CDS)..."):
+                        st.session_state["mg_dados"] = carregar_macro_global(forcar=True)
+
+        if not st.session_state.get("mg_ativado"):
+            st.info(
+                "Para não sobrecarregar o painel ao abrir o site, o carregamento global fica desativado até você clicar abaixo. "
+                "Ao ativar, serão consultadas fontes abertas (FMI DataMapper, Banco Mundial, BIS/BCs, Frankfurter/Yahoo Câmbio, Ratings e CDS 5Y)."
+            )
+            if st.button("🚀 Ativar e Carregar Macro Global", type="primary", key="mg_btn_ativar"):
+                with st.spinner("Buscando indicadores globais para ~195 países (primeira carga leva alguns segundos)..."):
+                    st.session_state["mg_dados"] = carregar_macro_global(forcar=False)
+                    st.session_state["mg_ativado"] = True
+                st.rerun()
+            return
+
+        dados_mg = st.session_state.get("mg_dados")
+        if not dados_mg:
+            with st.spinner("Carregando cache Macro Global..."):
+                dados_mg = carregar_macro_global(forcar=False)
+                st.session_state["mg_dados"] = dados_mg
+
+        linhas_todas = dados_mg.get("linhas") or []
+        res_f = dados_mg.get("resumo_fontes") or {}
+        st.markdown(
+            f"<div class='mg-leg'>Atualizado em <b>{html.escape(str(dados_mg.get('atualizado_em') or ''))}</b> · "
+            f"Cobertura: {len(linhas_todas)} países | FMI: {res_f.get('fmi_pib', 0)} | BCs: {res_f.get('juros_bc', 0)} | "
+            f"Ratings: {res_f.get('ratings', 0)} | CDS 5Y: {res_f.get('cds_5y', 0)} | "
+            "<span style='color:#f87171;font-weight:600;'>Vermelho + (ano)</span> = dado anterior a 2026 · "
+            "<b>*</b> = taxa/câmbio herdado (Zona Euro / Dolarizado / Peg) · Clique no cabeçalho da coluna para ordenar.</div>",
+            unsafe_allow_html=True,
+        )
+
+        # Controles de filtro, visao e ordenacao
+        f1, f2, f3, f4 = st.columns([1.2, 1.8, 1.3, 1.3], vertical_alignment="bottom")
+        with f1:
+            grupos_disp = ["Todos", "G20", "BRICS", "América Latina", "Europa", "Zona do Euro", "Emergentes", "Desenvolvidos"]
+            grp_sel = st.selectbox("Bloco / Região", grupos_disp, index=0, key="mg_grp_sel")
+        with f2:
+            pool_paises = [l["nome_pt"] for l in linhas_todas if grp_sel == "Todos" or grp_sel in l.get("grupos", [])]
+            paises_sel = st.multiselect(
+                "Filtrar países (vazio = todos do bloco)",
+                options=pool_paises,
+                default=[],
+                placeholder="Ex: Brasil, China, Argentina...",
+                key="mg_paises_sel",
+            )
+        with f3:
+            visao_sel = st.selectbox("Visão de colunas", list(VISOES_COLUNAS_MACRO.keys()), index=0, key="mg_visao_sel")
+        with f4:
+            opcoes_ord = {c["lbl"].replace("<br>", " "): c["k"] for c in COLUNAS_MACRO}
+            c_ord_1, c_ord_2 = st.columns([2.1, 1.0])
+            with c_ord_1:
+                ord_lbl = st.selectbox("Ordenar por", list(opcoes_ord.keys()), index=0, key="mg_ord_lbl")
+            with c_ord_2:
+                ord_desc = st.checkbox("Desc", value=(opcoes_ord[ord_lbl] != "pais"), key="mg_ord_desc")
+
+        ch_ord = opcoes_ord[ord_lbl]
+        filtradas = [
+            l for l in linhas_todas
+            if (grp_sel == "Todos" or grp_sel in l.get("grupos", []))
+            and (not paises_sel or l["nome_pt"] in paises_sel)
+        ]
+
+        def _key_sort(item: dict):
+            c = (item.get("celulas") or {}).get(ch_ord) or {}
+            sv = c.get("sort")
+            if sv is None:
+                return (1, 0.0 if ch_ord != "pais" else "")
+            if isinstance(sv, (int, float)):
+                return (0, -float(sv) if ord_desc else float(sv))
+            s_t = str(sv).lower()
+            return (0, s_t)
+
+        if isinstance(((filtradas[0]["celulas"][ch_ord]["sort"]) if filtradas else None), str) and ord_desc:
+            filtradas.sort(key=lambda it: (it["celulas"][ch_ord]["sort"] is None, str(it["celulas"][ch_ord]["sort"] or "").lower()), reverse=True)
+            filtradas.sort(key=lambda it: it["celulas"][ch_ord]["sort"] is None)
+        else:
+            filtradas.sort(key=_key_sort)
+
+        cols_ativas_k = set(VISOES_COLUNAS_MACRO.get(visao_sel, [c["k"] for c in COLUNAS_MACRO]))
+        cols_ativas = [c for c in COLUNAS_MACRO if c["k"] in cols_ativas_k]
+
+        # Botao CSV leve
+        c_inf, c_csv = st.columns([3.5, 1.0], vertical_alignment="center")
+        with c_inf:
+            st.caption(f"Exibindo **{len(filtradas)}** países · **{len(cols_ativas)}** colunas ({visao_sel})")
+        with c_csv:
+            rows_csv = []
+            for it in filtradas:
+                r_c = {}
+                for col in cols_ativas:
+                    hdr_c = col["lbl"].replace("<br>", " ")
+                    cel = it["celulas"][col["k"]]
+                    val_c = cel["txt"]
+                    if cel.get("fora_ano") and cel.get("ano"):
+                        val_c = f"{val_c} ({cel['ano']})"
+                    r_c[hdr_c] = val_c
+                rows_csv.append(r_c)
+            csv_bytes = pd.DataFrame(rows_csv).to_csv(index=False, sep=";").encode("utf-8-sig")
+            st.download_button("⬇️ Baixar CSV", data=csv_bytes, file_name=f"macro_global_{ANO_ALVO_MACRO}.csv", mime="text/csv", use_container_width=True, key="mg_csv_btn")
+
+        # Montagem HTML enxuta
+        ths = "".join(
+            f"<th data-col='{c['k']}' data-tp='{c['tp']}' title='Clique para ordenar'>{c['lbl']}</th>"
+            for c in cols_ativas
+        )
+        trs_list: list[str] = []
+        for it in filtradas:
+            tds: list[str] = []
+            cels = it["celulas"]
+            for col in cols_ativas:
+                cel = cels[col["k"]]
+                tip = html.escape(str(cel.get("tip") or ""), quote=True)
+                sv = cel.get("sort")
+                sv_attr = "" if sv is None else html.escape(str(sv), quote=True)
+                cls_l = []
+                if cel.get("fora_ano") and col["k"] != "pais":
+                    cls_l.append("mg-old")
+                elif cel.get("cls") == "pos":
+                    cls_l.append("mg-pos")
+                elif cel.get("cls") == "neg":
+                    cls_l.append("mg-neg")
+                cls_attr = f" class=\"{' '.join(cls_l)}\"" if cls_l else ""
+                inner = cel.get("html") or html.escape(str(cel.get("txt") or "—"))
+                if cel.get("fora_ano") and cel.get("ano") and cel.get("txt") != "—":
+                    inner += f"<span class='mg-yr'>({cel['ano']})</span>"
+                tds.append(f"<td{cls_attr} data-sort='{sv_attr}' title='{tip}'>{inner}</td>")
+            trs_list.append(f"<tr>{''.join(tds)}</tr>")
+
+        st.markdown(
+            f"<div class='mg-wrap'><table id='mg-table' class='mg-tbl'><thead><tr>{ths}</tr></thead>"
+            f"<tbody>{''.join(trs_list)}</tbody></table></div>",
+            unsafe_allow_html=True,
+        )
+
+        components.html(
+            """
+            <script>
+            (function() {
+              const pDoc = window.parent && window.parent.document;
+              if (!pDoc) return;
+              const tbl = pDoc.getElementById("mg-table");
+              if (!tbl || tbl.dataset.sortBound === "1") return;
+              tbl.dataset.sortBound = "1";
+              const ths = tbl.querySelectorAll("thead th");
+              const tbody = tbl.querySelector("tbody");
+              ths.forEach((th, idx) => {
+                th.addEventListener("click", () => {
+                  const tp = th.dataset.tp || "txt";
+                  const curAsc = th.classList.contains("mg-sort-asc");
+                  const asc = !curAsc;
+                  ths.forEach(h => h.classList.remove("mg-sort-asc", "mg-sort-desc"));
+                  th.classList.add(asc ? "mg-sort-asc" : "mg-sort-desc");
+                  const rows = Array.from(tbody.querySelectorAll("tr"));
+                  rows.sort((a, b) => {
+                    const sa = (a.children[idx] && a.children[idx].dataset.sort) || "";
+                    const sb = (b.children[idx] && b.children[idx].dataset.sort) || "";
+                    if (!sa && !sb) return 0;
+                    if (!sa) return 1;
+                    if (!sb) return -1;
+                    if (tp === "num") {
+                      const na = parseFloat(sa), nb = parseFloat(sb);
+                      if (isNaN(na) && isNaN(nb)) return 0;
+                      if (isNaN(na)) return 1;
+                      if (isNaN(nb)) return -1;
+                      return asc ? (na - nb) : (nb - na);
+                    }
+                    return asc ? sa.localeCompare(sb, "pt") : sb.localeCompare(sa, "pt");
+                  });
+                  rows.forEach(r => tbody.appendChild(r));
+                });
+              });
+            })();
+            </script>
+            """,
+            height=0,
+        )
+
+    _frag_macro_global()
 
 
 _payload_ia_js = (

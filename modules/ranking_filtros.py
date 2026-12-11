@@ -2543,19 +2543,33 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
         and (div_liq_ebitda is None or float(div_liq_ebitda) <= 2.0)
     )
     ebit_com_equivalencia = bool(
-        a_merged.get("marg_ebit") is not None and marg_bruta is not None
+        (not eh_utilities) and (not eh_holding_pura)
+        and a_merged.get("marg_ebit") is not None and marg_bruta is not None
         and float(a_merged["marg_ebit"]) > float(marg_bruta) * 1.02
     )
 
     graham = calcular_graham(lpa_val, vpa, roe, eh_ciclica)
     pt_compounder = None
     if eh_compounder and lpa_val is not None and float(lpa_val) > 0.0:
-        roe_mod_cp = min(float(roe), 25.0)
-        g_mod_cp = min(max(0.0, float(cresc_lucro_5a)), 12.0)
-        pl_comp = max(10.0, min(14.0, 8.0 + 0.16 * roe_mod_cp + 0.18 * g_mod_cp))
+        roe_mod_cp = min(float(roe), 28.0)
+        g_mod_cp = min(max(0.0, float(cresc_lucro_5a)), 14.0)
+        pl_comp = max(10.0, min(16.0, 8.5 + 0.16 * roe_mod_cp + 0.20 * g_mod_cp))
         pt_compounder = float(lpa_val) * pl_comp
         if graham is not None and float(graham) > 0 and cot > 0:
-            pt_compounder = min(pt_compounder, 1.60 * max(float(graham), cot))
+            pt_compounder = min(pt_compounder, 1.75 * max(float(graham), cot))
+    pt_epv_asset_light = None
+    if (
+        (not eh_compounder)
+        and trilha_t == "GERAL_VAREJO_TECH_IND"
+        and lpa_val is not None and float(lpa_val) > 0.0
+        and pvp is not None and float(pvp) > 3.0
+        and roe is not None and float(roe) >= 20.0
+        and roic_mt is not None and float(roic_mt) >= 14.0
+        and (div_liq_ebitda is None or float(div_liq_ebitda) <= 2.2)
+    ):
+        g_epv = min(max(0.0, float(cresc_lucro_5a if cresc_lucro_5a is not None else (cr_mt or 6.0))), 14.0)
+        pl_epv = max(10.0, min(19.0, 9.0 + 0.18 * min(float(roe), 35.0) + 0.18 * g_epv))
+        pt_epv_asset_light = float(lpa_val) * pl_epv
     pt_pvp_ciclico = None
     if eh_ciclica and vpa is not None and float(vpa) > 0.0:
         if roe is not None and roic_mt is not None:
@@ -2593,11 +2607,18 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
             return cot * (mult_alvo_ev / float(ev_eb_val))
         return None
 
+    ebitda_distorcido_pre = bool(
+        (not eh_banco_seg)
+        and (
+            ebitda_inconsistente
+            or (div_liq_ebitda is not None and float(div_liq_ebitda) > 4.5 and dbp_mt is not None and float(dbp_mt) <= 1.2)
+        )
+    )
     pt_mult_justo = None
     if eh_banco_seg:
         if eh_fin_asset_light and lpa_val is not None and float(lpa_val) > 0:
             cresc_fal = float(cresc_lucro_5a) if cresc_lucro_5a is not None else float(cr_mt or 5.0)
-            pl_fal = max(7.0, min(18.0, 8.0 + 0.12 * min(float(roe or 15.0), 28.0) + 0.25 * max(-5.0, min(15.0, cresc_fal))))
+            pl_fal = max(8.5, min(16.0, 7.5 + 0.14 * min(float(roe or 15.0), 35.0) + 0.22 * max(-5.0, min(15.0, cresc_fal))))
             pt_mult_justo = float(lpa_val) * pl_fal
         elif (not eh_fin_asset_light) and vpa is not None and float(vpa) > 0:
             pvp_justo_gordon = max(0.40, min(2.00, (float(roe) - 5.0) / 9.0)) if roe is not None else 1.0
@@ -2621,10 +2642,11 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
             pl_alvo_uc = (10.0 if eh_utilities else 7.0) * f_roe_uc
             pt_mult_justo = float(lpa_val) * pl_alvo_uc
     elif eh_properties_shopping:
-        piso_pvp_shop = max(0.20, float(roe) / 12.0) if (roe is not None and float(roe) < 8.0) else 0.55
-        pt_pvp_shop = float(vpa) * max(piso_pvp_shop, min(1.50, float(roe or 10.0) / 12.0)) if (vpa is not None and float(vpa) > 0) else None
-        if div_liq_ebitda is not None and float(div_liq_ebitda) > 4.5 and dbp_mt is not None and float(dbp_mt) < 0.8:
-            f_est_shop = 0.85 if (roe is None or float(roe) >= 8.0) else piso_pvp_shop
+        roe_shop_eff = min(float(roe or 10.0), 10.0) if (ml_val_chk is not None and float(ml_val_chk) > 60.0) else float(roe or 10.0)
+        piso_pvp_shop = max(0.20, roe_shop_eff / 12.0) if roe_shop_eff < 8.0 else 0.55
+        pt_pvp_shop = float(vpa) * max(piso_pvp_shop, min(1.50, roe_shop_eff / 12.0)) if (vpa is not None and float(vpa) > 0) else None
+        if ebitda_distorcido_pre or (ml_val_chk is not None and float(ml_val_chk) > 80.0):
+            f_est_shop = min(0.85, max(piso_pvp_shop, roe_shop_eff / 12.0))
             pt_mult_justo = float(vpa) * f_est_shop if (vpa is not None and float(vpa) > 0) else None
         else:
             pt_ev_shop = _calc_pt_ev_ebitda(9.0)
@@ -2660,8 +2682,13 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
                 cresc_peg = min(float(cresc_peg), 10.0)
             cresc_peg = max(-10.0, min(15.0, float(cresc_peg)))
             f_roe_pl = max(0.50, min(1.0, float(roe) / 14.0)) if roe is not None else 1.0
-            teto_pl_justo = 8.0 if "constru" in _norm_txt(setor_oficial_t) else 14.0
-            pl_justo_peg = max(5.0, min(teto_pl_justo, (8.0 + (0.5 * cresc_peg)) * f_roe_pl))
+            fator_qual_g = 1.0
+            if roic_mt is not None and float(roic_mt) >= 15.0 and (div_liq_ebitda is None or float(div_liq_ebitda) <= 2.0):
+                fator_qual_g += min(0.40, (float(roic_mt) - 15.0) * 0.02)
+            if cr_mt is not None and float(cr_mt) >= 10.0 and ml_val_chk is not None and float(ml_val_chk) >= 8.0:
+                fator_qual_g += 0.15
+            teto_pl_justo = 8.0 if "constru" in _norm_txt(setor_oficial_t) else (14.0 * fator_qual_g)
+            pl_justo_peg = max(5.0, min(teto_pl_justo, ((8.5 + (0.45 * cresc_peg)) * f_roe_pl) * fator_qual_g))
             pt_pl_calc = float(lpa_val) * pl_justo_peg
             if trilha_t == "REAL_ESTATE" and vpa is not None and float(vpa) > 0:
                 pt_pvp_re = float(vpa) * max(0.55, min(1.45, float(roe or 10.0) / 12.0))
@@ -2676,15 +2703,23 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
         else None
     )
 
+    pl_para_score = (cot / float(lpa_val)) if (cot > 0.0 and lpa_val is not None and float(lpa_val) > 0.0 and lpa is not None and float(lpa_val) < float(lpa) * 0.99) else pl
+    _ev_nao_adj = bool(yf_info.get("evento_serie_nao_ajustada", False))
+    _hist_corrompido_yf = bool(split_suspeito or _ev_nao_adj or (yf_info.get("dist_max_52s_pct") is not None and float(yf_info["dist_max_52s_pct"]) <= -95.0))
+    _tem_yf_full = bool(dados_yf.get(t)) and (yf_info.get("ifr_14") is not None)
+    _fonte_yf_lbl = "completo" if _tem_yf_full else ("parcial_sem_historico" if dados_yf.get(t) else ("leve" if dados_yf_leve.get(t) else "ausente"))
+
     item = {
         **a_merged,
         "cotacao": cot, "nome": nome, "setor_nome": setor_exib_t, "setor_oficial": setor_oficial_t,
         "trilha": trilha_t, "eh_banco_seg": eh_banco_seg, "eh_utilities": eh_utilities,
         "eh_ciclica": eh_ciclica, "eh_transmissora": eh_transmissora,
         "eh_properties_shopping": eh_properties_shopping, "eh_fin_asset_light": eh_fin_asset_light,
-        "eh_compounder": eh_compounder, "pt_compounder": pt_compounder, "pt_pvp_ciclico": pt_pvp_ciclico,
-        "pl": pl, "pvp": pvp, "lpa": lpa, "vpa": vpa, "roe": roe,
+        "eh_compounder": eh_compounder, "pt_compounder": pt_compounder,
+        "pt_epv_asset_light": pt_epv_asset_light, "pt_pvp_ciclico": pt_pvp_ciclico,
+        "pl": pl, "pl_para_score": pl_para_score, "pvp": pvp, "lpa": lpa, "lpa_val": lpa_val, "vpa": vpa, "roe": roe,
         "split_suspeito": split_suspeito,
+        "evento_serie_nao_ajustada": _ev_nao_adj,
         "marg_bruta": marg_bruta,
         "div_liq_ebitda": div_liq_ebitda,
         "div_liq_fco": div_liq_fco,
@@ -2697,34 +2732,34 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
         "pt_med": pt_med, "pt_proj": pt_proj, "pt_bazin": pt_bazin, "graham": graham,
         "pt_mult_justo": pt_mult_justo,
         "yield_exigido_bazin": yield_bazin_eff * 100.0,
-        "logo_i10": i10_info.get("logo_i10", ""),
+        "logo_i10": i10_raw_info.get("logo_i10", ""),
         "var_dia_pct": (
             _var_i10_valida(i10_info.get("var_dia_i10"), yf_info.get("var_dia_pct"))
             if _var_i10_valida(i10_info.get("var_dia_i10"), yf_info.get("var_dia_pct")) is not None
             else yf_info.get("var_dia_pct")
         ),
-        "var_dia_i10": _var_i10_valida(i10_info.get("var_dia_i10"), yf_info.get("var_dia_pct")),
-        "cotacao_i10": cot_i10,
-        "ret_5d_pct": None if (split_suspeito or (yf_info.get("dist_max_52s_pct") is not None and float(yf_info["dist_max_52s_pct"]) <= -95.0)) else yf_info.get("ret_5d_pct"),
-        "ret_30d_pct": None if (split_suspeito or (yf_info.get("dist_max_52s_pct") is not None and float(yf_info["dist_max_52s_pct"]) <= -95.0)) else ret_30d_a,
-        "forca_rel_ibov_30d": None if (split_suspeito or (yf_info.get("dist_max_52s_pct") is not None and float(yf_info["dist_max_52s_pct"]) <= -95.0)) else forca_rel_ibov_30d,
-        "ifr_14": None if (split_suspeito or (yf_info.get("dist_max_52s_pct") is not None and float(yf_info["dist_max_52s_pct"]) <= -95.0)) else yf_info.get("ifr_14"),
-        "mm20": None if (split_suspeito or (yf_info.get("dist_max_52s_pct") is not None and float(yf_info["dist_max_52s_pct"]) <= -95.0)) else yf_info.get("mm20"),
-        "mm50": None if (split_suspeito or (yf_info.get("dist_max_52s_pct") is not None and float(yf_info["dist_max_52s_pct"]) <= -95.0)) else yf_info.get("mm50"),
-        "mm200": None if (split_suspeito or (yf_info.get("dist_max_52s_pct") is not None and float(yf_info["dist_max_52s_pct"]) <= -95.0)) else yf_info.get("mm200"),
-        "mm20_incl_pos": None if (split_suspeito or (yf_info.get("dist_max_52s_pct") is not None and float(yf_info["dist_max_52s_pct"]) <= -95.0)) else yf_info.get("mm20_incl_pos"),
-        "dist_mm20_pct": None if (split_suspeito or (yf_info.get("dist_max_52s_pct") is not None and float(yf_info["dist_max_52s_pct"]) <= -95.0)) else yf_info.get("dist_mm20_pct"),
-        "dist_mm50_pct": None if (split_suspeito or (yf_info.get("dist_max_52s_pct") is not None and float(yf_info["dist_max_52s_pct"]) <= -95.0)) else yf_info.get("dist_mm50_pct"),
-        "dist_mm200_pct": None if (split_suspeito or (yf_info.get("dist_max_52s_pct") is not None and float(yf_info["dist_max_52s_pct"]) <= -95.0)) else yf_info.get("dist_mm200_pct"),
-        "dist_max_52s_pct": None if (split_suspeito or (yf_info.get("dist_max_52s_pct") is not None and float(yf_info["dist_max_52s_pct"]) <= -95.0)) else yf_info.get("dist_max_52s_pct"),
-        "dist_max_52s_adj_pct": None if (split_suspeito or (yf_info.get("dist_max_52s_pct") is not None and float(yf_info["dist_max_52s_pct"]) <= -95.0)) else yf_info.get("dist_max_52s_adj_pct"),
-        "atr_pct": None if (split_suspeito or (yf_info.get("dist_max_52s_pct") is not None and float(yf_info["dist_max_52s_pct"]) <= -95.0)) else yf_info.get("atr_pct"),
+        "var_dia_i10": _var_i10_valida(i10_raw_info.get("var_dia_i10"), yf_info.get("var_dia_pct")),
+        "cotacao_i10": i10_raw_info.get("cotacao_i10"),
+        "ret_5d_pct": None if _hist_corrompido_yf else yf_info.get("ret_5d_pct"),
+        "ret_30d_pct": None if _hist_corrompido_yf else ret_30d_a,
+        "forca_rel_ibov_30d": None if _hist_corrompido_yf else forca_rel_ibov_30d,
+        "ifr_14": None if split_suspeito else yf_info.get("ifr_14"),
+        "mm20": None if _hist_corrompido_yf else yf_info.get("mm20"),
+        "mm50": None if _hist_corrompido_yf else yf_info.get("mm50"),
+        "mm200": None if _hist_corrompido_yf else yf_info.get("mm200"),
+        "mm20_incl_pos": None if _hist_corrompido_yf else yf_info.get("mm20_incl_pos"),
+        "dist_mm20_pct": None if _hist_corrompido_yf else yf_info.get("dist_mm20_pct"),
+        "dist_mm50_pct": None if _hist_corrompido_yf else yf_info.get("dist_mm50_pct"),
+        "dist_mm200_pct": None if _hist_corrompido_yf else yf_info.get("dist_mm200_pct"),
+        "dist_max_52s_pct": None if _hist_corrompido_yf else yf_info.get("dist_max_52s_pct"),
+        "dist_max_52s_adj_pct": None if _hist_corrompido_yf else yf_info.get("dist_max_52s_adj_pct"),
+        "atr_pct": None if _hist_corrompido_yf else yf_info.get("atr_pct"),
         "roe_divergente_fontes": roe_divergente_fontes,
         "roe_fontes_corrigido": roe_fontes_corrigido,
         "pl_residual": pl_residual,
         "bazin_pico": bazin_pico,
         "ebit_com_equivalencia": ebit_com_equivalencia,
-        "razao_volume": None if (split_suspeito or (yf_info.get("dist_max_52s_pct") is not None and float(yf_info["dist_max_52s_pct"]) <= -95.0)) else yf_info.get("razao_volume"),
+        "razao_volume": None if _hist_corrompido_yf else yf_info.get("razao_volume"),
         "anos_divs_consec": yf_info.get("anos_divs_consec", 0),
         "meses_dividendos": yf_info.get("meses_dividendos", []),
         "news_score": news_info.get("news_score", 0.0),
@@ -2740,14 +2775,15 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
         "cot_fund": a.get("cotacao"),
         "cot_yf": yf_info.get("cotacao_yf"),
         "roe_fund": a.get("roe"),
-        "roe_i10": roe_i10,
+        "roe_i10": i10_raw_info.get("roe_i10"),
         "roe_yf": yf_info.get("roe_yf"),
         "pl_fund": a.get("pl"),
         "dy_fund": dy_fund,
-        "dy_i10": dy_i10,
+        "dy_i10": i10_raw_info.get("dy_i10"),
         "dpa_12m_yf": yf_info.get("dpa_12m_yf"),
-        "fonte_yf": "completo" if dados_yf.get(t) else ("leve" if dados_yf_leve.get(t) else "ausente"),
-        "tem_i10": bool(i10_info),
+        "fonte_yf": _fonte_yf_lbl,
+        "tem_i10": bool(i10_raw_info),
+        "i10_usado_score": bool(i10_info),
         "tem_news": t in dados_news,
     }
     dy_div_fy_sem_i10 = bool(
@@ -2769,9 +2805,11 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
         if res_score["score_lp"] > lp_anc_hold:
             res_score["score_lp"] = lp_anc_hold
             cp_ref_h = float(res_score["score_cp"]) if res_score["score_cp"] is not None else (lp_anc_hold * 0.85)
-            res_score["score_geral"] = round(min(res_score["score_geral"], (0.80 * lp_anc_hold) + (0.20 * cp_ref_h)), 2)
+            gap_h = max(0.0, lp_anc_hold - cp_ref_h)
+            pen_h = min(14.0, (gap_h - 20.0) * 0.30) if gap_h > 20.0 else 0.0
+            geral_anc_h = max(0.0, (0.72 * lp_anc_hold) + (0.28 * cp_ref_h) - pen_h)
+            res_score["score_geral"] = round(min(res_score["score_geral"], geral_anc_h), 2)
             res_score["motivos"].append(f"Score LP ancorado na controlada {ctrl_tk_h} (LP {fmt_num(ctrl_lp_v, 1)}) com ajuste estrutural de holding")
-            # Reavalia o veredito com o score ancorado para evitar inconsistência com a controlada
             if res_score["score_geral"] < 60.0 or res_score["score_lp"] < 60.0:
                 if res_score["veredito"].startswith("🔵 Bom"):
                     res_score["veredito"] = "🟡 Regular (Aguardar Melhor Ponto)"

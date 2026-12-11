@@ -1836,10 +1836,12 @@ def _extrair_tema_cluster_noticia(t_norm: str) -> tuple[str | None, str]:
         "fitch", "moodys", "sp",
     )
     banco_hit = next((b for b in bancos if re.search(rf"\b{b}\b", t_cl)), "")
+    if re.search(r"\b(?:recuperacao judicial|pedido de falencia|falencia|protecao contra credores|suspensao de cobrancas|reestruturacao de divida|acordo com credores|recuperacao extrajudicial)\b", t_cl):
+        return "RJ_CREDORES", ""
     if re.search(r"\b(?:grupamento|desdobramento|inplit|split|10\s*para\s*1|1\s*para\s*10)\b", t_cl):
         return "CORP_SOCIETARIO", "grupamento"
     if banco_hit and re.search(
-        r"\b(?:rebaix\w*|downgrade|upgrade|preco\s*alvo|alvo|recomend\w*|eleva\w*|corta\w*|reduz\w*|"
+        r"\b(?:rebaix\w*|downgrade|upgrade|preco\s*alvo|alvo|recomend\w*|eleva\w*|corta\w*|reduz\w*|cautela|"
         r"carteira|preferidas|favoritas|top\s*pick|alerta|compra|neutra|venda|rating|grau de investimento|investment grade|visao)\b",
         t_cl,
     ):
@@ -1863,6 +1865,8 @@ def _extrair_tema_cluster_noticia(t_norm: str) -> tuple[str | None, str]:
         return "JUDICIAL", ""
     if re.search(r"\b(?:leilao|aquisicao|adquire|fusao|contrato|venda\s+d[aeo]|vende\s+fatia|controle)\b", t_cl):
         return "CORPORATIVO", ""
+    if re.search(r"\b(?:ibovespa|ibov)\b|\b(?:sobe|subiu|sobem|cai|caiu|caem|recua|recuou|tomba|desaba|dispara)\b.*?\b(?:hoje|na b3|no pregao)\b", t_cl):
+        return "PREGAO_DIA", ""
     return None, ""
 
 
@@ -1972,25 +1976,26 @@ def analisar_sentimento_noticias(itens: list[dict], agora_ts: float | None = Non
 
         impacto = abs(pts) * peso_tempo
         if abs(pts) > 0.0:
-            tema_can, banco_can = _extrair_tema_cluster_noticia(t_norm)
+            t_ev_norm = _norm_txt(_extrair_trecho_empresa_noticia(titulo, rz_set, al_set))
+            tema_can, banco_can = _extrair_tema_cluster_noticia(t_ev_norm)
             toks_ev = {
-                w for w in re.findall(r"[a-z]{4,}|[1-4]t2\d", t_norm)
+                w for w in re.findall(r"[a-z]{4,}|[1-4]t2\d", t_ev_norm)
                 if w not in _stop_ev and not re.match(r"^[a-z]{4}\d", w)
             }
-            nums_ev = {n for n in re.findall(r"\d+(?:[.,]\d+)?%?", t_norm) if len(n) >= 3 or "%" in n}
+            nums_ev = {n for n in re.findall(r"\d+(?:[.,]\d+)?%?", t_ev_norm) if len(n) >= 3 or "%" in n}
             mesmo_ev = False
             for ev in eventos_vistos:
                 if (pts > 0) != (ev["med_pts"] > 0):
                     continue
                 if tema_can and ev["tema"] == tema_can:
                     jan_lim = (
-                        1814400.0 if tema_can in ("BALANCO", "CORP_SOCIETARIO", "RATING_BANCO", "PROVENTOS")
-                        else 1209600.0
+                        1814400.0 if tema_can in ("BALANCO", "CORP_SOCIETARIO", "RJ_CREDORES")
+                        else (259200.0 if tema_can == "PREGAO_DIA" else 864000.0)
                     )
                     sub_ok = (not banco_can) or (not ev["banco"]) or (banco_can == ev["banco"]) or (banco_can[:2] == ev["banco"][:2] and tema_can == "BALANCO")
                     if abs(ts - ev["ts"]) <= jan_lim and sub_ok:
                         mesmo_ev = True
-                if not mesmo_ev and abs(ts - ev["ts"]) <= 1209600.0:
+                if not mesmo_ev and abs(ts - ev["ts"]) <= 864000.0:
                     uniao_t = len(toks_ev | ev["toks"])
                     jacc_t = (len(toks_ev & ev["toks"]) / uniao_t) if uniao_t > 0 else 0.0
                     if len(toks_ev & ev["toks"]) >= 2 or jacc_t >= 0.28 or bool(nums_ev & ev["nums"]):
@@ -2049,10 +2054,10 @@ def analisar_sentimento_noticias(itens: list[dict], agora_ts: float | None = Non
     contribs_news = []
     for ev in eventos_vistos:
         pts_ev_list = sorted(ev.get("pts_list", [ev["med_pts"]]), key=abs, reverse=True)
-        # Maior impacto do evento entra integral; repetições do mesmo evento têm decaimento de 0.15 no 2º e 0 no restante
+        # 1ª manchete do cluster = 100%; 2ª = 25%; 3ª+ = 0%
         impacto_acum_ev = pts_ev_list[0]
         if len(pts_ev_list) >= 2:
-            impacto_acum_ev += pts_ev_list[1] * 0.15
+            impacto_acum_ev += pts_ev_list[1] * 0.25
         fator_t_ev = 2.0 if ev["ts"] >= limite_7d else 1.0
         contribs_news.append(impacto_acum_ev * fator_t_ev * ev["ft"] * ev.get("pf", 1.0))
 
@@ -2195,7 +2200,9 @@ def _selecionar_noticias(itens: list[dict], limite: int, agora_ts: float | None 
         tema_x, banco_x = _extrair_tema_cluster_noticia(_norm_txt(str(x.get("titulo") or "")))
         if tema_x and abs(float(x.get("sentimento_pts") or 0.0)) > 0.0:
             pol_x = 1 if float(x.get("sentimento_pts") or 0.0) > 0 else -1
-            ck = (tema_x, banco_x, pol_x, int(ts_x // (7 * 86400)))
+            sub_ck = (banco_x[:2] if tema_x == "BALANCO" else banco_x)
+            jan_ck = (3 * 86400) if tema_x == "PREGAO_DIA" else (10 * 86400)
+            ck = (tema_x, sub_ck, pol_x, int(ts_x // jan_ck))
             if cont_cluster.get(ck, 0) >= 1:
                 continue
             cont_cluster[ck] = cont_cluster.get(ck, 0) + 1

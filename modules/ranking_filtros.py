@@ -169,9 +169,11 @@ def deduplicar_por_empresa(itens: list[dict], mapa_tk_cnpj: dict[str, str]) -> l
 
         def _chave_cls(x: dict) -> tuple:
             liq_v = float(x.get("liq_2m") or 0.0)
+            rk_v = 1 if x.get("_rankeado") else 0
             sc_v = float(x.get("_ord_score_geral", x.get("score_geral") or 0.0))
             return (
                 1 if liq_v >= 500_000.0 else 0,
+                rk_v,
                 sc_v + min(6.0, math.log10(max(1.0, liq_v)) * 0.6),
                 liq_v,
             )

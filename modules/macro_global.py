@@ -419,27 +419,95 @@ def _parse_num_m(txt) -> float | None:
         return None
 
 
+_IMF_SEM = threading.Semaphore(3)
+_WIKI_HEADERS = {
+    "User-Agent": "PainelValuationB3/2.0 (https://github.com/tsiqueirasst/painel-acoes-b3) python-requests",
+    "Accept": "application/json",
+}
+_WEB_HEADERS = {
+    "User-Agent": HEADERS["User-Agent"],
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+    "Accept-Language": "en-US,en;q=0.9",
+    "Referer": "https://www.google.com/",
+}
+
+
+def _wiki_parse_soup(page_title: str) -> BeautifulSoup | None:
+    sess = _get_http_session()
+    try:
+        u = f"https://en.wikipedia.org/w/api.php?action=parse&page={page_title}&prop=text&format=json"
+        r = sess.get(u, timeout=18, headers=_WIKI_HEADERS)
+        if r.status_code == 200:
+            html_txt = (((r.json() or {}).get("parse") or {}).get("text") or {}).get("*")
+            if html_txt:
+                return BeautifulSoup(html_txt, "lxml")
+    except Exception:
+        pass
+    try:
+        r2 = sess.get(f"https://en.wikipedia.org/wiki/{page_title}", timeout=16, headers=_WIKI_HEADERS)
+        if r2.status_code == 200:
+            return BeautifulSoup(r2.text, "lxml")
+    except Exception:
+        pass
+    return None
+
+
 def _fetch_imf_indicador(codigo: str) -> dict[str, tuple[float, int]]:
     out: dict[str, tuple[float, int]] = {}
-    url = f"https://www.imf.org/external/datamapper/api/v1/{codigo}"
+    url = f"https://www.imf.org/external/datamapper/api/v1/{codigo}?periods=2022,2023,2024,2025,2026"
+    anos_busca = [ANO_ALVO_MACRO] + list(range(ANO_ALVO_MACRO - 1, 2018, -1))
+    sess = _get_http_session()
+    for tent in range(2):
+        try:
+            with _IMF_SEM:
+                r = sess.get(url, timeout=24, headers={"User-Agent": HEADERS["User-Agent"], "Accept": "application/json"})
+            if r.status_code == 200:
+                vals = ((r.json() or {}).get("values") or {}).get(codigo) or {}
+                for iso3, serie in vals.items():
+                    if not isinstance(serie, dict) or len(str(iso3)) != 3:
+                        continue
+                    for yr in anos_busca:
+                        v = serie.get(str(yr))
+                        if v is not None:
+                            fv = _parse_num_m(v)
+                            if fv is not None:
+                                out[str(iso3).upper()] = (fv, yr)
+                                break
+                if out:
+                    return out
+        except Exception:
+            pass
+        if tent == 0:
+            time.sleep(0.6)
+
+    # Fallback via DBnomics IMF/WEO:latest (1 request, sem bloqueio Akamai)
     try:
-        sess = _get_http_session()
-        r = sess.get(url, timeout=18)
-        if r.status_code != 200:
-            return out
-        js = r.json()
-        vals = (js.get("values") or {}).get(codigo) or {}
-        anos_busca = [ANO_ALVO_MACRO] + list(range(ANO_ALVO_MACRO - 1, 2018, -1))
-        for iso3, serie in vals.items():
-            if not isinstance(serie, dict) or len(str(iso3)) != 3:
-                continue
-            for yr in anos_busca:
-                v = serie.get(str(yr))
-                if v is not None:
-                    fv = _parse_num_m(v)
-                    if fv is not None:
-                        out[str(iso3).upper()] = (fv, yr)
-                        break
+        u_db = (
+            f"https://api.db.nomics.world/v22/series/IMF/WEO:latest"
+            f"?dimensions=%7B%22weo-subject%22%3A%5B%22{codigo}%22%5D%7D&observations=1&limit=300"
+        )
+        r_db = sess.get(u_db, timeout=24, headers={"Accept": "application/json"})
+        if r_db.status_code == 200:
+            docs = ((r_db.json() or {}).get("series") or {}).get("docs") or []
+            for doc in docs:
+                dims = doc.get("dimensions") or {}
+                iso3 = str(dims.get("weo-country") or str(doc.get("series_code") or "").split(".")[0]).upper()
+                if len(iso3) != 3 or iso3 not in PAISES_BASE:
+                    continue
+                pers = doc.get("period") or []
+                vals_d = doc.get("value") or []
+                p_map = {}
+                for p_s, v_s in zip(pers, vals_d):
+                    try:
+                        p_map[int(str(p_s)[:4])] = v_s
+                    except Exception:
+                        continue
+                for yr in anos_busca:
+                    if yr in p_map:
+                        fv = _parse_num_m(p_map[yr])
+                        if fv is not None:
+                            out[iso3] = (fv, yr)
+                            break
     except Exception:
         pass
     return out
@@ -487,13 +555,8 @@ def _fetch_juros_bc() -> dict[str, tuple[float, int, bool, str]]:
 
     # 1) Wikipedia Central Bank Interest Rates (cobertura ampla ~100 BCs)
     try:
-        r = sess.get(
-            "https://en.wikipedia.org/wiki/List_of_sovereign_states_by_central_bank_interest_rates",
-            timeout=16,
-            headers=HEADERS,
-        )
-        if r.status_code == 200:
-            soup = BeautifulSoup(r.text, "lxml")
+        soup = _wiki_parse_soup("List_of_sovereign_states_by_central_bank_interest_rates")
+        if soup is not None:
             for tbl in soup.find_all("table", class_="wikitable"):
                 rows = tbl.find_all("tr")
                 if not rows:
@@ -595,10 +658,10 @@ def _fetch_ratings_soberanos() -> dict[str, dict[str, str]]:
     """Retorna {iso3: {'sp': ..., 'moodys': ..., 'fitch': ...}}."""
     out: dict[str, dict[str, str]] = {}
     sess = _get_http_session()
+    re_rt = re.compile(r"\b(AAA|AA[+-]?|A[+-]?|BBB[+-]?|BB[+-]?|B[+-]?|CCC[+-]?|CC|C|SD|RD|DDD|DD|D|Aaa|Aa[123]|A[123]|Baa[123]|Ba[123]|B[123]|Caa[123]|Ca)\b")
     try:
-        r = sess.get("https://en.wikipedia.org/wiki/List_of_countries_by_credit_rating", timeout=16, headers=HEADERS)
-        if r.status_code == 200:
-            soup = BeautifulSoup(r.text, "lxml")
+        soup = _wiki_parse_soup("List_of_countries_by_credit_rating")
+        if soup is not None:
             for tbl in soup.find_all("table", class_="wikitable"):
                 rows = tbl.find_all("tr")
                 if len(rows) < 5:
@@ -630,17 +693,22 @@ def _fetch_ratings_soberanos() -> dict[str, dict[str, str]]:
                     if not iso3:
                         continue
                     rt_raw = re.sub(r"\[.*?\]", "", tds[1].get_text(" ", strip=True)).strip()
-                    m_rt = re.search(r"\b(AAA|AA[+-]?|A[+-]?|BBB[+-]?|BB[+-]?|B[+-]?|CCC[+-]?|CC|C|SD|RD|DDD|DD|D|Aaa|Aa[123]|A[123]|Baa[123]|Ba[123]|B[123]|Caa[123]|Ca)\b", rt_raw)
+                    m_rt = re_rt.search(rt_raw)
                     if m_rt:
                         out.setdefault(iso3, {})[agencia] = m_rt.group(1)
     except Exception:
         pass
 
-    # Fallback / complemento via WorldGovernmentBonds
+    # Complemento via CountryEconomy e WorldGovernmentBonds
     if len(out) < 70:
-        try:
-            r_w = sess.get("https://www.worldgovernmentbonds.com/world-credit-ratings/", timeout=15, headers=HEADERS)
-            if r_w.status_code == 200:
+        for url_r, idxs in (
+            ("https://countryeconomy.com/ratings", (1, 2, 3)),
+            ("https://www.worldgovernmentbonds.com/world-credit-ratings/", (1, 2, 3)),
+        ):
+            try:
+                r_w = sess.get(url_r, timeout=16, headers=_WEB_HEADERS)
+                if r_w.status_code != 200:
+                    continue
                 soup_w = BeautifulSoup(r_w.text, "lxml")
                 for tr in soup_w.find_all("tr"):
                     tds = tr.find_all("td")
@@ -650,13 +718,15 @@ def _fetch_ratings_soberanos() -> dict[str, dict[str, str]]:
                     if not iso3:
                         continue
                     reg = out.setdefault(iso3, {})
-                    for idx_c, ag in ((1, "sp"), (2, "moodys"), (3, "fitch")):
+                    for idx_c, ag in zip(idxs, ("sp", "moodys", "fitch")):
                         if ag not in reg:
-                            txt = tds[idx_c].get_text(" ", strip=True)
-                            if txt and txt not in {"-", "—", "N/A"}:
-                                reg[ag] = txt.split()[0]
-        except Exception:
-            pass
+                            m_c = re_rt.search(tds[idx_c].get_text(" ", strip=True))
+                            if m_c:
+                                reg[ag] = m_c.group(1)
+                if len(out) >= 70:
+                    break
+            except Exception:
+                continue
     return out
 
 
@@ -665,7 +735,7 @@ def _fetch_cds_5y() -> dict[str, float]:
     out: dict[str, float] = {}
     sess = _get_http_session()
     try:
-        r = sess.get("https://www.worldgovernmentbonds.com/sovereign-cds/", timeout=16, headers=HEADERS)
+        r = sess.get("https://www.worldgovernmentbonds.com/sovereign-cds/", timeout=18, headers=_WEB_HEADERS)
         if r.status_code == 200:
             soup = BeautifulSoup(r.text, "lxml")
             for tr in soup.find_all("tr"):
@@ -675,7 +745,8 @@ def _fetch_cds_5y() -> dict[str, float]:
                 iso3 = resolver_iso3_pais(tds[0].get_text(" ", strip=True))
                 if not iso3:
                     continue
-                for td in tds[1:4]:
+                # Coluna 1 = S&P rating, Coluna 2 = 5Y CDS (bps)
+                for td in tds[2:4]:
                     val = _parse_num_m(td.get_text(" ", strip=True))
                     if val is not None and 1.0 <= val <= 50000.0:
                         out[iso3] = val
@@ -915,7 +986,7 @@ def _mk_cell(txt: str, sort_val, tip: str, ano: int | None = None, cls: str = ""
     }
 
 
-def carregar_macro_global(forcar: bool = False) -> dict:
+def carregar_macro_global(forcar: bool = False, on_step=None) -> dict:
     if not forcar:
         cached = obter_macro_global_cache()
         if cached is not None:
@@ -950,24 +1021,44 @@ def carregar_macro_global(forcar: bool = False) -> dict:
     }
     res_map: dict[str, dict] = {}
     moedas_todas = [t[3] for t in PAISES_BASE.values()]
+    etapas_prog = {
+        "FMI": [0, len(tarefas_imf)],
+        "Banco Mundial": [0, len(tarefas_wb)],
+        "BCs/Ratings/CDS": [0, 3],
+        "Câmbio": [0, 1],
+    }
+    total_tarefas = len(tarefas_imf) + len(tarefas_wb) + 4
+    feitos = 0
+    if on_step:
+        try:
+            on_step(0, total_tarefas, etapas_prog)
+        except Exception:
+            pass
 
-    with ThreadPoolExecutor(max_workers=16) as ex:
+    with ThreadPoolExecutor(max_workers=14) as ex:
         futs = {}
         for k_i, cod_i in tarefas_imf.items():
-            futs[ex.submit(_fetch_imf_indicador, cod_i)] = k_i
+            futs[ex.submit(_fetch_imf_indicador, cod_i)] = (k_i, "FMI")
         for k_w, cod_w in tarefas_wb.items():
-            futs[ex.submit(_fetch_wb_indicador, cod_w)] = k_w
-        futs[ex.submit(_fetch_juros_bc)] = "juros_bc"
-        futs[ex.submit(_fetch_ratings_soberanos)] = "ratings"
-        futs[ex.submit(_fetch_cds_5y)] = "cds_5y"
-        futs[ex.submit(_fetch_cambio_ytd_moedas, moedas_todas)] = "cambio_ytd"
+            futs[ex.submit(_fetch_wb_indicador, cod_w)] = (k_w, "Banco Mundial")
+        futs[ex.submit(_fetch_juros_bc)] = ("juros_bc", "BCs/Ratings/CDS")
+        futs[ex.submit(_fetch_ratings_soberanos)] = ("ratings", "BCs/Ratings/CDS")
+        futs[ex.submit(_fetch_cds_5y)] = ("cds_5y", "BCs/Ratings/CDS")
+        futs[ex.submit(_fetch_cambio_ytd_moedas, moedas_todas)] = ("cambio_ytd", "Câmbio")
 
         for fut in as_completed(futs):
-            chave = futs[fut]
+            chave, grp_et = futs[fut]
             try:
                 res_map[chave] = fut.result()
             except Exception:
                 res_map[chave] = {}
+            feitos += 1
+            etapas_prog[grp_et][0] += 1
+            if on_step:
+                try:
+                    on_step(feitos, total_tarefas, etapas_prog)
+                except Exception:
+                    pass
 
     juros_map = res_map.get("juros_bc") or {}
     ratings_map = res_map.get("ratings") or {}

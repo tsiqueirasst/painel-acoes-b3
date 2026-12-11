@@ -1432,11 +1432,40 @@ COLUNAS_IA_EDITAVEIS = (
 )
 
 
+def listar_modelos_gemini(api_key: str) -> list[dict[str, str]]:
+    """Consulta a API do Google e retorna todos os modelos disponíveis para a chave."""
+    if not api_key:
+        return []
+    sess = _get_http_session()
+    hdrs = {"Content-Type": "application/json", "x-goog-api-key": api_key.strip()}
+    out: list[dict[str, str]] = []
+    try:
+        r = sess.get("https://generativelanguage.googleapis.com/v1beta/models", headers=hdrs, timeout=10)
+        if r.status_code == 200:
+            mods = (r.json() or {}).get("models") or []
+            for m in mods:
+                metodos = m.get("supportedGenerationMethods") or []
+                if "generateContent" not in metodos:
+                    continue
+                m_id = str(m.get("name") or "").replace("models/", "").strip()
+                if not m_id:
+                    continue
+                disp_nome = str(m.get("displayName") or m_id).strip()
+                out.append({"id": m_id, "nome": f"{disp_nome} ({m_id})"})
+    except Exception:
+        pass
+    if not out:
+        for fb_id in ("gemini-4-hydrogen", "gemini-3.8-flash", "gemini-2.5-flash", "gemini-1.5-flash", "gemini-1.5-pro"):
+            out.append({"id": fb_id, "nome": fb_id})
+    return out
+
+
 def _chamar_gemini_macro(
     api_key: str,
     lote_paises: list[dict],
     somente_vazios: bool,
     cols_alvo: set[str] | None = None,
+    modelo_alvo: str | None = None,
 ) -> tuple[list[dict], str | None]:
     sess = _get_http_session()
     ano_cur = ANO_ALVO_MACRO
@@ -1489,34 +1518,37 @@ def _chamar_gemini_macro(
     }
     hdrs = {"Content-Type": "application/json", "x-goog-api-key": api_key.strip()}
     ultimo_erro = None
-    modelos_candidatos = [
-        "gemini-4-hydrogen",
-        "gemini-3.8-flash",
-        "gemini-2.5-flash",
-        "gemini-1.5-flash",
-        "gemini-flash-latest",
-    ]
-    # Tenta descobrir os modelos habilitados para esta chave na API (com prioridade ao Hydrogen)
-    try:
-        r_list = sess.get("https://generativelanguage.googleapis.com/v1beta/models", headers=hdrs, timeout=8)
-        if r_list.status_code == 200:
-            mods = (r_list.json() or {}).get("models") or []
-            mods_compat = [
-                m["name"].replace("models/", "")
-                for m in mods
-                if ("hydrogen" in str(m.get("name") or "").lower() or "flash" in str(m.get("name") or "").lower())
-                and "generateContent" in (m.get("supportedGenerationMethods") or [])
-            ]
-            if mods_compat:
-                modelos_candidatos = sorted(
-                    list(dict.fromkeys(mods_compat + modelos_candidatos)),
-                    key=lambda x: (
-                        0 if "hydrogen" in x.lower()
-                        else (1 if "3.8" in x else (2 if "2.5" in x else (3 if "1.5" in x else 4)))
-                    ),
-                )
-    except Exception:
-        pass
+    if modelo_alvo and modelo_alvo.strip() and modelo_alvo != "Automático (Melhor disponível)":
+        modelos_candidatos = [modelo_alvo.strip()]
+    else:
+        modelos_candidatos = [
+            "gemini-4-hydrogen",
+            "gemini-3.8-flash",
+            "gemini-2.5-flash",
+            "gemini-1.5-flash",
+            "gemini-flash-latest",
+        ]
+        # Tenta descobrir os modelos habilitados para esta chave na API (com prioridade ao Hydrogen)
+        try:
+            r_list = sess.get("https://generativelanguage.googleapis.com/v1beta/models", headers=hdrs, timeout=8)
+            if r_list.status_code == 200:
+                mods = (r_list.json() or {}).get("models") or []
+                mods_compat = [
+                    m["name"].replace("models/", "")
+                    for m in mods
+                    if ("hydrogen" in str(m.get("name") or "").lower() or "flash" in str(m.get("name") or "").lower())
+                    and "generateContent" in (m.get("supportedGenerationMethods") or [])
+                ]
+                if mods_compat:
+                    modelos_candidatos = sorted(
+                        list(dict.fromkeys(mods_compat + modelos_candidatos)),
+                        key=lambda x: (
+                            0 if "hydrogen" in x.lower()
+                            else (1 if "3.8" in x else (2 if "2.5" in x else (3 if "1.5" in x else 4)))
+                        ),
+                    )
+        except Exception:
+            pass
 
     for modelo in modelos_candidatos:
         try:
@@ -1553,6 +1585,7 @@ def completar_macro_global_com_ia(
     isos_alvo: list[str],
     somente_vazios: bool = True,
     cols_alvo: list[str] | None = None,
+    modelo_alvo: str | None = None,
     on_step=None,
 ) -> tuple[dict, dict]:
     """Enriquece as linhas alvo via Gemini + Google Search e atualiza cache."""
@@ -1570,7 +1603,7 @@ def completar_macro_global_com_ia(
                 on_step(idx_l, len(lotes), [x["nome_pt"] for x in lote])
             except Exception:
                 pass
-        regs, err = _chamar_gemini_macro(api_key, lote, somente_vazios, cols_alvo=cols_set)
+        regs, err = _chamar_gemini_macro(api_key, lote, somente_vazios, cols_alvo=cols_set, modelo_alvo=modelo_alvo)
         if err:
             stats["erros"].append(err)
             continue

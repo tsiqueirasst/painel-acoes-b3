@@ -48,23 +48,33 @@ from modules.ranking_filtros import (
     _PROPERTIES_SHOPPINGS_RAIZ,
     _FINANCEIRO_ASSET_LIGHT_RAIZ,
     _HOLDINGS_PURAS_CTRL,
-    mapear_trilha,
-    _interp,
-    _concava,
-    _teto_suave,
-    deduplicar_por_empresa,
-    sort_resultados,
-    _score_ordem,
-    _reconciliar_roe,
-    _escolher_cotacao,
+    mapear_trilha as _mapear_trilha_mod,
+    _interp as _interp_mod,
+    _concava as _concava_mod,
+    _teto_suave as _teto_suave_mod,
+    deduplicar_por_empresa as _dedup_emp_mod,
+    sort_resultados as _sort_res_mod,
+    _score_ordem as _score_ordem_mod,
+    _reconciliar_roe as _reconciliar_roe_mod,
+    _escolher_cotacao as _escolher_cotacao_mod,
     montar_indice_melhor_div_empresa,
     ordenar_e_rankear_resultados,
     preparar_resultados_tab,
     filtrar_e_ordenar_exibicao_tab,
     preparar_lista_ranking,
-    calcular_score,
+    calcular_score as _calcular_score_mod,
     montar_item_completo as _montar_item_completo_mod,
 )
+mapear_trilha = _mapear_trilha_mod
+_interp = _interp_mod
+_concava = _concava_mod
+_teto_suave = _teto_suave_mod
+deduplicar_por_empresa = _dedup_emp_mod
+sort_resultados = _sort_res_mod
+_score_ordem = _score_ordem_mod
+_reconciliar_roe = _reconciliar_roe_mod
+_escolher_cotacao = _escolher_cotacao_mod
+calcular_score = _calcular_score_mod
 from modules.responsividade import (
     CSS_RESPONSIVO,
     CSS_RESPONSIVO_IFRAME,
@@ -4381,31 +4391,31 @@ def _fetch_yf(ticker: str) -> tuple[str, dict]:
             if not fi_pc and meta_v8:
                 fi_pc = meta_v8.get("previousClose") or meta_v8.get("chartPreviousClose")
 
+            evento_serie_nao_ajustada = False
             if hist_1y is not None and not hist_1y.empty and "Close" in hist_1y.columns:
                 close_s = hist_1y["Close"].dropna()
                 if len(close_s) >= 2:
                     _r_pos_adj = (close_s / close_s.shift(1)).dropna()
-                    _mask_salto = (_r_pos_adj > 2.2) | (_r_pos_adj < 0.45)
+                    _mask_salto = (_r_pos_adj > 1.75) | (_r_pos_adj < 0.55)
                     if _mask_salto.any():
-                        # Tenta obter a série ajustada v8 do Yahoo
                         try:
                             _h_v8_rec, _, _m_v8_rec = _fetch_yf_chart_v8(ticker, "1y", "1d", include_divs=False)
                             if _h_v8_rec is not None and not _h_v8_rec.empty and "Close" in _h_v8_rec.columns:
                                 _c_v8 = _h_v8_rec["Close"].dropna()
                                 if len(_c_v8) >= 2:
                                     _r_v8 = (_c_v8 / _c_v8.shift(1)).dropna()
-                                    if not ((_r_v8 > 2.2) | (_r_v8 < 0.45)).any():
+                                    if not ((_r_v8 > 1.75) | (_r_v8 < 0.55)).any():
                                         close_s = _c_v8
                                         hist_1y = _h_v8_rec
                                         _mask_salto = pd.Series(False, index=_r_pos_adj.index)
                         except Exception:
                             pass
-                        # Se ainda persistir salto pontual em data antiga, preserva a série contínua pós-salto (para IFR14, MM20, MM50 e volume)
                         if _mask_salto.any():
+                            evento_serie_nao_ajustada = True
                             _idx_ult_salto = _mask_salto[_mask_salto].index[-1]
                             _pos_salto = close_s.index.get_loc(_idx_ult_salto)
                             _n_restante = len(close_s) - _pos_salto
-                            if _n_restante >= 25:
+                            if _n_restante >= 15:
                                 close_s = close_s.iloc[_pos_salto:].copy()
                             else:
                                 close_s = pd.Series(dtype=float)
@@ -4811,6 +4821,19 @@ def _fetch_yf(ticker: str) -> tuple[str, dict]:
                     anos_divs_consec += 1
                     yr_chk -= 1
 
+        if (
+            dist_max_52s_adj_pct is not None
+            and cot_yf and float(cot_yf) > 0.0
+            and dpa_12m and float(dpa_12m) > 0.0
+            and (float(dpa_12m) / float(cot_yf)) > 0.25
+            and dist_max_52s_adj_pct <= -25.0
+        ):
+            _dpa_ex_52 = max(0.0, float(dpa_12m) - float(dpa_med_6a or 0.0))
+            _max_52_raw_est = float(cot_yf) / (1.0 + float(dist_max_52s_adj_pct) / 100.0) if dist_max_52s_adj_pct > -99.0 else 0.0
+            if _dpa_ex_52 > 0.0 and _max_52_raw_est > 0.0 and abs((_max_52_raw_est - float(cot_yf)) - float(dpa_12m)) / _max_52_raw_est < 0.25:
+                dist_max_52s_adj_pct = max(dist_max_52s_adj_pct, min(0.0, (((float(cot_yf) + _dpa_ex_52) / _max_52_raw_est) - 1.0) * 100.0))
+                dist_max_52s_pct = dist_max_52s_adj_pct
+
         payout = info.get("payoutRatio")
         div_rate = info.get("dividendRate")
         if lpa and lpa > 0 and payout and 0 < payout <= 1.2:
@@ -4853,6 +4876,7 @@ def _fetch_yf(ticker: str) -> tuple[str, dict]:
             "dist_mm200_pct": float(dist_mm200_pct) if dist_mm200_pct is not None else None,
             "dist_max_52s_pct": float(dist_max_52s_pct) if dist_max_52s_pct is not None else None,
             "dist_max_52s_adj_pct": float(dist_max_52s_adj_pct) if dist_max_52s_adj_pct is not None else None,
+            "evento_serie_nao_ajustada": evento_serie_nao_ajustada,
             "razao_volume": float(razao_volume) if razao_volume is not None else None,
             "atr_pct": float(atr_pct) if atr_pct is not None else None,
         }
@@ -8705,6 +8729,7 @@ def badge_veredito_html(veredito: str) -> str:
         "🟢 Excelente": ("rgba(34,197,94,0.18)", "#22c55e", "rgba(34,197,94,0.45)", "🟢 Excelente"),
         "🔵 Bom (Desconto": ("rgba(59,130,246,0.18)", "#60a5fa", "rgba(59,130,246,0.45)", "🔵 Desc. Patr."),
         "🔵 Bom (Foco": ("rgba(59,130,246,0.18)", "#60a5fa", "rgba(59,130,246,0.45)", "🔵 Renda Passiva"),
+        "🔵 Bom (Aguardar": ("rgba(59,130,246,0.18)", "#60a5fa", "rgba(59,130,246,0.45)", "🔵 Gatilho Téc."),
         "🔵 Bom (Empresa": ("rgba(59,130,246,0.18)", "#60a5fa", "rgba(59,130,246,0.45)", "🔵 Alta Eficiência"),
         "🔵 Bom (Retorno": ("rgba(59,130,246,0.18)", "#60a5fa", "rgba(59,130,246,0.45)", "🔵 Ret. Equilibrado"),
         "🔵 Bom": ("rgba(59,130,246,0.18)", "#60a5fa", "rgba(59,130,246,0.45)", "🔵 Bom (LP)"),
@@ -12856,6 +12881,15 @@ def sort_resultados(lista: list[dict], chave: str, reverso: bool) -> list[dict]:
     nulos = [x for x in lista if x.get(chave) is None]
     validos.sort(key=lambda x: x.get(f"_ord_{chave}", x[chave]), reverse=reverso)
     return validos + nulos
+
+
+mapear_trilha = _mapear_trilha_mod
+_interp = _interp_mod
+_concava = _concava_mod
+_teto_suave = _teto_suave_mod
+deduplicar_por_empresa = _dedup_emp_mod
+sort_resultados = _sort_res_mod
+calcular_score = _calcular_score_mod
 
 
 
@@ -17623,6 +17657,11 @@ def _montar_item_completo_legado(a: dict) -> dict:
 
 def _score_ordem(x: dict, chave: str):
     return x.get(f"_ord_{chave}", x.get(chave))
+
+
+_reconciliar_roe = _reconciliar_roe_mod
+_escolher_cotacao = _escolher_cotacao_mod
+_score_ordem = _score_ordem_mod
 
 
 resultados = [montar_item_completo(a) for _, a in preliminares]

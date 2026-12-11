@@ -968,31 +968,31 @@ def _score_rating_soberano(reg: dict[str, str]) -> float | None:
 
 
 COLUNAS_MACRO: list[dict[str, str]] = [
-    {"k": "pais", "lbl": "País (Moeda)", "grp": "Base", "tp": "txt"},
-    {"k": "pib_total", "lbl": "PIB Total<br>(US$)", "grp": "Macro", "tp": "num"},
-    {"k": "pib_pc", "lbl": "PIB per Capita<br>(US$)", "grp": "Macro", "tp": "num"},
-    {"k": "regime", "lbl": "Regime Cambial /<br>Monetário", "grp": "Macro", "tp": "txt"},
-    {"k": "pib_2026", "lbl": "PIB 2026<br>(%)", "grp": "Macro", "tp": "num"},
-    {"k": "desemprego", "lbl": "Taxa de<br>Desemprego (%)", "grp": "Macro", "tp": "num"},
-    {"k": "informalidade", "lbl": "Taxa de<br>Informalidade (%)", "grp": "Macro", "tp": "num"},
-    {"k": "inflacao", "lbl": "Inflação<br>2026 (%)", "grp": "Macro", "tp": "num"},
-    {"k": "juros", "lbl": "Juros atuais<br>(% a.a.)", "grp": "Monetario", "tp": "num"},
-    {"k": "juro_real", "lbl": "Juro Real<br>(% a.a.)", "grp": "Monetario", "tp": "num"},
-    {"k": "primario", "lbl": "Primário<br>(% PIB)", "grp": "Fiscal", "tp": "num"},
-    {"k": "desp_juros", "lbl": "Despesa c/ Juros<br>(% PIB)", "grp": "Fiscal", "tp": "num"},
-    {"k": "nominal", "lbl": "Nominal<br>(% PIB)", "grp": "Fiscal", "tp": "num"},
-    {"k": "divida_pib", "lbl": "Dívida/PIB<br>(%)", "grp": "Fiscal", "tp": "num"},
-    {"k": "dif_rg", "lbl": "Diferencial<br>r - g", "grp": "Fiscal", "tp": "num"},
-    {"k": "div_int_ext", "lbl": "Dívida:<br>Int. / Ext.", "grp": "Divida", "tp": "num"},
-    {"k": "div_moeda_estr", "lbl": "Dívida Moeda<br>Estrangeira (%)", "grp": "Divida", "tp": "num"},
-    {"k": "prazo_venc", "lbl": "Prazo Médio /<br>Venc. 12m", "grp": "Divida", "tp": "num"},
-    {"k": "conta_corrente", "lbl": "Conta Corrente<br>(% PIB)", "grp": "Externo", "tp": "num"},
-    {"k": "cambio_ytd", "lbl": "Câmbio YTD<br>vs USD", "grp": "Externo", "tp": "num"},
-    {"k": "reservas_pib", "lbl": "Reservas/PIB<br>(%)", "grp": "Externo", "tp": "num"},
-    {"k": "reservas_imp", "lbl": "Reservas<br>(Meses Imp.)", "grp": "Externo", "tp": "num"},
-    {"k": "reservas_cp", "lbl": "Reservas / Dív.<br>Ext. Curto Prazo", "grp": "Externo", "tp": "num"},
-    {"k": "rating", "lbl": "Rating Soberano<br>(S&P / Moody's / Fitch)", "grp": "Risco", "tp": "num"},
-    {"k": "cds_5y", "lbl": "CDS 5 anos (bps)<br>/ Spread EMBI", "grp": "Risco", "tp": "num"},
+    {"k": "pais", "lbl": "País (Moeda)", "grp": "Base", "tp": "txt", "desc": "Nome do país e código da moeda oficial. Importante para identificar a jurisdição e o risco cambial associado."},
+    {"k": "pib_total", "lbl": "PIB Total<br>(US$)", "grp": "Macro", "tp": "num", "desc": "Produto Interno Bruto nominal em dólares. Mede o tamanho absoluto da economia e seu peso no comércio e fluxos de capital globais."},
+    {"k": "pib_pc", "lbl": "PIB per Capita<br>(US$)", "grp": "Macro", "tp": "num", "desc": "PIB dividido pela população. Indica o nível médio de renda, produtividade e capacidade tributária do país."},
+    {"k": "regime", "lbl": "Regime Cambial /<br>Monetário", "grp": "Macro", "tp": "txt", "desc": "Como o país conduz moeda e juros (flutuante com metas de inflação, câmbio fixo/peg ou dolarizado). Define o grau de autonomia monetária e vulnerabilidade a choques externos."},
+    {"k": "pib_2026", "lbl": "PIB Atual<br>(%)", "grp": "Macro", "tp": "num", "desc": "Crescimento real anual do PIB (descontada a inflação). Mostra o dinamismo econômico e ajuda a sustentar arrecadação e reduzir a relação dívida/PIB."},
+    {"k": "desemprego", "lbl": "Taxa de<br>Desemprego (%)", "grp": "Macro", "tp": "num", "desc": "Percentual da força de trabalho desocupada. Sinaliza folga ou aperto no mercado de trabalho, pressão salarial e risco social/político."},
+    {"k": "informalidade", "lbl": "Taxa de<br>Informalidade (%)", "grp": "Macro", "tp": "num", "desc": "Parcela dos trabalhadores sem vínculo formal. Alta informalidade reduz a base de arrecadação de impostos e previdência e limita a produtividade."},
+    {"k": "inflacao", "lbl": "Inflação<br>Atual (%)", "grp": "Macro", "tp": "num", "desc": "Variação anual dos preços ao consumidor (CPI). Inflação alta corrói o poder de compra, exige juros maiores e pressiona o câmbio."},
+    {"k": "juros", "lbl": "Juros atuais<br>(% a.a.)", "grp": "Monetario", "tp": "num", "desc": "Taxa básica definida pelo Banco Central. É o principal instrumento para controlar a inflação e influencia diretamente o custo da dívida e o câmbio."},
+    {"k": "juro_real", "lbl": "Juro Real<br>(% a.a.)", "grp": "Monetario", "tp": "num", "desc": "Juro nominal descontada a inflação (fórmula de Fisher). Mede o verdadeiro aperto monetário, a atratividade para capital estrangeiro e o peso real sobre a dívida."},
+    {"k": "primario", "lbl": "Primário<br>(% PIB)", "grp": "Fiscal", "tp": "num", "desc": "Receitas menos despesas do governo antes do pagamento de juros da dívida. Mostra se as contas públicas geram superávit para amortizar ou conter o endividamento."},
+    {"k": "desp_juros", "lbl": "Despesa c/ Juros<br>(% PIB)", "grp": "Fiscal", "tp": "num", "desc": "Quanto do PIB é consumido apenas com juros da dívida pública. Quanto maior, menor o espaço no orçamento para investimentos e maior a bola de neve fiscal."},
+    {"k": "nominal", "lbl": "Nominal<br>(% PIB)", "grp": "Fiscal", "tp": "num", "desc": "Resultado fiscal total (Primário menos Juros). Indica a necessidade real de financiamento do governo e o ritmo de crescimento da dívida."},
+    {"k": "divida_pib", "lbl": "Dívida/PIB<br>(%)", "grp": "Fiscal", "tp": "num", "desc": "Dívida pública bruta em proporção do PIB. Principal termômetro de solvência soberana e capacidade de enfrentar crises sem crise fiscal."},
+    {"k": "dif_rg", "lbl": "Diferencial<br>r - g", "grp": "Fiscal", "tp": "num", "desc": "Diferença entre o custo real da dívida (r) e o crescimento real do PIB (g). Quando r > g (positivo), a dívida tende a crescer sozinha e exige superávit primário para estabilizar."},
+    {"k": "div_int_ext", "lbl": "Dívida:<br>Int. / Ext.", "grp": "Divida", "tp": "num", "desc": "Divisão da dívida pública entre credores internos e externos. Alta parcela externa expõe o país a fugas de capital e crises cambiais."},
+    {"k": "div_moeda_estr", "lbl": "Dívida Moeda<br>Estrangeira (%)", "grp": "Divida", "tp": "num", "desc": "Percentual da dívida atrelado a moedas fortes (ex.: USD/EUR). Se a moeda local desvalorizar, essa dívida salta automaticamente (descasamento cambial)."},
+    {"k": "prazo_venc", "lbl": "Prazo Médio /<br>Venc. 12m", "grp": "Divida", "tp": "num", "desc": "Prazo médio de vencimento (anos) e parcela que vence em até 12 meses. Prazos curtos e vencimentos altos aumentam o risco de rolagem em momentos de estresse."},
+    {"k": "conta_corrente", "lbl": "Conta Corrente<br>(% PIB)", "grp": "Externo", "tp": "num", "desc": "Saldo das transações externas (balança comercial + serviços + rendas). Déficits elevados tornam o país dependente de financiamento externo."},
+    {"k": "cambio_ytd", "lbl": "Câmbio YTD<br>vs USD", "grp": "Externo", "tp": "num", "desc": "Valorização (+) ou desvalorização (-) da moeda local frente ao dólar no ano corrente. Reflete confiança externa, diferencial de juros e termos de troca."},
+    {"k": "reservas_pib", "lbl": "Reservas/PIB<br>(%)", "grp": "Externo", "tp": "num", "desc": "Reservas internacionais do Banco Central em % do PIB. Funciona como colchão de liquidez contra ataques especulativos e crises externas."},
+    {"k": "reservas_imp", "lbl": "Reservas<br>(Meses Imp.)", "grp": "Externo", "tp": "num", "desc": "Quantos meses de importações as reservas cobrem sem entrada de dólares. O padrão clássico de segurança do FMI é acima de 3 meses."},
+    {"k": "reservas_cp", "lbl": "Reservas / Dív.<br>Ext. Curto Prazo", "grp": "Externo", "tp": "num", "desc": "Razão entre reservas e dívida externa com vencimento em até 12 meses (regra Guidotti-Greenspan >= 1,0x). Mede se o país sobrevive 1 ano sem rolar dívida externa."},
+    {"k": "rating", "lbl": "Rating Soberano<br>(S&P / Moody's / Fitch)", "grp": "Risco", "tp": "num", "desc": "Nota de risco de crédito das 3 grandes agências (Grau de Investimento >= BBB-/Baa3). Define o custo de captação e acesso de fundos institucionais globais."},
+    {"k": "cds_5y", "lbl": "CDS 5 anos (bps)<br>/ Spread EMBI", "grp": "Risco", "tp": "num", "desc": "Prêmio de risco soberano em pontos-base (100 bps = 1% a.a.) para seguro contra calote em 5 anos (ou default spread*). Mede a percepção imediata do mercado sobre risco país."},
 ]
 
 VISOES_COLUNAS_MACRO: dict[str, list[str]] = {
@@ -1070,9 +1070,12 @@ def carregar_macro_global(forcar: bool = False, on_step=None) -> dict:
     tarefas_wb = {
         "wb_gdp": "NY.GDP.MKTP.CD",
         "wb_gdppc": "NY.GDP.PCAP.CD",
+        "wb_gdp_g": "NY.GDP.MKTP.KD.ZG",
         "wb_unemp": "SL.UEM.TOTL.ZS",
         "wb_inf": "SL.ISV.IFRM.ZS",
         "wb_cpi": "FP.CPI.TOTL.ZG",
+        "wb_nom": "GC.NLD.TOTL.GD.ZS",
+        "wb_debt": "GC.DOD.TOTL.GD.ZS",
         "wb_int_exp": "GC.XPN.INTP.ZS",
         "wb_exp_gdp": "GC.XPN.TOTL.GD.ZS",
         "wb_res_usd": "FI.RES.TOTL.CD",
@@ -1142,7 +1145,7 @@ def carregar_macro_global(forcar: bool = False, on_step=None) -> dict:
     for iso3, (iso2, nome_pt, nome_en, moeda, regiao, regime) in sorted(PAISES_BASE.items(), key=lambda x: x[1][1]):
         pib_usd, ano_pib, f_pib = _pick("imf_gdp", "wb_gdp", iso3, mult_imf=1e9)
         pib_pc, ano_pc, f_pc = _pick("imf_gdppc", "wb_gdppc", iso3)
-        pib_g, ano_g, f_g = _pick("imf_gdp_g", None, iso3)
+        pib_g, ano_g, f_g = _pick("imf_gdp_g", "wb_gdp_g", iso3)
         desemp, ano_des, f_des = _pick("imf_unemp", "wb_unemp", iso3)
         inf_d = (res_map.get("wb_inf") or {}).get(iso3)
         informal, ano_inf = (inf_d[0], inf_d[1]) if inf_d else (None, None)
@@ -1152,8 +1155,8 @@ def carregar_macro_global(forcar: bool = False, on_step=None) -> dict:
             infl, ano_infl, f_infl = _pick("imf_cpi_eop", "wb_cpi", iso3)
 
         prim, ano_prim, f_prim = _pick("imf_prim", None, iso3)
-        nom, ano_nom, f_nom = _pick("imf_nom", None, iso3)
-        div_pib, ano_div, f_div = _pick("imf_debt", None, iso3)
+        nom, ano_nom, f_nom = _pick("imf_nom", "wb_nom", iso3)
+        div_pib, ano_div, f_div = _pick("imf_debt", "wb_debt", iso3)
         ca, ano_ca, f_ca = _pick("imf_ca", "wb_ca", iso3)
 
         # Juros do BC
@@ -1182,6 +1185,10 @@ def carregar_macro_global(forcar: bool = False, on_step=None) -> dict:
                 desp_juros = (w_ie[0] * w_eg[0]) / 100.0
                 ano_dj = min(w_ie[1], w_eg[1])
                 f_dj = f"Banco Mundial ({ano_dj}): Juros % Desp × Desp % PIB"
+                if prim is None and nom is not None:
+                    prim = nom + desp_juros
+                    ano_prim = min(a for a in (ano_nom, ano_dj) if a)
+                    f_prim = f"Identidade Fiscal WB ({ano_prim}): Nominal + Desp. Juros"
 
         # Diferencial r - g (ponto porcentual): r_real_implicito (DespJuros/Divida deflacionado) - g_real
         dif_rg = None
@@ -1248,7 +1255,8 @@ def carregar_macro_global(forcar: bool = False, on_step=None) -> dict:
         # Rating & CDS
         reg_rt = ratings_map.get(iso3) or {}
         rt_score = _score_rating_soberano(reg_rt)
-        cds_val = cds_map.get(iso3)
+        cds_t = cds_map.get(iso3)
+        cds_val, cds_proxy = cds_t if isinstance(cds_t, (tuple, list)) else (cds_t, False)
 
         grupos = {"Todos"}
         if iso3 in G20_ISO3:
@@ -1311,7 +1319,12 @@ def carregar_macro_global(forcar: bool = False, on_step=None) -> dict:
             "reservas_imp": _mk_cell(_fmt_br_num(res_mo, 1, False, " m"), res_mo, f"Reservas em meses de importação ({ano_rmo or ''}) — Banco Mundial", ano_rmo),
             "reservas_cp": _mk_cell(_fmt_br_num(res_cp, 2, False, "x"), res_cp, f"Cobertura Reservas / Dívida Externa de Curto Prazo ({ano_rcp or ''}) — Banco Mundial", ano_rcp),
             "rating": _mk_cell(rt_txt, rt_score, f"Rating Soberano (S&P / Moody's / Fitch) — Ordenação por qualidade creditícia ({rt_txt})", ANO_ALVO_MACRO if reg_rt else None),
-            "cds_5y": _mk_cell(_fmt_br_num(cds_val, 0, False, " bps") if cds_val else "—", cds_val, "CDS Soberano 5 anos em bps (WorldGovernmentBonds) — países sem contrato líquido exibem —", ANO_ALVO_MACRO if cds_val else None),
+            "cds_5y": _mk_cell(
+                (_fmt_br_num(cds_val, 0, False, " bps") + ("*" if cds_proxy else "")) if cds_val else "—",
+                cds_val,
+                ("Default Spread Soberano (NYU/Damodaran)* em bps" if cds_proxy else "CDS Soberano 5 anos em bps (Mercado)") if cds_val else "Sem CDS líquido ou spread soberano aberto",
+                ANO_ALVO_MACRO if cds_val else None,
+            ),
         }
         linhas.append({"iso3": iso3, "nome_pt": nome_pt, "moeda": moeda, "regiao": regiao, "grupos": sorted(grupos), "celulas": celulas})
 
@@ -1320,7 +1333,7 @@ def carregar_macro_global(forcar: bool = False, on_step=None) -> dict:
         "ano_alvo": ANO_ALVO_MACRO,
         "linhas": linhas,
         "resumo_fontes": {
-            "fmi_pib": len(res_map.get("imf_gdp") or {}),
+            "fmi_pib": max(len(res_map.get("imf_gdp") or {}), len(res_map.get("imf_nom") or {})),
             "juros_bc": len(juros_map),
             "ratings": len(ratings_map),
             "cds_5y": len(cds_map),

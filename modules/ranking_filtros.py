@@ -929,7 +929,8 @@ def _calc_val_e_rent_lp(s: dict, al: dict, vr: dict) -> dict:
     eh_properties_shopping = s["eh_properties_shopping"]
     eh_fin_asset_light = s["eh_fin_asset_light"]
     eh_compounder = s["eh_compounder"]
-    pl, pvp = s["pl"], s["pvp"]
+    pl_raw, pvp = s["pl"], s["pvp"]
+    pl = s.get("pl_para_score") if s.get("pl_para_score") is not None else pl_raw
     roe, roic = s["roe"], s["roic"]
     marg_liq, marg_ebit, marg_bruta = s["marg_liq"], s["marg_ebit"], s["marg_bruta"]
     ev_ebitda = s["ev_ebitda"]
@@ -942,8 +943,8 @@ def _calc_val_e_rent_lp(s: dict, al: dict, vr: dict) -> dict:
 
     if eh_banco_seg:
         if eh_fin_asset_light:
-            pts_pl_m = _concava(max(0.0, 22.0 - pl), 12.0, 9.0) if (pl and pl > 0) else 0.0
-            pts_pvp_m = _concava(max(0.0, 6.0 - pvp), 4.0, 3.0) if (pvp and pvp > 0) else 0.0
+            pts_pl_m = _concava(max(0.0, 22.0 - pl), 12.0, 9.5) if (pl and pl > 0) else 0.0
+            pts_pvp_m = _concava(max(0.0, 6.5 - pvp), 4.5, 2.5) if (pvp and pvp > 0) else 0.0
         else:
             pts_pvp_m = (_concava(max(0.0, 2.4 - pvp), 1.4, 5.0) + (1.0 if pvp <= 1.0 else 0.0)) if (pvp and pvp > 0) else 0.0
             pts_pl_m = _concava(max(0.0, 16.0 - pl), 10.0, 6.0) if (pl and pl > 0) else 0.0
@@ -960,7 +961,8 @@ def _calc_val_e_rent_lp(s: dict, al: dict, vr: dict) -> dict:
             pts_mult = min(12.0, pts_ev + pts_pl_m + pts_pvp_m)
     elif eh_properties_shopping:
         if ebitda_distorcido:
-            pts_mult = _concava(max(0.0, 2.2 - pvp), 1.3, 12.0) if (pvp and pvp > 0) else 0.0
+            pts_pvp_sd = _concava(max(0.0, 2.0 - pvp), 1.3, 9.0) if (pvp and pvp > 0) else 0.0
+            pts_mult = min(6.5, pts_pvp_sd) if (marg_liq is not None and float(marg_liq) > 60.0) else pts_pvp_sd
         else:
             pts_ev = _concava(max(0.0, 15.0 - ev_ebitda), 7.0, 6.0) if (ev_ebitda and ev_ebitda > 0) else 0.0
             pts_pvp_m = _concava(max(0.0, 2.2 - pvp), 1.3, 6.0) if (pvp and pvp > 0) else 0.0
@@ -1108,7 +1110,7 @@ def _calc_saude_e_trava_lp(s: dict, al: dict, vr: dict, val_r: dict) -> dict:
 
     if eh_banco_seg:
         pts_prov = _concava(float(anos_divs_consec), 6.5, 9.0) if anos_divs_consec > 0 else 0.0
-        cresc_b = cresc_rec_5a if cresc_lucro_5a is not None else None
+        cresc_b = cresc_lucro_5a if cresc_lucro_5a is not None else cresc_rec_5a
         pts_cresc = _concava(max(0.0, cresc_b + 5.0), 16.0, 9.0) if cresc_b is not None else 3.5
         if lpa is None:
             pts_solv = 4.5
@@ -1133,25 +1135,33 @@ def _calc_saude_e_trava_lp(s: dict, al: dict, vr: dict, val_r: dict) -> dict:
         if eh_transmissora and dl_s is not None and dl_s > 4.5 and (div_brut_patrim is None or float(div_brut_patrim) <= 2.5):
             dl_s = None
         if dl_s is not None:
-            pts_divida = 12.0 if dl_s <= 1.8 else (12.0 - ((dl_s - 1.8) / 1.7) * 4.5 if dl_s <= 3.5 else (max(0.0, 7.5 - ((dl_s - 3.5) / 1.0) * 7.5)))
+            pts_divida = _interp(dl_s, ((1.0, 10.5), (1.8, 9.2), (2.8, 6.8), (3.5, 4.8), (4.5, 1.5), (5.5, 0.0)))
         elif eh_transmissora and div_brut_patrim is not None:
-            pts_divida = 10.5 if float(div_brut_patrim) <= 1.8 else (8.0 if float(div_brut_patrim) <= 2.5 else max(0.0, 5.0 - (float(div_brut_patrim) - 2.5) * 2.5))
+            pts_divida = 8.5 if float(div_brut_patrim) <= 1.5 else (6.5 if float(div_brut_patrim) <= 2.5 else max(0.0, 4.5 - (float(div_brut_patrim) - 2.5) * 2.2))
         elif div_brut_patrim is not None:
-            pts_divida = 6.9 if div_brut_patrim <= 1.2 else (4.5 if div_brut_patrim <= 3.0 else max(0.0, 4.5 - (div_brut_patrim - 3.0) * 2.2))
+            pts_divida = 6.5 if div_brut_patrim <= 1.2 else (4.2 if div_brut_patrim <= 3.0 else max(0.0, 4.2 - (div_brut_patrim - 3.0) * 2.0))
         else:
-            pts_divida = 6.0
-        pts_liq = _concava(max(0.0, liq_corr - 0.5), 0.9, 3.6) if liq_corr is not None else 1.8
+            pts_divida = 5.0
+        pts_liq = _concava(max(0.0, liq_corr - 0.5), 1.0, 3.5) if liq_corr is not None else 1.7
         pts_marg_estab = 0.0
         if marg_ebit is not None and marg_ebit > 0.0:
-            pts_marg_estab = _concava(marg_ebit, 22.0, 6.3)
+            pts_marg_estab = _concava(marg_ebit, 24.0, 5.0)
         elif roic is not None and roic >= 9.0:
-            pts_marg_estab = 4.8
-        pts_cresc_u = _concava(max(0.0, cresc_rec_5a + 5.0), 16.0, 4.5) if cresc_rec_5a is not None else 2.2
-        pts_saude_lp = min(27.0, pts_divida + pts_liq + pts_marg_estab + pts_cresc_u)
+            pts_marg_estab = 3.8
+        pts_cresc_u = _concava(max(0.0, cresc_rec_5a + 5.0), 18.0, 3.5) if cresc_rec_5a is not None else 1.7
+        if fcf_yield is not None:
+            pts_fcf_u = _interp(float(fcf_yield), ((-2.0, 0.0), (0.0, 1.2), (3.0, 2.8), (6.0, 4.5)))
+        elif div_liq_fco is not None and float(div_liq_fco) > 0.0:
+            pts_fcf_u = 3.2 if float(div_liq_fco) <= 3.0 else max(0.0, 3.2 - (float(div_liq_fco) - 3.0) * 0.8)
+        else:
+            pts_fcf_u = 2.0
+        pts_saude_lp = min(27.0, pts_divida + pts_liq + pts_marg_estab + pts_cresc_u + pts_fcf_u)
+        if fcf_yield is not None and float(fcf_yield) < -2.0:
+            pts_saude_lp = max(0.0, min(17.0, pts_saude_lp - 4.0))
         if eh_transmissora and ((div_liq_fco is not None and float(div_liq_fco) > 6.5) or (fcf_yield is not None and float(fcf_yield) < -2.0)):
             pts_saude_lp = min(pts_saude_lp, 16.5)
         if dl_s is None and not eh_transmissora:
-            pts_saude_lp = min(pts_saude_lp, 20.5)
+            pts_saude_lp = min(pts_saude_lp, 19.5)
     elif eh_ciclica:
         dl_s = None if (ebitda_distorcido or ebitda_inconsistente) else div_liq_efetiva
         if dl_s is not None:
@@ -1174,30 +1184,30 @@ def _calc_saude_e_trava_lp(s: dict, al: dict, vr: dict, val_r: dict) -> dict:
         dl_s = None if (ebitda_distorcido or ebitda_inconsistente) else div_liq_efetiva
         if eh_properties_shopping:
             if dl_s is not None:
-                pts_div_re = 13.5 if dl_s <= 2.2 else (13.5 - ((dl_s - 2.2) / 2.0) * 5.5 if dl_s <= 4.2 else max(0.0, 8.0 - (dl_s - 4.2) * 4.0))
+                pts_div_re = _interp(dl_s, ((1.0, 10.5), (2.0, 7.6), (3.5, 5.2), (4.5, 2.0), (5.5, 0.0)))
             elif div_brut_patrim is not None:
-                pts_div_re = 7.4 if div_brut_patrim <= 0.8 else max(0.0, 7.4 - (div_brut_patrim - 0.8) * 3.5)
+                pts_div_re = 7.0 if div_brut_patrim <= 0.8 else max(0.0, 7.0 - (div_brut_patrim - 0.8) * 3.5)
             else:
-                pts_div_re = 6.0
+                pts_div_re = 5.5
         else:
             if div_brut_patrim is not None:
-                pts_div_re = 11.5 if div_brut_patrim <= 0.3 else (11.5 - ((div_brut_patrim - 0.3) / 1.2) * 5.5 if div_brut_patrim <= 1.5 else max(0.0, 6.0 - (div_brut_patrim - 1.5) * 6.0))
+                pts_div_re = _interp(div_brut_patrim, ((0.2, 10.5), (0.6, 8.2), (1.2, 5.5), (2.0, 2.0), (2.8, 0.0)))
             else:
-                pts_div_re = 5.8
-            if dl_s is not None and dl_s > 2.5:
-                pts_div_re = max(0.0, pts_div_re - min(6.0, (dl_s - 2.5) * 1.6))
-        pts_liq_re = _concava(max(0.0, liq_corr - 0.6), 1.3, 6.0) if liq_corr is not None else 3.0
-        pts_giro_re = _concava(max(0.0, cresc_rec_5a + 5.0), 18.0, 5.0) if cresc_rec_5a is not None else 2.5
+                pts_div_re = 5.2
+            if dl_s is not None and dl_s > 2.0:
+                pts_div_re = max(0.0, pts_div_re - min(5.5, (dl_s - 2.0) * 1.5))
+        pts_liq_re = _concava(max(0.0, liq_corr - 0.6), 1.4, 5.5) if liq_corr is not None else 2.7
+        pts_giro_re = _concava(max(0.0, cresc_rec_5a + 5.0), 19.0, 5.0) if cresc_rec_5a is not None else 2.4
         pts_fcf_re = 0.0
         if fcf_yield is not None:
-            if float(fcf_yield) >= 4.0:
-                pts_fcf_re = 4.5
+            if float(fcf_yield) >= 6.0:
+                pts_fcf_re = 6.0
             elif float(fcf_yield) >= 0.0:
-                pts_fcf_re = 2.5 + (float(fcf_yield) / 4.0) * 2.0
+                pts_fcf_re = 2.0 + (float(fcf_yield) / 6.0) * 4.0
             elif float(fcf_yield) >= -8.0:
-                pts_fcf_re = max(0.0, 2.5 + (float(fcf_yield) / 8.0) * 2.5)
+                pts_fcf_re = max(0.0, 2.0 + (float(fcf_yield) / 8.0) * 2.0)
         elif div_liq_fco is not None and float(div_liq_fco) > 0.0:
-            pts_fcf_re = 3.5 if float(div_liq_fco) <= 3.5 else max(0.0, 3.5 - (float(div_liq_fco) - 3.5) * 0.7)
+            pts_fcf_re = 4.0 if float(div_liq_fco) <= 3.0 else max(0.0, 4.0 - (float(div_liq_fco) - 3.0) * 0.8)
         else:
             pts_fcf_re = 1.8
         pts_saude_lp = min(27.0, pts_div_re + pts_liq_re + pts_giro_re + pts_fcf_re)
@@ -1205,7 +1215,7 @@ def _calc_saude_e_trava_lp(s: dict, al: dict, vr: dict, val_r: dict) -> dict:
             teto_fcf_re = 16.0 if (fcf_yield is not None and float(fcf_yield) < -12.0) else 19.0
             pts_saude_lp = min(pts_saude_lp, teto_fcf_re)
         if dl_s is None:
-            pts_saude_lp = min(pts_saude_lp, 21.0)
+            pts_saude_lp = min(pts_saude_lp, 20.5)
     else:
         dl_s = None if (ebitda_distorcido or ebitda_inconsistente) else div_liq_efetiva
         if dl_s is not None:
@@ -1286,9 +1296,12 @@ def _calc_saude_e_trava_lp(s: dict, al: dict, vr: dict, val_r: dict) -> dict:
         teto_lp_instavel = 70.0 if teto_lp_instavel is None else min(teto_lp_instavel, 70.0)
     if (not eh_banco_seg) and (not eh_properties_shopping) and roic is not None and float(roic) <= 0.0:
         teto_lp_instavel = 68.0 if teto_lp_instavel is None else min(teto_lp_instavel, 68.0)
-    if roe is not None and 0.0 < float(roe) < 5.0 and not val_r["isenta_ciclica_vale"]:
-        teto_lp_instavel = 62.0 if teto_lp_instavel is None else min(teto_lp_instavel, 62.0)
     ms_cons_lp = vr.get("ms_consolidada")
+    if roe is not None and 0.0 <= float(roe) < 3.0 and ms_cons_lp is not None and float(ms_cons_lp) < 0.0:
+        teto_lp_instavel = 48.0 if teto_lp_instavel is None else min(teto_lp_instavel, 48.0)
+    elif roe is not None and 0.0 < float(roe) < 5.0 and not val_r["isenta_ciclica_vale"]:
+        teto_roe_bx = 54.0 if float(roe) < 3.0 else 59.0
+        teto_lp_instavel = teto_roe_bx if teto_lp_instavel is None else min(teto_lp_instavel, teto_roe_bx)
     if ms_cons_lp is not None and float(ms_cons_lp) < -20.0:
         teto_ms_neg = _interp(float(ms_cons_lp), ((-80.0, 44.0), (-50.0, 50.0), (-20.0, 62.0)))
         teto_lp_instavel = teto_ms_neg if teto_lp_instavel is None else min(teto_lp_instavel, teto_ms_neg)

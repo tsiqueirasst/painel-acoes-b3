@@ -4320,11 +4320,13 @@ def _fetch_yf(ticker: str) -> tuple[str, dict]:
                 if not divs_v8_1y.empty:
                     divs_v8 = divs_v8_1y
 
-            # Split/grupamento no último ano distorce MMs, retornos e força relativa: refaz com preço ajustado
+            # Split/grupamento ou provento extraordinário no último ano distorce MMs, 52s e retornos: refaz com preço ajustado
             if hist_1y is not None and not hist_1y.empty and "Close" in hist_1y.columns:
                 _c_chk = hist_1y["Close"].dropna()
                 _r_chk = (_c_chk / _c_chk.shift(1)).dropna()
-                if len(_r_chk) and (float(_r_chk.max()) > 2.5 or float(_r_chk.min()) < 0.4):
+                _tem_split_col = "Stock Splits" in hist_1y.columns and bool((hist_1y["Stock Splits"].fillna(0) != 0).any())
+                _tem_salto_split = len(_r_chk) and (float(_r_chk.max()) > 1.75 or float(_r_chk.min()) < 0.57)
+                if _tem_split_col or _tem_salto_split:
                     _hist_adj = pd.DataFrame()
                     try:
                         _hist_adj = tk.history(period="1y", interval="1d", auto_adjust=True)
@@ -4347,10 +4349,10 @@ def _fetch_yf(ticker: str) -> tuple[str, dict]:
 
             if hist_1y is not None and not hist_1y.empty and "Close" in hist_1y.columns:
                 close_s = hist_1y["Close"].dropna()
-                # Se ainda restou salto espúrio >3x na série ajustada (split não ajustado pelo Yahoo), descarta históricos técnicos
+                # Se ainda restou salto espúrio de split/grupamento não ajustado pelo Yahoo, descarta históricos técnicos
                 if len(close_s) >= 2:
                     _r_pos_adj = (close_s / close_s.shift(1)).dropna()
-                    if len(_r_pos_adj) and float(_r_pos_adj.max()) > 3.0:
+                    if len(_r_pos_adj) and (float(_r_pos_adj.max()) > 2.2 or float(_r_pos_adj.min()) < 0.45):
                         close_s = pd.Series(dtype=float)
                 if not cot_yf and not close_s.empty:
                     cot_yf = float(close_s.iloc[-1])
@@ -4428,19 +4430,27 @@ def _fetch_yf(ticker: str) -> tuple[str, dict]:
                 max_52s = float(high_s.max()) if not high_s.empty else (float(close_s.max()) if not close_s.empty else None)
                 if px_ref and max_52s and max_52s > 0:
                     dist_max_52s_pct = ((px_ref / max_52s) - 1.0) * 100.0
-                if "High" in hist_1y.columns and "Low" in hist_1y.columns and px_ref and px_ref > 0:
+                if (not close_s.empty) and "High" in hist_1y.columns and "Low" in hist_1y.columns and px_ref and px_ref > 0:
                     _df_tr = hist_1y[["High", "Low", "Close"]].dropna()
+                    _df_tr = _df_tr[(_df_tr["High"] > 0) & (_df_tr["Low"] > 0) & (_df_tr["Close"] > 0) & (_df_tr["High"] >= _df_tr["Low"])]
                     if len(_df_tr) >= 15:
                         _prev_c = _df_tr["Close"].shift(1)
+                        if "Dividends" in hist_1y.columns:
+                            _div_tr = hist_1y["Dividends"].reindex(_df_tr.index).fillna(0.0)
+                            _prev_c = (_prev_c - _div_tr).where((_prev_c - _div_tr) > 0, _prev_c)
                         _tr = pd.concat([
                             _df_tr["High"] - _df_tr["Low"],
                             (_df_tr["High"] - _prev_c).abs(),
                             (_df_tr["Low"] - _prev_c).abs(),
                         ], axis=1).max(axis=1).dropna()
-                        if len(_tr) >= 14:
-                            _atr14 = float(_tr.tail(14).mean())
-                            if _atr14 >= 0.0:
-                                atr_pct = min(50.0, (_atr14 / px_ref) * 100.0)
+                        _tr_pct = ((_tr / _df_tr["Close"].reindex(_tr.index)) * 100.0).dropna()
+                        if len(_tr_pct) >= 14:
+                            _med_tr = float(_tr_pct.tail(30).median())
+                            _cap_tr = max(12.0, _med_tr * 3.5) if _med_tr > 0.0 else 15.0
+                            _tr_limpo = _tr_pct.clip(lower=0.0, upper=_cap_tr)
+                            _atr14_pct = float(_tr_limpo.ewm(alpha=1.0 / 14.0, adjust=False).mean().iloc[-1])
+                            if _atr14_pct >= 0.0:
+                                atr_pct = min(50.0, _atr14_pct)
 
                 if "Volume" in hist_1y.columns:
                     vol_s = hist_1y["Volume"].dropna()
@@ -8805,7 +8815,7 @@ def gerar_justificativa_detalhada(r: dict, modo: str = "score_geral") -> str:
     if eh_lp:
         partes = []
         if eh_value_trap and riscos_trap:
-            _teto_txt_lp = "18 pontos (risco RJ/falência)" if news_tem_rj else "32 pontos"
+            _teto_txt_lp = "12 pontos (risco RJ/falência)" if news_tem_rj else "30 pontos"
             partes.append(
                 f"⚠️ Atenção nos fundamentos: o ativo acionou a trava anti-armadilha (score de longo prazo limitado a {_teto_txt_lp}) "
                 f"em razão de {', '.join(riscos_trap)}."

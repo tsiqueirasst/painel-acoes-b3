@@ -1629,13 +1629,21 @@ def _chamar_gemini_macro(
                                 obj_p["_tokens_in"] = t_in
                                 obj_p["_tokens_out"] = t_out
                         return parsed, None
-                ultimo_erro = f"{modelo}: resposta sem JSON válido"
             else:
                 try:
-                    msg_e = ((r.json() or {}).get("error") or {}).get("message") or r.text[:180]
+                    err_json = r.json()
+                    msg_e = ((err_json.get("error") or {}).get("message")) or r.text[:180]
                 except Exception:
                     msg_e = r.text[:180]
-                ultimo_erro = f"{modelo} HTTP {r.status_code}: {msg_e}"
+                if r.status_code == 429:
+                    ultimo_erro = (
+                        f"HTTP 429: Limite de cota excedido (Rate Limit) no modelo '{modelo}'. "
+                        "Dica: No plano gratuito do Google AI Studio, há um limite estrito de requisições por minuto (geralmente 5 a 15 RPM) "
+                        "e de chamadas com Google Search. Reduza o 'Máx. países' para 5 ou 10, ou aguarde 1 minuto."
+                    )
+                    break
+                else:
+                    ultimo_erro = f"{modelo} HTTP {r.status_code}: {msg_e}"
                 if r.status_code in (400, 401, 403):
                     break
         except Exception as exc:

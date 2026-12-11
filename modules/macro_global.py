@@ -1489,7 +1489,28 @@ def _chamar_gemini_macro(
     }
     hdrs = {"Content-Type": "application/json", "x-goog-api-key": api_key.strip()}
     ultimo_erro = None
-    for modelo in ("gemini-2.5-flash", "gemini-2.0-flash"):
+    modelos_candidatos = [
+        "gemini-3.8-flash",
+        "gemini-2.5-flash",
+        "gemini-1.5-flash",
+        "gemini-flash-latest",
+    ]
+    # Tenta descobrir os modelos habilitados para esta chave na API
+    try:
+        r_list = sess.get("https://generativelanguage.googleapis.com/v1beta/models", headers=hdrs, timeout=8)
+        if r_list.status_code == 200:
+            mods = (r_list.json() or {}).get("models") or []
+            mods_flash = [
+                m["name"].replace("models/", "")
+                for m in mods
+                if "flash" in str(m.get("name") or "").lower() and "generateContent" in (m.get("supportedGenerationMethods") or [])
+            ]
+            if mods_flash:
+                modelos_candidatos = mods_flash + [m for m in modelos_candidatos if m not in mods_flash]
+    except Exception:
+        pass
+
+    for modelo in modelos_candidatos:
         try:
             u = f"https://generativelanguage.googleapis.com/v1beta/models/{modelo}:generateContent"
             r = sess.post(u, headers=hdrs, json=payload, timeout=55)

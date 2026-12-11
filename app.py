@@ -20802,9 +20802,15 @@ with tab1:
         )
 
         exibir_tks_bg = list(dict.fromkeys(r["ticker"] for r in _exibir_pre))
-        # Sem Rankear: só a carga leve (1 requisição por ativo). Com Rankear: completa + notícias + Investidor10.
+        # Sem Rankear: só a carga leve (1 requisição por ativo). Com Rankear: garante carga de todos os rankear_tickers do filtro.
         _sem_nw_bg = st.session_state.get("rankear_sem_news_tickers", set())
-        tks_rk_bg = [t for t in exibir_tks_bg if t in rankear_tickers]
+        _tks_tab_bg = [r["ticker"] for r in _res_tab_pre]
+        _tks_filt_bg = [a_p["ticker"] for _, a_p in preliminares]
+        tks_rk_bg = list(dict.fromkeys(
+            [t for t in exibir_tks_bg if t in rankear_tickers]
+            + [t for t in _tks_tab_bg if t in rankear_tickers]
+            + [t for t in _tks_filt_bg if t in rankear_tickers]
+        ))
         tks_nw_bg = [t for t in tks_rk_bg if t not in _sem_nw_bg]
         tks_leve_bg = [t for t in exibir_tks_bg if t not in rankear_tickers]
 

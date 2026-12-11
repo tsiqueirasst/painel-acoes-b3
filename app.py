@@ -29369,15 +29369,34 @@ with tab4:
         brl_ytd = float(dados_mg.get("brl_ytd") or 0.0)
 
         mapa_col_meta = {c["k"]: c for c in COLUNAS_MACRO}
-        mapa_lbl_k = {c["lbl"].replace("<br>", " "): c["k"] for c in COLUNAS_MACRO if c["k"] != "pais"}
-        mapa_k_lbl = {v: k for k, v in mapa_lbl_k.items()}
+        todas_ks_sem_pais = [c["k"] for c in COLUNAS_MACRO if c["k"] != "pais"]
 
         def _sync_visao_mg():
             v_s = st.session_state.get("mg_visao_sel", "Todas (25)")
-            ks = [k for k in VISOES_COLUNAS_MACRO.get(v_s, []) if k != "pais" and k in mapa_k_lbl]
-            st.session_state["mg_cols_ordem"] = [mapa_k_lbl[k] for k in ks]
+            ks_vis = [k for k in VISOES_COLUNAS_MACRO.get(v_s, []) if k != "pais" and k in mapa_col_meta]
+            ks_rest = [k for k in todas_ks_sem_pais if k not in ks_vis]
+            st.session_state["mg_cols_lista"] = ks_vis + ks_rest
+            vis_set = set(ks_vis)
+            st.session_state["mg_cols_visiveis"] = vis_set
+            for k_c in todas_ks_sem_pais:
+                st.session_state[f"mg_chk_{k_c}"] = (k_c in vis_set)
 
-        if "mg_cols_ordem" not in st.session_state:
+        def _mover_col_mg(idx_c: int, delta: int):
+            lst = list(st.session_state.get("mg_cols_lista") or todas_ks_sem_pais)
+            j = idx_c + delta
+            if 0 <= idx_c < len(lst) and 0 <= j < len(lst):
+                lst[idx_c], lst[j] = lst[j], lst[idx_c]
+                st.session_state["mg_cols_lista"] = lst
+
+        def _toggle_col_mg(k_c: str):
+            vis_set = set(st.session_state.get("mg_cols_visiveis") or set(todas_ks_sem_pais))
+            if st.session_state.get(f"mg_chk_{k_c}", True):
+                vis_set.add(k_c)
+            else:
+                vis_set.discard(k_c)
+            st.session_state["mg_cols_visiveis"] = vis_set
+
+        if "mg_cols_lista" not in st.session_state or "mg_cols_visiveis" not in st.session_state:
             _sync_visao_mg()
 
         with st.container(key="mg_hero_card"):
@@ -29430,17 +29449,32 @@ with tab4:
                     ord_desc = st.checkbox("Desc", value=(opcoes_ord[ord_lbl] != "pais"), key="mg_ord_desc")
 
             with st.expander("🎛️ Personalizar Ordem e Seleção das Colunas", expanded=False):
-                c_oc1, c_oc2 = st.columns([4.2, 1.0], vertical_alignment="bottom")
+                c_oc1, c_oc2 = st.columns([4.0, 1.1], vertical_alignment="center")
                 with c_oc1:
-                    cols_ordem_lbls = st.multiselect(
-                        "Escolha e ordene as colunas na sequência desejada ('País (Moeda)' fica sempre fixa na 1ª coluna):",
-                        options=list(mapa_lbl_k.keys()),
-                        key="mg_cols_ordem",
-                    )
+                    st.caption("Subir (⬆️) move a coluna para a esquerda · Descer (⬇️) move para a direita · 'País (Moeda)' fica fixa na 1ª coluna.")
                 with c_oc2:
-                    if st.button("↺ Padrão da visão", key="mg_btn_reset_cols", use_container_width=True):
-                        _sync_visao_mg()
-                        st.rerun()
+                    st.button("↺ Padrão da visão", key="mg_btn_reset_cols", use_container_width=True, on_click=_sync_visao_mg)
+                lista_cols_cur = list(st.session_state.get("mg_cols_lista") or todas_ks_sem_pais)
+                vis_set_cur = set(st.session_state.get("mg_cols_visiveis") or set(todas_ks_sem_pais))
+                n_cols_cur = len(lista_cols_cur)
+                with st.container(height=320):
+                    for idx_c, k_c in enumerate(lista_cols_cur):
+                        lbl_c = mapa_col_meta[k_c]["lbl"].replace("<br>", " ")
+                        vis_c = k_c in vis_set_cur
+                        r_c1, r_c2, r_c3, r_c4 = st.columns([0.4, 4.4, 0.65, 0.65], vertical_alignment="center")
+                        with r_c1:
+                            st.checkbox(lbl_c, value=vis_c, key=f"mg_chk_{k_c}", on_change=_toggle_col_mg, args=(k_c,), label_visibility="collapsed")
+                        with r_c2:
+                            st.markdown(
+                                f"<div style='font-size:13px;color:{'#e2e8f0' if vis_c else '#64748b'};'>"
+                                f"<b>{idx_c + 1}.</b> {html.escape(lbl_c)}"
+                                f"{'' if vis_c else ' <span style=\"font-size:11px;color:#f87171;\">(oculta)</span>'}</div>",
+                                unsafe_allow_html=True,
+                            )
+                        with r_c3:
+                            st.button("⬆️", key=f"mg_up_{k_c}", disabled=(idx_c == 0), on_click=_mover_col_mg, args=(idx_c, -1), help="Subir (vai para a esquerda na tabela)", use_container_width=True)
+                        with r_c4:
+                            st.button("⬇️", key=f"mg_dn_{k_c}", disabled=(idx_c == n_cols_cur - 1), on_click=_mover_col_mg, args=(idx_c, 1), help="Descer (vai para a direita na tabela)", use_container_width=True)
 
             em_brl = (moeda_exib == "Real (R$)")
 
@@ -29501,9 +29535,9 @@ with tab4:
             else:
                 filtradas.sort(key=_key_sort)
 
-            ks_ord = ["pais"] + [mapa_lbl_k[lb] for lb in (cols_ordem_lbls or []) if lb in mapa_lbl_k]
+            ks_ord = ["pais"] + [k for k in (st.session_state.get("mg_cols_lista") or todas_ks_sem_pais) if k in (st.session_state.get("mg_cols_visiveis") or set(todas_ks_sem_pais))]
             if len(ks_ord) == 1:
-                ks_ord = VISOES_COLUNAS_MACRO.get(visao_sel, [c["k"] for c in COLUNAS_MACRO])
+                ks_ord = ["pais"] + todas_ks_sem_pais
             cols_ativas = []
             for k_c in ks_ord:
                 c_m = dict(mapa_col_meta[k_c])

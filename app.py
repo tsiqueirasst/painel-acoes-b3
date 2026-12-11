@@ -4838,28 +4838,74 @@ def _fetch_yf_leve(ticker: str) -> tuple[str, dict]:
         if hist is None or hist.empty or "Close" not in hist.columns:
             return ticker, {}
 
+        cot_live_yf = None
+        fi_pc = None
+        try:
+            fi = tk.fast_info
+            if fi:
+                cot_live_yf = fi.get("lastPrice") or fi.get("regularMarketPrice")
+                fi_pc = fi.get("previousClose") or fi.get("regularMarketPreviousClose")
+        except Exception:
+            pass
+
         close_s = hist["Close"].dropna()
-        cot_yf = float(close_s.iloc[-1]) if not close_s.empty else None
+        idx_brt = _idx_para_brt_naive(close_s.index) if not close_s.empty else pd.DatetimeIndex([])
+        agora_brt = datetime.now(BRT)
+        hoje_brt_d = agora_brt.date()
+        if (not cot_live_yf or not fi_pc) or (
+            not close_s.empty and idx_brt[-1].date() < hoje_brt_d and hoje_brt_d.weekday() < 5 and agora_brt.hour >= 10
+        ):
+            try:
+                hist_v8, _, meta_v8 = _fetch_yf_chart_v8(ticker, "5d", "1d", include_divs=False)
+                if meta_v8:
+                    if not cot_live_yf:
+                        cot_live_yf = meta_v8.get("regularMarketPrice")
+                    if not fi_pc:
+                        fi_pc = meta_v8.get("previousClose") or meta_v8.get("chartPreviousClose")
+                if hist_v8 is not None and not hist_v8.empty and "Close" in hist_v8.columns:
+                    c_v8 = hist_v8["Close"].dropna()
+                    if not c_v8.empty and (close_s.empty or c_v8.index[-1].date() > idx_brt[-1].date()):
+                        if not cot_live_yf:
+                            cot_live_yf = float(c_v8.iloc[-1])
+            except Exception:
+                pass
+
+        cot_yf = (
+            float(cot_live_yf)
+            if (cot_live_yf and float(cot_live_yf) > 0)
+            else (float(close_s.iloc[-1]) if not close_s.empty else None)
+        )
         var_dia_pct = None
-        if len(close_s) >= 2 and cot_yf and cot_yf > 0:
-            idx_brt = _idx_para_brt_naive(close_s.index)
-            agora_brt = datetime.now(BRT)
-            hoje_brt_d = agora_brt.date()
+        if not close_s.empty and cot_yf and cot_yf > 0:
             ult_d_h = idx_brt[-1].date()
             c_ult = float(close_s.iloc[-1])
-            c_ant = float(close_s.iloc[-2])
-            prev_ref = _prev_close_ajustado_provento(c_ant, hist, close_s)
-            if ult_d_h < hoje_brt_d and hoje_brt_d.weekday() < 5 and agora_brt.hour >= 10:
-                try:
-                    fi = tk.fast_info
-                    if fi:
-                        fi_pc = fi.get("previousClose") or fi.get("regularMarketPreviousClose")
-                        if fi_pc and float(fi_pc) > 0 and abs(float(fi_pc) - c_ult) <= max(0.03, c_ult * 0.005):
-                            prev_ref = float(fi_pc)
-                except Exception:
-                    pass
+            c_ant = float(close_s.iloc[-2]) if len(close_s) >= 2 else None
+            prev_ref = None
+            px_var = float(cot_yf)
+            _sessao_ult_barra = False
+            if ult_d_h == hoje_brt_d:
+                prev_ref = c_ant
+                _sessao_ult_barra = True
+            elif c_ant and (hoje_brt_d.weekday() >= 5 or agora_brt.hour < 10):
+                px_var, prev_ref = c_ult, c_ant
+                _sessao_ult_barra = True
+            elif fi_pc and float(fi_pc) > 0:
+                fi_pc_f = float(fi_pc)
+                if c_ant and abs(fi_pc_f - c_ant) <= max(0.03, c_ant * 0.005):
+                    prev_ref = c_ant
+                elif abs(fi_pc_f - c_ult) <= max(0.03, c_ult * 0.005):
+                    prev_ref = c_ult
+                else:
+                    prev_ref = fi_pc_f
+            elif abs(px_var - c_ult) > max(0.01, c_ult * 0.0005):
+                prev_ref = c_ult
+            elif c_ant:
+                px_var, prev_ref = c_ult, c_ant
+                _sessao_ult_barra = True
+            if _sessao_ult_barra and prev_ref:
+                prev_ref = _prev_close_ajustado_provento(prev_ref, hist, close_s)
             if prev_ref and prev_ref > 0:
-                var_dia_pct = ((c_ult / prev_ref) - 1.0) * 100.0
+                var_dia_pct = ((px_var / prev_ref) - 1.0) * 100.0
 
         dpa_12m = None
         dpa_med_6a = None
@@ -9738,7 +9784,7 @@ def render_grafico_e_tabela_ativo(
             sub_per_desc, span_kpi_lbl = mapa_sub_per.get(periodo, (f"Período {periodo}", "no período"))
 
         i10_cache_rx = _CACHE_I10.get(ticker)
-        if i10_cache_rx is _CACHE_MISS and st.session_state[k_candles]:
+        if i10_cache_rx is _CACHE_MISS and (st.session_state[k_candles] or periodo == "1 D"):
             i10_cache_rx = buscar_investidor10_lote((ticker,)).get(ticker, {})
         cot_i10_rx = (i10_cache_rx if i10_cache_rx is not _CACHE_MISS and isinstance(i10_cache_rx, dict) else {}).get("cotacao_i10") or ((base_ativo or {}).get("cotacao_i10"))
         cot_ref_live = float(cot_i10_rx) if (cot_i10_rx and float(cot_i10_rx) > 0) else (float(base_ativo.get("cotacao") or 0.0) if base_ativo else None)
@@ -9885,33 +9931,49 @@ def render_grafico_e_tabela_ativo(
         else:
             p_ini, p_fim = float(serie.iloc[0]), float(serie.iloc[-1])
             p_ref_var = p_ini
-            if (not usou_i10_graf) and (not usar_custom_range) and periodo == "1 D" and moeda_graf == "Real":
+            var_1d_i10_ok = None
+            if (not usar_custom_range) and periodo == "1 D" and moeda_graf == "Real":
                 i10_fb = _CACHE_I10.get(ticker)
                 if i10_fb is _CACHE_MISS:
                     i10_fb = buscar_investidor10_lote((ticker,)).get(ticker, {})
                 i10_fb = i10_fb if isinstance(i10_fb, dict) else {}
-                var_i10_ref = i10_fb.get("var_dia_i10")
-                if var_i10_ref is None:
-                    var_i10_ref = (base_ativo or {}).get("var_dia_i10")
-                if var_i10_ref is None:
-                    var_i10_ref = _var_i10_valida(
-                        dados_i10.get(ticker, {}).get("var_dia_i10"), (base_ativo or {}).get("var_dia_pct")
-                    )
+                var_i10_raw = i10_fb.get("var_dia_i10")
+                if var_i10_raw is None:
+                    var_i10_raw = (base_ativo or {}).get("var_dia_i10")
+                if var_i10_raw is None:
+                    var_i10_raw = dados_i10.get(ticker, {}).get("var_dia_i10")
+                var_i10_ref = _var_i10_valida(var_i10_raw, (base_ativo or {}).get("var_dia_pct"))
                 cot_i10_ref = i10_fb.get("cotacao_i10") or (base_ativo or {}).get("cotacao_i10")
+                prev_i10_serie = (
+                    buscar_prev_close_investidor10(
+                        ticker,
+                        serie.index[-1].strftime("%Y-%m-%d"),
+                        p_ini_1d=p_ini,
+                        p_fim_1d=p_fim,
+                        n_pts_1d=len(serie),
+                    )
+                    if usou_i10_graf
+                    else None
+                )
                 prev_card_i10 = (
                     float(cot_i10_ref) / (1.0 + float(var_i10_ref) / 100.0)
                     if (var_i10_ref is not None and cot_i10_ref and float(cot_i10_ref) > 0 and (1.0 + float(var_i10_ref) / 100.0) > 0)
                     else None
                 )
                 var_dia_ref = (base_ativo or {}).get("var_dia_pct")
-                if prev_card_i10 and prev_card_i10 > 0:
+                cot_base_ref = (base_ativo or {}).get("cotacao")
+                if prev_i10_serie and prev_i10_serie > 0:
+                    p_ref_var = prev_i10_serie
+                elif prev_card_i10 and prev_card_i10 > 0:
                     p_ref_var = prev_card_i10
-                elif var_dia_ref is not None and p_fim > 0 and (1.0 + float(var_dia_ref) / 100.0) > 0:
+                elif (not usou_i10_graf) and var_dia_ref is not None and cot_base_ref and abs(p_fim - float(cot_base_ref)) <= max(0.02, p_fim * 0.005) and (1.0 + float(var_dia_ref) / 100.0) > 0:
                     p_ref_var = p_fim / (1.0 + float(var_dia_ref) / 100.0)
                 else:
                     prev_c_1d = buscar_prev_close_ativo(ticker, serie.index[-1].date(), ajustada=False)
                     if prev_c_1d and prev_c_1d > 0:
                         p_ref_var = prev_c_1d
+                if var_i10_ref is not None and (not cot_i10_ref or abs(p_fim - float(cot_i10_ref)) <= max(0.02, p_fim * 0.005)):
+                    var_1d_i10_ok = float(var_i10_ref)
             elif not usar_custom_range and periodo == "7 D" and moeda_graf == "Real":
                 if not usou_i10_graf:
                     prev_c_7d = buscar_prev_close_ativo(ticker, serie.index[0].date(), ajustada=ajustada)
@@ -9920,10 +9982,13 @@ def render_grafico_e_tabela_ativo(
                 elif i10_eh_diaria_7d and not serie_i10_c.empty:
                     p_ref_var = float(serie_i10_c.iloc[0])
             var_pct = ((p_fim - p_ref_var) / p_ref_var) * 100.0 if p_ref_var > 0 else 0.0
-            if (not usou_i10_graf) and (not usar_custom_range) and periodo == "1 D" and moeda_graf == "Real":
-                var_1d_tabela = (i10_fb.get("var_dia_i10") if "i10_fb" in locals() else None) or (base_ativo or {}).get("var_dia_pct") or dados_i10.get(ticker, {}).get("var_dia_i10")
-                if var_1d_tabela is not None:
-                    var_pct = float(var_1d_tabela)
+            if var_1d_i10_ok is not None:
+                var_pct = var_1d_i10_ok
+            elif (not usou_i10_graf) and (not usar_custom_range) and periodo == "1 D" and moeda_graf == "Real":
+                cot_base_ref2 = (base_ativo or {}).get("cotacao")
+                var_base_ref2 = (base_ativo or {}).get("var_dia_pct")
+                if var_base_ref2 is not None and cot_base_ref2 and abs(p_fim - float(cot_base_ref2)) <= max(0.02, p_fim * 0.005):
+                    var_pct = float(var_base_ref2)
             cor = "#22c55e" if var_pct >= 0 else "#ef4444"
             fill_cor = "rgba(34, 197, 94, 0.17)" if var_pct >= 0 else "rgba(239, 68, 68, 0.19)"
             pill_bg = "rgba(34, 197, 94, 0.16)" if var_pct >= 0 else "rgba(239, 68, 68, 0.18)"
@@ -16808,7 +16873,7 @@ _TODOS_ATIVOS_MAPA_RAW = {a["ticker"]: a for a in todos_ativos}
 
 
 def _escolher_cotacao(yf_p, i10_p, fund_p) -> tuple[float | None, bool]:
-    """Consenso por maioria: Yahoo isolado e divergente não vence duas fontes BR concordantes (ex.: RAIZ4).
+    """Consenso por maioria e prioridade B3: Investidor10 (fonte oficial BR e do gráfico) vence Yahoo quando válido.
     Retorna (cotação, consenso_br_substituiu_yahoo)."""
     def _v(x):
         try:
@@ -16817,10 +16882,14 @@ def _escolher_cotacao(yf_p, i10_p, fund_p) -> tuple[float | None, bool]:
         except (TypeError, ValueError):
             return None
     yf_p, i10_p, fund_p = _v(yf_p), _v(i10_p), _v(fund_p)
-    if i10_p and fund_p and 0.90 <= (i10_p / fund_p) <= 1.10:
-        if not yf_p or not (0.65 <= yf_p / i10_p <= 1.50):
-            return i10_p, bool(yf_p)
-    return (yf_p or i10_p or fund_p), False
+    if i10_p:
+        if yf_p and fund_p and 0.90 <= (yf_p / fund_p) <= 1.10 and not (0.65 <= (i10_p / yf_p) <= 1.50):
+            return yf_p, False
+        consenso_br = bool(
+            yf_p and fund_p and 0.90 <= (i10_p / fund_p) <= 1.10 and not (0.65 <= (yf_p / i10_p) <= 1.50)
+        )
+        return i10_p, consenso_br
+    return (yf_p or fund_p), False
 
 
 def montar_item_completo(a: dict) -> dict:
@@ -17819,6 +17888,16 @@ def render_tabela_e_raiox(
 
     visivel = st.session_state.get(rx_vis_key, False)
     ativo_escolhido = st.session_state.get(rx_sel_key, opcoes_rx[0])
+    if visivel and ativo_escolhido and scope == "tab1":
+        _precisa_rerun_rx = False
+        if _CACHE_I10.get(ativo_escolhido) is _CACHE_MISS:
+            buscar_investidor10_lote((ativo_escolhido,))
+            _precisa_rerun_rx = True
+        if _CACHE_YF.get(ativo_escolhido) is _CACHE_MISS:
+            buscar_yahoo_lote((ativo_escolhido,))
+            _precisa_rerun_rx = True
+        if _precisa_rerun_rx:
+            st.rerun(scope="app")
 
     fav_set = set(st.session_state["favoritos"])
     cart_set = set(posicoes_carteira.keys())

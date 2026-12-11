@@ -9995,6 +9995,23 @@ def render_grafico_e_tabela_ativo(
             pill_bd = "rgba(34, 197, 94, 0.40)" if var_pct >= 0 else "rgba(239, 68, 68, 0.42)"
             sinal = "+" if var_pct >= 0 else ""
 
+            eh_1d_duplo = (not usar_custom_range) and periodo == "1 D" and p_ini > 0
+            var_graf_pct = ((p_fim - p_ini) / p_ini) * 100.0 if p_ini > 0 else 0.0
+            cor_g = "#22c55e" if var_graf_pct >= 0 else "#ef4444"
+            pill_bg_g = "rgba(34, 197, 94, 0.16)" if var_graf_pct >= 0 else "rgba(239, 68, 68, 0.18)"
+            pill_bd_g = "rgba(34, 197, 94, 0.40)" if var_graf_pct >= 0 else "rgba(239, 68, 68, 0.42)"
+            sinal_g = "+" if var_graf_pct >= 0 else ""
+
+            if eh_1d_duplo:
+                pills_hdr_html = (
+                    f"<span title='Variação oficial B3 em relação ao fechamento anterior' style='padding:3px 9px; border-radius:999px; font-size:12px; font-weight:700; background:{pill_bg}; color:{cor}; border:1px solid {pill_bd};'>{sinal}{fmt_num(var_pct)}% (B3)</span>"
+                    f"<span title='Variação do 1º ao último ponto exibido no gráfico' style='padding:3px 9px; border-radius:999px; font-size:12px; font-weight:700; background:{pill_bg_g}; color:{cor_g}; border:1px solid {pill_bd_g};'>{sinal_g}{fmt_num(var_graf_pct)}% (Gráfico)</span>"
+                )
+            else:
+                pills_hdr_html = (
+                    f"<span style='padding:3px 10px; border-radius:999px; font-size:12.5px; font-weight:700; background:{pill_bg}; color:{cor}; border:1px solid {pill_bd};'>{sinal}{fmt_num(var_pct)}% ({lbl_per_exib})</span>"
+                )
+
             sub_px_html = "<div style='font-size:12px; margin-top:3px; visibility:hidden;'>&nbsp;</div>"
             if not serie_alt.empty and float(serie_alt.iloc[0]) > 0:
                 pa_ini, pa_fim = float(serie_alt.iloc[0]), float(serie_alt.iloc[-1])
@@ -10019,9 +10036,9 @@ def render_grafico_e_tabela_ativo(
             with c_hdr_px:
                 st.markdown(
                     f"<div style='font-size:11.5px; opacity:0.68; letter-spacing:0.4px;'>BVMF • {ticker}</div>"
-                    "<div style='display:flex; align-items:center; gap:9px; flex-wrap:wrap; margin-top:2px;'>"
+                    "<div style='display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:2px;'>"
                     f"<span style='font-size:29px; font-weight:800; line-height:1.08; color:#f8fafc;'>{simb_moeda} {fmt_num(p_fim)}</span>"
-                    f"<span style='padding:3px 10px; border-radius:999px; font-size:12.5px; font-weight:700; background:{pill_bg}; color:{cor}; border:1px solid {pill_bd};'>{sinal}{fmt_num(var_pct)}% ({lbl_per_exib})</span>"
+                    f"{pills_hdr_html}"
                     "</div>"
                     f"{sub_px_html}",
                     unsafe_allow_html=True,
@@ -10369,13 +10386,27 @@ def render_grafico_e_tabela_ativo(
             dt_min_str = dt_min_kpi.strftime(fmt_dt_kpi)
             seta_kpi = "↑" if var_pct >= 0 else "↓"
             cor_var_kpi = "#4ade80" if var_pct >= 0 else "#f87171"
+            cor_var_g_kpi = "#4ade80" if var_graf_pct >= 0 else "#f87171"
+            pills_kpi_html = (
+                f"<div style='display:flex; align-items:center; gap:6px; flex-wrap:wrap;'>"
+                f"<span style='display:inline-block; padding:2px 8px; border-radius:999px; font-size:11.5px; font-weight:700; background:{pill_bg}; color:{cor_var_kpi}; border:1px solid {pill_bd};'>{sinal}{fmt_num(var_pct)}% (B3)</span>"
+                f"<span style='display:inline-block; padding:2px 8px; border-radius:999px; font-size:11.5px; font-weight:700; background:{pill_bg_g}; color:{cor_var_g_kpi}; border:1px solid {pill_bd_g};'>{sinal_g}{fmt_num(var_graf_pct)}% (Gráfico)</span>"
+                "</div>"
+                if eh_1d_duplo
+                else f"<div><span style='display:inline-block; padding:2px 9px; border-radius:999px; font-size:11.5px; font-weight:700; background:{pill_bg}; color:{cor_var_kpi}; border:1px solid {pill_bd};'>{sinal}{fmt_num(var_pct)}% ({lbl_per_exib})</span></div>"
+            )
+            sub_var_kpi = (
+                f"<div style='font-size:12px; opacity:0.78; margin-top:4px;'>Gráfico: <strong style='color:{cor_var_g_kpi};'>{sinal_g}{fmt_num(var_graf_pct)}%</strong></div>"
+                if eh_1d_duplo
+                else ""
+            )
 
             st.markdown(
                 "<div style='display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:12px; margin:0;'>"
                 f"<div style='background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.09); border-left:3px solid {cor}; border-radius:10px; padding:12px 14px;'>"
                 "<div style='display:flex; align-items:center; gap:8px; font-size:12px; opacity:0.78;'><span>📈</span><span>Preço Atual</span></div>"
                 f"<div style='font-size:21px; font-weight:800; color:#f8fafc; margin:6px 0 6px 0; line-height:1.15;'>{simb_moeda} {fmt_num(p_fim)}</div>"
-                f"<div><span style='display:inline-block; padding:2px 9px; border-radius:999px; font-size:11.5px; font-weight:700; background:{pill_bg}; color:{cor_var_kpi}; border:1px solid {pill_bd};'>{sinal}{fmt_num(var_pct)}% ({lbl_per_exib})</span></div>"
+                f"{pills_kpi_html}"
                 "</div>"
                 "<div style='background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.09); border-left:3px solid #3b82f6; border-radius:10px; padding:12px 14px;'>"
                 f"<div style='display:flex; align-items:center; gap:8px; font-size:12px; opacity:0.78;'><span>↘️</span><span>Máxima {html.escape(span_kpi_lbl)}</span></div>"
@@ -10393,6 +10424,7 @@ def render_grafico_e_tabela_ativo(
                 f"<span style='font-size:22px; font-weight:800; color:{cor_var_kpi}; line-height:1.1;'>{sinal}{fmt_num(var_pct)}%</span>"
                 f"<span style='display:inline-flex; align-items:center; justify-content:center; width:22px; height:22px; border-radius:50%; background:{pill_bg}; color:{cor_var_kpi}; font-size:12px; font-weight:800;'>{seta_kpi}</span>"
                 "</div>"
+                f"{sub_var_kpi}"
                 "</div>"
                 "</div>",
                 unsafe_allow_html=True,

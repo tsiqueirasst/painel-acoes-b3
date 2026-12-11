@@ -191,6 +191,7 @@ from modules.macro_global import (
     carregar_macro_global,
     completar_macro_global_com_ia,
     limpar_cache_macro_global,
+    listar_modelos_gemini,
 )
 
 
@@ -29565,13 +29566,31 @@ with tab4:
                             _gem_key_uso = st.text_input(
                                 "🔑 Chave Gemini API (ou configure GEMINI_API_KEY)",
                                 type="password",
-                                placeholder="AIza...",
+                                placeholder="AIza... ou AQ...",
                                 key="mg_gemini_key_inp",
                             ).strip()
                     with c_ia2:
                         _ia_max_opcoes = ["5", "10", "20", "30", "50", "Todos"]
                         _ia_max_sel = st.selectbox("🌐 Máx. países", _ia_max_opcoes, index=2, key="mg_ia_max")
                         _ia_max_num = len(filtradas) if _ia_max_sel == "Todos" else int(_ia_max_sel)
+
+                    # Busca dinâmica dos modelos disponíveis para a chave informada
+                    _mods_lista = []
+                    if _gem_key_uso:
+                        _cache_mod_k = f"mg_mods_gemini_{_gem_key_uso[:8]}"
+                        if _cache_mod_k not in st.session_state:
+                            st.session_state[_cache_mod_k] = listar_modelos_gemini(_gem_key_uso)
+                        _mods_lista = st.session_state.get(_cache_mod_k) or []
+
+                    _opcoes_modelos = ["Automático (Melhor disponível)"] + [m["nome"] for m in _mods_lista]
+                    _mapa_mod_id = {m["nome"]: m["id"] for m in _mods_lista}
+                    _mod_escolhido_nome = st.selectbox(
+                        "🧠 Modelo Gemini (Gratuitos & Pagos da sua conta)",
+                        options=_opcoes_modelos,
+                        index=0,
+                        key="mg_ia_modelo_sel",
+                    )
+                    _mod_escolhido_id = _mapa_mod_id.get(_mod_escolhido_nome) if _mod_escolhido_nome != "Automático (Melhor disponível)" else None
 
                     _opcoes_escopo = [
                         "Somente lacunas (—) e antigos",
@@ -29620,6 +29639,7 @@ with tab4:
                             _isos_ia,
                             somente_vazios=(_ia_modo.startswith("Somente")),
                             cols_alvo=_cols_especificas_sel,
+                            modelo_alvo=_mod_escolhido_id,
                             on_step=_on_ia_step,
                         )
                         _ph_ia.empty()

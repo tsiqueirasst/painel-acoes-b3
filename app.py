@@ -29574,7 +29574,7 @@ with tab4:
                         _ia_max_sel = st.selectbox("🌐 Máx. países", _ia_max_opcoes, index=2, key="mg_ia_max")
                         _ia_max_num = len(filtradas) if _ia_max_sel == "Todos" else int(_ia_max_sel)
 
-                    # Busca dinâmica dos modelos disponíveis para a chave informada
+                    # Busca dinâmica dos modelos disponíveis para a chave informada (ordenados do melhor ao pior)
                     _mods_lista = []
                     if _gem_key_uso:
                         _cache_mod_k = f"mg_mods_gemini_{_gem_key_uso[:8]}"
@@ -29582,15 +29582,26 @@ with tab4:
                             st.session_state[_cache_mod_k] = listar_modelos_gemini(_gem_key_uso)
                         _mods_lista = st.session_state.get(_cache_mod_k) or []
 
-                    _opcoes_modelos = ["Automático (Melhor disponível)"] + [m["nome"] for m in _mods_lista]
+                    _opcoes_modelos = ["Automático (Prioriza Gemini 4 Hydrogen / 3.8 Flash)"] + [m["nome"] for m in _mods_lista]
                     _mapa_mod_id = {m["nome"]: m["id"] for m in _mods_lista}
                     _mod_escolhido_nome = st.selectbox(
-                        "🧠 Modelo Gemini (Gratuitos & Pagos da sua conta)",
+                        "🧠 Modelo Gemini (Ordenado: Melhor ➔ Menor custo · Gratuito vs Pago)",
                         options=_opcoes_modelos,
                         index=0,
                         key="mg_ia_modelo_sel",
+                        help="Os modelos estão ordenados do mais avançado ao mais simples. Etiquetas indicam se o modelo opera no nível gratuito ou se exige faturamento pago.",
                     )
-                    _mod_escolhido_id = _mapa_mod_id.get(_mod_escolhido_nome) if _mod_escolhido_nome != "Automático (Melhor disponível)" else None
+                    _mod_escolhido_id = _mapa_mod_id.get(_mod_escolhido_nome) if not _mod_escolhido_nome.startswith("Automático") else None
+
+                    # Informação de tokens e cotas
+                    st.markdown(
+                        "<div style='font-size:11.5px;color:#94a3b8;margin:2px 0 6px 0;'>"
+                        "📊 <b>Cota de Tokens:</b> A API do Google não envia os tokens restantes por cabeçalho HTTP. "
+                        "Você pode acompanhar seu saldo e gráficos oficiais em tempo real em: "
+                        "<a href='https://aistudio.google.com/app/plan_and_billing' target='_blank' style='color:#60a5fa;text-decoration:underline;'>Google AI Studio (Uso &amp; Cotas)</a>. "
+                        "O total de tokens consumidos em cada busca será exibido aqui abaixo ao concluir.</div>",
+                        unsafe_allow_html=True,
+                    )
 
                     _opcoes_escopo = [
                         "Somente lacunas (—) e antigos",
@@ -29649,10 +29660,12 @@ with tab4:
 
                     if st.session_state.get("mg_ia_resumo"):
                         _rs_i = st.session_state["mg_ia_resumo"]
+                        _tk_tot = int(_rs_i.get("tokens_in") or 0) + int(_rs_i.get("tokens_out") or 0)
+                        _tk_txt = f" · Consumo: **{_tk_tot:,} tokens** (Prompt: {_rs_i.get('tokens_in', 0):,} | Resposta: {_rs_i.get('tokens_out', 0):,})".replace(",", ".") if _tk_tot > 0 else ""
                         if _rs_i.get("erros"):
-                            st.warning(f"IA concluída com avisos: {_rs_i['paises_proc']} países · {_rs_i['celulas_att']} células | Erro: {_rs_i['erros'][0]}")
+                            st.warning(f"IA concluída com avisos: {_rs_i['paises_proc']} países · {_rs_i['celulas_att']} células{_tk_txt} | Erro: {_rs_i['erros'][0]}")
                         else:
-                            st.success(f"✅ IA concluída: **{_rs_i['paises_proc']}** países processados · **{_rs_i['celulas_att']}** células atualizadas (salvo no cache).")
+                            st.success(f"✅ IA concluída: **{_rs_i['paises_proc']}** países processados · **{_rs_i['celulas_att']}** células atualizadas{_tk_txt} (salvo no cache).")
 
             c_inf, c_csv = st.columns([3.7, 1.0], vertical_alignment="center")
             with c_inf:

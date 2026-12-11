@@ -1432,13 +1432,34 @@ COLUNAS_IA_EDITAVEIS = (
 )
 
 
+# Modelos conhecidos com ordem de qualidade (menor peso = melhor) e categoria de preço
+_RANK_MODS: dict[str, tuple[int, str]] = {
+    # Linha Gemini 4
+    "gemini-4-argon": (1, "💳 Pago (Máximo raciocínio)"),
+    "gemini-4-carbon": (2, "💳 Pago (Alta capacidade)"),
+    "gemini-4-hydrogen": (3, "🟢 Gratuito (Melhor do Free Tier)"),
+    "gemini-4-neon": (4, "💳 Pago (Ultra-rápido)"),
+    # Linha Gemini 3
+    "gemini-3.8-flash": (5, "🟢 Gratuito (Excelente velocidade/precisão)"),
+    "gemini-3.7-flash": (6, "🟢 Gratuito (Rápido e estável)"),
+    "gemini-3.6-flash": (7, "🟢 Gratuito"),
+    "gemini-3.5-flash-lite": (8, "🟢 Gratuito (Econômico)"),
+    "gemini-3.1-flash-lite": (9, "🟢 Gratuito (Econômico)"),
+    # Linha Gemini 2
+    "gemini-2.5-pro": (10, "💳 Pago"),
+    "gemini-2.5-flash": (11, "🟢 Gratuito"),
+    "gemini-1.5-pro": (12, "💳 Pago"),
+    "gemini-1.5-flash": (13, "🟢 Gratuito"),
+}
+
+
 def listar_modelos_gemini(api_key: str) -> list[dict[str, str]]:
-    """Consulta a API do Google e retorna todos os modelos disponíveis para a chave."""
+    """Consulta a API do Google e retorna modelos ordenados do melhor para o pior com indicação de Gratuito/Pago."""
     if not api_key:
         return []
     sess = _get_http_session()
     hdrs = {"Content-Type": "application/json", "x-goog-api-key": api_key.strip()}
-    out: list[dict[str, str]] = []
+    brutos: list[dict] = []
     try:
         r = sess.get("https://generativelanguage.googleapis.com/v1beta/models", headers=hdrs, timeout=10)
         if r.status_code == 200:
@@ -1447,16 +1468,52 @@ def listar_modelos_gemini(api_key: str) -> list[dict[str, str]]:
                 metodos = m.get("supportedGenerationMethods") or []
                 if "generateContent" not in metodos:
                     continue
-                m_id = str(m.get("name") or "").replace("models/", "").strip()
-                if not m_id:
+                m_id = str(m.get("name") or "").replace("models/", "").strip().lower()
+                if not m_id or "embedding" in m_id or "aqa" in m_id:
                     continue
+                # Despriorizar modelos de música/áudio para tarefas textuais
+                eh_audio = "lyria" in m_id or "tts" in m_id
                 disp_nome = str(m.get("displayName") or m_id).strip()
-                out.append({"id": m_id, "nome": f"{disp_nome} ({m_id})"})
+                brutos.append({"id": m_id, "displayName": disp_nome, "eh_audio": eh_audio})
     except Exception:
         pass
-    if not out:
-        for fb_id in ("gemini-4-hydrogen", "gemini-3.8-flash", "gemini-2.5-flash", "gemini-1.5-flash", "gemini-1.5-pro"):
-            out.append({"id": fb_id, "nome": fb_id})
+
+    if not brutos:
+        for fb_id in ("gemini-4-hydrogen", "gemini-3.8-flash", "gemini-4-argon", "gemini-3.7-flash", "gemini-2.5-flash"):
+            brutos.append({"id": fb_id, "displayName": fb_id.replace("-", " ").title(), "eh_audio": False})
+
+    def _score_mod(it: dict) -> tuple[int, int, str]:
+        mid = it["id"]
+        if it.get("eh_audio"):
+            return (2, 99, mid)
+        if mid in _RANK_MODS:
+            return (0, _RANK_MODS[mid][0], mid)
+        for k_ref, (rk, _) in _RANK_MODS.items():
+            if k_ref in mid:
+                return (0, rk, mid)
+        if "4" in mid:
+            return (0, 4, mid)
+        if "3" in mid:
+            return (0, 7, mid)
+        return (1, 50, mid)
+
+    brutos.sort(key=_score_mod)
+    out: list[dict[str, str]] = []
+    for it in brutos:
+        mid = it["id"]
+        tag = ""
+        if it.get("eh_audio"):
+            tag = "🎵 Áudio/Música"
+        elif mid in _RANK_MODS:
+            tag = _RANK_MODS[mid][1]
+        else:
+            for k_ref, (_, tg) in _RANK_MODS.items():
+                if k_ref in mid:
+                    tag = tg
+                    break
+        if not tag:
+            tag = "🟢 Gratuito" if "flash" in mid or "hydrogen" in mid else "💳 Pago/Verificar"
+        out.append({"id": mid, "nome": f"{it['displayName']} [{tag}] ({mid})"})
     return out
 
 
@@ -1556,6 +1613,9 @@ def _chamar_gemini_macro(
             r = sess.post(u, headers=hdrs, json=payload, timeout=55)
             if r.status_code == 200:
                 js = r.json()
+                meta_u = js.get("usageMetadata") or {}
+                t_in = meta_u.get("promptTokenCount") or 0
+                t_out = meta_u.get("candidatesTokenCount") or 0
                 cands = js.get("candidates") or []
                 if cands:
                     partes = ((cands[0].get("content") or {}).get("parts")) or []
@@ -1564,6 +1624,10 @@ def _chamar_gemini_macro(
                     if isinstance(parsed, dict) and "paises" in parsed:
                         parsed = parsed["paises"]
                     if isinstance(parsed, list):
+                        for obj_p in parsed:
+                            if isinstance(obj_p, dict):
+                                obj_p["_tokens_in"] = t_in
+                                obj_p["_tokens_out"] = t_out
                         return parsed, None
                 ultimo_erro = f"{modelo}: resposta sem JSON válido"
             else:
@@ -1595,7 +1659,7 @@ def completar_macro_global_com_ia(
     mapa_linhas = {l["iso3"]: l for l in linhas if l.get("iso3") in alvo_set}
     lista_alvo = [mapa_linhas[i] for i in isos_alvo if i in mapa_linhas]
     lotes = [lista_alvo[i:i + 5] for i in range(0, len(lista_alvo), 5)]
-    stats = {"paises_proc": 0, "celulas_att": 0, "erros": []}
+    stats = {"paises_proc": 0, "celulas_att": 0, "tokens_in": 0, "tokens_out": 0, "erros": []}
 
     for idx_l, lote in enumerate(lotes):
         if on_step:
@@ -1615,6 +1679,8 @@ def completar_macro_global_com_ia(
             if not it:
                 continue
             stats["paises_proc"] += 1
+            stats["tokens_in"] += int(reg.get("_tokens_in") or 0)
+            stats["tokens_out"] += int(reg.get("_tokens_out") or 0)
             cels = it["celulas"]
             ano_r = int(_parse_num_m(reg.get("ano_ref")) or ANO_ALVO_MACRO)
             fonte_r = str(reg.get("fonte") or "Gemini Web Search")

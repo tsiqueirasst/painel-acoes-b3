@@ -29597,8 +29597,9 @@ with tab4:
                     st.markdown(
                         "<div style='font-size:11.5px;color:#94a3b8;margin:2px 0 6px 0;'>"
                         "📊 <b>Cota de Tokens:</b> A API do Google não envia os tokens restantes por cabeçalho HTTP. "
-                        "Você pode acompanhar seu saldo e gráficos oficiais em tempo real em: "
-                        "<a href='https://aistudio.google.com/app/plan_and_billing' target='_blank' style='color:#60a5fa;text-decoration:underline;'>Google AI Studio (Uso &amp; Cotas)</a>. "
+                        "Você pode acompanhar seu saldo, consumo e limites em tempo real em: "
+                        "<a href='https://aistudio.google.com/usage' target='_blank' style='color:#60a5fa;text-decoration:underline;font-weight:600;'>Google AI Studio (Uso de Tokens)</a> · "
+                        "<a href='https://aistudio.google.com/rate-limit' target='_blank' style='color:#60a5fa;text-decoration:underline;font-weight:600;'>Limites de Taxa</a>. "
                         "O total de tokens consumidos em cada busca será exibido aqui abaixo ao concluir.</div>",
                         unsafe_allow_html=True,
                     )

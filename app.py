@@ -1508,7 +1508,11 @@ def _extrair_trecho_empresa_noticia(texto: str, rz_set: set[str] | None, al_set:
     """Quando há 2+ empresas em cláusulas independentes da mesma manchete, isola a cláusula da empresa analisada."""
     if not rz_set and not al_set:
         return texto
-    clausulas_prim = re.split(r"\s*(?:;|\||\benquanto\b|\bja\b|[–—]|:\s+(?=[A-ZÀ-Ú]))\s*", texto)
+    t_clean = str(texto or "").strip()
+    if not t_clean:
+        return ""
+    # Nunca divide no ':' quando ele funciona como prefixo de sujeito (ex.: 'Riachuelo (RIAA3): Fato...')
+    clausulas_prim = re.split(r"\s*(?:;|\||\benquanto\b|\bja\b|[–—])\s*", t_clean)
     partes_finais: list[str] = []
     _pred_re = re.compile(r"%|\b(?:sobe|sobem|salta|saltam|avanca|avancam|dispara|disparam|cai|caem|recua|recuam|tomba|desaba|afunda|eleva|corta|rebaixa|lucr\w*|preju\w*|vende\w*|compra\w*|segura)\b", re.I)
     for cl in clausulas_prim:
@@ -1518,11 +1522,17 @@ def _extrair_trecho_empresa_noticia(texto: str, rz_set: set[str] | None, al_set:
         else:
             partes_finais.append(cl)
     if len(partes_finais) < 2:
-        return texto
-    da_empresa = [c.strip() for c in partes_finais if c.strip() and _titulo_pertence_empresa(c, rz_set or set(), al_set or set())]
+        return t_clean
+    # Só isola se a parte selecionada contiver verbo ou conteúdo além do nome/código da empresa
+    da_empresa = [
+        c.strip() for c in partes_finais
+        if c.strip()
+        and _titulo_pertence_empresa(c, rz_set or set(), al_set or set())
+        and (_pred_re.search(_norm_txt(c)) or len(c.split()) >= 4)
+    ]
     if da_empresa:
         return " ; ".join(da_empresa)
-    return texto
+    return t_clean
 
 
 def _pontuar_trecho_news(t_span: str) -> tuple[float, bool, bool]:
@@ -1885,10 +1895,13 @@ def analisar_sentimento_noticias(itens: list[dict], agora_ts: float | None = Non
         t_norm = _norm_txt(titulo)
         t_alvo_opa = _norm_txt(_extrair_trecho_empresa_noticia(titulo, rz_set, al_set))
         _opa_concluida_ou_irrel = bool(
-            re.search(r"opa\s+de\s+permuta|controlador\s+amplia|passa\s+a\s+ser\s+controlad|cade\s+aprova|conclui\s+venda|encerra\s+acordo", t_norm)
+            re.search(r"opa\s+de\s+permuta|controlador\s+amplia|passa\s+a\s+ser\s+controlad|cade\s+aprova|conclui\s+venda|encerra\s+acordo|aquisicao\s+bilionaria", t_norm)
             and not re.search(r"\bopa\b|fechamento\s+de\s+capital|oferta\s+publica\s+de\s+aquisicao|tag\s+along", t_norm)
         )
-        if _OPA_CONTROLE_PAT.search(t_alvo_opa) and not _opa_concluida_ou_irrel:
+        _opa_negativa_contexto = bool(
+            re.search(r"\b(?:descarta|afasta|sem|nega|nao\s+ha|rejeita|desiste)\b.*?\b(?:opa|fechamento|troca\s+de\s+controle)\b", t_norm)
+        )
+        if _OPA_CONTROLE_PAT.search(t_alvo_opa) and not _opa_concluida_ou_irrel and not _opa_negativa_contexto:
             _m_opa_obj = re.search(r"\bopa\s+(?:de\s+permuta\s+)?d[aeo]\s+([a-z0-9]{3,16})\b|\bopa\s+para\s+acionistas\s+d[aeo]\s+([a-z0-9]{3,16})\b", t_norm)
             _obj_e_outra = False
             if _m_opa_obj and (rz_set or al_set):
@@ -1900,6 +1913,12 @@ def analisar_sentimento_noticias(itens: list[dict], agora_ts: float | None = Non
                 _m_compra = re.search(r"\b(?:prazo\s+de\s+opa|lanca\s+opa|oferta\s+pela|compra\s+fatia\s+de)\s+(?:para\s+acionistas\s+d[aeo]\s+)?([a-z0-9]{3,16})\b", t_norm)
                 _alvo_c = _m_compra.group(1) if _m_compra else ""
                 if _alvo_c and not (_alvo_c.upper() in (rz_set or set()) or any(_alvo_c in a for a in (al_set or set()))):
+                    _obj_e_outra = True
+            # Se a notícia cita compra/aquisição DE OUTRA empresa, o ativo analisado não é o alvo de troca/fechamento
+            if re.search(r"\b(?:compra|adquire|assume|leva)\b.*?\b(?:controle|fatia|acoes)\s+d[aeo]\s+([a-z0-9]{3,16})\b", t_norm):
+                _m_adq = re.search(r"\b(?:compra|adquire|assume|leva)\b.*?\b(?:controle|fatia|acoes)\s+d[aeo]\s+([a-z0-9]{3,16})\b", t_norm)
+                _alvo_adq = _m_adq.group(1) if _m_adq else ""
+                if _alvo_adq and not (_alvo_adq.upper() in (rz_set or set()) or any(_alvo_adq in a for a in (al_set or set()))):
                     _obj_e_outra = True
             if not _obj_e_outra:
                 tem_opa_controle = True
@@ -4364,11 +4383,32 @@ def _fetch_yf(ticker: str) -> tuple[str, dict]:
 
             if hist_1y is not None and not hist_1y.empty and "Close" in hist_1y.columns:
                 close_s = hist_1y["Close"].dropna()
-                # Se ainda restou salto espúrio de split/grupamento não ajustado pelo Yahoo, descarta históricos técnicos
                 if len(close_s) >= 2:
                     _r_pos_adj = (close_s / close_s.shift(1)).dropna()
-                    if len(_r_pos_adj) and (float(_r_pos_adj.max()) > 2.2 or float(_r_pos_adj.min()) < 0.45):
-                        close_s = pd.Series(dtype=float)
+                    _mask_salto = (_r_pos_adj > 2.2) | (_r_pos_adj < 0.45)
+                    if _mask_salto.any():
+                        # Tenta obter a série ajustada v8 do Yahoo
+                        try:
+                            _h_v8_rec, _, _m_v8_rec = _fetch_yf_chart_v8(ticker, "1y", "1d", include_divs=False)
+                            if _h_v8_rec is not None and not _h_v8_rec.empty and "Close" in _h_v8_rec.columns:
+                                _c_v8 = _h_v8_rec["Close"].dropna()
+                                if len(_c_v8) >= 2:
+                                    _r_v8 = (_c_v8 / _c_v8.shift(1)).dropna()
+                                    if not ((_r_v8 > 2.2) | (_r_v8 < 0.45)).any():
+                                        close_s = _c_v8
+                                        hist_1y = _h_v8_rec
+                                        _mask_salto = pd.Series(False, index=_r_pos_adj.index)
+                        except Exception:
+                            pass
+                        # Se ainda persistir salto pontual em data antiga, preserva a série contínua pós-salto (para IFR14, MM20, MM50 e volume)
+                        if _mask_salto.any():
+                            _idx_ult_salto = _mask_salto[_mask_salto].index[-1]
+                            _pos_salto = close_s.index.get_loc(_idx_ult_salto)
+                            _n_restante = len(close_s) - _pos_salto
+                            if _n_restante >= 25:
+                                close_s = close_s.iloc[_pos_salto:].copy()
+                            else:
+                                close_s = pd.Series(dtype=float)
                 if not cot_yf and not close_s.empty:
                     cot_yf = float(close_s.iloc[-1])
 
@@ -8978,12 +9018,11 @@ def gerar_justificativa_detalhada(r: dict, modo: str = "score_geral") -> str:
         trava_momento_cp = bool(detalhes.get("trava_momento_cp", False))
         ret_5d_diag = r.get("ret_5d_pct")
         mm200_diag = r.get("mm200")
+        tem_alguma_trava_cp = bool(trava_ifr_mm200 or trava_tendencia_cp or trava_momento_cp)
         preco_firme_cp = (
-            (mm200_diag is None or mm200_diag <= 0 or cot >= float(mm200_diag) * 0.98)
-            and (ret_5d_diag is None or float(ret_5d_diag) > -2.5)
-            and not trava_ifr_mm200
-            and not trava_tendencia_cp
-            and not trava_momento_cp
+            (mm200_diag is None or mm200_diag <= 0 or cot >= float(mm200_diag) * 0.925)
+            and (ret_5d_diag is None or float(ret_5d_diag) > -4.5)
+            and not tem_alguma_trava_cp
         )
         if ifr_14 is not None:
             if trava_ifr_mm200 or trava_tendencia_cp:
@@ -9000,9 +9039,13 @@ def gerar_justificativa_detalhada(r: dict, modo: str = "score_geral") -> str:
                     f"Em excelente ponto de entrada técnico: o IFR está em {fmt_num(ifr_14, 1)} "
                     "(região de respiro favorável para retomada)."
                 )
+            elif 35.0 <= ifr_14 <= 48.0 and tem_alguma_trava_cp:
+                partes.append(
+                    f"IFR em {fmt_num(ifr_14, 1)} (região neutra de respiro, porém com trava de momento ou recuo recente de 5d)."
+                )
             elif 35.0 <= ifr_14 <= 48.0:
                 partes.append(
-                    f"IFR em {fmt_num(ifr_14, 1)} (região neutra de respiro, porém com trava de médias móveis ou recuo recente de 5d)."
+                    f"IFR em {fmt_num(ifr_14, 1)} em região de respiro favorável, com cotação em consolidação técnica próxima às médias."
                 )
             elif ifr_14 < 35.0:
                 partes.append(

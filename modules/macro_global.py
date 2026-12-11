@@ -22,7 +22,7 @@ from modules.data_fetcher import HEADERS, _get_http_session
 ANO_ALVO_MACRO = datetime.now(timezone.utc).year
 TTL_MACRO_MEM = 6 * 3600
 TTL_MACRO_DISK = 12 * 3600
-_ARQ_CACHE_MACRO = os.path.join(tempfile.gettempdir(), "painel_b3_macro_global_v2.json")
+_ARQ_CACHE_MACRO = os.path.join(tempfile.gettempdir(), "painel_b3_macro_global_v3.json")
 _CACHE_LOCK = threading.Lock()
 _CACHE_MEM: dict[str, object] = {"ts": 0.0, "dados": None}
 
@@ -50,6 +50,31 @@ LATAM_ISO3 = {
     "ARG", "BOL", "BRA", "CHL", "COL", "CRI", "CUB", "DOM", "ECU", "SLV",
     "GTM", "HTI", "HND", "MEX", "NIC", "PAN", "PRY", "PER", "URY", "VEN",
 }
+SUDAMERICA_ISO3 = {
+    "ARG", "BOL", "BRA", "CHL", "COL", "ECU", "GUY", "PRY", "PER", "SUR", "URY", "VEN",
+}
+AM_NORTE_ISO3 = {"CAN", "MEX", "USA"}
+AM_CENTRAL_CARIBE_ISO3 = {
+    "ATG", "BHS", "BRB", "BLZ", "CRI", "CUB", "DMA", "DOM", "SLV", "GRD",
+    "GTM", "HTI", "HND", "JAM", "NIC", "PAN", "KNA", "LCA", "VCT", "TTO",
+}
+GRUPOS_CONTINENTES_MACRO = [
+    "Todos",
+    "G20",
+    "BRICS",
+    "Zona do Euro",
+    "Emergentes",
+    "Desenvolvidos",
+    "América do Sul",
+    "América do Norte",
+    "América Central/Caribe",
+    "América Latina",
+    "Europa",
+    "Ásia",
+    "Oriente Médio",
+    "África",
+    "Oceania",
+]
 EMERGENTES_ISO3 = {
     "ARG", "BRA", "CHL", "CHN", "COL", "CZE", "EGY", "GRC", "HUN", "IND",
     "IDN", "KOR", "KWT", "MYS", "MEX", "PER", "PHL", "POL", "QAT", "RUS",
@@ -1265,8 +1290,22 @@ def carregar_macro_global(forcar: bool = False, on_step=None) -> dict:
             grupos.add("BRICS")
         if iso3 in LATAM_ISO3:
             grupos.add("América Latina")
+        if iso3 in SUDAMERICA_ISO3 or regiao == "América do Sul":
+            grupos.add("América do Sul")
+        if iso3 in AM_NORTE_ISO3 or regiao == "América do Norte":
+            grupos.add("América do Norte")
+        if iso3 in AM_CENTRAL_CARIBE_ISO3 or "Central" in regiao:
+            grupos.add("América Central/Caribe")
         if "Europa" in regiao:
             grupos.add("Europa")
+        if "Ásia" in regiao:
+            grupos.add("Ásia")
+        if "Oriente Médio" in regiao:
+            grupos.add("Oriente Médio")
+        if "África" in regiao:
+            grupos.add("África")
+        if "Oceania" in regiao:
+            grupos.add("Oceania")
         if iso3 in EUROZONA_ISO3:
             grupos.add("Zona do Euro")
         if iso3 in EMERGENTES_ISO3:
@@ -1326,11 +1365,33 @@ def carregar_macro_global(forcar: bool = False, on_step=None) -> dict:
                 ANO_ALVO_MACRO if cds_val else None,
             ),
         }
+        celulas["cambio_ytd"]["fixa"] = fx_fixa
         linhas.append({"iso3": iso3, "nome_pt": nome_pt, "moeda": moeda, "regiao": regiao, "grupos": sorted(grupos), "celulas": celulas})
+
+    usd_brl_spot = None
+    try:
+        r_fx = _get_http_session().get("https://open.er-api.com/v6/latest/USD", timeout=10)
+        if r_fx.status_code == 200:
+            usd_brl_spot = _parse_num_m(((r_fx.json() or {}).get("rates") or {}).get("BRL"))
+    except Exception:
+        pass
+    if not usd_brl_spot:
+        try:
+            r_yf_b = _get_http_session().get("https://query1.finance.yahoo.com/v8/finance/chart/USDBRL=X?range=5d&interval=1d", timeout=8, headers=HEADERS)
+            if r_yf_b.status_code == 200:
+                closes_b = (((((r_yf_b.json() or {}).get("chart") or {}).get("result") or [{}])[0].get("indicators") or {}).get("quote") or [{}])[0].get("close") or []
+                vals_b = [float(x) for x in closes_b if x is not None and float(x) > 0]
+                if vals_b:
+                    usd_brl_spot = vals_b[-1]
+        except Exception:
+            pass
+    brl_ytd_val = (fx_map.get("BRL") or (0.0, False))[0]
 
     pacote = {
         "atualizado_em": datetime.now(timezone.utc).strftime("%d/%m/%Y %H:%M UTC"),
         "ano_alvo": ANO_ALVO_MACRO,
+        "usd_brl": usd_brl_spot or 5.75,
+        "brl_ytd": brl_ytd_val,
         "linhas": linhas,
         "resumo_fontes": {
             "fmi_pib": max(len(res_map.get("imf_gdp") or {}), len(res_map.get("imf_nom") or {})),

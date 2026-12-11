@@ -231,7 +231,7 @@ def _reconciliar_roe(roe_i10, roe_fund, roe_yf, lpa, vpa):
 
 
 def _escolher_cotacao(yf_p, i10_p, fund_p) -> tuple[float | None, bool]:
-    """Consenso por maioria: Yahoo isolado e divergente não vence duas fontes BR concordantes (ex.: RAIZ4).
+    """Consenso por maioria e prioridade B3: Investidor10 (fonte oficial BR e do gráfico) vence Yahoo quando válido.
     Retorna (cotação, consenso_br_substituiu_yahoo)."""
     def _v(x):
         try:
@@ -241,10 +241,14 @@ def _escolher_cotacao(yf_p, i10_p, fund_p) -> tuple[float | None, bool]:
             return None
 
     yf_p, i10_p, fund_p = _v(yf_p), _v(i10_p), _v(fund_p)
-    if i10_p and fund_p and 0.90 <= (i10_p / fund_p) <= 1.10:
-        if not yf_p or not (0.65 <= yf_p / i10_p <= 1.50):
-            return i10_p, bool(yf_p)
-    return (yf_p or i10_p or fund_p), False
+    if i10_p:
+        if yf_p and fund_p and 0.90 <= (yf_p / fund_p) <= 1.10 and not (0.65 <= (i10_p / yf_p) <= 1.50):
+            return yf_p, False
+        consenso_br = bool(
+            yf_p and fund_p and 0.90 <= (i10_p / fund_p) <= 1.10 and not (0.65 <= (yf_p / i10_p) <= 1.50)
+        )
+        return i10_p, consenso_br
+    return (yf_p or fund_p), False
 
 
 def montar_indice_melhor_div_empresa(

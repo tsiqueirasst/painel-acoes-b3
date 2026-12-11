@@ -29449,33 +29449,35 @@ with tab4:
                 with c_ord_2:
                     ord_desc = st.checkbox("Desc", value=(opcoes_ord[ord_lbl] != "pais"), key="mg_ord_desc")
 
-            with st.expander("🎛️ Personalizar Ordem e Seleção das Colunas", expanded=False):
-                c_oc1, c_oc2 = st.columns([4.0, 1.1], vertical_alignment="center")
-                with c_oc1:
-                    st.caption("Subir (⬆️) move a coluna para a esquerda · Descer (⬇️) move para a direita · 'País (Moeda)' fica fixa na 1ª coluna.")
-                with c_oc2:
-                    st.button("↺ Padrão da visão", key="mg_btn_reset_cols", use_container_width=True, on_click=_sync_visao_mg)
-                lista_cols_cur = list(st.session_state.get("mg_cols_lista") or todas_ks_sem_pais)
-                vis_set_cur = set(st.session_state.get("mg_cols_visiveis") or set(todas_ks_sem_pais))
-                n_cols_cur = len(lista_cols_cur)
-                with st.container(height=320):
-                    for idx_c, k_c in enumerate(lista_cols_cur):
-                        lbl_c = mapa_col_meta[k_c]["lbl"].replace("<br>", " ")
-                        vis_c = k_c in vis_set_cur
-                        r_c1, r_c2, r_c3, r_c4 = st.columns([0.4, 4.4, 0.65, 0.65], vertical_alignment="center")
-                        with r_c1:
-                            st.checkbox(lbl_c, value=vis_c, key=f"mg_chk_{k_c}", on_change=_toggle_col_mg, args=(k_c,), label_visibility="collapsed")
-                        with r_c2:
-                            st.markdown(
-                                f"<div style='font-size:13px;color:{'#e2e8f0' if vis_c else '#64748b'};'>"
-                                f"<b>{idx_c + 1}.</b> {html.escape(lbl_c)}"
-                                f"{'' if vis_c else ' <span style=\"font-size:11px;color:#f87171;\">(oculta)</span>'}</div>",
-                                unsafe_allow_html=True,
-                            )
-                        with r_c3:
-                            st.button("⬆️", key=f"mg_up_{k_c}", disabled=(idx_c == 0), on_click=_mover_col_mg, args=(idx_c, -1), help="Subir (vai para a esquerda na tabela)", use_container_width=True)
-                        with r_c4:
-                            st.button("⬇️", key=f"mg_dn_{k_c}", disabled=(idx_c == n_cols_cur - 1), on_click=_mover_col_mg, args=(idx_c, 1), help="Descer (vai para a direita na tabela)", use_container_width=True)
+            col_exp_esq, col_exp_dir = st.columns([1.0, 1.0], gap="medium")
+            with col_exp_esq:
+                with st.expander("🎛️ Personalizar Ordem e Seleção das Colunas", expanded=False):
+                    c_oc1, c_oc2 = st.columns([3.6, 1.4], vertical_alignment="center")
+                    with c_oc1:
+                        st.caption("⬆️ Subir (esquerda) · ⬇️ Descer (direita) · 'País (Moeda)' fixa.")
+                    with c_oc2:
+                        st.button("↺ Padrão", key="mg_btn_reset_cols", use_container_width=True, on_click=_sync_visao_mg)
+                    lista_cols_cur = list(st.session_state.get("mg_cols_lista") or todas_ks_sem_pais)
+                    vis_set_cur = set(st.session_state.get("mg_cols_visiveis") or set(todas_ks_sem_pais))
+                    n_cols_cur = len(lista_cols_cur)
+                    with st.container(height=320):
+                        for idx_c, k_c in enumerate(lista_cols_cur):
+                            lbl_c = mapa_col_meta[k_c]["lbl"].replace("<br>", " ")
+                            vis_c = k_c in vis_set_cur
+                            r_c1, r_c2, r_c3, r_c4 = st.columns([0.45, 4.15, 0.7, 0.7], vertical_alignment="center")
+                            with r_c1:
+                                st.checkbox(lbl_c, value=vis_c, key=f"mg_chk_{k_c}", on_change=_toggle_col_mg, args=(k_c,), label_visibility="collapsed")
+                            with r_c2:
+                                st.markdown(
+                                    f"<div style='font-size:12.5px;color:{'#e2e8f0' if vis_c else '#64748b'};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;' title='{html.escape(lbl_c)}'>"
+                                    f"<b>{idx_c + 1}.</b> {html.escape(lbl_c)}"
+                                    f"{'' if vis_c else ' <span style=\"font-size:10.5px;color:#f87171;\">(oculta)</span>'}</div>",
+                                    unsafe_allow_html=True,
+                                )
+                            with r_c3:
+                                st.button("⬆️", key=f"mg_up_{k_c}", disabled=(idx_c == 0), on_click=_mover_col_mg, args=(idx_c, -1), help="Subir (vai para a esquerda na tabela)", use_container_width=True)
+                            with r_c4:
+                                st.button("⬇️", key=f"mg_dn_{k_c}", disabled=(idx_c == n_cols_cur - 1), on_click=_mover_col_mg, args=(idx_c, 1), help="Descer (vai para a direita na tabela)", use_container_width=True)
 
             em_brl = (moeda_exib == "Real (R$)")
 
@@ -29551,65 +29553,86 @@ with tab4:
                         c_m["lbl"] = "Câmbio YTD<br>vs BRL"
                 cols_ativas.append(c_m)
 
-            with st.expander("🤖 Completar / Atualizar Dados com IA (Gemini + Google Search)", expanded=False):
-                _gem_secret = str(get_secret("GEMINI_API_KEY", "") or "").strip()
-                c_ia1, c_ia2, c_ia3, c_ia4 = st.columns([1.7, 1.35, 0.9, 1.05], vertical_alignment="bottom")
-                with c_ia1:
-                    if _gem_secret:
-                        st.caption("✅ Chave `GEMINI_API_KEY` detectada nos Secrets.")
-                        _gem_key_uso = _gem_secret
-                    else:
-                        _gem_key_uso = st.text_input(
-                            "🔑 Chave Gemini API (ou configure GEMINI_API_KEY nos Secrets)",
-                            type="password",
-                            placeholder="AIza...",
-                            key="mg_gemini_key_inp",
-                        ).strip()
-                with c_ia2:
-                    _ia_modo = st.selectbox(
-                        "🎯 Escopo da IA",
-                        ["Somente lacunas (—) e antigos", "Atualizar todos os indicadores"],
-                        index=0,
-                        key="mg_ia_modo",
-                    )
-                with c_ia3:
-                    _ia_max = st.selectbox("🌐 Máx. países", [5, 10, 20, 30, 50], index=2, key="mg_ia_max")
-                with c_ia4:
-                    _btn_ia = st.button(
-                        "🤖 Buscar com IA",
-                        type="primary",
-                        key="mg_btn_ia_run",
-                        use_container_width=True,
-                        disabled=(not bool(_gem_key_uso) or len(filtradas) == 0),
-                    )
-                st.caption(
-                    f"A IA pesquisará na web os primeiros **min({len(filtradas)}, {_ia_max})** países da lista filtrada atual "
-                    "(ex.: selecione **G20**, **BRICS** ou países específicos antes de rodar)."
-                )
-                if _btn_ia and _gem_key_uso:
-                    _isos_ia = [x["iso3"] for x in filtradas[:int(_ia_max)]]
-                    _ph_ia = st.empty()
+            with col_exp_dir:
+                with st.expander("🤖 Completar / Atualizar Dados com IA (Gemini + Google Search)", expanded=False):
+                    _gem_secret = str(get_secret("GEMINI_API_KEY", "") or "").strip()
+                    c_ia1, c_ia2 = st.columns([1.6, 1.0], vertical_alignment="bottom")
+                    with c_ia1:
+                        if _gem_secret:
+                            st.caption("✅ Chave `GEMINI_API_KEY` detectada nos Secrets.")
+                            _gem_key_uso = _gem_secret
+                        else:
+                            _gem_key_uso = st.text_input(
+                                "🔑 Chave Gemini API (ou configure GEMINI_API_KEY)",
+                                type="password",
+                                placeholder="AIza...",
+                                key="mg_gemini_key_inp",
+                            ).strip()
+                    with c_ia2:
+                        _ia_max_opcoes = ["5", "10", "20", "30", "50", "Todos"]
+                        _ia_max_sel = st.selectbox("🌐 Máx. países", _ia_max_opcoes, index=2, key="mg_ia_max")
+                        _ia_max_num = len(filtradas) if _ia_max_sel == "Todos" else int(_ia_max_sel)
 
-                    def _on_ia_step(idx_l: int, tot_l: int, nomes_l: list[str]):
-                        _ph_ia.info(f"🤖 Pesquisando lote {idx_l + 1}/{tot_l} via Gemini + Google Search: **{', '.join(nomes_l)}**...")
+                    _opcoes_escopo = [
+                        "Somente lacunas (—) e antigos",
+                        "Atualizar todos os indicadores",
+                        "Escolher colunas específicas...",
+                    ]
+                    _ia_modo = st.selectbox("🎯 Escopo da IA", _opcoes_escopo, index=0, key="mg_ia_modo")
 
-                    _pac_novo, _st_ia = completar_macro_global_com_ia(
-                        dados_mg,
-                        _gem_key_uso,
-                        _isos_ia,
-                        somente_vazios=(_ia_modo.startswith("Somente")),
-                        on_step=_on_ia_step,
-                    )
-                    _ph_ia.empty()
-                    st.session_state["mg_dados"] = _pac_novo
-                    st.session_state["mg_ia_resumo"] = _st_ia
-                    st.rerun()
-                if st.session_state.get("mg_ia_resumo"):
-                    _rs_i = st.session_state["mg_ia_resumo"]
-                    if _rs_i.get("erros"):
-                        st.warning(f"IA concluída com avisos: {_rs_i['paises_proc']} países · {_rs_i['celulas_att']} células | Erro: {_rs_i['erros'][0]}")
-                    else:
-                        st.success(f"✅ IA concluída: **{_rs_i['paises_proc']}** países processados · **{_rs_i['celulas_att']}** células atualizadas (salvo no cache).")
+                    _cols_especificas_sel = None
+                    if _ia_modo == "Escolher colunas específicas...":
+                        _todas_lbls_dict = {c["lbl"].replace("<br>", " "): c["k"] for c in COLUNAS_MACRO if c["k"] != "pais"}
+                        _escolhidas_lbls = st.multiselect(
+                            "Escolha os indicadores que a IA deve buscar:",
+                            options=list(_todas_lbls_dict.keys()),
+                            default=[
+                                "Primário (% PIB)", "Nominal (% PIB)", "Dívida/PIB (%)",
+                                "Juros atuais (% a.a.)", "Inflação Atual (%)", "Rating Soberano (S&P / Moody's / Fitch)",
+                            ],
+                            key="mg_ia_cols_custom",
+                        )
+                        _cols_especificas_sel = [_todas_lbls_dict[lb] for lb in _escolhidas_lbls if lb in _todas_lbls_dict]
+
+                    c_act_ia1, c_act_ia2 = st.columns([3.0, 1.2], vertical_alignment="center")
+                    with c_act_ia1:
+                        _qtd_alvo_ia = min(len(filtradas), _ia_max_num)
+                        st.caption(f"Buscar para **{_qtd_alvo_ia}** país(es) do filtro atual via Google Search em tempo real.")
+                    with c_act_ia2:
+                        _btn_ia = st.button(
+                            "🤖 Buscar",
+                            type="primary",
+                            key="mg_btn_ia_run",
+                            use_container_width=True,
+                            disabled=(not bool(_gem_key_uso) or _qtd_alvo_ia == 0),
+                        )
+
+                    if _btn_ia and _gem_key_uso:
+                        _isos_ia = [x["iso3"] for x in filtradas[:_qtd_alvo_ia]]
+                        _ph_ia = st.empty()
+
+                        def _on_ia_step(idx_l: int, tot_l: int, nomes_l: list[str]):
+                            _ph_ia.info(f"🤖 Pesquisando lote {idx_l + 1}/{tot_l} via Gemini + Google Search: **{', '.join(nomes_l)}**...")
+
+                        _pac_novo, _st_ia = completar_macro_global_com_ia(
+                            dados_mg,
+                            _gem_key_uso,
+                            _isos_ia,
+                            somente_vazios=(_ia_modo.startswith("Somente")),
+                            cols_alvo=_cols_especificas_sel,
+                            on_step=_on_ia_step,
+                        )
+                        _ph_ia.empty()
+                        st.session_state["mg_dados"] = _pac_novo
+                        st.session_state["mg_ia_resumo"] = _st_ia
+                        st.rerun()
+
+                    if st.session_state.get("mg_ia_resumo"):
+                        _rs_i = st.session_state["mg_ia_resumo"]
+                        if _rs_i.get("erros"):
+                            st.warning(f"IA concluída com avisos: {_rs_i['paises_proc']} países · {_rs_i['celulas_att']} células | Erro: {_rs_i['erros'][0]}")
+                        else:
+                            st.success(f"✅ IA concluída: **{_rs_i['paises_proc']}** países processados · **{_rs_i['celulas_att']}** células atualizadas (salvo no cache).")
 
             c_inf, c_csv = st.columns([3.7, 1.0], vertical_alignment="center")
             with c_inf:

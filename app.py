@@ -189,6 +189,7 @@ from modules.macro_global import (
     GRUPOS_CONTINENTES_MACRO,
     VISOES_COLUNAS_MACRO,
     carregar_macro_global,
+    completar_macro_global_com_ia,
     limpar_cache_macro_global,
 )
 
@@ -29549,6 +29550,66 @@ with tab4:
                     elif k_c == "cambio_ytd":
                         c_m["lbl"] = "Câmbio YTD<br>vs BRL"
                 cols_ativas.append(c_m)
+
+            with st.expander("🤖 Completar / Atualizar Dados com IA (Gemini + Google Search)", expanded=False):
+                _gem_secret = str(get_secret("GEMINI_API_KEY", "") or "").strip()
+                c_ia1, c_ia2, c_ia3, c_ia4 = st.columns([1.7, 1.35, 0.9, 1.05], vertical_alignment="bottom")
+                with c_ia1:
+                    if _gem_secret:
+                        st.caption("✅ Chave `GEMINI_API_KEY` detectada nos Secrets.")
+                        _gem_key_uso = _gem_secret
+                    else:
+                        _gem_key_uso = st.text_input(
+                            "🔑 Chave Gemini API (ou configure GEMINI_API_KEY nos Secrets)",
+                            type="password",
+                            placeholder="AIza...",
+                            key="mg_gemini_key_inp",
+                        ).strip()
+                with c_ia2:
+                    _ia_modo = st.selectbox(
+                        "🎯 Escopo da IA",
+                        ["Somente lacunas (—) e antigos", "Atualizar todos os indicadores"],
+                        index=0,
+                        key="mg_ia_modo",
+                    )
+                with c_ia3:
+                    _ia_max = st.selectbox("🌐 Máx. países", [5, 10, 20, 30, 50], index=2, key="mg_ia_max")
+                with c_ia4:
+                    _btn_ia = st.button(
+                        "🤖 Buscar com IA",
+                        type="primary",
+                        key="mg_btn_ia_run",
+                        use_container_width=True,
+                        disabled=(not bool(_gem_key_uso) or len(filtradas) == 0),
+                    )
+                st.caption(
+                    f"A IA pesquisará na web os primeiros **min({len(filtradas)}, {_ia_max})** países da lista filtrada atual "
+                    "(ex.: selecione **G20**, **BRICS** ou países específicos antes de rodar)."
+                )
+                if _btn_ia and _gem_key_uso:
+                    _isos_ia = [x["iso3"] for x in filtradas[:int(_ia_max)]]
+                    _ph_ia = st.empty()
+
+                    def _on_ia_step(idx_l: int, tot_l: int, nomes_l: list[str]):
+                        _ph_ia.info(f"🤖 Pesquisando lote {idx_l + 1}/{tot_l} via Gemini + Google Search: **{', '.join(nomes_l)}**...")
+
+                    _pac_novo, _st_ia = completar_macro_global_com_ia(
+                        dados_mg,
+                        _gem_key_uso,
+                        _isos_ia,
+                        somente_vazios=(_ia_modo.startswith("Somente")),
+                        on_step=_on_ia_step,
+                    )
+                    _ph_ia.empty()
+                    st.session_state["mg_dados"] = _pac_novo
+                    st.session_state["mg_ia_resumo"] = _st_ia
+                    st.rerun()
+                if st.session_state.get("mg_ia_resumo"):
+                    _rs_i = st.session_state["mg_ia_resumo"]
+                    if _rs_i.get("erros"):
+                        st.warning(f"IA concluída com avisos: {_rs_i['paises_proc']} países · {_rs_i['celulas_att']} células | Erro: {_rs_i['erros'][0]}")
+                    else:
+                        st.success(f"✅ IA concluída: **{_rs_i['paises_proc']}** países processados · **{_rs_i['celulas_att']}** células atualizadas (salvo no cache).")
 
             c_inf, c_csv = st.columns([3.7, 1.0], vertical_alignment="center")
             with c_inf:

@@ -821,6 +821,8 @@ def _calc_valuation_e_alertas_lp(d: dict, s: dict, al: dict, pt_bazin: float | N
         )
         or (
             (not s.get("eh_holding_pura"))
+            and (not eh_real_estate)
+            and (marg_ebit is None or float(marg_ebit) <= 0.0 or float(marg_liq) >= float(marg_ebit) * 0.85)
             and ey_nr_chk > 25.0
             and fcf_yield is not None
             and ey_nr_chk > 2.8 * max(float(fcf_yield), 1.0)
@@ -992,7 +994,16 @@ def _calc_val_e_rent_lp(s: dict, al: dict, vr: dict) -> dict:
         pts_roe_lp = _concava(roe_ciclo, 18.0, 11.0) if (roe_ciclo and roe_ciclo > 0) else 0.0
         pts_rent_lp = min(28.0, pts_roic_lp + pts_meb_lp + pts_roe_lp)
     elif eh_real_estate:
-        pts_roe_lp = _concava(roe, 18.0, 13.0) if (roe and roe > 0) else 0.0
+        roe_re_ref = roe
+        if (
+            eh_properties_shopping
+            and roe is not None and float(roe) > 0.0
+            and roic is not None and float(roic) > 0.0
+            and marg_liq is not None and float(marg_liq) > 35.0
+            and (float(roe) - float(roic)) > 10.0
+        ):
+            roe_re_ref = min(float(roe), float(roic) * 1.45)
+        pts_roe_lp = _concava(roe_re_ref, 18.0, 13.0) if (roe_re_ref and roe_re_ref > 0) else 0.0
         mb_ref = marg_bruta if marg_bruta is not None else marg_ebit
         pts_mb_lp = _concava(mb_ref, 36.0, 7.5) if (mb_ref and mb_ref > 0) else 0.0
         if roic is not None and roic > 0:
@@ -1715,7 +1726,10 @@ def _calc_veredito_e_motivos(
         and (ms_consolidada is None or ms_consolidada >= 0.0)
         and (roe is None or roe >= 8.0 or (eh_utilities and roic is not None and roic >= 8.0))
     ):
-        if pvp is not None and 0.0 < pvp <= 0.95 and roe is not None and roe >= 10.0 and pvp <= (roe / 14.0):
+        if (
+            pvp is not None and 0.0 < pvp <= 0.95 and roe is not None and roe >= 10.0 and pvp <= (roe / 14.0)
+            and (s["eh_banco_seg"] or fcf_yield is None or float(fcf_yield) >= 0.0)
+        ):
             veredito = "🔵 Bom (Desconto Patrimonial Real)"
         elif dy_rec >= 7.5:
             veredito = "🔵 Bom (Foco em Renda Passiva)"
@@ -1752,26 +1766,29 @@ def _calc_veredito_e_motivos(
             penal_trap = 0.45 if prej_ou_pl_neg else 0.65
             score_lp = round(min(score_lp * penal_trap, 24.0 if prej_ou_pl_neg else 30.0), 1)
             score_geral = min(score_geral, score_lp, 20.0 if prej_ou_pl_neg else 26.0)
-    elif eh_empresa_lucrativa:
-        # Empresa lucrativa e solvente nunca fica abaixo de ativos em falência/RJ
-        score_geral = max(score_geral, 14.5)
-        score_lp = max(score_lp, 16.0)
-    elif veredito.startswith("🟡 Regular (Liquidez"):
-        score_geral = _teto_suave(score_geral, 59.95, faixa=8.0, topo_in=88.0)
-    elif veredito.startswith("🟣 Esticado"):
-        score_geral = _teto_suave(score_geral, 64.0)
-    elif veredito.startswith("🟠 Indeciso"):
-        score_geral = _teto_suave(score_geral, 67.8, faixa=8.0, topo_in=92.0)
-    elif veredito.startswith("🟡 Regular (Acima"):
-        ms_ref_sp = ms_bruta if ms_bruta is not None else -20.0
-        teto_sp = _interp(ms_ref_sp, ((-30.0, 64.0), (-15.0, 69.0)))
-        if roe is not None and float(roe) >= 20.0 and score_lp >= 75.0:
-            teto_sp += 2.0
-        score_geral = _teto_suave(score_geral, teto_sp, faixa=8.0, topo_in=92.0)
-    elif veredito.startswith("🟡 Regular (Sem Cobertura"):
-        score_geral = _teto_suave(score_geral, 67.0, faixa=8.0, topo_in=88.0)
-    elif veredito.startswith("🔵 Bom"):
-        score_geral = _teto_suave(score_geral, 79.8, faixa=8.0, topo_in=95.0)
+    else:
+        if eh_empresa_lucrativa:
+            # Empresa lucrativa e solvente nunca fica abaixo de ativos em falência/RJ
+            score_geral = max(score_geral, 14.5)
+            score_lp = max(score_lp, 16.0)
+        if veredito.startswith("🟡 Regular (Liquidez"):
+            score_geral = _teto_suave(score_geral, 59.95, faixa=8.0, topo_in=88.0)
+        elif veredito.startswith("🟣 Esticado"):
+            score_geral = _teto_suave(score_geral, 64.0)
+        elif veredito.startswith("🟠 Indeciso"):
+            score_geral = _teto_suave(score_geral, 67.8, faixa=8.0, topo_in=92.0)
+        elif veredito.startswith("🟡 Regular (Acima"):
+            ms_ref_sp = ms_bruta if ms_bruta is not None else -20.0
+            teto_sp = _interp(ms_ref_sp, ((-30.0, 64.0), (-15.0, 69.0)))
+            if roe is not None and float(roe) >= 20.0 and score_lp >= 75.0:
+                teto_sp += 2.0
+            score_geral = _teto_suave(score_geral, teto_sp, faixa=8.0, topo_in=92.0)
+        elif veredito.startswith("🟡 Regular (Sem Cobertura"):
+            score_geral = _teto_suave(score_geral, 67.0, faixa=8.0, topo_in=88.0)
+        elif veredito.startswith("🟡 Regular"):
+            score_geral = _teto_suave(score_geral, 65.5, faixa=8.0, topo_in=90.0)
+        elif veredito.startswith("🔵 Bom"):
+            score_geral = _teto_suave(score_geral, 79.8, faixa=8.0, topo_in=95.0)
     score_geral = round(score_geral, 2)
 
     motivos = []

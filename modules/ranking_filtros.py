@@ -1904,7 +1904,7 @@ def _calc_veredito_e_motivos(
             motivos.append(f"negociada acima do preço justo consolidado ({ms_consolidada:+.1f}%)")
     if alertas_graves:
         motivos.append(f"⚠️ verificar antes de decidir: {'; '.join(alertas_graves)}")
-    if dispersao > 5.0:
+    if 5.0 < dispersao <= 6.0:
         motivos.append(f"métodos de preço justo divergem {fmt_num(dispersao, 1)}x entre si (baixa confiança)")
     if teto_lp_instavel is not None and teto_lp_instavel > 80.0:
         motivos.append(f"Score LP com redução gradual: métodos de preço justo divergem {fmt_num(dispersao, 1)}x")
@@ -1924,8 +1924,10 @@ def _calc_veredito_e_motivos(
         motivos.append("sem histórico de dividendos (DY 0%)")
     elif dy_12m > 25.0:
         motivos.append(f"DY extraordinário ({fmt_num(dy_12m, 1)}%)")
-    elif dy_12m >= 7.5:
-        motivos.append(f"DY atrativo ({fmt_num(dy_12m, 1)}%)")
+    elif dy_rec >= 6.0:
+        motivos.append(f"DY recorrente atrativo ({fmt_num(dy_rec, 1)}%)")
+    elif historico_div_ok and 0.0 < dy_rec < 2.5:
+        motivos.append(f"DY recorrente baixo ({fmt_num(dy_rec, 1)}%, perfil de crescimento/reinvestimento)")
     if pvp is not None:
         if pvp <= 0.95:
             motivos.append(f"P/VP descontado ({fmt_num(pvp)})")
@@ -1939,14 +1941,16 @@ def _calc_veredito_e_motivos(
     if ifr_14 is not None:
         if trava_ifr_mm200:
             motivos.append(f"IFR {fmt_num(ifr_14, 1)} travado (máx {fmt_num(teto_ifr_aplicado, 0)}/25 pts) abaixo da MM200")
-        elif 38.0 <= ifr_14 <= 50.0 and not trava_momento_cp and not trava_tendencia_cp:
+        elif 38.0 <= ifr_14 <= 52.0 and not trava_momento_cp and not trava_tendencia_cp:
             motivos.append(f"IFR em ponto técnico atrativo ({fmt_num(ifr_14, 1)})")
         elif ifr_14 >= 70.0:
             motivos.append(f"IFR sobrecomprado ({fmt_num(ifr_14, 1)})")
     if fator_queda_5d_cp < 1.0 and ret_5d_pct is not None:
         motivos.append(f"CP ×0,80 por queda aguda em 5d ({fmt_num(float(ret_5d_pct), 1)}%)")
     if cp_f.get("trava_vol_fraco_cp"):
-        motivos.append("CP limitado a 74 pts por volume abaixo da média (< 0,75x)")
+        motivos.append(f"CP ×{fmt_num(float(cp_f.get('fator_vol_fraco_cp', 1.0)), 2)} por volume abaixo da média (< 0,75x)")
+    if float(cp_f.get("fator_cp_fund", 1.0)) < 1.0:
+        motivos.append(f"CP ×{fmt_num(float(cp_f['fator_cp_fund']), 2)} por ajuste de risco fundamentalista/LP")
     atr_pct = d.get("atr_pct")
     if atr_pct is not None and float(atr_pct) > 6.0:
         motivos.append(f"volatilidade elevada (ATR 14d de {fmt_num(float(atr_pct), 1)}%)")
@@ -1959,6 +1963,7 @@ def _calc_veredito_e_motivos(
     elif news_resumo != "⚪ Neutro":
         motivos.append(f"notícias 30d: {news_resumo}")
 
+    motivos = list(dict.fromkeys(motivos))
     return veredito, score_lp, score_geral, motivos
 
 
@@ -2025,6 +2030,8 @@ def calcular_score(d: dict, pt_med: float | None, pt_proj: float | None, pt_bazi
             "prejuizo_sem_valuation": vr["prejuizo_sem_valuation"],
             "trava_momento_cp": cp_t["trava_momento_cp"],
             "trava_vol_fraco_cp": cp_f.get("trava_vol_fraco_cp", False),
+            "fator_vol_fraco_cp": cp_f.get("fator_vol_fraco_cp", 1.0),
+            "fator_cp_fund": cp_f.get("fator_cp_fund", 1.0),
             "news_disponivel": cp_f["news_disponivel"],
             "teto_lp_instavel": round(lp_r["teto_lp_instavel"], 1) if lp_r["teto_lp_instavel"] is not None else None,
             "metodos_precos": {"bazin": vr["bazin_no_tripe"], "graham": vr["graham_no_tripe"], "mult_justo": vr["pt_mult_no_tripe"]},
@@ -2062,7 +2069,19 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
     t = a["ticker"]
     yf_info = dados_yf.get(t) or dados_yf_leve.get(t, {})
     news_info = dados_news.get(t, {})
-    i10_info = dados_i10.get(t, {})
+    i10_raw_info = dados_i10.get(t, {})
+    # Homogeneidade no ranking: só usa I10 no cálculo do score se cobertura no lote >= 90% (ou lista pequena <= 10)
+    usar_i10_no_score = bool(ctx.get("usar_i10_no_score", False))
+    if (not ctx.get("usar_i10_no_score")) and rankear_tickers:
+        if len(rankear_tickers) <= 10:
+            usar_i10_no_score = True
+        else:
+            cob_i10_rk = sum(1 for tk_rk in rankear_tickers if dados_i10.get(tk_rk)) / max(1, len(rankear_tickers))
+            usar_i10_no_score = cob_i10_rk >= 0.90
+    elif not rankear_tickers:
+        usar_i10_no_score = True
+    i10_info = i10_raw_info if usar_i10_no_score else {}
+
     cot, consenso_br_cot = _escolher_cotacao(
         yf_info.get("cotacao_yf"), i10_info.get("cotacao_i10"), a.get("cotacao")
     )
@@ -2082,7 +2101,7 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
         nome = t
 
     cot_i10 = i10_info.get("cotacao_i10")
-    split_suspeito = bool(consenso_br_cot)
+    split_suspeito = bool(consenso_br_cot) or bool(yf_info.get("evento_serie_nao_ajustada", False))
     cot_f = float(a.get("cotacao") or 0.0)
     if cot > 0 and cot_f > 0 and not (0.4 <= cot / cot_f <= 2.5):
         split_suspeito = True
@@ -2115,10 +2134,19 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
     lpa = lpa_i10 if lpa_i10 is not None else (lpa_f if lpa_f is not None else yf_info.get("lpa_yf"))
     vpa = vpa_i10 if vpa_i10 is not None else (vpa_f if vpa_f is not None else yf_info.get("vpa_yf"))
     roe_yf_val = yf_info.get("roe_yf")
-    if roe_i10 is not None and abs(float(roe_i10)) > 100.0 and any(x is not None and abs(float(x)) <= 65.0 for x in (a.get("roe"), roe_yf_val)):
-        roe_i10 = None
-    roe = _reconciliar_roe(roe_i10, a.get("roe"), roe_yf_val, lpa, vpa)
-    _roes_disp = [float(x) for x in (roe_i10, a.get("roe"), roe_yf_val) if x is not None]
+    ml_raw_san = i10_info.get("marg_liq_i10") if i10_info.get("marg_liq_i10") is not None else a.get("marg_liq")
+    pl_neg_ou_prej = (
+        (vpa is not None and float(vpa) <= 0.0)
+        or (lpa is not None and float(lpa) <= 0.0)
+        or (ml_raw_san is not None and float(ml_raw_san) <= 0.0)
+    )
+    roe_fund_san = None if (pl_neg_ou_prej and a.get("roe") is not None and float(a["roe"]) > 0.0) else a.get("roe")
+    roe_i10_san = None if (pl_neg_ou_prej and roe_i10 is not None and float(roe_i10) > 0.0) else roe_i10
+    roe_yf_san = None if (pl_neg_ou_prej and roe_yf_val is not None and float(roe_yf_val) > 0.0) else roe_yf_val
+    if roe_i10_san is not None and abs(float(roe_i10_san)) > 100.0 and any(x is not None and abs(float(x)) <= 65.0 for x in (roe_fund_san, roe_yf_san)):
+        roe_i10_san = None
+    roe = _reconciliar_roe(roe_i10_san, roe_fund_san, roe_yf_san, lpa, vpa)
+    _roes_disp = [float(x) for x in (roe_i10_san, roe_fund_san, roe_yf_san) if x is not None]
     roe_divergente_fontes = bool(
         len(_roes_disp) >= 2
         and ((max(_roes_disp) - min(_roes_disp)) > 8.0 or (min(_roes_disp) * max(_roes_disp) < 0))
@@ -2126,13 +2154,14 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
 
     roe_fontes_corrigido = False
     roes_pos = [
-        float(x) for x in (roe_i10, roe_yf_val)
+        float(x) for x in (roe_i10_san, roe_yf_san)
         if x is not None and 5.0 < float(x) <= 150.0
     ]
     dy_chk = float(a.get("dy_12m") or 0.0)
     pvp_f = a.get("pvp")
     if (
         roes_pos
+        and (vpa is None or float(vpa) > 0.0)
         and ((roe is not None and float(roe) <= 0.0) or (lpa is not None and float(lpa) <= 0.0))
         and dy_chk > 2.0
         and pvp_f is not None and float(pvp_f) > 0.5
@@ -2144,7 +2173,7 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
         roe_fontes_corrigido = True
         roe_divergente_fontes = True
 
-    if (vpa is not None and float(vpa) <= 0.0) or (lpa is not None and float(lpa) <= 0.0):
+    if (vpa is not None and float(vpa) <= 0.0) or (lpa is not None and float(lpa) <= 0.0) or (ml_raw_san is not None and float(ml_raw_san) <= 0.0):
         if roe is not None and float(roe) > 0.0:
             roe = None
     roe_lv_bdr = (float(lpa) / float(vpa) * 100.0) if (lpa is not None and vpa is not None and float(vpa) > 0.0) else None
@@ -2152,7 +2181,7 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
         if roe_lv_bdr is None or float(roe) > 100.0 or abs(float(roe) - roe_lv_bdr) > 20.0:
             roe = None
             roe_divergente_fontes = True
-    if eh_bdr_t and roe is None and _roe_lv_bdr is not None and 0.0 < _roe_lv_bdr <= 100.0:
+    if eh_bdr_t and roe is None and roe_lv_bdr is not None and 0.0 < roe_lv_bdr <= 100.0:
         pl_bdr_c = (cot / float(lpa)) if (cot > 0 and lpa and float(lpa) > 0) else a.get("pl")
         pvp_bdr_c = (cot / float(vpa)) if (cot > 0 and vpa and float(vpa) > 0) else a.get("pvp")
         if pl_bdr_c and pvp_bdr_c and float(pl_bdr_c) > 0 and float(pvp_bdr_c) > 0:

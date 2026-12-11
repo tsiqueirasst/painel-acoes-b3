@@ -19,10 +19,10 @@ import requests
 
 from modules.data_fetcher import HEADERS, _get_http_session
 
-ANO_ALVO_MACRO = 2026
+ANO_ALVO_MACRO = datetime.now(timezone.utc).year
 TTL_MACRO_MEM = 6 * 3600
 TTL_MACRO_DISK = 12 * 3600
-_ARQ_CACHE_MACRO = os.path.join(tempfile.gettempdir(), "painel_b3_macro_global_v1.json")
+_ARQ_CACHE_MACRO = os.path.join(tempfile.gettempdir(), "painel_b3_macro_global_v2.json")
 _CACHE_LOCK = threading.Lock()
 _CACHE_MEM: dict[str, object] = {"ts": 0.0, "dados": None}
 
@@ -454,13 +454,15 @@ def _wiki_parse_soup(page_title: str) -> BeautifulSoup | None:
 
 def _fetch_imf_indicador(codigo: str) -> dict[str, tuple[float, int]]:
     out: dict[str, tuple[float, int]] = {}
-    url = f"https://www.imf.org/external/datamapper/api/v1/{codigo}?periods=2022,2023,2024,2025,2026"
     anos_busca = [ANO_ALVO_MACRO] + list(range(ANO_ALVO_MACRO - 1, 2018, -1))
+    pers_q = ",".join(str(y) for y in sorted(anos_busca))
+    url = f"https://www.imf.org/external/datamapper/api/v1/{codigo}?periods={pers_q}"
     sess = _get_http_session()
+    imf_hdrs = {**_WEB_HEADERS, "Accept": "application/json, text/plain, */*"}
     for tent in range(2):
         try:
             with _IMF_SEM:
-                r = sess.get(url, timeout=24, headers={"User-Agent": HEADERS["User-Agent"], "Accept": "application/json"})
+                r = sess.get(url, timeout=22, headers=imf_hdrs)
             if r.status_code == 200:
                 vals = ((r.json() or {}).get("values") or {}).get(codigo) or {}
                 for iso3, serie in vals.items():
@@ -478,16 +480,18 @@ def _fetch_imf_indicador(codigo: str) -> dict[str, tuple[float, int]]:
         except Exception:
             pass
         if tent == 0:
-            time.sleep(0.6)
+            time.sleep(0.5)
 
-    # Fallback via DBnomics IMF/WEO:latest (1 request, sem bloqueio Akamai)
-    try:
-        u_db = (
-            f"https://api.db.nomics.world/v22/series/IMF/WEO:latest"
-            f"?dimensions=%7B%22weo-subject%22%3A%5B%22{codigo}%22%5D%7D&observations=1&limit=300"
-        )
-        r_db = sess.get(u_db, timeout=24, headers={"Accept": "application/json"})
-        if r_db.status_code == 200:
+    # Fallback via DBnomics IMF/WEO (sem sufixo :latest)
+    for ds_code in ("WEO", "WEO_2025_10", "WEO_2026_04"):
+        try:
+            u_db = (
+                f"https://api.db.nomics.world/v22/series/IMF/{ds_code}"
+                f"?dimensions=%7B%22weo-subject%22%3A%5B%22{codigo}%22%5D%7D&observations=1&limit=1000"
+            )
+            r_db = sess.get(u_db, timeout=24, headers={"Accept": "application/json"})
+            if r_db.status_code != 200:
+                continue
             docs = ((r_db.json() or {}).get("series") or {}).get("docs") or []
             for doc in docs:
                 dims = doc.get("dimensions") or {}
@@ -508,8 +512,10 @@ def _fetch_imf_indicador(codigo: str) -> dict[str, tuple[float, int]]:
                         if fv is not None:
                             out[iso3] = (fv, yr)
                             break
-    except Exception:
-        pass
+            if out:
+                return out
+        except Exception:
+            continue
     return out
 
 
@@ -654,6 +660,36 @@ def _fetch_juros_bc() -> dict[str, tuple[float, int, bool, str]]:
     return out
 
 
+def _fetch_damodaran_risco() -> tuple[dict[str, dict[str, str]], dict[str, float]]:
+    """Fallback aberto NYU Stern (Damodaran): Ratings Moody's/S&P e Default Spread soberano em bps."""
+    ratings_d: dict[str, dict[str, str]] = {}
+    spread_d: dict[str, float] = {}
+    sess = _get_http_session()
+    re_md = re.compile(r"\b(Aaa|Aa[123]|A[123]|Baa[123]|Ba[123]|B[123]|Caa[123]|Ca|C)\b")
+    try:
+        r = sess.get("https://pages.stern.nyu.edu/~adamodar/New_Home_Page/datafile/ctryprem.html", timeout=20, headers=_WEB_HEADERS)
+        if r.status_code == 200:
+            soup = BeautifulSoup(r.text, "lxml")
+            for tr in soup.find_all("tr"):
+                tds = tr.find_all("td")
+                if len(tds) < 4:
+                    continue
+                iso3 = resolver_iso3_pais(tds[0].get_text(" ", strip=True))
+                if not iso3:
+                    continue
+                md_t = re_md.search(tds[2].get_text(" ", strip=True))
+                if md_t:
+                    ratings_d.setdefault(iso3, {})["moodys"] = md_t.group(1)
+                sp_raw = tds[3].get_text(" ", strip=True)
+                if "%" in sp_raw:
+                    v_pct = _parse_num_m(sp_raw)
+                    if v_pct is not None and 0.0 <= v_pct <= 100.0:
+                        spread_d[iso3] = round(v_pct * 100.0, 1)
+    except Exception:
+        pass
+    return ratings_d, spread_d
+
+
 def _fetch_ratings_soberanos() -> dict[str, dict[str, str]]:
     """Retorna {iso3: {'sp': ..., 'moodys': ..., 'fitch': ...}}."""
     out: dict[str, dict[str, str]] = {}
@@ -691,6 +727,10 @@ def _fetch_ratings_soberanos() -> dict[str, dict[str, str]]:
                         continue
                     iso3 = resolver_iso3_pais(tds[0].get_text(" ", strip=True))
                     if not iso3:
+                        a_tag = tds[0].find("a")
+                        if a_tag:
+                            iso3 = resolver_iso3_pais(a_tag.get_text(" ", strip=True))
+                    if not iso3:
                         continue
                     rt_raw = re.sub(r"\[.*?\]", "", tds[1].get_text(" ", strip=True)).strip()
                     m_rt = re_rt.search(rt_raw)
@@ -700,59 +740,82 @@ def _fetch_ratings_soberanos() -> dict[str, dict[str, str]]:
         pass
 
     # Complemento via CountryEconomy e WorldGovernmentBonds
-    if len(out) < 70:
-        for url_r, idxs in (
-            ("https://countryeconomy.com/ratings", (1, 2, 3)),
-            ("https://www.worldgovernmentbonds.com/world-credit-ratings/", (1, 2, 3)),
-        ):
+    if len(out) < 80:
+        for url_r in ("https://countryeconomy.com/ratings", "https://www.worldgovernmentbonds.com/world-credit-ratings/"):
             try:
                 r_w = sess.get(url_r, timeout=16, headers=_WEB_HEADERS)
                 if r_w.status_code != 200:
                     continue
                 soup_w = BeautifulSoup(r_w.text, "lxml")
-                for tr in soup_w.find_all("tr"):
-                    tds = tr.find_all("td")
-                    if len(tds) < 4:
-                        continue
-                    iso3 = resolver_iso3_pais(tds[0].get_text(" ", strip=True))
-                    if not iso3:
-                        continue
-                    reg = out.setdefault(iso3, {})
-                    for idx_c, ag in zip(idxs, ("sp", "moodys", "fitch")):
-                        if ag not in reg:
-                            m_c = re_rt.search(tds[idx_c].get_text(" ", strip=True))
-                            if m_c:
-                                reg[ag] = m_c.group(1)
-                if len(out) >= 70:
-                    break
+                for tbl in soup_w.find_all("table"):
+                    hdrs = [th.get_text(" ", strip=True).lower() for th in tbl.find_all("th")]
+                    idx_sp, idx_md, idx_ft = 1, 2, 3
+                    for i_h, h_t in enumerate(hdrs[:6]):
+                        if "s&p" in h_t or "standard" in h_t:
+                            idx_sp = i_h
+                        elif "moody" in h_t:
+                            idx_md = i_h
+                        elif "fitch" in h_t:
+                            idx_ft = i_h
+                    for tr in tbl.find_all("tr"):
+                        tds = tr.find_all("td")
+                        if len(tds) < 4:
+                            continue
+                        iso3 = resolver_iso3_pais(tds[0].get_text(" ", strip=True))
+                        if not iso3:
+                            continue
+                        reg = out.setdefault(iso3, {})
+                        for idx_c, ag in ((idx_sp, "sp"), (idx_md, "moodys"), (idx_ft, "fitch")):
+                            if ag not in reg and idx_c < len(tds):
+                                m_c = re_rt.search(tds[idx_c].get_text(" ", strip=True))
+                                if m_c:
+                                    reg[ag] = m_c.group(1)
             except Exception:
                 continue
+
+    if len(out) < 70:
+        dam_r, _ = _fetch_damodaran_risco()
+        for iso3, d_reg in dam_r.items():
+            out.setdefault(iso3, {}).update({k: v for k, v in d_reg.items() if k not in out.get(iso3, {})})
     return out
 
 
-def _fetch_cds_5y() -> dict[str, float]:
-    """Retorna {iso3: cds_5y_bps}."""
-    out: dict[str, float] = {}
+def _fetch_cds_5y() -> dict[str, tuple[float, bool]]:
+    """Retorna {iso3: (spread_bps, eh_proxy_nyu)}."""
+    out: dict[str, tuple[float, bool]] = {}
     sess = _get_http_session()
-    try:
-        r = sess.get("https://www.worldgovernmentbonds.com/sovereign-cds/", timeout=18, headers=_WEB_HEADERS)
-        if r.status_code == 200:
+    for url_c in (
+        "https://www.worldgovernmentbonds.com/sovereign-cds/",
+        "https://www.investing.com/rates-bonds/world-cds",
+    ):
+        try:
+            r = sess.get(url_c, timeout=18, headers=_WEB_HEADERS)
+            if r.status_code != 200:
+                continue
             soup = BeautifulSoup(r.text, "lxml")
             for tr in soup.find_all("tr"):
                 tds = tr.find_all("td")
                 if len(tds) < 3:
                     continue
-                iso3 = resolver_iso3_pais(tds[0].get_text(" ", strip=True))
+                raw_p = re.sub(r"\s*CDS.*$", "", tds[0].get_text(" ", strip=True), flags=re.I)
+                iso3 = resolver_iso3_pais(raw_p) or resolver_iso3_pais(tds[1].get_text(" ", strip=True))
                 if not iso3:
                     continue
-                # Coluna 1 = S&P rating, Coluna 2 = 5Y CDS (bps)
-                for td in tds[2:4]:
+                for td in tds[2:5]:
                     val = _parse_num_m(td.get_text(" ", strip=True))
                     if val is not None and 1.0 <= val <= 50000.0:
-                        out[iso3] = val
+                        out.setdefault(iso3, (val, False))
                         break
-    except Exception:
-        pass
+            if len(out) >= 20:
+                break
+        except Exception:
+            continue
+
+    # Complemento NYU Stern Default Spread para paises sem CDS liquido acessivel
+    _, dam_sp = _fetch_damodaran_risco()
+    for iso3, sp_bps in dam_sp.items():
+        if iso3 not in out and sp_bps > 0:
+            out[iso3] = (sp_bps, True)
     return out
 
 

@@ -854,12 +854,11 @@ def _calc_valuation_e_alertas_lp(d: dict, s: dict, al: dict, pt_bazin: float | N
     baixa_conv_caixa = bool(
         (not eh_banco_seg)
         and (not s.get("eh_holding_pura"))
-        and (not eh_real_estate)
         and (not lucro_acima_op)
         and fcf_yield is not None
         and (
-            (ey_nr_chk > 25.0 and ey_nr_chk > 2.8 * max(float(fcf_yield), 1.0))
-            or float(fcf_yield) < -10.0
+            float(fcf_yield) < -8.0
+            or (float(fcf_yield) < 4.0 and ey_nr_chk > 25.0 and ey_nr_chk > 2.5 * max(float(fcf_yield), 0.0))
         )
     )
     if lucro_acima_op:
@@ -907,6 +906,8 @@ def _calc_valuation_e_alertas_lp(d: dict, s: dict, al: dict, pt_bazin: float | N
         "prej_conflito": prej_conflito,
         "prejuizo_sem_valuation": prejuizo_sem_valuation,
         "vpa_invalido": vpa_invalido,
+        "lucro_acima_op": lucro_acima_op,
+        "baixa_conv_caixa": baixa_conv_caixa,
         "ms_bruta": ms_bruta,
         "n_metodos": n_metodos,
         "fator_confianca": fator_confianca,
@@ -964,18 +965,24 @@ def _calc_val_e_rent_lp(s: dict, al: dict, vr: dict) -> dict:
     elif eh_properties_shopping:
         if ebitda_distorcido:
             pts_pvp_sd = _concava(max(0.0, 2.0 - pvp), 1.3, 9.0) if (pvp and pvp > 0) else 0.0
-            pts_mult = min(6.5, pts_pvp_sd) if (marg_liq is not None and float(marg_liq) > 60.0) else pts_pvp_sd
+            pts_mult = min(4.5, pts_pvp_sd) if (marg_liq is not None and float(marg_liq) > 60.0) else pts_pvp_sd
         else:
             pts_ev = _concava(max(0.0, 15.0 - ev_ebitda), 7.0, 6.0) if (ev_ebitda and ev_ebitda > 0) else 0.0
             pts_pvp_m = _concava(max(0.0, 2.2 - pvp), 1.3, 6.0) if (pvp and pvp > 0) else 0.0
             pts_mult = min(12.0, pts_ev + pts_pvp_m)
     else:
-        pts_pvp_m = (_concava(max(0.0, 2.6 - pvp), 1.4, 3.6) + (1.0 if pvp < 1.0 else 0.0)) if (pvp and pvp > 0) else 0.0
-        pl_teto_g = 28.0 if eh_compounder else 20.0
-        pts_pl_m = _concava(max(0.0, pl_teto_g - pl), 13.0, 5.0) if (pl and pl > 0) else 0.0
-        ev_lim = 11.0 if eh_utilities else (16.0 if eh_compounder else 12.0)
-        pts_ev = _concava(max(0.0, ev_lim - ev_ebitda), 5.5, 2.4) if (ev_ebitda and ev_ebitda > 0) else 0.0
-        pts_mult = min(12.0, pts_pvp_m + pts_pl_m + pts_ev)
+        eh_al_geral = (trilha == "GERAL_VAREJO_TECH_IND") and (pvp is not None and float(pvp) >= 2.8) and (roe is not None and float(roe) >= 16.0)
+        pl_teto_g = 28.0 if (eh_compounder or eh_al_geral) else 20.0
+        ev_lim = 11.0 if eh_utilities else (16.0 if (eh_compounder or eh_al_geral) else 12.0)
+        if eh_al_geral:
+            pts_pl_m = _concava(max(0.0, pl_teto_g - pl), 13.0, 7.5) if (pl and pl > 0) else 0.0
+            pts_ev = _concava(max(0.0, ev_lim - ev_ebitda), 6.0, 4.5) if (ev_ebitda and ev_ebitda > 0) else 0.0
+            pts_mult = min(12.0, pts_pl_m + pts_ev)
+        else:
+            pts_pvp_m = (_concava(max(0.0, 2.6 - pvp), 1.4, 3.6) + (1.0 if pvp < 1.0 else 0.0)) if (pvp and pvp > 0) else 0.0
+            pts_pl_m = _concava(max(0.0, pl_teto_g - pl), 13.0, 5.0) if (pl and pl > 0) else 0.0
+            pts_ev = _concava(max(0.0, ev_lim - ev_ebitda), 5.5, 2.4) if (ev_ebitda and ev_ebitda > 0) else 0.0
+            pts_mult = min(12.0, pts_pvp_m + pts_pl_m + pts_ev)
 
     if eh_ciclica and fcf_yield is not None:
         pts_div = min(7.0, _concava(max(0.0, dy_rec), 7.0, 4.2) + _concava(max(0.0, fcf_yield), 9.0, 2.8))
@@ -1213,9 +1220,11 @@ def _calc_saude_e_trava_lp(s: dict, al: dict, vr: dict, val_r: dict) -> dict:
         else:
             pts_fcf_re = 1.8
         pts_saude_lp = min(27.0, pts_div_re + pts_liq_re + pts_giro_re + pts_fcf_re)
-        if (not eh_properties_shopping) and ((fcf_yield is not None and float(fcf_yield) < -5.0) or (div_liq_fco is not None and float(div_liq_fco) > 5.0)):
-            teto_fcf_re = 16.0 if (fcf_yield is not None and float(fcf_yield) < -12.0) else 19.0
+        if fcf_yield is not None and float(fcf_yield) < -10.0:
+            teto_fcf_re = 12.0 if (dl_s is not None and float(dl_s) > 2.5) else 16.0
             pts_saude_lp = min(pts_saude_lp, teto_fcf_re)
+        elif (not eh_properties_shopping) and ((fcf_yield is not None and float(fcf_yield) < -5.0) or (div_liq_fco is not None and float(div_liq_fco) > 5.0)):
+            pts_saude_lp = min(pts_saude_lp, 18.0)
         if dl_s is None:
             pts_saude_lp = min(pts_saude_lp, 20.5)
     else:
@@ -1591,17 +1600,21 @@ def _calc_cp_final_e_ajustes(d: dict, s: dict, vr: dict, lp_r: dict, cp_t: dict)
     fator_ajuste = fator_cobertura * fator_liquidez
     fator_queda = float(lp_r.get("fator_queda", 1.0))
 
-    cp_indisponivel = (ifr_14 is None)
-    score_lp = round(score_lp * fator_ajuste, 1)
+    # Sem MM20 (>=20 pregões válidos) não gera CP/IFR parcial espúrio (ex.: SEQL3/GFSA3)
+    cp_indisponivel = (ifr_14 is None) or (s["mm20"] is None) or (float(s["mm20"] or 0.0) <= 0.0)
+    if cp_indisponivel:
+        score_cp = None
+    # Cobertura incide sobre LP (fundamento); Liquidez atua no Geral/CP para não criar disparidade de LP entre classes ON/PN da mesma empresa
+    score_lp = round(score_lp * fator_cobertura, 1)
     dist_mm200_pct = s["dist_mm200_pct"]
     trava_vol_fraco_cp = False
     fator_vol_fraco_cp = 1.0
     fator_cp_fund = 1.0
+    teto_cp_critico = False
     if score_cp is not None:
         score_cp = round(score_cp * fator_ajuste, 1)
         if ret_5d_pct is not None and float(ret_5d_pct) <= -3.0:
             score_cp = min(score_cp, 69.5)
-        # Penalidade proporcional contínua para volume abaixo da média (elimina empates em 74,0)
         if razao_volume is not None and float(razao_volume) < 0.75:
             fator_vol_fraco_cp = 0.86 + 0.14 * (max(0.0, float(razao_volume)) / 0.75)
             score_cp = round(score_cp * fator_vol_fraco_cp, 1)
@@ -1614,19 +1627,21 @@ def _calc_cp_final_e_ajustes(d: dict, s: dict, vr: dict, lp_r: dict, cp_t: dict)
         )
         if eh_esticado_cp:
             score_cp = min(score_cp, 62.0)
-        # Redução proporcional transparente por risco fundamentalista / LP baixo (elimina empate oculto em 46,8)
         if eh_value_trap or (marg_liq is not None and marg_liq < 0 and trilha != "FINANCEIRO"):
             fator_cp_fund = 0.72
             score_cp = round(score_cp * fator_cp_fund, 1)
+            if score_cp > 42.0:
+                score_cp = 42.0
+                teto_cp_critico = True
         elif score_lp < 40.0:
             fator_cp_fund = 0.85
             score_cp = round(score_cp * fator_cp_fund, 1)
         gap_lp_cp = max(0.0, score_lp - score_cp)
         pen_gap = min(14.0, (gap_lp_cp - 20.0) * 0.30) if gap_lp_cp > 20.0 else 0.0
-        score_geral_bruto = max(0.0, (0.72 * score_lp) + (0.28 * score_cp) - pen_gap)
+        score_geral_bruto = max(0.0, ((0.72 * score_lp * fator_liquidez) + (0.28 * score_cp)) - pen_gap)
     else:
         eh_esticado_cp = False
-        score_geral_bruto = min((0.80 * score_lp) + 4.0, score_lp * 0.85, 58.0)
+        score_geral_bruto = min((0.80 * score_lp * fator_liquidez) + 4.0, (score_lp * fator_liquidez) * 0.85, 58.0)
     score_geral = min(100.0, score_geral_bruto, score_lp + _interp(score_lp, ((55.0, 8.0), (60.0, 20.0))))
     if eh_value_trap:
         score_geral = min(score_geral, score_lp)
@@ -1649,6 +1664,7 @@ def _calc_cp_final_e_ajustes(d: dict, s: dict, vr: dict, lp_r: dict, cp_t: dict)
         "trava_vol_fraco_cp": trava_vol_fraco_cp,
         "fator_vol_fraco_cp": round(fator_vol_fraco_cp, 3),
         "fator_cp_fund": round(fator_cp_fund, 2),
+        "teto_cp_critico": teto_cp_critico,
         "score_lp": score_lp,
         "score_cp": score_cp,
         "score_geral": score_geral,
@@ -1742,7 +1758,14 @@ def _calc_veredito_e_motivos(
         veredito = "🟠 Indeciso (Troca de Controle / OPA)"
     elif news_score <= -5.5 or (news_score <= -4.5 and news_resumo.startswith("🔴")):
         veredito = "🟠 Indeciso (Pressão de Notícias Negativas)"
-    elif dispersao > 5.0 or (alertas_graves and score_lp >= 50.0):
+    elif (
+        dispersao > 5.0
+        or (ebitda_distorcido and marg_liq is not None and float(marg_liq) > 60.0 and not s["eh_banco_seg"])
+        or (dy_12m > 25.0)
+        or (marg_liq is not None and float(marg_liq) > 100.0 and not s["eh_banco_seg"])
+        or (vr.get("lucro_acima_op") and ((ms_bruta is not None and float(ms_bruta) > 30.0) or len(alertas_graves) >= 2))
+        or bool(d.get("fonte_divergente_alerta"))
+    ):
         veredito = "🟠 Indeciso (Dados Atípicos: Verificar)"
     elif (not cp_indisponivel) and (
         (score_lp >= 65.0 and dist_mm200_pct is not None and float(dist_mm200_pct) <= -12.0 and score_cp < 48.0)
@@ -1802,6 +1825,8 @@ def _calc_veredito_e_motivos(
         and score_lp >= 60.0
         and (ms_consolidada is None or ms_consolidada >= 0.0)
         and (roe is None or roe >= 8.0 or (eh_utilities and roic is not None and roic >= 8.0))
+        and news_score > -1.0
+        and not (div_liq_para_trava is not None and float(div_liq_para_trava) >= 3.5 and fcf_yield is not None and float(fcf_yield) < 0.0)
         and (
             preco_teto_modelo is None
             or cot <= float(preco_teto_modelo)
@@ -1876,11 +1901,15 @@ def _calc_veredito_e_motivos(
             score_geral = _teto_suave(score_geral, 69.0, faixa=8.0, topo_in=90.0)
         elif veredito.startswith("🔵 Bom"):
             score_geral = _teto_suave(score_geral, 79.8, faixa=8.0, topo_in=95.0)
+    score_geral_pre_teto = round(cp_f["score_geral"], 2)
     score_geral = round(score_geral, 2)
+    teto_geral_aplicado = (score_geral < score_geral_pre_teto - 0.05)
 
     motivos = []
     if liquidez_insuficiente_selo:
         motivos.append("liquidez < R$ 2 MI/dia: selo Bom/Excelente não concedido")
+    if teto_geral_aplicado and not veredito.startswith("🔴"):
+        motivos.append(f"Score Geral ajustado ({fmt_num(score_geral_pre_teto, 2)} → {fmt_num(score_geral, 2)}) pelo teto do veredito")
     if ebitda_distorcido:
         motivos.append("EBITDA_DISTORCIDO: Dív.Líq/EBITDA incompatível com Dív.Bruta/PL; trava e múltiplos de EBITDA ignorados")
     if fator_queda <= 0.96:
@@ -1888,8 +1917,8 @@ def _calc_veredito_e_motivos(
             f"Score LP ×{fmt_num(fator_queda, 2)}: ação {fmt_num(abs(float(dist_max_52s_pct)), 0)}% abaixo da máxima de 52s "
             "(deterioração que os balanços ainda podem não refletir)"
         )
-    if fator_ajuste < 0.97:
-        motivos.append(f"ajuste de confiança ×{fmt_num(fator_ajuste, 2)} (cobertura de dados {fmt_num(cobertura_dados * 100.0, 0)}% / liquidez)")
+    if fator_ajuste <= 0.96:
+        motivos.append(f"ajuste de confiança ×{fmt_num(fator_ajuste, 2)} (cobertura {fmt_num(cobertura_dados * 100.0, 0)}% / liquidez)")
     if news_tem_rj:
         motivos.append("⚠️ Trava Anti-Armadilha RJ/Falência (teto LP 12 / Geral 10): risco crítico nas notícias")
     elif eh_value_trap:
@@ -1949,10 +1978,12 @@ def _calc_veredito_e_motivos(
             motivos.append(f"IFR sobrecomprado ({fmt_num(ifr_14, 1)})")
     if fator_queda_5d_cp < 1.0 and ret_5d_pct is not None:
         motivos.append(f"CP ×0,80 por queda aguda em 5d ({fmt_num(float(ret_5d_pct), 1)}%)")
-    if cp_f.get("trava_vol_fraco_cp"):
+    if cp_f.get("trava_vol_fraco_cp") and float(cp_f.get("fator_vol_fraco_cp", 1.0)) <= 0.96:
         motivos.append(f"CP ×{fmt_num(float(cp_f.get('fator_vol_fraco_cp', 1.0)), 2)} por volume abaixo da média (< 0,75x)")
     if float(cp_f.get("fator_cp_fund", 1.0)) < 1.0:
         motivos.append(f"CP ×{fmt_num(float(cp_f['fator_cp_fund']), 2)} por ajuste de risco fundamentalista/LP")
+    if cp_f.get("teto_cp_critico"):
+        motivos.append("CP limitado a 42,0 pts por risco crítico / armadilha")
     atr_pct = d.get("atr_pct")
     if atr_pct is not None and float(atr_pct) > 6.0:
         motivos.append(f"volatilidade elevada (ATR 14d de {fmt_num(float(atr_pct), 1)}%)")

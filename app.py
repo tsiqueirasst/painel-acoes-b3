@@ -186,6 +186,7 @@ from modules.data_fetcher import (
 from modules.macro_global import (
     ANO_ALVO_MACRO,
     COLUNAS_MACRO,
+    GRUPOS_CONTINENTES_MACRO,
     VISOES_COLUNAS_MACRO,
     carregar_macro_global,
     limpar_cache_macro_global,
@@ -29238,10 +29239,7 @@ with tab4:
     def _frag_macro_global():
         st.markdown(
             "<style>"
-            "div[data-testid='stElementContainer']:has(.mg-hero-anc),"
-            "div.element-container:has(.mg-hero-anc){display:none!important;height:0!important;margin:0!important;}"
-            "[data-testid='stVerticalBlock']:has(> div .mg-hero-anc),"
-            "[data-testid='stVerticalBlock']:has(> div > div .mg-hero-anc){"
+            ".st-key-mg_hero_card,.st-key-mg_intro_card{"
             "background:linear-gradient(180deg,rgba(13,22,42,0.92) 0%,rgba(8,13,26,0.96) 100%)!important;"
             "border:1px solid rgba(56,189,248,0.38)!important;border-radius:14px!important;"
             "padding:14px 18px 14px 18px!important;margin-bottom:10px!important;"
@@ -29344,8 +29342,7 @@ with tab4:
             return dados_novo
 
         if not st.session_state.get("mg_ativado"):
-            with st.container():
-                st.markdown("<span class='mg-hero-anc'></span>", unsafe_allow_html=True)
+            with st.container(key="mg_intro_card"):
                 st.markdown(
                     f"<div style='font-size:22px;font-weight:800;color:#f8fafc;'>🌍 Panorama Macro, Fiscal &amp; Soberano Global ({ANO_ALVO_MACRO})</div>"
                     "<div style='font-size:13px;color:#94a3b8;margin:4px 0 10px 0;'>Para não sobrecarregar o painel ao abrir o site, o carregamento global fica desativado até você clicar abaixo.</div>",
@@ -29368,14 +29365,27 @@ with tab4:
 
         linhas_todas = dados_mg.get("linhas") or []
         res_f = dados_mg.get("resumo_fontes") or {}
+        usd_brl = float(dados_mg.get("usd_brl") or 5.75)
+        brl_ytd = float(dados_mg.get("brl_ytd") or 0.0)
 
-        with st.container():
-            st.markdown("<span class='mg-hero-anc'></span>", unsafe_allow_html=True)
+        mapa_col_meta = {c["k"]: c for c in COLUNAS_MACRO}
+        mapa_lbl_k = {c["lbl"].replace("<br>", " "): c["k"] for c in COLUNAS_MACRO if c["k"] != "pais"}
+        mapa_k_lbl = {v: k for k, v in mapa_lbl_k.items()}
+
+        def _sync_visao_mg():
+            v_s = st.session_state.get("mg_visao_sel", "Todas (25)")
+            ks = [k for k in VISOES_COLUNAS_MACRO.get(v_s, []) if k != "pais" and k in mapa_k_lbl]
+            st.session_state["mg_cols_ordem"] = [mapa_k_lbl[k] for k in ks]
+
+        if "mg_cols_ordem" not in st.session_state:
+            _sync_visao_mg()
+
+        with st.container(key="mg_hero_card"):
             c_t1, c_t2 = st.columns([3.3, 1.1], vertical_alignment="center")
             with c_t1:
                 st.markdown(
                     f"<div style='font-size:22px;font-weight:800;color:#f8fafc;letter-spacing:-0.2px;'>🌍 Panorama Macro, Fiscal &amp; Soberano Global ({ANO_ALVO_MACRO})</div>"
-                    "<div style='font-size:12.5px;color:#94a3b8;'>Todos os países do mundo em 25 indicadores — passe o mouse nos valores para ver fórmula, fonte e ano de referência.</div>",
+                    "<div style='font-size:12.5px;color:#94a3b8;'>Todos os países do mundo em 25 indicadores — passe o mouse nos cabeçalhos e valores para ver explicação, cálculo e fonte.</div>",
                     unsafe_allow_html=True,
                 )
             with c_t2:
@@ -29388,35 +29398,86 @@ with tab4:
                 f"<div class='mg-pill'><span class='mg-dot-b'>i</span>"
                 f"<span>Atualizado em <b>{html.escape(str(dados_mg.get('atualizado_em') or ''))}</b> · Cobertura: <b>{len(linhas_todas)}</b> países · "
                 f"FMI: <b>{res_f.get('fmi_pib', 0)}</b> · BCs: <b>{res_f.get('juros_bc', 0)}</b> · "
-                f"Ratings: <b>{res_f.get('ratings', 0)}</b> · CDS 5Y: <b>{res_f.get('cds_5y', 0)}</b></span></div>"
+                f"Ratings: <b>{res_f.get('ratings', 0)}</b> · CDS 5Y: <b>{res_f.get('cds_5y', 0)}</b> · USD/BRL: <b>R$ {fmt_num(usd_brl, 2)}</b></span></div>"
                 "<div class='mg-pill'><span class='mg-dot-r'></span>"
-                "<span><b>Vermelho + (ano)</b> = anterior a 2026 · <b>*</b> = herdado (Zona Euro / Dolarizado / Peg) · Clique no cabeçalho p/ ordenar</span></div>"
+                "<span><b>Vermelho + (ano)</b> = anterior ao ano atual · <b>*</b> = herdado/proxy · Clique no cabeçalho p/ ordenar</span></div>"
                 "</div>",
                 unsafe_allow_html=True,
             )
 
-            f1, f2, f3, f4 = st.columns([1.15, 1.85, 1.25, 1.35], vertical_alignment="bottom")
+            f1, f2, f3, f4, f5 = st.columns([1.15, 1.65, 1.05, 0.85, 1.3], vertical_alignment="bottom")
             with f1:
-                grupos_disp = ["Todos", "G20", "BRICS", "América Latina", "Europa", "Zona do Euro", "Emergentes", "Desenvolvidos"]
-                grp_sel = st.selectbox("🧩 Bloco / Região", grupos_disp, index=0, key="mg_grp_sel")
+                grp_sel = st.selectbox("🧩 Bloco / Continente", GRUPOS_CONTINENTES_MACRO, index=0, key="mg_grp_sel")
             with f2:
                 pool_paises = [l["nome_pt"] for l in linhas_todas if grp_sel == "Todos" or grp_sel in l.get("grupos", [])]
                 paises_sel = st.multiselect(
-                    "🌐 Filtrar países (vazio = todos do bloco)",
+                    "🌐 Filtrar países (vazio = todos)",
                     options=pool_paises,
                     default=[],
                     placeholder="Ex: Brasil, China, Argentina...",
                     key="mg_paises_sel",
                 )
             with f3:
-                visao_sel = st.selectbox("👁️ Visão de colunas", list(VISOES_COLUNAS_MACRO.keys()), index=0, key="mg_visao_sel")
+                visao_sel = st.selectbox("👁️ Visão", list(VISOES_COLUNAS_MACRO.keys()), index=0, key="mg_visao_sel", on_change=_sync_visao_mg)
             with f4:
+                moeda_exib = st.selectbox("💱 Moeda", ["Dólar (US$)", "Real (R$)"], index=0, key="mg_moeda_exib")
+            with f5:
                 opcoes_ord = {c["lbl"].replace("<br>", " "): c["k"] for c in COLUNAS_MACRO}
                 c_ord_1, c_ord_2 = st.columns([2.1, 1.0])
                 with c_ord_1:
                     ord_lbl = st.selectbox("↕️ Ordenar por", list(opcoes_ord.keys()), index=0, key="mg_ord_lbl")
                 with c_ord_2:
                     ord_desc = st.checkbox("Desc", value=(opcoes_ord[ord_lbl] != "pais"), key="mg_ord_desc")
+
+            with st.expander("🎛️ Personalizar Ordem e Seleção das Colunas", expanded=False):
+                c_oc1, c_oc2 = st.columns([4.2, 1.0], vertical_alignment="bottom")
+                with c_oc1:
+                    cols_ordem_lbls = st.multiselect(
+                        "Escolha e ordene as colunas na sequência desejada ('País (Moeda)' fica sempre fixa na 1ª coluna):",
+                        options=list(mapa_lbl_k.keys()),
+                        key="mg_cols_ordem",
+                    )
+                with c_oc2:
+                    if st.button("↺ Padrão da visão", key="mg_btn_reset_cols", use_container_width=True):
+                        _sync_visao_mg()
+                        st.rerun()
+
+            em_brl = (moeda_exib == "Real (R$)")
+
+            def _fmt_brl_comp(v_brl: float | None) -> str:
+                if v_brl is None or v_brl <= 0:
+                    return "—"
+                if v_brl >= 1e12:
+                    return f"R$ {v_brl / 1e12:.2f} Tri".replace(".", ",")
+                if v_brl >= 1e9:
+                    return f"R$ {v_brl / 1e9:.1f} Bi".replace(".", ",")
+                if v_brl >= 1e6:
+                    return f"R$ {v_brl / 1e6:.0f} Mi".replace(".", ",")
+                return f"R$ {v_brl:,.0f}".replace(",", ".")
+
+            def _cell_exib(it: dict, col_k: str) -> dict:
+                cel = (it.get("celulas") or {}).get(col_k) or {}
+                if not em_brl:
+                    return cel
+                if col_k == "pib_total" and cel.get("sort") is not None:
+                    v_b = float(cel["sort"]) * usd_brl
+                    t_b = _fmt_brl_comp(v_b)
+                    return {**cel, "txt": t_b, "html": t_b, "sort": v_b, "tip": f"{cel.get('tip', '')} | Convertido p/ Real a R$ {fmt_num(usd_brl, 2)}/USD"}
+                if col_k == "pib_pc" and cel.get("sort") is not None:
+                    v_b = float(cel["sort"]) * usd_brl
+                    t_b = f"R$ {v_b:,.0f}".replace(",", ".")
+                    return {**cel, "txt": t_b, "html": t_b, "sort": v_b, "tip": f"{cel.get('tip', '')} | Convertido p/ Real a R$ {fmt_num(usd_brl, 2)}/USD"}
+                if col_k == "cambio_ytd" and cel.get("sort") is not None:
+                    fx_u = float(cel["sort"])
+                    if it.get("moeda") == "BRL":
+                        fx_b, fixa_b = 0.0, True
+                    else:
+                        fx_b = (((1.0 + fx_u / 100.0) / max(0.05, 1.0 + brl_ytd / 100.0)) - 1.0) * 100.0
+                        fixa_b = bool(cel.get("fixa"))
+                    t_b = f"{fx_b:+.1f}%".replace(".", ",") + ("*" if fixa_b else "")
+                    cls_b = "pos" if fx_b > 0 else ("neg" if fx_b < 0 else "")
+                    return {**cel, "txt": t_b, "html": t_b, "sort": fx_b, "cls": cls_b, "tip": f"Variação YTD {ANO_ALVO_MACRO} da moeda ({it.get('moeda', '')}) frente ao Real (BRL)"}
+                return cel
 
             ch_ord = opcoes_ord[ord_lbl]
             filtradas = [
@@ -29426,7 +29487,7 @@ with tab4:
             ]
 
             def _key_sort(item: dict):
-                c = (item.get("celulas") or {}).get(ch_ord) or {}
+                c = _cell_exib(item, ch_ord)
                 sv = c.get("sort")
                 if sv is None:
                     return (1, 0.0 if ch_ord != "pais" else "")
@@ -29434,19 +29495,31 @@ with tab4:
                     return (0, -float(sv) if ord_desc else float(sv))
                 return (0, str(sv).lower())
 
-            if isinstance(((filtradas[0]["celulas"][ch_ord]["sort"]) if filtradas else None), str) and ord_desc:
-                filtradas.sort(key=lambda it: (it["celulas"][ch_ord]["sort"] is None, str(it["celulas"][ch_ord]["sort"] or "").lower()), reverse=True)
-                filtradas.sort(key=lambda it: it["celulas"][ch_ord]["sort"] is None)
+            if isinstance(((_cell_exib(filtradas[0], ch_ord).get("sort")) if filtradas else None), str) and ord_desc:
+                filtradas.sort(key=lambda it: (_cell_exib(it, ch_ord).get("sort") is None, str(_cell_exib(it, ch_ord).get("sort") or "").lower()), reverse=True)
+                filtradas.sort(key=lambda it: _cell_exib(it, ch_ord).get("sort") is None)
             else:
                 filtradas.sort(key=_key_sort)
 
-            cols_ativas_k = set(VISOES_COLUNAS_MACRO.get(visao_sel, [c["k"] for c in COLUNAS_MACRO]))
-            cols_ativas = [c for c in COLUNAS_MACRO if c["k"] in cols_ativas_k]
+            ks_ord = ["pais"] + [mapa_lbl_k[lb] for lb in (cols_ordem_lbls or []) if lb in mapa_lbl_k]
+            if len(ks_ord) == 1:
+                ks_ord = VISOES_COLUNAS_MACRO.get(visao_sel, [c["k"] for c in COLUNAS_MACRO])
+            cols_ativas = []
+            for k_c in ks_ord:
+                c_m = dict(mapa_col_meta[k_c])
+                if em_brl:
+                    if k_c == "pib_total":
+                        c_m["lbl"] = "PIB Total<br>(R$)"
+                    elif k_c == "pib_pc":
+                        c_m["lbl"] = "PIB per Capita<br>(R$)"
+                    elif k_c == "cambio_ytd":
+                        c_m["lbl"] = "Câmbio YTD<br>vs BRL"
+                cols_ativas.append(c_m)
 
             c_inf, c_csv = st.columns([3.7, 1.0], vertical_alignment="center")
             with c_inf:
                 st.markdown(
-                    f"<div class='mg-pill'>📊 Exibindo <b>{len(filtradas)}</b> países · <b>{len(cols_ativas)}</b> colunas ({html.escape(visao_sel)})</div>",
+                    f"<div class='mg-pill'>📊 Exibindo <b>{len(filtradas)}</b> países · <b>{len(cols_ativas)}</b> colunas ({html.escape(visao_sel)}) · <b>{html.escape(moeda_exib)}</b></div>",
                     unsafe_allow_html=True,
                 )
             with c_csv:
@@ -29455,8 +29528,8 @@ with tab4:
                     r_c = {}
                     for col in cols_ativas:
                         hdr_c = col["lbl"].replace("<br>", " ")
-                        cel = it["celulas"][col["k"]]
-                        val_c = cel["txt"]
+                        cel = _cell_exib(it, col["k"])
+                        val_c = cel.get("txt", "—")
                         if cel.get("fora_ano") and cel.get("ano"):
                             val_c = f"{val_c} ({cel['ano']})"
                         r_c[hdr_c] = val_c
@@ -29472,9 +29545,8 @@ with tab4:
         trs_list: list[str] = []
         for it in filtradas:
             tds: list[str] = []
-            cels = it["celulas"]
             for col in cols_ativas:
-                cel = cels[col["k"]]
+                cel = _cell_exib(it, col["k"])
                 tip = html.escape(str(cel.get("tip") or ""), quote=True)
                 sv = cel.get("sort")
                 sv_attr = "" if sv is None else html.escape(str(sv), quote=True)

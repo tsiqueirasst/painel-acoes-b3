@@ -193,6 +193,7 @@ from modules.macro_global import (
     carregar_macro_global,
     criar_fig_dispersao_juros_primario,
     criar_fig_historico_primario_juros,
+    criar_fig_personalizado,
     criar_fig_ranking_deficits,
     gerar_prompt_macro_ia,
     limpar_cache_macro_global,
@@ -30222,59 +30223,239 @@ with tab4:
                             if st.button("🗑️ Limpar dados IA", key="mg_btn_limpar_ov", use_container_width=True, help="Remove os dados salvos pela IA e restaura apenas as fontes oficiais (FMI/Banco Mundial/BCs)"):
                                 modal_confirmar_limpar_macro_ia()
 
-            # --- PAINEL DE GRÁFICOS VISUAIS: RANKING DE DÉFICIT & HISTÓRICO PRIMÁRIO VS JUROS ---
-            with st.expander("📊 Gráficos Interativos: Ranking de Déficit / Superávit, Juros e Histórico", expanded=False):
-                _tab_g1, _tab_g2, _tab_g3 = st.tabs([
-                    "📉 Ranking Fiscal (Déficit / Superávit & Juros)",
-                    "📈 Histórico Temporal: Déficit vs Juros (1995–Atual)",
-                    "🎯 Dispersão: Déficit Primário x Taxa de Juros",
-                ])
+            # --- PAINEL DE GRÁFICOS VISUAIS: RANKING DE DÉFICIT, HISTÓRICO, DISPERSÃO & PERSONALIZADO ---
+            with st.container(key="mg_graficos_card"):
+                st.markdown(
+                    "<style>"
+                    ".st-key-mg_graficos_card [data-testid='stExpander']{"
+                    "background:linear-gradient(180deg,rgba(8,15,34,0.94) 0%,rgba(5,10,22,0.98) 100%)!important;"
+                    "border:1px solid rgba(56,189,248,0.34)!important;border-radius:14px!important;"
+                    "box-shadow:0 6px 24px rgba(2,6,23,0.45)!important;}"
+                    ".st-key-mg_graficos_card [data-testid='stTabs'] [role='tablist']{"
+                    "gap:8px!important;border-bottom:none!important;padding:4px 0 8px 0!important;flex-wrap:wrap!important;}"
+                    ".st-key-mg_graficos_card [data-testid='stTabs'] [data-baseweb='tab-highlight'],"
+                    ".st-key-mg_graficos_card [data-testid='stTabs'] [data-baseweb='tab-border']{"
+                    "display:none!important;height:0!important;opacity:0!important;}"
+                    ".st-key-mg_graficos_card [data-testid='stTabs'] [role='tab']{"
+                    "background:rgba(15,23,42,0.9)!important;border:1px solid rgba(148,163,184,0.28)!important;"
+                    "border-radius:10px!important;padding:8px 14px!important;color:#cbd5e1!important;font-size:13px!important;}"
+                    ".st-key-mg_graficos_card [data-testid='stTabs'] [role='tab']:hover{"
+                    "border-color:rgba(56,189,248,0.6)!important;color:#ffffff!important;}"
+                    ".st-key-mg_graficos_card [data-testid='stTabs'] [role='tab'][aria-selected='true']{"
+                    "background:linear-gradient(135deg,#0284c7,#2563eb)!important;"
+                    "border:1px solid rgba(96,165,250,0.85)!important;color:#ffffff!important;font-weight:700!important;"
+                    "box-shadow:0 0 14px rgba(37,99,235,0.4)!important;}"
+                    "</style>",
+                    unsafe_allow_html=True,
+                )
+                with st.expander("📊 Gráficos Interativos: Ranking de Déficit / Superávit, Juros, Histórico & Personalizado", expanded=False):
+                    _tab_g1, _tab_g2, _tab_g3, _tab_g4 = st.tabs([
+                        "📉 Ranking Fiscal (Déficit / Superávit & Juros)",
+                        "📈 Histórico Temporal: Déficit vs Juros (1995–Atual)",
+                        "🎯 Dispersão: Déficit Primário x Taxa de Juros",
+                        "🛠️ Criar Gráfico Personalizado",
+                    ])
 
-                with _tab_g1:
-                    _cg1_1, _cg1_2 = st.columns([2.4, 1.2], vertical_alignment="bottom")
-                    with _cg1_1:
-                        _crit_rk_g = st.radio(
-                            "Ordenar ranking por:",
-                            ["Maior déficit primeiro", "Menor déficit primeiro", "Maior juro primeiro", "Menor juro primeiro"],
-                            index=0,
-                            horizontal=True,
-                            key="mg_g_crit_rk",
+                    with _tab_g1:
+                        _cg1_1, _cg1_2 = st.columns([2.2, 1.4], vertical_alignment="bottom")
+                        with _cg1_1:
+                            _crit_rk_g = st.radio(
+                                "Ordenar ranking por:",
+                                ["Maior déficit primeiro", "Menor déficit primeiro", "Maior juro primeiro", "Menor juro primeiro"],
+                                index=0,
+                                horizontal=True,
+                                key="mg_g_crit_rk",
+                            )
+                        with _cg1_2:
+                            _opcoes_lim_rk = [15, 25, 40, 60, "Todos"] + [g for g in GRUPOS_CONTINENTES_MACRO if g != "Todos"]
+                            if st.session_state.get("mg_g_lim_rk") not in _opcoes_lim_rk:
+                                st.session_state["mg_g_lim_rk"] = 25
+                            _sel_lim_rk = st.selectbox(
+                                "Quantidade de países:",
+                                _opcoes_lim_rk,
+                                index=1,
+                                key="mg_g_lim_rk",
+                                format_func=lambda x: (
+                                    f"Top {x}" if isinstance(x, int)
+                                    else ("Todos os filtrados" if x == "Todos" else f"Bloco: {x}")
+                                ),
+                            )
+                        if isinstance(_sel_lim_rk, int):
+                            _dados_rk_uso = filtradas
+                            _lim_rk_g = _sel_lim_rk
+                            _escopo_rk_lbl = f"Top {_lim_rk_g}"
+                        elif _sel_lim_rk == "Todos":
+                            _dados_rk_uso = filtradas
+                            _lim_rk_g = max(1, len(filtradas))
+                            _escopo_rk_lbl = "Todos os filtrados"
+                        else:
+                            _dados_rk_uso = [l for l in linhas_todas if _sel_lim_rk in l.get("grupos", [])]
+                            _lim_rk_g = max(1, len(_dados_rk_uso))
+                            _escopo_rk_lbl = str(_sel_lim_rk)
+                        _fig_rk_def = criar_fig_ranking_deficits(_dados_rk_uso, _crit_rk_g, _lim_rk_g, escopo_lbl=_escopo_rk_lbl)
+                        st.plotly_chart(_fig_rk_def, use_container_width=True)
+
+                    with _tab_g2:
+                        _paises_hist_map = {l["nome_pt"]: l["iso3"] for l in filtradas if l.get("iso3")}
+                        if not _paises_hist_map:
+                            _paises_hist_map = {l["nome_pt"]: l["iso3"] for l in linhas_todas if l.get("iso3")}
+                        _opcs_hist_nomes = sorted(_paises_hist_map.keys())
+                        _def_nome_h = next((p for p in ("China", "Estados Unidos", "Brasil") if p in _paises_hist_map), _opcs_hist_nomes[0])
+                        _cg2_1, _cg2_2 = st.columns([1.8, 2.2], vertical_alignment="bottom")
+                        with _cg2_1:
+                            _nome_p_hist = st.selectbox(
+                                "Selecione o país para visualizar a série histórica:",
+                                options=_opcs_hist_nomes,
+                                index=_opcs_hist_nomes.index(_def_nome_h) if _def_nome_h in _opcs_hist_nomes else 0,
+                                key="mg_g_hist_pais",
+                            )
+                        with _cg2_2:
+                            st.caption("Evolução anual desde 1995: barras verticais = Resultado Primário (% PIB) | linha azul = Taxa Básica de Juros do Banco Central.")
+                        _iso_sel_h = _paises_hist_map[_nome_p_hist]
+                        _fig_hist_pj = criar_fig_historico_primario_juros(_iso_sel_h, _nome_p_hist)
+                        st.plotly_chart(_fig_hist_pj, use_container_width=True)
+
+                    with _tab_g3:
+                        _blocos_disp = [g for g in GRUPOS_CONTINENTES_MACRO if g != "Todos"]
+                        _nomes_disp_todos = sorted([l["nome_pt"] for l in linhas_todas])
+                        _opcs_disp = ["Todos os países"] + _blocos_disp + _nomes_disp_todos
+                        _cd3_1, _cd3_2 = st.columns([2.0, 2.2], vertical_alignment="bottom")
+                        with _cd3_1:
+                            _disp_sel = st.selectbox(
+                                "Selecione o país ou bloco para visualizar no gráfico:",
+                                options=_opcs_disp,
+                                index=0,
+                                key="mg_g_disp_filtro",
+                                format_func=lambda x: f"Bloco: {x}" if x in _blocos_disp else x,
+                            )
+                        with _cd3_2:
+                            st.caption("Relação entre resultado primário (% PIB) e taxa básica de juros do Banco Central, agrupado por continente.")
+                        if _disp_sel == "Todos os países":
+                            _itens_disp = filtradas
+                            _dest_disp = None
+                        elif _disp_sel in _blocos_disp:
+                            _itens_disp = [l for l in linhas_todas if _disp_sel in l.get("grupos", [])]
+                            _dest_disp = [l["nome_pt"] for l in _itens_disp]
+                        else:
+                            _itens_disp = filtradas if any(l["nome_pt"] == _disp_sel for l in filtradas) else linhas_todas
+                            _dest_disp = [_disp_sel]
+                        _fig_disp_pj = criar_fig_dispersao_juros_primario(_itens_disp, paises_destaque=_dest_disp)
+                        st.plotly_chart(_fig_disp_pj, use_container_width=True)
+
+                    with _tab_g4:
+                        _inds_num_meta = [
+                            (c["k"], c["lbl"].replace("<br>", " "))
+                            for c in COLUNAS_MACRO
+                            if c["k"] not in ("pais", "regime")
+                        ]
+                        _mapa_k_lbl_c = dict(_inds_num_meta)
+                        _chaves_num_c = [k for k, _ in _inds_num_meta]
+
+                        _cc1, _cc2, _cc3 = st.columns([1.3, 2.2, 0.9], vertical_alignment="bottom")
+                        with _cc1:
+                            _bloco_c = st.selectbox(
+                                "🧩 Bloco / Continente:",
+                                GRUPOS_CONTINENTES_MACRO,
+                                index=0,
+                                key="mg_cust_bloco",
+                            )
+                        _pool_c = [l for l in linhas_todas if _bloco_c == "Todos" or _bloco_c in l.get("grupos", [])]
+                        _nomes_pool_c = [l["nome_pt"] for l in _pool_c]
+                        _def_paises_c = [p for p in ("Brasil", "Estados Unidos", "China", "Alemanha", "Japão", "Argentina", "Índia", "Reino Unido") if p in _nomes_pool_c]
+                        with _cc2:
+                            _paises_esp_c = st.multiselect(
+                                "🌐 Países (vazio = todos do bloco):",
+                                options=_nomes_pool_c,
+                                default=_def_paises_c if _bloco_c == "Todos" else [],
+                                placeholder="Escolha quantos países quiser...",
+                                key="mg_cust_paises",
+                            )
+                        with _cc3:
+                            _lim_c = st.selectbox(
+                                "🔢 Máx. países:",
+                                ["Todos", 10, 15, 25, 40],
+                                index=0,
+                                key="mg_cust_lim",
+                            )
+
+                        _cc4, _cc5, _cc6 = st.columns([1.8, 1.3, 1.2], vertical_alignment="bottom")
+                        with _cc4:
+                            _tipo_graf_c = st.selectbox(
+                                "📊 Tipo de Gráfico:",
+                                ["Barras Verticais", "Barras Horizontais", "Linhas", "Dispersão (X vs Y)", "Mapa de Calor"],
+                                index=0,
+                                key="mg_cust_tipo",
+                            )
+                        with _cc5:
+                            _ord_c = st.selectbox(
+                                "↕️ Ordenação:",
+                                ["Maior primeiro", "Menor primeiro", "Alfabética"],
+                                index=0,
+                                key="mg_cust_ord",
+                                disabled=(_tipo_graf_c == "Dispersão (X vs Y)"),
+                            )
+                        with _cc6:
+                            _show_val_c = st.checkbox("Mostrar valores", value=True, key="mg_cust_vals")
+
+                        if _tipo_graf_c == "Dispersão (X vs Y)":
+                            _cx1, _cx2, _cx3 = st.columns(3, vertical_alignment="bottom")
+                            with _cx1:
+                                _ind_x_c = st.selectbox(
+                                    "Eixo X:",
+                                    _chaves_num_c,
+                                    index=_chaves_num_c.index("divida_pib") if "divida_pib" in _chaves_num_c else 0,
+                                    format_func=lambda k: _mapa_k_lbl_c.get(k, k),
+                                    key="mg_cust_x",
+                                )
+                            with _cx2:
+                                _ind_y_c = st.selectbox(
+                                    "Eixo Y:",
+                                    _chaves_num_c,
+                                    index=_chaves_num_c.index("juros") if "juros" in _chaves_num_c else 0,
+                                    format_func=lambda k: _mapa_k_lbl_c.get(k, k),
+                                    key="mg_cust_y",
+                                )
+                            with _cx3:
+                                _opcs_tam_c = ["Nenhum"] + _chaves_num_c
+                                _ind_tam_c = st.selectbox(
+                                    "Tamanho da bolha:",
+                                    _opcs_tam_c,
+                                    index=_opcs_tam_c.index("pib_total") if "pib_total" in _opcs_tam_c else 0,
+                                    format_func=lambda k: "Tamanho fixo" if k == "Nenhum" else _mapa_k_lbl_c.get(k, k),
+                                    key="mg_cust_tam",
+                                )
+                            _inds_sel_c = [_ind_x_c, _ind_y_c]
+                        else:
+                            _ind_x_c = None
+                            _ind_y_c = None
+                            _ind_tam_c = None
+                            _inds_sel_c = st.multiselect(
+                                "🎯 Escolha os indicadores:",
+                                options=_chaves_num_c,
+                                default=[k for k in ("primario", "juros", "inflacao") if k in _chaves_num_c],
+                                format_func=lambda k: _mapa_k_lbl_c.get(k, k),
+                                placeholder="Selecione 1 ou mais indicadores...",
+                                key="mg_cust_inds",
+                            )
+
+                        _itens_cust_base = [l for l in _pool_c if not _paises_esp_c or l["nome_pt"] in set(_paises_esp_c)]
+                        if isinstance(_lim_c, int):
+                            _itens_cust_base = _itens_cust_base[:_lim_c]
+
+                        _fig_cust = criar_fig_personalizado(
+                            _itens_cust_base,
+                            tipo_grafico=_tipo_graf_c,
+                            indicadores=_inds_sel_c,
+                            ind_x=_ind_x_c,
+                            ind_y=_ind_y_c,
+                            ind_tam=_ind_tam_c,
+                            criterio_ord=_ord_c,
+                            mostrar_valores=_show_val_c,
+                            em_brl=em_brl,
+                            usd_brl=usd_brl,
+                            brl_ytd=brl_ytd,
                         )
-                    with _cg1_2:
-                        _lim_rk_g = int(st.selectbox(
-                            "Quantidade de países:",
-                            [15, 25, 40, 60, "Todos"],
-                            index=1,
-                            key="mg_g_lim_rk",
-                            format_func=lambda x: f"Top {x}" if isinstance(x, int) else "Todos os filtrados",
-                        ) if st.session_state.get("mg_g_lim_rk") != "Todos" else len(filtradas))
-                    _fig_rk_def = criar_fig_ranking_deficits(filtradas, _crit_rk_g, _lim_rk_g)
-                    st.plotly_chart(_fig_rk_def, use_container_width=True)
-
-                with _tab_g2:
-                    _paises_hist_map = {l["nome_pt"]: l["iso3"] for l in filtradas if l.get("iso3")}
-                    if not _paises_hist_map:
-                        _paises_hist_map = {l["nome_pt"]: l["iso3"] for l in linhas_todas if l.get("iso3")}
-                    _opcs_hist_nomes = sorted(_paises_hist_map.keys())
-                    _def_nome_h = next((p for p in ("China", "Estados Unidos", "Brasil") if p in _paises_hist_map), _opcs_hist_nomes[0])
-                    _cg2_1, _cg2_2 = st.columns([1.8, 2.2], vertical_alignment="bottom")
-                    with _cg2_1:
-                        _nome_p_hist = st.selectbox(
-                            "Selecione o país para visualizar a série histórica:",
-                            options=_opcs_hist_nomes,
-                            index=_opcs_hist_nomes.index(_def_nome_h) if _def_nome_h in _opcs_hist_nomes else 0,
-                            key="mg_g_hist_pais",
-                        )
-                    with _cg2_2:
-                        st.caption("Evolução anual desde 1995: barras verticais = Resultado Primário (% PIB) | linha azul = Taxa Básica de Juros do Banco Central.")
-                    _iso_sel_h = _paises_hist_map[_nome_p_hist]
-                    _fig_hist_pj = criar_fig_historico_primario_juros(_iso_sel_h, _nome_p_hist)
-                    st.plotly_chart(_fig_hist_pj, use_container_width=True)
-
-                with _tab_g3:
-                    st.caption("Mapeamento visual da relação entre política fiscal (Déficit/Superávit no eixo horizontal) e aperto monetário (Taxa de juros no eixo vertical).")
-                    _fig_disp_pj = criar_fig_dispersao_juros_primario(filtradas)
-                    st.plotly_chart(_fig_disp_pj, use_container_width=True)
+                        st.plotly_chart(_fig_cust, use_container_width=True)
 
             c_inf, c_csv = st.columns([3.7, 1.0], vertical_alignment="center")
             with c_inf:

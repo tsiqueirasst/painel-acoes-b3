@@ -301,9 +301,12 @@ def filtrar_ativos_base(
     posicoes_carteira: dict,
     busca_tickers: str,
     liq_min: float,
+    top10_set: set[str] | None = None,
 ) -> tuple[list[dict], set[str]]:
     ativos_filtrados = todos_ativos
 
+    if "🔥 Top 10 Principais da B3" in filtro_listas and top10_set:
+        ativos_filtrados = [a for a in ativos_filtrados if a["ticker"] in top10_set]
     if "⭐ Apenas Meus Favoritos" in filtro_listas:
         fav_set = set(favoritos)
         ativos_filtrados = [a for a in ativos_filtrados if a["ticker"] in fav_set]
@@ -314,7 +317,7 @@ def filtrar_ativos_base(
         lista_busca = {x.strip().upper().replace(".SA", "") for x in busca_tickers.split(",") if x.strip()}
         ativos_filtrados = [a for a in ativos_filtrados if a["ticker"] in lista_busca]
 
-    if liq_min > 0:
+    if liq_min > 0 and "💼 Apenas Minha Carteira" not in filtro_listas:
         ativos_filtrados = [a for a in ativos_filtrados if a["liq_2m"] >= liq_min]
 
     setores_alvo: set[str] = set()

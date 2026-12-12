@@ -15,6 +15,7 @@ import unicodedata
 
 from bs4 import BeautifulSoup
 import pandas as pd
+import plotly.graph_objects as go
 import requests
 
 from modules.data_fetcher import HEADERS, _get_http_session
@@ -477,9 +478,13 @@ def _wiki_parse_soup(page_title: str) -> BeautifulSoup | None:
     return None
 
 
+_HIST_SERIES_IMF: dict[str, dict[str, dict[int, float]]] = {}
+_HIST_IMF_LOCK = threading.Lock()
+
+
 def _fetch_imf_indicador(codigo: str) -> dict[str, tuple[float, int]]:
     out: dict[str, tuple[float, int]] = {}
-    anos_busca = [ANO_ALVO_MACRO] + list(range(ANO_ALVO_MACRO - 1, 2018, -1))
+    anos_busca = [ANO_ALVO_MACRO] + list(range(ANO_ALVO_MACRO - 1, 1994, -1))
     pers_q = ",".join(str(y) for y in sorted(anos_busca))
     url = f"https://www.imf.org/external/datamapper/api/v1/{codigo}?periods={pers_q}"
     sess = _get_http_session()
@@ -490,16 +495,29 @@ def _fetch_imf_indicador(codigo: str) -> dict[str, tuple[float, int]]:
                 r = sess.get(url, timeout=22, headers=imf_hdrs)
             if r.status_code == 200:
                 vals = ((r.json() or {}).get("values") or {}).get(codigo) or {}
+                hist_cd: dict[str, dict[int, float]] = {}
                 for iso3, serie in vals.items():
                     if not isinstance(serie, dict) or len(str(iso3)) != 3:
                         continue
-                    for yr in anos_busca:
-                        v = serie.get(str(yr))
-                        if v is not None:
-                            fv = _parse_num_m(v)
-                            if fv is not None:
-                                out[str(iso3).upper()] = (fv, yr)
-                                break
+                    iso_up = str(iso3).upper()
+                    m_anos: dict[int, float] = {}
+                    for k_y, v_y in serie.items():
+                        try:
+                            ano_k = int(str(k_y)[:4])
+                            fv_y = _parse_num_m(v_y)
+                            if fv_y is not None:
+                                m_anos[ano_k] = fv_y
+                        except Exception:
+                            pass
+                    if m_anos:
+                        hist_cd[iso_up] = m_anos
+                    for yr in sorted(anos_busca, reverse=True):
+                        if yr in m_anos:
+                            out[iso_up] = (m_anos[yr], yr)
+                            break
+                if hist_cd:
+                    with _HIST_IMF_LOCK:
+                        _HIST_SERIES_IMF[codigo] = hist_cd
                 if out:
                     return out
         except Exception:
@@ -2129,3 +2147,362 @@ def completar_macro_global_com_ia(
         _CACHE_MEM["dados"] = pacote
     _salvar_cache_disco_macro(pacote)
     return pacote, stats
+
+
+# ----------------------------------------------------------------------
+# GRÁFICOS VISUAIS: RANKING FISCAL & HISTÓRICO PRIMÁRIO VS JUROS
+# ----------------------------------------------------------------------
+
+# Séries anuais históricas consolidadas (FMI WEO / Banco Mundial / BCs)
+_HIST_PRIMARIO_REF: dict[str, dict[int, float]] = {
+    "USA": {
+        1995: 1.1, 1996: 1.5, 1997: 2.1, 1998: 2.9, 1999: 3.2, 2000: 4.1, 2001: 2.0,
+        2002: -1.7, 2003: -2.7, 2004: -2.3, 2005: -1.6, 2006: -0.6, 2007: -1.1,
+        2008: -4.8, 2009: -10.9, 2010: -9.5, 2011: -8.5, 2012: -6.9, 2013: -3.8,
+        2014: -3.1, 2015: -2.6, 2016: -3.3, 2017: -3.5, 2018: -4.4, 2019: -4.7,
+        2020: -13.3, 2021: -10.1, 2022: -3.7, 2023: -4.9, 2024: -4.6, 2025: -3.9, 2026: -3.8,
+    },
+    "CHN": {
+        1995: -1.4, 1996: -1.3, 1997: -1.2, 1998: -1.8, 1999: -1.64, 2000: -2.1, 2001: -2.0,
+        2002: -2.2, 2003: -1.8, 2004: -0.8, 2005: -0.7, 2006: -0.2, 2007: 0.9, 2008: 0.5,
+        2009: -1.8, 2010: -0.4, 2011: 0.4, 2012: 0.2, 2013: -0.4, 2014: -0.5, 2015: -2.3,
+        2016: -3.1, 2017: -3.3, 2018: -4.1, 2019: -5.4, 2020: -9.7, 2021: -5.2,
+        2022: -7.5, 2023: -6.8, 2024: -7.1, 2025: -6.9, 2026: -6.8,
+    },
+    "BRA": {
+        1995: 0.38, 1996: -0.09, 1997: -0.93, 1998: 0.01, 1999: 3.14, 2000: 3.47, 2001: 3.54,
+        2002: 3.77, 2003: 4.14, 2004: 4.49, 2005: 4.71, 2006: 3.79, 2007: 3.86, 2008: 3.32,
+        2009: 1.95, 2010: 2.62, 2011: 2.97, 2012: 2.22, 2013: 1.72, 2014: -0.57,
+        2015: -1.88, 2016: -2.48, 2017: -1.69, 2018: -1.57, 2019: -0.85, 2020: -9.24,
+        2021: 0.73, 2022: 1.25, 2023: -2.28, 2024: -0.40, 2025: 0.10, 2026: 0.20,
+    },
+    "DEU": {
+        1995: 0.2, 1998: 1.1, 2000: 4.2, 2003: -0.7, 2007: 2.8, 2009: -0.5,
+        2011: 1.9, 2014: 2.2, 2017: 2.4, 2019: 2.2, 2020: -3.7, 2022: -1.7, 2024: -1.9, 2025: -2.1, 2026: -1.8,
+    },
+    "JPN": {
+        1995: -2.9, 1999: -5.7, 2003: -4.9, 2007: -1.9, 2009: -7.5, 2013: -6.2,
+        2016: -3.1, 2019: -2.4, 2020: -8.1, 2022: -4.9, 2024: -1.8, 2025: -0.5, 2026: -0.4,
+    },
+}
+
+_HIST_JUROS_REF: dict[str, dict[int, float]] = {
+    "USA": {
+        1995: 5.5, 1996: 5.25, 1997: 5.5, 1998: 4.75, 1999: 5.5, 2000: 6.5, 2001: 1.75,
+        2002: 1.25, 2003: 1.0, 2004: 2.25, 2005: 4.25, 2006: 5.25, 2007: 4.25,
+        2008: 0.25, 2009: 0.25, 2010: 0.25, 2011: 0.25, 2012: 0.25, 2013: 0.25,
+        2014: 0.25, 2015: 0.5, 2016: 0.75, 2017: 1.5, 2018: 2.5, 2019: 1.75,
+        2020: 0.25, 2021: 0.25, 2022: 4.5, 2023: 5.5, 2024: 4.5, 2025: 3.75, 2026: 3.5,
+    },
+    "CHN": {
+        1995: 10.98, 1996: 7.47, 1997: 5.67, 1998: 3.78, 1999: 5.85, 2000: 5.85, 2001: 5.85,
+        2002: 5.31, 2003: 5.31, 2004: 5.58, 2005: 5.58, 2006: 6.12, 2007: 7.47,
+        2008: 5.31, 2009: 5.31, 2010: 5.81, 2011: 6.56, 2012: 6.0, 2013: 6.0,
+        2014: 5.6, 2015: 4.35, 2016: 4.35, 2017: 4.35, 2018: 4.35, 2019: 4.15,
+        2020: 3.85, 2021: 3.8, 2022: 3.65, 2023: 3.45, 2024: 3.1, 2025: 3.0, 2026: 2.9,
+    },
+    "BRA": {
+        1995: 42.0, 1996: 27.0, 1997: 38.0, 1998: 29.0, 1999: 19.0, 2000: 15.75, 2001: 19.0,
+        2002: 25.0, 2003: 16.5, 2004: 17.75, 2005: 18.0, 2006: 13.25, 2007: 11.25,
+        2008: 13.75, 2009: 8.75, 2010: 10.75, 2011: 11.0, 2012: 7.25, 2013: 10.0,
+        2014: 11.75, 2015: 14.25, 2016: 13.75, 2017: 7.0, 2018: 6.5, 2019: 4.5,
+        2020: 2.0, 2021: 9.25, 2022: 13.75, 2023: 11.75, 2024: 12.25, 2025: 14.25, 2026: 14.0,
+    },
+    "DEU": {
+        1995: 4.5, 1999: 3.0, 2000: 4.75, 2003: 2.0, 2007: 4.0, 2009: 1.0,
+        2011: 1.0, 2014: 0.05, 2016: 0.0, 2020: 0.0, 2022: 2.5, 2023: 4.5, 2024: 3.0, 2025: 2.5, 2026: 2.25,
+    },
+    "JPN": {
+        1995: 0.5, 1999: 0.0, 2001: 0.0, 2006: 0.25, 2007: 0.5, 2008: 0.1,
+        2016: -0.1, 2020: -0.1, 2023: -0.1, 2024: 0.25, 2025: 0.5, 2026: 0.75,
+    },
+}
+
+
+def obter_serie_historica_pais(iso3: str) -> tuple[list[int], list[float | None], list[float | None]]:
+    """Retorna (anos, primario_pib, juros_bc) de 1995 até o ano atual para o país."""
+    iso_up = str(iso3 or "").strip().upper()
+    anos = list(range(1995, ANO_ALVO_MACRO + 1))
+    prim_fmi = _HIST_SERIES_IMF.get("GGXONLB_NGDP", {}).get(iso_up, {})
+    prim_ref = _HIST_PRIMARIO_REF.get(iso_up, {})
+    jur_ref = _HIST_JUROS_REF.get(iso_up, {})
+
+    y_prim: list[float | None] = []
+    y_jur: list[float | None] = []
+    for yr in anos:
+        vp = prim_fmi.get(yr) if yr in prim_fmi else prim_ref.get(yr)
+        y_prim.append(round(float(vp), 2) if vp is not None else None)
+        vj = jur_ref.get(yr)
+        y_jur.append(round(float(vj), 2) if vj is not None else None)
+    return anos, y_prim, y_jur
+
+
+def criar_fig_historico_primario_juros(iso3: str, nome_pais: str = "") -> go.Figure:
+    """Gráfico conforme Imagem 1: Primário (% PIB em barras) e Juros do BC (linha contínua azul)."""
+    anos, y_prim, y_jur = obter_serie_historica_pais(iso3)
+    nome_exib = nome_pais or PAISES_BASE.get(iso3, (None, iso3))[1]
+    tit_graf = f"{nome_exib}: déficit e juros ao longo do tempo"
+
+    cores_barras = [
+        ("#ef4444" if (v is not None and v < 0) else "#22c55e")
+        for v in y_prim
+    ]
+    txt_barras = [
+        (f"{v:+.2f}%" if v is not None else "")
+        for v in y_prim
+    ]
+
+    fig = go.Figure()
+
+    # Barras verticais de Resultado Primário (% PIB)
+    fig.add_trace(
+        go.Bar(
+            x=anos,
+            y=y_prim,
+            name="Primário (% do PIB)",
+            marker_color=cores_barras,
+            marker_line_width=0,
+            text=txt_barras,
+            textposition="none",
+            hovertemplate="<b>%{x}</b><br>Primário: <b>%{y:+.2f}% do PIB</b><extra></extra>",
+            yaxis="y1",
+        )
+    )
+
+    # Linha com marcadores de Juros do Banco Central
+    fig.add_trace(
+        go.Scatter(
+            x=anos,
+            y=y_jur,
+            mode="lines+markers",
+            name="Juros do Banco Central",
+            line=dict(color="#3b82f6", width=2.6),
+            marker=dict(size=6, color="#1d4ed8", line=dict(color="#93c5fd", width=1.2)),
+            hovertemplate="<b>%{x}</b><br>Taxa Básica (BC): <b>%{y:.2f}% a.a.</b><extra></extra>",
+            yaxis="y2",
+        )
+    )
+
+    fig.update_layout(
+        title=dict(
+            text=f"<b>{tit_graf}</b><br><span style='font-size:12px;color:#94a3b8;'>Barras = Primário (% PIB: vermelho = déficit, verde = superávit) · Linha azul = Taxa básica de juros do Banco Central</span>",
+            x=0.01,
+            y=0.96,
+            font=dict(size=15, color="#f8fafc"),
+        ),
+        margin=dict(l=48, r=52, t=65, b=35),
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(15,23,42,0.55)",
+        height=380,
+        hovermode="x unified",
+        separators=",.",
+        xaxis=dict(
+            tickmode="linear",
+            dtick=5,
+            showgrid=False,
+            color="#cbd5e1",
+            tickfont=dict(size=11),
+        ),
+        yaxis=dict(
+            title=dict(text="Primário (% PIB)", font=dict(color="#f87171", size=11)),
+            showgrid=True,
+            gridcolor="rgba(148,163,184,0.12)",
+            zeroline=True,
+            zerolinecolor="rgba(255,255,255,0.25)",
+            zerolinewidth=1.2,
+            ticksuffix="%",
+            color="#cbd5e1",
+            side="left",
+        ),
+        yaxis2=dict(
+            title=dict(text="Juros BC (% a.a.)", font=dict(color="#60a5fa", size=11)),
+            showgrid=False,
+            zeroline=False,
+            ticksuffix="%",
+            color="#93c5fd",
+            overlaying="y",
+            side="right",
+        ),
+        legend=dict(
+            orientation="h",
+            yanchor="bottom",
+            y=1.02,
+            xanchor="right",
+            x=1,
+            font=dict(size=11, color="#cbd5e1"),
+        ),
+    )
+    return fig
+
+
+def criar_fig_ranking_deficits(
+    itens_filtrados: list[dict],
+    criterio: str = "Maior déficit primeiro",
+    limite: int = 25,
+) -> go.Figure:
+    """Gráfico horizontal de barras conforme Imagem 2 (Ranking de Déficit/Superávit e Juros)."""
+    dados_p: list[dict] = []
+    for it in itens_filtrados:
+        iso3 = it["iso3"]
+        nome_pt = it["nome_pt"]
+        cels = it.get("celulas") or {}
+        v_prim = (cels.get("primario") or {}).get("sort")
+        v_jur = (cels.get("juros") or {}).get("sort")
+        if v_prim is None or not isinstance(v_prim, (int, float)):
+            continue
+        v_jur_f = float(v_jur) if isinstance(v_jur, (int, float)) else None
+        dados_p.append({
+            "iso3": iso3,
+            "nome": nome_pt,
+            "primario": float(v_prim),
+            "juros": v_jur_f,
+        })
+
+    if not dados_p:
+        fig_vazia = go.Figure()
+        fig_vazia.update_layout(
+            paper_bgcolor="rgba(0,0,0,0)",
+            plot_bgcolor="rgba(0,0,0,0)",
+            height=200,
+            annotations=[dict(text="Sem dados de resultado primário para os países selecionados.", showarrow=False, font=dict(color="#94a3b8", size=13))],
+        )
+        return fig_vazia
+
+    if criterio == "Maior déficit primeiro":
+        dados_p.sort(key=lambda x: x["primario"])
+    elif criterio == "Menor déficit primeiro":
+        dados_p.sort(key=lambda x: x["primario"], reverse=True)
+    elif criterio == "Maior juro primeiro":
+        dados_p.sort(key=lambda x: (x["juros"] is None, -(x["juros"] or 0.0), x["primario"]))
+    elif criterio == "Menor juro primeiro":
+        dados_p.sort(key=lambda x: (x["juros"] is None, (x["juros"] or 0.0), x["primario"]))
+
+    dados_corte = dados_p[:limite]
+    # Inverte para o Plotly renderizar o 1º no topo
+    dados_corte_inv = list(reversed(dados_corte))
+
+    nomes_y = [d["nome"] for d in dados_corte_inv]
+    vals_x = [d["primario"] for d in dados_corte_inv]
+    cores = [("#ef4444" if v < 0 else "#22c55e") for v in vals_x]
+
+    txt_custom = []
+    for d in dados_corte_inv:
+        res_lbl = "DÉFICIT" if d["primario"] < 0 else "SUPERÁVIT"
+        jur_txt = f"{d['juros']:.2f}%" if d["juros"] is not None else "N/D"
+        txt_custom.append(f"<b>{res_lbl}</b>: {d['primario']:+.1f}% | Juros: {jur_txt}")
+
+    fig = go.Figure()
+    fig.add_trace(
+        go.Bar(
+            y=nomes_y,
+            x=vals_x,
+            orientation="h",
+            marker_color=cores,
+            marker_line_width=0,
+            customdata=txt_custom,
+            hovertemplate="<b>%{y}</b><br>Primário: <b>%{x:+.2f}% do PIB</b><br>%{customdata}<extra></extra>",
+        )
+    )
+
+    alt_calc = max(340, len(dados_corte_inv) * 26 + 70)
+    fig.update_layout(
+        title=dict(
+            text=f"<b>Ranking Global de Resultado Fiscal ({criterio})</b><br><span style='font-size:11.5px;color:#94a3b8;'>Vermelho = Déficit fiscal · Verde = Superávit primário · Valores em % do PIB</span>",
+            x=0.01,
+            y=0.98,
+            font=dict(size=14, color="#f8fafc"),
+        ),
+        margin=dict(l=140, r=30, t=60, b=30),
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(15,23,42,0.45)",
+        height=alt_calc,
+        separators=",.",
+        xaxis=dict(
+            title=dict(text="Resultado Primário (% do PIB)", font=dict(size=11, color="#cbd5e1")),
+            ticksuffix="%",
+            zeroline=True,
+            zerolinecolor="rgba(255,255,255,0.3)",
+            zerolinewidth=1.4,
+            gridcolor="rgba(148,163,184,0.12)",
+            color="#cbd5e1",
+        ),
+        yaxis=dict(
+            autorange="reversed" if False else True,
+            tickfont=dict(size=11, color="#e2e8f0"),
+            showgrid=False,
+        ),
+    )
+    return fig
+
+
+def criar_fig_dispersao_juros_primario(itens_filtrados: list[dict]) -> go.Figure:
+    """Gráfico de dispersão quadrante: Déficit Primário (% PIB) x Juro Básico (% a.a.)."""
+    xs, ys, textos, tamanhos, cores_p = [], [], [], [], []
+    for it in itens_filtrados:
+        cels = it.get("celulas") or {}
+        p = (cels.get("primario") or {}).get("sort")
+        j = (cels.get("juros") or {}).get("sort")
+        if p is None or j is None or not isinstance(p, (int, float)) or not isinstance(j, (int, float)):
+            continue
+        pib_v = (cels.get("pib_total") or {}).get("sort")
+        sz = 8.0
+        if isinstance(pib_v, (int, float)) and pib_v > 0:
+            sz = max(7.0, min(30.0, math.log10(pib_v / 1e8) * 5.0))
+        xs.append(float(p))
+        ys.append(float(j))
+        tamanhos.append(sz)
+        cor_c = "#ef4444" if p < -3.0 else ("#f59e0b" if p < 0 else "#22c55e")
+        cores_p.append(cor_c)
+        textos.append(f"<b>{it['nome_pt']}</b><br>Primário: {p:+.2f}% do PIB<br>Juros BC: {j:.2f}% a.a.")
+
+    if not xs:
+        fig_v = go.Figure()
+        fig_v.update_layout(paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", height=200)
+        return fig_v
+
+    fig = go.Figure()
+    fig.add_trace(
+        go.Scatter(
+            x=xs,
+            y=ys,
+            mode="markers+text",
+            marker=dict(size=tamanhos, color=cores_p, opacity=0.78, line=dict(color="#ffffff", width=0.8)),
+            text=[it["nome_pt"] for it in itens_filtrados if (it.get("celulas", {}).get("primario", {}).get("sort") is not None and it.get("celulas", {}).get("juros", {}).get("sort") is not None)][: len(xs)],
+            textposition="top center",
+            textfont=dict(size=9.5, color="#cbd5e1"),
+            hovertemplate="%{customdata}<extra></extra>",
+            customdata=textos,
+        )
+    )
+
+    fig.update_layout(
+        title=dict(
+            text="<b>Relação Fiscal vs Monetária Global: Resultado Primário (% PIB) x Juros do BC (% a.a.)</b><br><span style='font-size:11.5px;color:#94a3b8;'>Quadrante superior-esquerdo = Alto déficit + Juros altos | Tamanho da bolha = PIB Nominal</span>",
+            x=0.01,
+            y=0.96,
+            font=dict(size=14, color="#f8fafc"),
+        ),
+        margin=dict(l=48, r=24, t=65, b=40),
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(15,23,42,0.55)",
+        height=420,
+        separators=",.",
+        xaxis=dict(
+            title=dict(text="Resultado Primário (% do PIB) [Déficit ◄───► Superávit]", font=dict(size=11, color="#cbd5e1")),
+            ticksuffix="%",
+            zeroline=True,
+            zerolinecolor="rgba(255,255,255,0.35)",
+            zerolinewidth=1.4,
+            gridcolor="rgba(148,163,184,0.12)",
+            color="#cbd5e1",
+        ),
+        yaxis=dict(
+            title=dict(text="Taxa Básica de Juros (% a.a.)", font=dict(size=11, color="#cbd5e1")),
+            ticksuffix="%",
+            zeroline=True,
+            zerolinecolor="rgba(255,255,255,0.25)",
+            gridcolor="rgba(148,163,184,0.12)",
+            color="#cbd5e1",
+        ),
+    )
+    return fig

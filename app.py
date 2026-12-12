@@ -30462,7 +30462,7 @@ with tab4:
                             _ind_x_c = None
                             _ind_y_c = None
                             _ind_tam_c = None
-                            _inds_sel_c = st.multiselect(
+                            _raw_inds_sel = st.multiselect(
                                 "🎯 Escolha os indicadores:",
                                 options=_chaves_num_c,
                                 default=[k for k in ("primario", "juros", "inflacao") if k in _chaves_num_c],
@@ -30470,6 +30470,37 @@ with tab4:
                                 placeholder="Selecione 1 ou mais indicadores...",
                                 key="mg_cust_inds",
                             )
+                            # Ordem customizada com botoes de mover para esquerda / direita
+                            _ordem_salva = [k for k in (st.session_state.get("_mg_cust_inds_ordem") or []) if k in _raw_inds_sel]
+                            for k_add in _raw_inds_sel:
+                                if k_add not in _ordem_salva:
+                                    _ordem_salva.append(k_add)
+                            st.session_state["_mg_cust_inds_ordem"] = _ordem_salva
+                            _inds_sel_c = _ordem_salva
+
+                            if len(_inds_sel_c) >= 2:
+                                st.caption("↔️ **Ajustar posição dos indicadores no gráfico (mover esquerda / direita):**")
+                                cols_ord_pills = st.columns(len(_inds_sel_c))
+                                for idx_pill, k_pill in enumerate(_inds_sel_c):
+                                    with cols_ord_pills[idx_pill]:
+                                        st.markdown(
+                                            f"<div style='background:rgba(15,23,42,0.85);border:1px solid rgba(56,189,248,0.38);border-radius:8px;padding:4px 6px;text-align:center;font-size:11px;color:#f8fafc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;' title='{_mapa_k_lbl_c.get(k_pill, k_pill)}'>"
+                                            f"<b>{idx_pill + 1}.</b> {_mapa_k_lbl_c.get(k_pill, k_pill)}</div>",
+                                            unsafe_allow_html=True,
+                                        )
+                                        c_btn_l, c_btn_r = st.columns(2)
+                                        with c_btn_l:
+                                            if st.button("◀", key=f"mg_pill_l_{k_pill}_{idx_pill}", disabled=(idx_pill == 0), help="Mover indicador para a esquerda", use_container_width=True):
+                                                _tmp_ord = list(_inds_sel_c)
+                                                _tmp_ord[idx_pill - 1], _tmp_ord[idx_pill] = _tmp_ord[idx_pill], _tmp_ord[idx_pill - 1]
+                                                st.session_state["_mg_cust_inds_ordem"] = _tmp_ord
+                                                st.rerun(scope="fragment")
+                                        with c_btn_r:
+                                            if st.button("▶", key=f"mg_pill_r_{k_pill}_{idx_pill}", disabled=(idx_pill == len(_inds_sel_c) - 1), help="Mover indicador para a direita", use_container_width=True):
+                                                _tmp_ord = list(_inds_sel_c)
+                                                _tmp_ord[idx_pill + 1], _tmp_ord[idx_pill] = _tmp_ord[idx_pill], _tmp_ord[idx_pill + 1]
+                                                st.session_state["_mg_cust_inds_ordem"] = _tmp_ord
+                                                st.rerun(scope="fragment")
 
                         _itens_cust_base = [l for l in _pool_c if not _paises_esp_c or l["nome_pt"] in set(_paises_esp_c)]
                         if isinstance(_lim_c, int):
@@ -30489,6 +30520,66 @@ with tab4:
                             brl_ytd=brl_ytd,
                         )
                         st.plotly_chart(_fig_cust, use_container_width=True)
+
+                        # --- BARRA DE SALVAR / CARREGAR / EXCLUIR GRÁFICOS PERSONALIZADOS ---
+                        if "mg_graficos_salvos" not in st.session_state:
+                            st.session_state["mg_graficos_salvos"] = {}
+                        _graf_salvos = st.session_state["mg_graficos_salvos"]
+
+                        _cs1, _cs2, _cs3, _cs4 = st.columns([1.8, 1.4, 1.2, 0.9], vertical_alignment="bottom")
+                        with _cs1:
+                            _nome_salvar_inp = st.text_input(
+                                "💾 Salvar esta visualização de gráfico:",
+                                placeholder="Ex: Top 10 Fiscal vs Juros...",
+                                key="mg_inp_nome_graf_salvar",
+                            )
+                        with _cs2:
+                            if st.button("💾 Salvar Gráfico", key="mg_btn_salvar_graf_cust", type="primary", use_container_width=True, disabled=not bool(_nome_salvar_inp.strip())):
+                                _novo_salvo = {
+                                    "bloco": _bloco_c,
+                                    "paises": list(_paises_esp_c),
+                                    "limite": _lim_c,
+                                    "tipo": _tipo_graf_c,
+                                    "ordenacao": _ord_c,
+                                    "mostrar_valores": _show_val_c,
+                                    "indicadores": list(_inds_sel_c),
+                                    "ind_x": _ind_x_c,
+                                    "ind_y": _ind_y_c,
+                                    "ind_tam": _ind_tam_c,
+                                }
+                                _graf_salvos[_nome_salvar_inp.strip()] = _novo_salvo
+                                st.session_state["mg_graficos_salvos"] = _graf_salvos
+                                st.success(f"Gráfico **'{_nome_salvar_inp.strip()}'** salvo com sucesso!")
+                                st.rerun(scope="fragment")
+                        with _cs3:
+                            _opcs_salvos = ["Nenhum (Criar novo)"] + list(_graf_salvos.keys())
+                            _carregado_sel = st.selectbox(
+                                "📂 Meus Gráficos Salvos:",
+                                _opcs_salvos,
+                                index=_opcs_salvos.index(st.session_state.get("_mg_grafico_carregado", "Nenhum (Criar novo)")) if st.session_state.get("_mg_grafico_carregado") in _opcs_salvos else 0,
+                                key="mg_sel_graf_carregado",
+                            )
+                            if _carregado_sel != "Nenhum (Criar novo)" and st.session_state.get("_mg_grafico_carregado") != _carregado_sel:
+                                _cfg_c = _graf_salvos[_carregado_sel]
+                                st.session_state["mg_cust_bloco"] = _cfg_c.get("bloco", "Todos")
+                                st.session_state["mg_cust_paises"] = _cfg_c.get("paises", [])
+                                st.session_state["mg_cust_lim"] = _cfg_c.get("limite", "Todos")
+                                st.session_state["mg_cust_tipo"] = _cfg_c.get("tipo", "Barras Verticais")
+                                st.session_state["mg_cust_ord"] = _cfg_c.get("ordenacao", "Maior primeiro")
+                                st.session_state["mg_cust_vals"] = _cfg_c.get("mostrar_valores", True)
+                                st.session_state["mg_cust_inds"] = _cfg_c.get("indicadores", [])
+                                st.session_state["_mg_cust_inds_ordem"] = _cfg_c.get("indicadores", [])
+                                if _cfg_c.get("ind_x"):
+                                    st.session_state["mg_cust_x"] = _cfg_c["ind_x"]
+                                if _cfg_c.get("ind_y"):
+                                    st.session_state["mg_cust_y"] = _cfg_c["ind_y"]
+                                if _cfg_c.get("ind_tam"):
+                                    st.session_state["mg_cust_tam"] = _cfg_c["ind_tam"]
+                                st.session_state["_mg_grafico_carregado"] = _carregado_sel
+                                st.rerun(scope="fragment")
+                        with _cs4:
+                            if st.button("🗑️ Deletar", key="mg_btn_del_graf_cust", use_container_width=True, disabled=(_carregado_sel == "Nenhum (Criar novo)"), help="Deletar este gráfico salvo com confirmação"):
+                                modal_confirmar_excluir_grafico_salvo(_carregado_sel)
 
             c_inf, c_csv = st.columns([3.7, 1.0], vertical_alignment="center")
             with c_inf:

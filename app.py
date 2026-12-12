@@ -30337,6 +30337,8 @@ with tab4:
                                 else:
                                     st.info(f"O FMI não possui série histórica pública adicional para {_nome_p_hist}.")
                                 st.rerun(scope="fragment")
+                            if not any(v is not None for v in obter_serie_historica_pais(_iso_sel_h)[1]):
+                                st.warning("⚠️ Sem dados históricos locais para este país. Clique em **Buscar Dados FMI** ao lado.")
                         with _cg2_3:
                             st.caption("Evolução anual desde 1995: barras = Primário (% PIB) | linha azul = Juros do BC.")
                         _fig_hist_pj = criar_fig_historico_primario_juros(_iso_sel_h, _nome_p_hist)
@@ -30462,21 +30464,27 @@ with tab4:
                             _ind_x_c = None
                             _ind_y_c = None
                             _ind_tam_c = None
+                            if "_mg_cust_inds_ordem" not in st.session_state:
+                                st.session_state["_mg_cust_inds_ordem"] = [k for k in ("primario", "juros", "inflacao") if k in _chaves_num_c]
+                            _def_inds_cust = [k for k in st.session_state["_mg_cust_inds_ordem"] if k in _chaves_num_c]
+                            if not _def_inds_cust and _chaves_num_c:
+                                _def_inds_cust = [_chaves_num_c[0]]
+
                             _raw_inds_sel = st.multiselect(
                                 "🎯 Escolha os indicadores:",
                                 options=_chaves_num_c,
-                                default=[k for k in ("primario", "juros", "inflacao") if k in _chaves_num_c],
+                                default=_def_inds_cust,
                                 format_func=lambda k: _mapa_k_lbl_c.get(k, k),
                                 placeholder="Selecione 1 ou mais indicadores...",
                                 key="mg_cust_inds",
                             )
-                            # Ordem customizada com botoes de mover para esquerda / direita
-                            _ordem_salva = [k for k in (st.session_state.get("_mg_cust_inds_ordem") or []) if k in _raw_inds_sel]
+                            # Mantém rigorosamente apenas os itens selecionados, preservando a ordem personalizada sem resetar ao trocar de tipo de gráfico
+                            _ordem_atual = [k for k in st.session_state.get("_mg_cust_inds_ordem", []) if k in _raw_inds_sel]
                             for k_add in _raw_inds_sel:
-                                if k_add not in _ordem_salva:
-                                    _ordem_salva.append(k_add)
-                            st.session_state["_mg_cust_inds_ordem"] = _ordem_salva
-                            _inds_sel_c = _ordem_salva
+                                if k_add not in _ordem_atual:
+                                    _ordem_atual.append(k_add)
+                            st.session_state["_mg_cust_inds_ordem"] = _ordem_atual
+                            _inds_sel_c = _ordem_atual
 
                             if len(_inds_sel_c) >= 2:
                                 st.caption("↔️ **Ajustar posição dos indicadores no gráfico (mover esquerda / direita):**")

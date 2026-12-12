@@ -191,16 +191,15 @@ from modules.macro_global import (
     aplicar_json_macro_ia,
     aplicar_overrides_macro_ia,
     carregar_macro_global,
-    completar_macro_global_com_ia,
     criar_fig_dispersao_juros_primario,
     criar_fig_historico_primario_juros,
     criar_fig_ranking_deficits,
     gerar_prompt_macro_ia,
     limpar_cache_macro_global,
-    listar_modelos_gemini,
     mesclar_overrides_macro,
     obter_macro_global_cache,
 )
+from modules.tampermonkey_macro import TAMPERMONKEY_SCRIPT_MACRO
 
 
 # --- CAMADA RESPONSIVA (centralizada em modules/responsividade.py) ---
@@ -29876,14 +29875,72 @@ with tab4:
                 cols_ativas.append(c_m)
 
             with col_exp_dir:
-                with st.expander("🤖 Completar / Atualizar Dados com IA (Gemini + Google Search)", expanded=False):
+                with st.expander("🌎 Completar / Atualizar Dados com IA (Google AI Studio)", expanded=False):
+                    _opcoes_modo_ia = [
+                        "🌎 Automático via Tampermonkey (Google AI Studio · Grátis)",
+                        "📋 Manual (Copiar Prompt e Colar JSON)",
+                    ]
+                    if st.session_state.get("mg_ia_exec_modo") not in _opcoes_modo_ia:
+                        st.session_state["mg_ia_exec_modo"] = _opcoes_modo_ia[0]
                     _ia_exec_modo = st.radio(
                         "Modo de atualização:",
-                        ["📋 Prompt p/ Google AI Studio (Grátis · Sem erro 429)", "⚡ API Automática (Chave Gemini)"],
+                        _opcoes_modo_ia,
                         index=0,
                         horizontal=True,
                         key="mg_ia_exec_modo",
                     )
+                    _eh_modo_tm = _ia_exec_modo.startswith("🌎")
+
+                    if _eh_modo_tm:
+                        with st.expander("📖 Passo a passo: Como instalar e ativar o Tampermonkey", expanded=False):
+                            st.markdown(
+                                "1. **Instale a extensão Tampermonkey** no navegador: "
+                                "[Chrome / Edge / Brave ↗](https://chromewebstore.google.com/detail/tampermonkey/dhdgffkkebhmkfjojejmpbldmpobfkfo) · "
+                                "[Firefox ↗](https://addons.mozilla.org/pt-BR/firefox/addon/tampermonkey/).\n"
+                                "2. **Ative o acesso de scripts (Chrome / Edge):** abra `chrome://extensions` (ou `edge://extensions`), "
+                                "ative o **Modo do desenvolvedor** e, em *Detalhes* do Tampermonkey, habilite **Permitir scripts de usuário**.\n"
+                                "3. **Copie o código abaixo** clicando no botão **📋 Copiar Código do Tampermonkey**.\n"
+                                "4. **Cole na extensão Tampermonkey:** clique no ícone do Tampermonkey na barra do navegador ➔ **Criar novo script...**, "
+                                "**apague todo o conteúdo padrão** do editor, **cole (`Ctrl + V`)** o código copiado e salve (**`Ctrl + S`** ou *Arquivo ➔ Salvar*).\n"
+                                "5. **Pronto!** Volte para esta página, atualize (**`F5`**), escolha os países abaixo e clique em **🌎 Abrir Google AI Studio ↗** — "
+                                "o auto-sync fará todos os lotes sozinho (você pode arrastar o painel flutuante, minimizar em bolinha, pausar, retomar ou parar)."
+                            )
+                            _tm_code_js = (
+                                json.dumps(TAMPERMONKEY_SCRIPT_MACRO, ensure_ascii=False)
+                                .replace("</", "<\\/")
+                                .replace("\u2028", "\\u2028")
+                                .replace("\u2029", "\\u2029")
+                            )
+                            components.html(
+                                f"""<!DOCTYPE html><html><body style="margin:0;padding:0;background:transparent;font-family:system-ui,-apple-system,sans-serif;">
+                                <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                                  <button id="btn-cp-tm-code" type="button" style="padding:8px 15px;border-radius:9px;border:1px solid rgba(56,189,248,0.65);background:linear-gradient(135deg,#0284c7,#2563eb);color:#ffffff;font-weight:700;font-size:13px;cursor:pointer;box-shadow:0 2px 10px rgba(37,99,235,0.32);">📋 Copiar Código do Tampermonkey</button>
+                                  <span id="lbl-cp-tm-code" style="font-size:12px;color:#cbd5e1;font-weight:600;">Clique para copiar e cole em Tampermonkey ➔ Criar novo script (Ctrl+S)</span>
+                                </div>
+                                <script>(function(){{
+                                  const code={_tm_code_js};
+                                  const btn=document.getElementById("btn-cp-tm-code"),lbl=document.getElementById("lbl-cp-tm-code");
+                                  btn.addEventListener("click",async function(){{
+                                    let ok=false;
+                                    try{{if(navigator.clipboard&&navigator.clipboard.writeText){{await navigator.clipboard.writeText(code);ok=true;}}}}catch(e){{}}
+                                    if(!ok){{try{{const ta=document.createElement("textarea");ta.value=code;ta.style.position="fixed";ta.style.left="-9999px";document.body.appendChild(ta);ta.select();ok=document.execCommand("copy");document.body.removeChild(ta);}}catch(e){{}}}}
+                                    if(!ok){{try{{if(window.parent&&window.parent.navigator&&window.parent.navigator.clipboard){{await window.parent.navigator.clipboard.writeText(code);ok=true;}}}}catch(e){{}}}}
+                                    if(ok){{
+                                      btn.textContent="✓ Código copiado!";
+                                      btn.style.background="linear-gradient(135deg,#16a34a,#22c55e)";
+                                      lbl.style.color="#4ade80";
+                                      lbl.textContent="Agora abra o Tampermonkey ➔ Criar novo script ➔ apague tudo, cole (Ctrl+V) e salve (Ctrl+S)!";
+                                      setTimeout(function(){{btn.textContent="📋 Copiar Código do Tampermonkey";btn.style.background="linear-gradient(135deg,#0284c7,#2563eb)";}},3500);
+                                    }}else{{
+                                      lbl.style.color="#f87171";
+                                      lbl.textContent="Não foi possível copiar automaticamente — abra o bloco de código abaixo e copie manualmente.";
+                                    }}
+                                  }});
+                                }})();</script></body></html>""",
+                                height=46,
+                            )
+                            with st.expander("👁️ Visualizar código do Tampermonkey (cópia alternativa)", expanded=False):
+                                st.code(TAMPERMONKEY_SCRIPT_MACRO, language="javascript")
 
                     _c_ps1, _c_ps2 = st.columns([1.8, 1.0], vertical_alignment="bottom")
                     with _c_ps1:
@@ -29895,8 +29952,7 @@ with tab4:
                         )
                     with _c_ps2:
                         _ia_max_opcoes = ["Todos", "5", "10", "20", "30", "50"]
-                        _def_max_idx = 0 if _ia_exec_modo.startswith("📋") else 2
-                        _ia_max_sel = st.selectbox("🔢 Máx. países", _ia_max_opcoes, index=_def_max_idx, key="mg_ia_max")
+                        _ia_max_sel = st.selectbox("🔢 Máx. países", _ia_max_opcoes, index=0, key="mg_ia_max")
 
                     if _paises_modo_ia == "Todos os países (~193)":
                         _pool_ia_base = list(linhas_todas)
@@ -29923,7 +29979,7 @@ with tab4:
                         "Atualizar todos os indicadores",
                         "Escolher indicadores específicos...",
                     ]
-                    _ia_modo = st.selectbox("🎯 Escopo dos Indicadores", _opcoes_escopo, index=1 if _ia_exec_modo.startswith("📋") else 0, key="mg_ia_modo")
+                    _ia_modo = st.selectbox("🎯 Escopo dos Indicadores", _opcoes_escopo, index=1, key="mg_ia_modo")
 
                     _cols_especificas_sel = None
                     if _ia_modo == "Escolher indicadores específicos...":
@@ -29939,259 +29995,201 @@ with tab4:
                         )
                         _cols_especificas_sel = [_todas_lbls_dict[lb] for lb in _escolhidas_lbls if lb in _todas_lbls_dict]
 
-                    if _ia_exec_modo.startswith("📋"):
-                        _isos_todos_pr = [x["iso3"] for x in _paises_alvo_ia]
-                        _modo_lote_pr = "Tudo em 1 prompt único"
-                        if len(_isos_todos_pr) > 40:
-                            _modo_lote_pr = st.selectbox(
-                                "📦 Tamanho do Prompt (evita corte na resposta):",
-                                ["Dividir em lotes de 40 países (automático: Lote 1 → Lote 2 → ...)", "Tudo em 1 prompt único"],
-                                index=0,
-                                key="mg_ia_lote_modo",
-                            )
-                        _sig_lote_pr = (
-                            tuple(_isos_todos_pr),
-                            _ia_modo,
-                            tuple(_cols_especificas_sel or ()),
-                            _modo_lote_pr,
+                    _isos_todos_pr = [x["iso3"] for x in _paises_alvo_ia]
+                    _modo_lote_pr = "Tudo em 1 prompt único"
+                    if len(_isos_todos_pr) > 40:
+                        _modo_lote_pr = st.selectbox(
+                            "📦 Tamanho do Prompt (evita corte na resposta):",
+                            ["Dividir em lotes de 40 países (automático: Lote 1 → Lote 2 → ...)", "Tudo em 1 prompt único"],
+                            index=0,
+                            key="mg_ia_lote_modo",
                         )
-                        if st.session_state.get("_mg_lote_sig") != _sig_lote_pr:
-                            st.session_state["_mg_lote_sig"] = _sig_lote_pr
-                            st.session_state["_mg_lote_idx"] = 0
-                            st.session_state["_mg_lote_aviso_prox"] = False
-                            st.session_state["_mg_lote_concluido"] = False
+                    _sig_lote_pr = (
+                        tuple(_isos_todos_pr),
+                        _ia_modo,
+                        tuple(_cols_especificas_sel or ()),
+                        _modo_lote_pr,
+                    )
+                    if st.session_state.get("_mg_lote_sig") != _sig_lote_pr:
+                        st.session_state["_mg_lote_sig"] = _sig_lote_pr
+                        st.session_state["_mg_lote_idx"] = 0
+                        st.session_state["_mg_lote_aviso_prox"] = False
+                        st.session_state["_mg_lote_concluido"] = False
 
-                        _n_lotes_pr = max(1, (len(_isos_todos_pr) + 39) // 40) if (_modo_lote_pr.startswith("Dividir") and len(_isos_todos_pr) > 40) else 1
-                        _cur_idx_pr = min(int(st.session_state.get("_mg_lote_idx", 0) or 0), _n_lotes_pr - 1)
-                        _isos_prompt = (
-                            _isos_todos_pr[_cur_idx_pr * 40:(_cur_idx_pr + 1) * 40]
+                    _n_lotes_pr = max(1, (len(_isos_todos_pr) + 39) // 40) if (_modo_lote_pr.startswith("Dividir") and len(_isos_todos_pr) > 40) else 1
+                    _cur_idx_pr = min(int(st.session_state.get("_mg_lote_idx", 0) or 0), _n_lotes_pr - 1)
+                    _isos_prompt = (
+                        _isos_todos_pr[_cur_idx_pr * 40:(_cur_idx_pr + 1) * 40]
+                        if _n_lotes_pr > 1
+                        else _isos_todos_pr
+                    )
+
+                    _lote_concluido_flag = bool(st.session_state.pop("_mg_lote_concluido", False)) if _n_lotes_pr > 1 else False
+                    if _n_lotes_pr > 1:
+                        if _lote_concluido_flag:
+                            st.success(f"🎉 Todos os **{_n_lotes_pr}** lotes foram aplicados e salvos! A tabela inteira está atualizada.")
+                        elif st.session_state.get("_mg_lote_aviso_prox"):
+                            st.info(
+                                f"➡️ **Lote {_cur_idx_pr}/{_n_lotes_pr}** aplicado e salvo! "
+                                + (
+                                    f"O Tampermonkey enviará o **Lote {_cur_idx_pr + 1}/{_n_lotes_pr}** automaticamente."
+                                    if _eh_modo_tm
+                                    else f"Agora clique em **📋 Copiar Prompt ({_cur_idx_pr + 1}/{_n_lotes_pr})**, cole no Google AI Studio e aplique a resposta."
+                                )
+                            )
+
+                    if _isos_prompt:
+                        _prompt_txt, _meta_pr = gerar_prompt_macro_ia(
+                            dados_mg,
+                            _isos_prompt,
+                            somente_vazios=_ia_modo.startswith("Somente"),
+                            cols_alvo=_cols_especificas_sel,
+                        )
+                        _payload_pr_js = (
+                            json.dumps(_prompt_txt, ensure_ascii=False)
+                            .replace("</", "<\\/")
+                            .replace("\u2028", "\\u2028")
+                            .replace("\u2029", "\\u2029")
+                        )
+                        _bridge_meta_js = (
+                            json.dumps(
+                                {
+                                    "prompt": _prompt_txt,
+                                    "lote_atual": _cur_idx_pr + 1,
+                                    "total_lotes": _n_lotes_pr,
+                                    "paises_lote": _meta_pr["qtd_paises"],
+                                    "total_paises": len(_isos_todos_pr),
+                                    "indicadores": _meta_pr["qtd_indicadores"],
+                                    "concluido": _lote_concluido_flag,
+                                    "sig": f"{_cur_idx_pr + 1}/{_n_lotes_pr}:{','.join(_isos_prompt[:3])}:{len(_prompt_txt)}",
+                                },
+                                ensure_ascii=False,
+                            )
+                            .replace("</", "<\\/")
+                            .replace("\u2028", "\\u2028")
+                            .replace("\u2029", "\\u2029")
+                        )
+                        _lbl_lote_btn = (
+                            f"Lote {_cur_idx_pr + 1}/{_n_lotes_pr} · {_meta_pr['qtd_paises']} países"
                             if _n_lotes_pr > 1
-                            else _isos_todos_pr
+                            else f"{_meta_pr['qtd_paises']} países"
                         )
-
-                        _lote_concluido_flag = bool(st.session_state.pop("_mg_lote_concluido", False)) if _n_lotes_pr > 1 else False
-                        if _n_lotes_pr > 1:
-                            if _lote_concluido_flag:
-                                st.success(f"🎉 Todos os **{_n_lotes_pr}** lotes foram aplicados e salvos! A tabela inteira está atualizada.")
-                            elif st.session_state.get("_mg_lote_aviso_prox"):
-                                st.info(
-                                    f"➡️ **Lote {_cur_idx_pr}/{_n_lotes_pr}** aplicado e salvo! "
-                                    f"Agora clique em **📋 Copiar Prompt — Lote {_cur_idx_pr + 1}/{_n_lotes_pr}** abaixo, "
-                                    "cole no Google AI Studio e aplique a resposta."
+                        _c_cap1, _c_cap2 = st.columns([3.2, 1.1], vertical_alignment="center")
+                        with _c_cap1:
+                            if _eh_modo_tm:
+                                st.caption(
+                                    f"🌎 Pronto: **{_lbl_lote_btn}** · **{_meta_pr['qtd_indicadores']} indicador(es)**. "
+                                    "Com o Tampermonkey ativado, basta clicar em **Abrir Google AI Studio ↗** para automatizar tudo."
                                 )
-
-                        if _isos_prompt:
-                            _prompt_txt, _meta_pr = gerar_prompt_macro_ia(
-                                dados_mg,
-                                _isos_prompt,
-                                somente_vazios=_ia_modo.startswith("Somente"),
-                                cols_alvo=_cols_especificas_sel,
-                            )
-                            _payload_pr_js = (
-                                json.dumps(_prompt_txt, ensure_ascii=False)
-                                .replace("</", "<\\/")
-                                .replace("\u2028", "\\u2028")
-                                .replace("\u2029", "\\u2029")
-                            )
-                            _bridge_meta_js = (
-                                json.dumps(
-                                    {
-                                        "prompt": _prompt_txt,
-                                        "lote_atual": _cur_idx_pr + 1,
-                                        "total_lotes": _n_lotes_pr,
-                                        "paises_lote": _meta_pr["qtd_paises"],
-                                        "total_paises": len(_isos_todos_pr),
-                                        "indicadores": _meta_pr["qtd_indicadores"],
-                                        "concluido": _lote_concluido_flag,
-                                        "sig": f"{_cur_idx_pr + 1}/{_n_lotes_pr}:{','.join(_isos_prompt[:3])}:{len(_prompt_txt)}",
-                                    },
-                                    ensure_ascii=False,
-                                )
-                                .replace("</", "<\\/")
-                                .replace("\u2028", "\\u2028")
-                                .replace("\u2029", "\\u2029")
-                            )
-                            _lbl_lote_btn = (
-                                f"Lote {_cur_idx_pr + 1}/{_n_lotes_pr} · {_meta_pr['qtd_paises']} países"
-                                if _n_lotes_pr > 1
-                                else f"{_meta_pr['qtd_paises']} países"
-                            )
-                            _c_cap1, _c_cap2 = st.columns([3.2, 1.1], vertical_alignment="center")
-                            with _c_cap1:
+                            else:
                                 st.caption(
                                     f"📝 Prompt pronto: **{_lbl_lote_btn}** · **{_meta_pr['qtd_indicadores']} indicador(es)**. "
-                                    "Copie, cole no Google AI Studio (com **Grounding with Google Search** ativado) e cole o JSON abaixo."
+                                    "1) Copie o prompt ➔ 2) Abra o Google AI Studio e envie ➔ 3) Cole o JSON retornado abaixo."
                                 )
-                            with _c_cap2:
-                                if _n_lotes_pr > 1 and _cur_idx_pr > 0:
-                                    if st.button("↺ Voltar ao Lote 1", key="mg_btn_lote_reset", use_container_width=True):
-                                        st.session_state["_mg_lote_idx"] = 0
-                                        st.session_state["_mg_lote_aviso_prox"] = False
-                                        st.rerun()
+                        with _c_cap2:
+                            if _n_lotes_pr > 1 and _cur_idx_pr > 0:
+                                if st.button("↺ Voltar ao Lote 1", key="mg_btn_lote_reset", use_container_width=True):
+                                    st.session_state["_mg_lote_idx"] = 0
+                                    st.session_state["_mg_lote_aviso_prox"] = False
+                                    st.rerun()
 
-                            components.html(
-                                f"""<!DOCTYPE html><html><body style="margin:0;padding:0;background:transparent;font-family:system-ui,-apple-system,sans-serif;">
-                                <script type="application/json" id="mg-pr-data">{_bridge_meta_js}</script>
-                                <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-                                  <button id="btn-cp-mg-pr" type="button" style="padding:8px 15px;border-radius:9px;border:1px solid rgba(56,189,248,0.65);background:linear-gradient(135deg,#0284c7,#2563eb);color:#ffffff;font-weight:700;font-size:13px;cursor:pointer;box-shadow:0 2px 10px rgba(37,99,235,0.32);">📋 Copiar Prompt ({_lbl_lote_btn})</button>
-                                  <a id="lnk-ai-mg-pr" href="https://aistudio.google.com/prompts/new_chat" target="_blank" style="padding:8px 13px;border-radius:9px;border:1px solid rgba(148,163,184,0.35);background:rgba(15,23,42,0.88);color:#93c5fd;font-weight:600;font-size:12.5px;text-decoration:none;">Abrir Google AI Studio ↗</a>
-                                  <span id="lbl-cp-mg-pr" style="font-size:12px;color:#4ade80;font-weight:600;"></span>
-                                </div>
-                                <script>(function(){{
-                                  const txt={_payload_pr_js};
-                                  const btn=document.getElementById("btn-cp-mg-pr"),lnk=document.getElementById("lnk-ai-mg-pr"),lbl=document.getElementById("lbl-cp-mg-pr");
-                                  async function copiar(){{
-                                    let ok=false;
-                                    try{{if(navigator.clipboard&&navigator.clipboard.writeText){{await navigator.clipboard.writeText(txt);ok=true;}}}}catch(e){{}}
-                                    if(!ok){{try{{const ta=document.createElement("textarea");ta.value=txt;ta.style.position="fixed";ta.style.left="-9999px";document.body.appendChild(ta);ta.select();ok=document.execCommand("copy");document.body.removeChild(ta);}}catch(e){{}}}}
-                                    if(!ok){{try{{if(window.parent&&window.parent.navigator&&window.parent.navigator.clipboard){{await window.parent.navigator.clipboard.writeText(txt);ok=true;}}}}catch(e){{}}}}
-                                    return ok;
-                                  }}
-                                  btn.addEventListener("click",async function(){{
-                                    const ok=await copiar();
-                                    if(ok){{btn.textContent="✓ Prompt copiado!";btn.style.background="linear-gradient(135deg,#16a34a,#22c55e)";lbl.textContent="Cole no AI Studio e ative Google Search";setTimeout(function(){{btn.textContent="📋 Copiar Prompt ({_lbl_lote_btn})";btn.style.background="linear-gradient(135deg,#0284c7,#2563eb)";}},2800);}}
-                                    else{{lbl.style.color="#f87171";lbl.textContent="Use o ícone de copiar abaixo";}}
-                                  }});
-                                  if(lnk){{lnk.addEventListener("click",function(){{copiar();}});}}
-                                }})();</script></body></html>""",
-                                height=44,
+                        if _eh_modo_tm:
+                            _bridge_script_tag = f'<script type="application/json" id="mg-pr-data">{_bridge_meta_js}</script>'
+                            _botoes_acao_html = (
+                                f'<a id="lnk-ai-mg-pr" href="https://aistudio.google.com/prompts/new_chat" target="_blank" '
+                                f'style="padding:8px 15px;border-radius:9px;border:1px solid rgba(56,189,248,0.65);background:linear-gradient(135deg,#0284c7,#2563eb);color:#ffffff;font-weight:700;font-size:13px;text-decoration:none;box-shadow:0 2px 10px rgba(37,99,235,0.32);">🌎 Abrir Google AI Studio ↗</a>'
+                                f'<button id="btn-cp-mg-pr" type="button" style="padding:8px 13px;border-radius:9px;border:1px solid rgba(148,163,184,0.35);background:rgba(15,23,42,0.88);color:#93c5fd;font-weight:600;font-size:12.5px;cursor:pointer;">📋 Copiar Prompt ({_lbl_lote_btn})</button>'
                             )
-                            with st.expander("👁️ Visualizar Prompt Gerado", expanded=False):
-                                st.code(_prompt_txt, language=None)
                         else:
-                            st.info("Selecione pelo menos 1 país acima para gerar o prompt.")
+                            _bridge_script_tag = ""
+                            _botoes_acao_html = (
+                                f'<button id="btn-cp-mg-pr" type="button" style="padding:8px 15px;border-radius:9px;border:1px solid rgba(56,189,248,0.65);background:linear-gradient(135deg,#0284c7,#2563eb);color:#ffffff;font-weight:700;font-size:13px;cursor:pointer;box-shadow:0 2px 10px rgba(37,99,235,0.32);">📋 Copiar Prompt ({_lbl_lote_btn})</button>'
+                                f'<a id="lnk-ai-mg-manual" href="https://aistudio.google.com/prompts/new_chat" target="_blank" '
+                                f'style="padding:8px 13px;border-radius:9px;border:1px solid rgba(148,163,184,0.35);background:rgba(15,23,42,0.88);color:#93c5fd;font-weight:600;font-size:12.5px;text-decoration:none;">Abrir Google AI Studio ↗</a>'
+                            )
 
-                        if st.session_state.pop("_mg_clear_paste", False):
-                            st.session_state["mg_ia_paste_json"] = ""
-                        _texto_colado_mg = st.text_area(
-                            "📥 Cole aqui a resposta JSON retornada pelo Google AI Studio:",
-                            height=135,
-                            placeholder='Cole aqui o bloco ```json [...] ``` gerado pelo Google AI Studio...',
-                            key="mg_ia_paste_json",
+                        components.html(
+                            f"""<!DOCTYPE html><html><body style="margin:0;padding:0;background:transparent;font-family:system-ui,-apple-system,sans-serif;">
+                            {_bridge_script_tag}
+                            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                              {_botoes_acao_html}
+                              <span id="lbl-cp-mg-pr" style="font-size:12px;color:#4ade80;font-weight:600;"></span>
+                            </div>
+                            <script>(function(){{
+                              const txt={_payload_pr_js};
+                              const btn=document.getElementById("btn-cp-mg-pr"),lnk=document.getElementById("lnk-ai-mg-pr")||document.getElementById("lnk-ai-mg-manual"),lbl=document.getElementById("lbl-cp-mg-pr");
+                              async function copiar(){{
+                                let ok=false;
+                                try{{if(navigator.clipboard&&navigator.clipboard.writeText){{await navigator.clipboard.writeText(txt);ok=true;}}}}catch(e){{}}
+                                if(!ok){{try{{const ta=document.createElement("textarea");ta.value=txt;ta.style.position="fixed";ta.style.left="-9999px";document.body.appendChild(ta);ta.select();ok=document.execCommand("copy");document.body.removeChild(ta);}}catch(e){{}}}}
+                                if(!ok){{try{{if(window.parent&&window.parent.navigator&&window.parent.navigator.clipboard){{await window.parent.navigator.clipboard.writeText(txt);ok=true;}}}}catch(e){{}}}}
+                                return ok;
+                              }}
+                              if(btn){{btn.addEventListener("click",async function(){{
+                                const ok=await copiar();
+                                if(ok){{const antTxt=btn.textContent,antBg=btn.style.background;btn.textContent="✓ Prompt copiado!";btn.style.background="linear-gradient(135deg,#16a34a,#22c55e)";lbl.textContent="Cole no AI Studio e execute";setTimeout(function(){{btn.textContent=antTxt;btn.style.background=antBg;}},2800);}}
+                                else{{lbl.style.color="#f87171";lbl.textContent="Use o bloco de prompt abaixo para copiar";}}
+                              }});}}
+                              if(lnk){{lnk.addEventListener("click",function(){{copiar();}});}}
+                            }})();</script></body></html>""",
+                            height=44,
                         )
-                        _c_ap1, _c_ap2 = st.columns([2.3, 1.3], vertical_alignment="center")
-                        with _c_ap1:
-                            _paste_overwrite = st.checkbox(
-                                "Sobrescrever valores já existentes na tabela",
-                                value=True,
-                                key="mg_ia_paste_overwrite",
-                                help="Marcado: atualiza todas as células retornadas no JSON. Desmarcado: preenche apenas lacunas (—) e anos antigos.",
-                            )
-                        with _c_ap2:
-                            _btn_aplicar_paste = st.button(
-                                "✅ Aplicar na Tabela",
-                                type="primary",
-                                key="mg_btn_ia_paste_apply",
-                                use_container_width=True,
-                                disabled=not bool(_texto_colado_mg.strip()),
-                            )
-                        if _btn_aplicar_paste and _texto_colado_mg.strip():
-                            _pac_novo, _st_paste = aplicar_json_macro_ia(
-                                dados_mg,
-                                _texto_colado_mg,
-                                cols_alvo=_cols_especificas_sel,
+                        with st.expander("👁️ Visualizar Prompt Gerado", expanded=False):
+                            st.code(_prompt_txt, language=None)
+                    else:
+                        st.info("Selecione pelo menos 1 país acima para gerar o prompt.")
+
+                    if st.session_state.pop("_mg_clear_paste", False):
+                        st.session_state["mg_ia_paste_json"] = ""
+                    _texto_colado_mg = st.text_area(
+                        "📥 Cole aqui a resposta JSON retornada pelo Google AI Studio:",
+                        height=135,
+                        placeholder='Cole aqui o bloco ```json [...] ``` gerado pelo Google AI Studio...',
+                        key="mg_ia_paste_json",
+                    )
+                    _c_ap1, _c_ap2 = st.columns([2.3, 1.3], vertical_alignment="center")
+                    with _c_ap1:
+                        _paste_overwrite = st.checkbox(
+                            "Sobrescrever valores já existentes na tabela",
+                            value=True,
+                            key="mg_ia_paste_overwrite",
+                            help="Marcado: atualiza todas as células retornadas no JSON. Desmarcado: preenche apenas lacunas (—) e anos antigos.",
+                        )
+                    with _c_ap2:
+                        _btn_aplicar_paste = st.button(
+                            "✅ Aplicar na Tabela",
+                            type="primary",
+                            key="mg_btn_ia_paste_apply",
+                            use_container_width=True,
+                            disabled=not bool(_texto_colado_mg.strip()),
+                        )
+                    if _btn_aplicar_paste and _texto_colado_mg.strip():
+                        _pac_novo, _st_paste = aplicar_json_macro_ia(
+                            dados_mg,
+                            _texto_colado_mg,
+                            cols_alvo=_cols_especificas_sel,
+                            somente_vazios=not _paste_overwrite,
+                        )
+                        if _st_paste.get("celulas_att", 0) > 0:
+                            _ov_cur = ler_macro_ia_persistido()
+                            _ov_novo = mesclar_overrides_macro(
+                                _ov_cur,
+                                _st_paste.get("regs_validos") or [],
                                 somente_vazios=not _paste_overwrite,
                             )
-                            if _st_paste.get("celulas_att", 0) > 0:
-                                _ov_cur = ler_macro_ia_persistido()
-                                _ov_novo = mesclar_overrides_macro(
-                                    _ov_cur,
-                                    _st_paste.get("regs_validos") or [],
-                                    somente_vazios=not _paste_overwrite,
-                                )
-                                _st_paste["salvo_em"] = salvar_macro_ia_persistido(_ov_novo)
-                                st.session_state["_mg_clear_paste"] = True
-                                if _n_lotes_pr > 1:
-                                    if _cur_idx_pr + 1 < _n_lotes_pr:
-                                        st.session_state["_mg_lote_idx"] = _cur_idx_pr + 1
-                                        st.session_state["_mg_lote_aviso_prox"] = True
-                                    else:
-                                        st.session_state["_mg_lote_idx"] = 0
-                                        st.session_state["_mg_lote_aviso_prox"] = False
-                                        st.session_state["_mg_lote_concluido"] = True
-                            st.session_state["mg_dados"] = _pac_novo
-                            st.session_state["mg_ia_resumo"] = _st_paste
-                            st.rerun()
-                    else:
-                        _gem_secret = str(get_secret("GEMINI_API_KEY", "") or "").strip()
-                        if _gem_secret:
-                            st.caption("✅ Chave `GEMINI_API_KEY` detectada nos Secrets.")
-                            _gem_key_uso = _gem_secret
-                        else:
-                            _gem_key_uso = st.text_input(
-                                "🔑 Chave Gemini API (ou configure GEMINI_API_KEY)",
-                                type="password",
-                                placeholder="AIza... ou AQ...",
-                                key="mg_gemini_key_inp",
-                            ).strip()
-
-                        _mods_lista = []
-                        if _gem_key_uso:
-                            _cache_mod_k = f"mg_mods_gemini_{_gem_key_uso[:8]}"
-                            if _cache_mod_k not in st.session_state:
-                                st.session_state[_cache_mod_k] = listar_modelos_gemini(_gem_key_uso)
-                            _mods_lista = st.session_state.get(_cache_mod_k) or []
-
-                        _opcoes_modelos = ["Automático (Prioriza modelos compatíveis / fallback em 429)"] + [m["nome"] for m in _mods_lista]
-                        _mapa_mod_id = {m["nome"]: m["id"] for m in _mods_lista}
-                        _mod_escolhido_nome = st.selectbox(
-                            "🧠 Modelo Gemini (Ordenado: Melhor ➔ Menor custo · Gratuito vs Pago)",
-                            options=_opcoes_modelos,
-                            index=0,
-                            key="mg_ia_modelo_sel",
-                            help="No modo Automático, se um modelo der HTTP 429, o painel tenta automaticamente o próximo modelo disponível.",
-                        )
-                        _mod_escolhido_id = _mapa_mod_id.get(_mod_escolhido_nome) if not _mod_escolhido_nome.startswith("Automático") else None
-
-                        st.markdown(
-                            "<div style='font-size:11.5px;color:#94a3b8;margin:2px 0 6px 0;'>"
-                            "📊 <b>Cota de Tokens:</b> A API gratuita tem limite estrito para chamadas com Google Search (causa do HTTP 429). "
-                            "Se persistir na API, use a aba <b>📋 Prompt p/ Google AI Studio</b> acima (sem limite de 429). "
-                            "<a href='https://aistudio.google.com/usage' target='_blank' style='color:#60a5fa;text-decoration:underline;font-weight:600;'>Uso de Tokens ↗</a></div>",
-                            unsafe_allow_html=True,
-                        )
-
-                        c_act_ia1, c_act_ia2 = st.columns([3.0, 1.2], vertical_alignment="center")
-                        with c_act_ia1:
-                            _qtd_alvo_ia = len(_paises_alvo_ia)
-                            st.caption(f"Buscar para **{_qtd_alvo_ia}** país(es) selecionado(s) via Google Search em tempo real.")
-                        with c_act_ia2:
-                            _btn_ia = st.button(
-                                "🤖 Buscar",
-                                type="primary",
-                                key="mg_btn_ia_run",
-                                use_container_width=True,
-                                disabled=(not bool(_gem_key_uso) or _qtd_alvo_ia == 0),
-                            )
-
-                        if _btn_ia and _gem_key_uso:
-                            _isos_ia = [x["iso3"] for x in _paises_alvo_ia]
-                            _ph_ia = st.empty()
-
-                            def _on_ia_step(idx_l: int, tot_l: int, nomes_l: list[str]):
-                                _ph_ia.info(f"🤖 Pesquisando lote {idx_l + 1}/{tot_l} via Gemini + Google Search: **{', '.join(nomes_l)}**...")
-
-                            _pac_novo, _st_ia = completar_macro_global_com_ia(
-                                dados_mg,
-                                _gem_key_uso,
-                                _isos_ia,
-                                somente_vazios=(_ia_modo.startswith("Somente")),
-                                cols_alvo=_cols_especificas_sel,
-                                modelo_alvo=_mod_escolhido_id,
-                                on_step=_on_ia_step,
-                            )
-                            _ph_ia.empty()
-                            if _st_ia.get("celulas_att", 0) > 0:
-                                _ov_cur_a = ler_macro_ia_persistido()
-                                _ov_novo_a = mesclar_overrides_macro(
-                                    _ov_cur_a,
-                                    _st_ia.get("regs_validos") or [],
-                                    somente_vazios=_ia_modo.startswith("Somente"),
-                                )
-                                _st_ia["salvo_em"] = salvar_macro_ia_persistido(_ov_novo_a)
-                            st.session_state["mg_dados"] = _pac_novo
-                            st.session_state["mg_ia_resumo"] = _st_ia
-                            st.rerun()
+                            _st_paste["salvo_em"] = salvar_macro_ia_persistido(_ov_novo)
+                            st.session_state["_mg_clear_paste"] = True
+                            if _n_lotes_pr > 1:
+                                if _cur_idx_pr + 1 < _n_lotes_pr:
+                                    st.session_state["_mg_lote_idx"] = _cur_idx_pr + 1
+                                    st.session_state["_mg_lote_aviso_prox"] = True
+                                else:
+                                    st.session_state["_mg_lote_idx"] = 0
+                                    st.session_state["_mg_lote_aviso_prox"] = False
+                                    st.session_state["_mg_lote_concluido"] = True
+                        st.session_state["mg_dados"] = _pac_novo
+                        st.session_state["mg_ia_resumo"] = _st_paste
+                        st.rerun()
 
                     if st.session_state.get("mg_ia_resumo"):
                         _rs_i = st.session_state["mg_ia_resumo"]

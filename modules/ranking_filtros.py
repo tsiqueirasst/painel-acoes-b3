@@ -233,7 +233,9 @@ def _reconciliar_roe(roe_i10, roe_fund, roe_yf, lpa, vpa):
 
 
 def _escolher_cotacao(yf_p, i10_p, fund_p, gf_p=None) -> tuple[float | None, bool]:
-    """Prioridade B3 oficial: Investidor10 > Fundamentus (fora do pregão ou quando Yahoo diverge) > Yahoo.
+    """Prioridade B3 oficial:
+    - Fora do pregão: Fundamentus (fechamento oficial B3) vence Yahoo e API intradiária quando coerente.
+    - Durante o pregão: Investidor10 > Yahoo > Fundamentus.
     Retorna (cotação, consenso_br_substituiu_yahoo)."""
     from datetime import datetime as _dt_cls, timezone as _tz_cls, timedelta as _td_cls
 
@@ -247,6 +249,11 @@ def _escolher_cotacao(yf_p, i10_p, fund_p, gf_p=None) -> tuple[float | None, boo
     yf_p, i10_p, fund_p = _v(yf_p), _v(i10_p), _v(fund_p)
     agora_brt = _dt_cls.now(_tz_cls(_td_cls(hours=-3)))
     fora_pregao = (agora_brt.weekday() >= 5) or (agora_brt.hour < 10) or (agora_brt.hour >= 18)
+    if fora_pregao and fund_p:
+        ref_ext = i10_p or yf_p
+        if not ref_ext or 0.65 <= (fund_p / ref_ext) <= 1.50:
+            consenso_br = bool(yf_p and not (0.65 <= (yf_p / fund_p) <= 1.50))
+            return fund_p, consenso_br
     if i10_p:
         if yf_p and fund_p and 0.90 <= (yf_p / fund_p) <= 1.10 and not (0.65 <= (i10_p / yf_p) <= 1.50):
             return yf_p, False
@@ -254,9 +261,6 @@ def _escolher_cotacao(yf_p, i10_p, fund_p, gf_p=None) -> tuple[float | None, boo
             yf_p and fund_p and 0.90 <= (i10_p / fund_p) <= 1.10 and not (0.65 <= (yf_p / i10_p) <= 1.50)
         )
         return i10_p, consenso_br
-    if fora_pregao and fund_p:
-        if not yf_p or 0.65 <= (fund_p / yf_p) <= 1.50:
-            return fund_p, False
     return (yf_p or fund_p), False
 
 

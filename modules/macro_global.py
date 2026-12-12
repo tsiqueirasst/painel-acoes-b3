@@ -1415,21 +1415,90 @@ def _extrair_json_ia(txt: str):
     m = re.search(r"```(?:json)?\s*([\s\S]*?)\s*```", s, flags=re.I)
     if m:
         s = m.group(1).strip()
+    elif s.startswith("```"):
+        s = re.sub(r"^```(?:json)?\s*", "", s, flags=re.I).strip()
     m2 = re.search(r"(\[[\s\S]*\]|\{[\s\S]*\})", s)
     if m2:
-        s = m2.group(1)
+        try:
+            return json.loads(m2.group(1))
+        except Exception:
+            pass
     try:
         return json.loads(s)
     except Exception:
-        return None
+        pass
+
+    # Recuperação incremental: extrai objetos JSON completos mesmo se a resposta foi truncada no final
+    dec = json.JSONDecoder()
+    objs: list[dict] = []
+    idx = 0
+    n_s = len(s)
+    while idx < n_s:
+        pos = s.find("{", idx)
+        if pos == -1:
+            break
+        try:
+            obj, end_pos = dec.raw_decode(s, pos)
+            if isinstance(obj, dict):
+                objs.append(obj)
+            idx = max(pos + 1, end_pos)
+        except Exception:
+            idx = pos + 1
+    return objs if objs else None
+
+
+def _normalizar_lista_registros_ia(parsed) -> list[dict]:
+    if isinstance(parsed, list):
+        return [x for x in parsed if isinstance(x, dict)]
+    if isinstance(parsed, dict):
+        for k_wrap in ("paises", "countries", "data", "dados", "results", "itens"):
+            val_w = parsed.get(k_wrap)
+            if isinstance(val_w, list):
+                return [x for x in val_w if isinstance(x, dict)]
+        # Dict indexado por ISO3 ou nome de país: {"BRA": {...}, "USA": {...}}
+        out_map: list[dict] = []
+        eh_mapa_paises = any(isinstance(v, dict) for v in parsed.values())
+        if eh_mapa_paises and not any(k in parsed for k in ("iso3", "pais", "country", "juros_aa_pct", "inflacao_pct")):
+            for k_p, v_p in parsed.items():
+                if isinstance(v_p, dict):
+                    out_map.append({"iso3": k_p, **v_p})
+            if out_map:
+                return out_map
+        return [parsed]
+    return []
 
 
 COLUNAS_IA_EDITAVEIS = (
-    "pib_total", "pib_pc", "pib_2026", "desemprego", "informalidade",
+    "pib_total", "pib_pc", "regime", "pib_2026", "desemprego", "informalidade",
     "inflacao", "juros", "juro_real", "primario", "desp_juros", "nominal", "divida_pib",
     "dif_rg", "div_int_ext", "div_moeda_estr", "prazo_venc", "conta_corrente",
     "cambio_ytd", "reservas_pib", "reservas_imp", "reservas_cp", "rating", "cds_5y",
 )
+
+_SCHEMA_CAMPOS_IA: dict[str, tuple[tuple[str, ...], str]] = {
+    "pib_total": (("pib_total_bi_usd",), "pib_total_bi_usd (float, PIB nominal em bilhões US$)"),
+    "pib_pc": (("pib_pc_usd",), "pib_pc_usd (float, PIB per capita em US$)"),
+    "regime": (("regime",), "regime (str curta, ex: Flutuante / Metas de Inflação, Câmbio Fixo, Dolarizado)"),
+    "pib_2026": (("pib_cresc_pct",), "pib_cresc_pct (float, crescimento real anual do PIB em %)"),
+    "desemprego": (("desemprego_pct",), "desemprego_pct (float, taxa de desemprego em %)"),
+    "informalidade": (("informalidade_pct",), "informalidade_pct (float, emprego informal em %)"),
+    "inflacao": (("inflacao_pct",), "inflacao_pct (float, CPI anual %)"),
+    "juros": (("juros_aa_pct",), "juros_aa_pct (float, taxa básica do Banco Central % a.a.)"),
+    "primario": (("primario_pib_pct",), "primario_pib_pct (float, resultado fiscal primário % PIB)"),
+    "desp_juros": (("desp_juros_pib_pct",), "desp_juros_pib_pct (float, despesa com juros % PIB)"),
+    "nominal": (("nominal_pib_pct",), "nominal_pib_pct (float, resultado fiscal nominal % PIB)"),
+    "divida_pib": (("divida_pib_pct",), "divida_pib_pct (float, dívida bruta do governo geral % PIB)"),
+    "div_int_ext": (("div_int_pct", "div_ext_pct"), "div_int_pct (float, % dívida interna), div_ext_pct (float, % dívida externa)"),
+    "div_moeda_estr": (("div_moeda_estr_pct",), "div_moeda_estr_pct (float, % da dívida em moeda estrangeira)"),
+    "prazo_venc": (("prazo_medio_anos", "venc_12m_pct"), "prazo_medio_anos (float, anos), venc_12m_pct (float, % vencendo em 12m)"),
+    "conta_corrente": (("conta_corrente_pct",), "conta_corrente_pct (float, saldo em conta corrente % PIB)"),
+    "cambio_ytd": (("cambio_ytd_pct",), f"cambio_ytd_pct (float, variação YTD {ANO_ALVO_MACRO} da moeda vs USD, + = valorizou)"),
+    "reservas_pib": (("reservas_pib_pct",), "reservas_pib_pct (float, reservas internacionais % PIB)"),
+    "reservas_imp": (("reservas_meses_imp",), "reservas_meses_imp (float, reservas em meses de importação)"),
+    "reservas_cp": (("reservas_cp_x",), "reservas_cp_x (float, razão reservas / dívida externa de curto prazo)"),
+    "rating": (("rating_sp", "rating_moodys", "rating_fitch"), "rating_sp (str), rating_moodys (str), rating_fitch (str)"),
+    "cds_5y": (("cds_5y_bps",), "cds_5y_bps (float, CDS soberano 5 anos em bps)"),
+}
 
 
 # Modelos conhecidos com ordem de qualidade (menor peso = melhor) e categoria de preço
@@ -1575,17 +1644,18 @@ def _chamar_gemini_macro(
     }
     hdrs = {"Content-Type": "application/json", "x-goog-api-key": api_key.strip()}
     ultimo_erro = None
-    if modelo_alvo and modelo_alvo.strip() and modelo_alvo != "Automático (Melhor disponível)":
+    eh_auto_mod = not (modelo_alvo and modelo_alvo.strip() and not modelo_alvo.startswith("Automático"))
+    if not eh_auto_mod:
         modelos_candidatos = [modelo_alvo.strip()]
     else:
         modelos_candidatos = [
-            "gemini-4-hydrogen",
-            "gemini-3.8-flash",
             "gemini-2.5-flash",
-            "gemini-1.5-flash",
+            "gemini-2.5-flash-lite",
+            "gemini-3.8-flash",
+            "gemini-4-hydrogen",
+            "gemini-2.0-flash",
             "gemini-flash-latest",
         ]
-        # Tenta descobrir os modelos habilitados para esta chave na API (com prioridade ao Hydrogen)
         try:
             r_list = sess.get("https://generativelanguage.googleapis.com/v1beta/models", headers=hdrs, timeout=8)
             if r_list.status_code == 200:
@@ -1594,6 +1664,7 @@ def _chamar_gemini_macro(
                     m["name"].replace("models/", "")
                     for m in mods
                     if ("hydrogen" in str(m.get("name") or "").lower() or "flash" in str(m.get("name") or "").lower())
+                    and "tts" not in str(m.get("name") or "").lower()
                     and "generateContent" in (m.get("supportedGenerationMethods") or [])
                 ]
                 if mods_compat:
@@ -1601,7 +1672,7 @@ def _chamar_gemini_macro(
                         list(dict.fromkeys(mods_compat + modelos_candidatos)),
                         key=lambda x: (
                             0 if "hydrogen" in x.lower()
-                            else (1 if "3.8" in x else (2 if "2.5" in x else (3 if "1.5" in x else 4)))
+                            else (1 if "3.8" in x else (2 if "2.5-flash" in x else (3 if "2.5" in x else (4 if "2.0" in x else 5))))
                         ),
                     )
         except Exception:
@@ -1620,15 +1691,12 @@ def _chamar_gemini_macro(
                 if cands:
                     partes = ((cands[0].get("content") or {}).get("parts")) or []
                     txt = "".join(str(p.get("text") or "") for p in partes)
-                    parsed = _extrair_json_ia(txt)
-                    if isinstance(parsed, dict) and "paises" in parsed:
-                        parsed = parsed["paises"]
-                    if isinstance(parsed, list):
-                        for obj_p in parsed:
-                            if isinstance(obj_p, dict):
-                                obj_p["_tokens_in"] = t_in
-                                obj_p["_tokens_out"] = t_out
-                        return parsed, None
+                    regs = _normalizar_lista_registros_ia(_extrair_json_ia(txt))
+                    if regs:
+                        for obj_p in regs:
+                            obj_p["_tokens_in"] = t_in
+                            obj_p["_tokens_out"] = t_out
+                        return regs, None
             else:
                 try:
                     err_json = r.json()
@@ -1638,9 +1706,11 @@ def _chamar_gemini_macro(
                 if r.status_code == 429:
                     ultimo_erro = (
                         f"HTTP 429: Limite de cota excedido (Rate Limit) no modelo '{modelo}'. "
-                        "Dica: No plano gratuito do Google AI Studio, há um limite estrito de requisições por minuto (geralmente 5 a 15 RPM) "
-                        "e de chamadas com Google Search. Reduza o 'Máx. países' para 5 ou 10, ou aguarde 1 minuto."
+                        "Dica: No plano gratuito da API, há limite estrito de requisições/Google Search por minuto — "
+                        "use o modo 'Prompt p/ Google AI Studio' ao lado para atualizar sem limites!"
                     )
+                    if eh_auto_mod:
+                        continue
                     break
                 else:
                     ultimo_erro = f"{modelo} HTTP {r.status_code}: {msg_e}"
@@ -1649,6 +1719,259 @@ def _chamar_gemini_macro(
         except Exception as exc:
             ultimo_erro = f"{modelo}: {exc}"
     return [], ultimo_erro
+
+
+def _aplicar_registros_ia_pacote(
+    pacote: dict,
+    regs: list[dict],
+    mapa_linhas: dict[str, dict],
+    somente_vazios: bool,
+    cols_set: set[str] | None,
+    stats: dict,
+    fonte_padrao: str = "Gemini Web Search",
+):
+    for reg in regs:
+        if not isinstance(reg, dict):
+            continue
+        iso3 = str(reg.get("iso3") or reg.get("iso") or "").strip().upper()
+        if iso3 not in mapa_linhas:
+            nome_cand = str(reg.get("pais") or reg.get("country") or reg.get("nome") or reg.get("iso3") or "").strip()
+            iso_res = resolver_iso3_pais(nome_cand)
+            if iso_res and iso_res in mapa_linhas:
+                iso3 = iso_res
+        it = mapa_linhas.get(iso3)
+        if not it:
+            continue
+        stats["paises_proc"] += 1
+        stats["tokens_in"] += int(reg.get("_tokens_in") or 0)
+        stats["tokens_out"] += int(reg.get("_tokens_out") or 0)
+        cels = it["celulas"]
+        ano_r = int(_parse_num_m(reg.get("ano_ref")) or ANO_ALVO_MACRO)
+        fonte_r = str(reg.get("fonte") or fonte_padrao)
+
+        def _pode(k_c: str) -> bool:
+            if cols_set is not None and k_c not in cols_set:
+                return False
+            if not somente_vazios:
+                return True
+            cur = cels.get(k_c) or {}
+            return cur.get("txt") == "—" or bool(cur.get("fora_ano"))
+
+        def _set(k_c: str, txt: str, sort_v, desc_base: str, cls: str = "", html_txt: str | None = None):
+            cels[k_c] = _mk_cell(txt, sort_v, f"{desc_base} · 🤖 IA ({fonte_r}, {ano_r})", ano_r, cls, html_txt)
+            stats["celulas_att"] += 1
+
+        def _g(*chaves: str):
+            for ch in chaves:
+                if ch in reg and reg.get(ch) is not None:
+                    return reg.get(ch)
+            return None
+
+        v_pib_bi = _parse_num_m(_g("pib_total_bi_usd", "pib_total"))
+        if v_pib_bi is not None and v_pib_bi > 0 and _pode("pib_total"):
+            _set("pib_total", _fmt_usd_compacto(v_pib_bi * 1e9), v_pib_bi * 1e9, "PIB Nominal")
+        v_pc = _parse_num_m(_g("pib_pc_usd", "pib_pc"))
+        if v_pc is not None and v_pc > 0 and _pode("pib_pc"):
+            _set("pib_pc", f"${v_pc:,.0f}".replace(",", "."), v_pc, "PIB per Capita")
+        v_reg_s = _g("regime")
+        if v_reg_s and str(v_reg_s).strip().lower() not in {"null", "none", "n/a", "—", "-"} and _pode("regime"):
+            reg_str = str(v_reg_s).strip()
+            _set("regime", reg_str, reg_str, "Regime Cambial / Monetário")
+        v_g = _parse_num_m(_g("pib_cresc_pct", "pib_2026"))
+        if v_g is not None and _pode("pib_2026"):
+            _set("pib_2026", _fmt_br_num(v_g, 1, True, "%"), v_g, "Crescimento Real PIB", "pos" if v_g > 0 else ("neg" if v_g < 0 else ""))
+        v_des = _parse_num_m(_g("desemprego_pct", "desemprego"))
+        if v_des is not None and _pode("desemprego"):
+            _set("desemprego", _fmt_br_num(v_des, 1, False, "%"), v_des, "Desemprego")
+        v_inf_t = _parse_num_m(_g("informalidade_pct", "informalidade"))
+        if v_inf_t is not None and _pode("informalidade"):
+            _set("informalidade", _fmt_br_num(v_inf_t, 1, False, "%"), v_inf_t, "Informalidade")
+        v_cpi = _parse_num_m(_g("inflacao_pct", "inflacao"))
+        if v_cpi is not None and _pode("inflacao"):
+            _set("inflacao", _fmt_br_num(v_cpi, 1, False, "%"), v_cpi, "Inflação CPI")
+        v_jur = _parse_num_m(_g("juros_aa_pct", "juros"))
+        if v_jur is not None and _pode("juros"):
+            _set("juros", _fmt_br_num(v_jur, 2, False, "%"), v_jur, "Juros BC")
+        v_prim = _parse_num_m(_g("primario_pib_pct", "primario"))
+        if v_prim is not None and _pode("primario"):
+            _set("primario", _fmt_br_num(v_prim, 2, True, "%"), v_prim, "Primário % PIB", "pos" if v_prim > 0 else ("neg" if v_prim < 0 else ""))
+        v_nom = _parse_num_m(_g("nominal_pib_pct", "nominal"))
+        if v_nom is not None and _pode("nominal"):
+            _set("nominal", _fmt_br_num(v_nom, 1, True, "%"), v_nom, "Nominal % PIB", "pos" if v_nom > 0 else ("neg" if v_nom < 0 else ""))
+        v_dj = _parse_num_m(_g("desp_juros_pib_pct", "desp_juros"))
+        if v_dj is None and v_prim is not None and v_nom is not None:
+            v_dj = v_prim - v_nom
+        if v_dj is not None and _pode("desp_juros"):
+            _set("desp_juros", _fmt_br_num(v_dj, 2, False, "%"), v_dj, "Despesa c/ Juros % PIB")
+        v_div = _parse_num_m(_g("divida_pib_pct", "divida_pib"))
+        if v_div is not None and _pode("divida_pib"):
+            _set("divida_pib", _fmt_br_num(v_div, 1, False, "%"), v_div, "Dívida/PIB")
+        v_di = _parse_num_m(_g("div_int_pct"))
+        v_de = _parse_num_m(_g("div_ext_pct"))
+        if v_di is not None and v_de is not None and _pode("div_int_ext"):
+            _set("div_int_ext", f"{_fmt_br_num(v_di, 1, suf='%')} / {_fmt_br_num(v_de, 1, suf='%')}", v_de, "Dívida Int. / Ext.", html_txt=f"{_fmt_br_num(v_di, 1, suf='%')} /<br>{_fmt_br_num(v_de, 1, suf='%')}")
+        v_fx_d = _parse_num_m(_g("div_moeda_estr_pct", "div_moeda_estr"))
+        if v_fx_d is not None and _pode("div_moeda_estr"):
+            _set("div_moeda_estr", _fmt_br_num(v_fx_d, 1, False, "%"), v_fx_d, "Dívida Moeda Estrangeira")
+        v_pm = _parse_num_m(_g("prazo_medio_anos"))
+        v_v12 = _parse_num_m(_g("venc_12m_pct"))
+        if (v_pm is not None or v_v12 is not None) and _pode("prazo_venc"):
+            pv_t = f"{_fmt_br_num(v_pm, 1, suf=' a') if v_pm is not None else '—'} / {_fmt_br_num(v_v12, 1, suf='%') if v_v12 is not None else '—'}"
+            pv_h = f"{_fmt_br_num(v_pm, 1, suf=' a') if v_pm is not None else '—'} /<br>{_fmt_br_num(v_v12, 1, suf='%') if v_v12 is not None else '—'}"
+            _set("prazo_venc", pv_t, v_pm if v_pm is not None else v_v12, "Prazo Médio / Venc. 12m", html_txt=pv_h)
+        v_ca = _parse_num_m(_g("conta_corrente_pct", "conta_corrente"))
+        if v_ca is not None and _pode("conta_corrente"):
+            _set("conta_corrente", _fmt_br_num(v_ca, 1, True, "%"), v_ca, "Conta Corrente % PIB", "pos" if v_ca > 0 else ("neg" if v_ca < 0 else ""))
+        v_cy = _parse_num_m(_g("cambio_ytd_pct", "cambio_ytd"))
+        if v_cy is not None and _pode("cambio_ytd"):
+            _set("cambio_ytd", _fmt_br_num(v_cy, 1, True, "%"), v_cy, "Câmbio YTD vs USD", "pos" if v_cy > 0 else ("neg" if v_cy < 0 else ""))
+            cels["cambio_ytd"]["fixa"] = False
+        v_rp = _parse_num_m(_g("reservas_pib_pct", "reservas_pib"))
+        if v_rp is not None and _pode("reservas_pib"):
+            _set("reservas_pib", _fmt_br_num(v_rp, 1, False, "%"), v_rp, "Reservas/PIB")
+        v_rm = _parse_num_m(_g("reservas_meses_imp", "reservas_imp"))
+        if v_rm is not None and _pode("reservas_imp"):
+            _set("reservas_imp", _fmt_br_num(v_rm, 1, False, " m"), v_rm, "Reservas Meses Importação")
+        v_rc = _parse_num_m(_g("reservas_cp_x", "reservas_cp"))
+        if v_rc is not None and _pode("reservas_cp"):
+            _set("reservas_cp", _fmt_br_num(v_rc, 2, False, "x"), v_rc, "Reservas / Dív. Ext. Curto Prazo")
+        rt_d = {"sp": reg.get("rating_sp"), "moodys": reg.get("rating_moodys"), "fitch": reg.get("rating_fitch")}
+        if not any(rt_d.values()) and isinstance(reg.get("rating"), str) and "/" in reg.get("rating", ""):
+            partes_rt = [p.strip() for p in reg["rating"].split("/")]
+            if len(partes_rt) >= 1:
+                rt_d["sp"] = partes_rt[0]
+            if len(partes_rt) >= 2:
+                rt_d["moodys"] = partes_rt[1]
+            if len(partes_rt) >= 3:
+                rt_d["fitch"] = partes_rt[2]
+        rt_d = {k: str(v).strip() for k, v in rt_d.items() if v and str(v).strip().lower() not in {"null", "none", "n/a", "—", "-"}}
+        if rt_d and _pode("rating"):
+            rt_s = " / ".join([rt_d.get("sp") or "—", rt_d.get("moodys") or "—", rt_d.get("fitch") or "—"])
+            _set("rating", rt_s, _score_rating_soberano(rt_d), f"Rating Soberano ({rt_s})")
+        v_cds = _parse_num_m(_g("cds_5y_bps", "cds_5y"))
+        if v_cds is not None and v_cds > 0 and _pode("cds_5y"):
+            _set("cds_5y", _fmt_br_num(v_cds, 0, False, " bps"), v_cds, "CDS 5Y")
+
+        # Recalcular Juro Real (Fisher) e Diferencial r - g
+        j_u = _parse_num_m((cels.get("juros") or {}).get("sort"))
+        i_u = _parse_num_m((cels.get("inflacao") or {}).get("sort"))
+        g_u = _parse_num_m((cels.get("pib_2026") or {}).get("sort"))
+        d_u = _parse_num_m((cels.get("divida_pib") or {}).get("sort"))
+        dj_u = _parse_num_m((cels.get("desp_juros") or {}).get("sort"))
+        jr_u = None
+        if j_u is not None and i_u is not None and (1.0 + i_u / 100.0) > 0.05 and (
+            cols_set is None or "juro_real" in cols_set or "juros" in cols_set or "inflacao" in cols_set
+        ):
+            jr_u = (((1.0 + j_u / 100.0) / (1.0 + i_u / 100.0)) - 1.0) * 100.0
+            _set("juro_real", _fmt_br_num(jr_u, 2, True, "%"), jr_u, "Fisher: (1+Juro)/(1+Infl)−1", "pos" if jr_u > 0 else ("neg" if jr_u < 0 else ""))
+        elif (cels.get("juro_real") or {}).get("sort") is not None:
+            jr_u = _parse_num_m((cels.get("juro_real") or {}).get("sort"))
+        if g_u is not None and (
+            cols_set is None or bool(cols_set & {"dif_rg", "desp_juros", "divida_pib", "inflacao", "pib_2026", "juros"})
+        ):
+            rr_u = None
+            if dj_u is not None and d_u is not None and d_u > 1.0 and i_u is not None and (1.0 + i_u / 100.0) > 0.05:
+                rn = (dj_u / d_u) * 100.0
+                rr_u = (((1.0 + rn / 100.0) / (1.0 + i_u / 100.0)) - 1.0) * 100.0
+            elif jr_u is not None:
+                rr_u = jr_u
+            if rr_u is not None:
+                rg_u = rr_u - g_u
+                _set("dif_rg", _fmt_br_num(rg_u, 2, True, " p.p."), rg_u, f"r − g ({rr_u:.2f}% − {g_u:.2f}%)", "neg" if rg_u > 0 else ("pos" if rg_u < 0 else ""))
+
+
+def gerar_prompt_macro_ia(
+    pacote: dict,
+    isos_alvo: list[str],
+    somente_vazios: bool = True,
+    cols_alvo: list[str] | None = None,
+) -> tuple[str, dict]:
+    """Gera um prompt pronto para colar no Google AI Studio (com Google Search) para os países e indicadores escolhidos."""
+    linhas = pacote.get("linhas") or []
+    mapa_linhas = {l["iso3"]: l for l in linhas if l.get("iso3")}
+    lista_alvo = [mapa_linhas[i] for i in isos_alvo if i in mapa_linhas]
+    cols_set = set(cols_alvo) if cols_alvo else set(_SCHEMA_CAMPOS_IA.keys())
+    if "juro_real" in cols_set:
+        cols_set |= {"juros", "inflacao"}
+    if "dif_rg" in cols_set:
+        cols_set |= {"desp_juros", "divida_pib", "inflacao", "pib_2026", "juros"}
+
+    chaves_ativas = [k for k in _SCHEMA_CAMPOS_IA.keys() if k in cols_set]
+    if not chaves_ativas:
+        chaves_ativas = list(_SCHEMA_CAMPOS_IA.keys())
+
+    itens_paises: list[str] = []
+    campos_usados: set[str] = set()
+    for it in lista_alvo:
+        cels = it.get("celulas") or {}
+        if cols_alvo is None and somente_vazios:
+            falt = [
+                k_c for k_c in chaves_ativas
+                if (cels.get(k_c) or {}).get("txt") == "—" or bool((cels.get(k_c) or {}).get("fora_ano"))
+            ]
+            if not falt:
+                falt = list(chaves_ativas)
+            campos_usados.update(falt)
+            ch_txt = ",".join(ch for k_c in falt for ch in _SCHEMA_CAMPOS_IA[k_c][0])
+            itens_paises.append(f"- {it['iso3']} ({it['nome_pt']}, {it['moeda']}): campos=[{ch_txt}]")
+        else:
+            campos_usados.update(chaves_ativas)
+            itens_paises.append(f"- {it['iso3']} ({it['nome_pt']}, {it['moeda']})")
+
+    if not campos_usados:
+        campos_usados = set(chaves_ativas)
+    desc_campos = ["iso3 (str, código ISO-3)", "ano_ref (int, ano do dado)", "fonte (str curta, ex: FMI/BC/TradingEconomics)"]
+    for k_c in _SCHEMA_CAMPOS_IA:
+        if k_c in campos_usados:
+            desc_campos.append(_SCHEMA_CAMPOS_IA[k_c][1])
+
+    escopo_txt = (
+        "TODOS os indicadores solicitados"
+        if not (cols_alvo is None and somente_vazios)
+        else "os campos indicados para cada país"
+    )
+    prompt = (
+        f"Ative a pesquisa na web (Google Search) e busque os dados macroeconômicos e fiscais OFICIAIS mais recentes "
+        f"({ANO_ALVO_MACRO} ou último dado oficial divulgado) para {escopo_txt} dos países listados abaixo.\n"
+        "REGRAS DE FORMATO (OBRIGATÓRIO):\n"
+        "1. Responda SOMENTE com um único bloco ```json contendo um array JSON válido e compacto (sem texto antes/depois e sem tabela Markdown).\n"
+        "2. Use EXATAMENTE as chaves abaixo (em números use ponto decimal, sem '%' ou 'R$'; omita a chave se não houver dado confiável).\n"
+        "Chaves aceitas:\n"
+        + "\n".join(f"- {d}" for d in desc_campos)
+        + "\n\nPaíses:\n"
+        + "\n".join(itens_paises)
+    )
+    return prompt, {"qtd_paises": len(lista_alvo), "qtd_indicadores": len(campos_usados), "chars": len(prompt)}
+
+
+def aplicar_json_macro_ia(
+    pacote: dict,
+    texto_resposta: str,
+    cols_alvo: list[str] | None = None,
+    somente_vazios: bool = False,
+) -> tuple[dict, dict]:
+    """Aplica na tabela Macro Global o JSON retornado pelo Google AI Studio e salva no cache."""
+    stats = {"paises_proc": 0, "celulas_att": 0, "tokens_in": 0, "tokens_out": 0, "erros": []}
+    regs = _normalizar_lista_registros_ia(_extrair_json_ia(texto_resposta))
+    if not regs:
+        stats["erros"].append("Não foi possível encontrar um JSON válido na resposta colada. Cole o bloco ```json [...] ``` retornado pelo Google AI Studio.")
+        return pacote, stats
+    linhas = pacote.get("linhas") or []
+    mapa_linhas = {l["iso3"]: l for l in linhas if l.get("iso3")}
+    cols_set = set(cols_alvo) if cols_alvo else None
+    _aplicar_registros_ia_pacote(
+        pacote, regs, mapa_linhas, somente_vazios, cols_set, stats, fonte_padrao="Google AI Studio"
+    )
+    if stats["celulas_att"] == 0 and not stats["erros"]:
+        stats["erros"].append("O JSON foi lido, mas nenhum país/campo compatível foi atualizado. Verifique os códigos ISO3 e nomes das chaves.")
+        return pacote, stats
+
+    pacote["atualizado_em"] = datetime.now(timezone.utc).strftime("%d/%m/%Y %H:%M UTC")
+    with _CACHE_LOCK:
+        _CACHE_MEM["ts"] = time.monotonic()
+        _CACHE_MEM["dados"] = pacote
+    _salvar_cache_disco_macro(pacote)
+    return pacote, stats
 
 
 def completar_macro_global_com_ia(
@@ -1670,6 +1993,8 @@ def completar_macro_global_com_ia(
     stats = {"paises_proc": 0, "celulas_att": 0, "tokens_in": 0, "tokens_out": 0, "erros": []}
 
     for idx_l, lote in enumerate(lotes):
+        if idx_l > 0:
+            time.sleep(1.5)
         if on_step:
             try:
                 on_step(idx_l, len(lotes), [x["nome_pt"] for x in lote])
@@ -1679,125 +2004,9 @@ def completar_macro_global_com_ia(
         if err:
             stats["erros"].append(err)
             continue
-        for reg in regs:
-            if not isinstance(reg, dict):
-                continue
-            iso3 = str(reg.get("iso3") or "").upper()
-            it = mapa_linhas.get(iso3)
-            if not it:
-                continue
-            stats["paises_proc"] += 1
-            stats["tokens_in"] += int(reg.get("_tokens_in") or 0)
-            stats["tokens_out"] += int(reg.get("_tokens_out") or 0)
-            cels = it["celulas"]
-            ano_r = int(_parse_num_m(reg.get("ano_ref")) or ANO_ALVO_MACRO)
-            fonte_r = str(reg.get("fonte") or "Gemini Web Search")
-
-            def _pode(k_c: str) -> bool:
-                if cols_set is not None:
-                    return k_c in cols_set
-                if not somente_vazios:
-                    return True
-                cur = cels.get(k_c) or {}
-                return cur.get("txt") == "—" or bool(cur.get("fora_ano"))
-
-            def _set(k_c: str, txt: str, sort_v, desc_base: str, cls: str = "", html_txt: str | None = None):
-                cels[k_c] = _mk_cell(txt, sort_v, f"{desc_base} · 🤖 IA ({fonte_r}, {ano_r})", ano_r, cls, html_txt)
-                stats["celulas_att"] += 1
-
-            v_pib_bi = _parse_num_m(reg.get("pib_total_bi_usd"))
-            if v_pib_bi is not None and v_pib_bi > 0 and _pode("pib_total"):
-                _set("pib_total", _fmt_usd_compacto(v_pib_bi * 1e9), v_pib_bi * 1e9, "PIB Nominal")
-            v_pc = _parse_num_m(reg.get("pib_pc_usd"))
-            if v_pc is not None and v_pc > 0 and _pode("pib_pc"):
-                _set("pib_pc", f"${v_pc:,.0f}".replace(",", "."), v_pc, "PIB per Capita")
-            v_g = _parse_num_m(reg.get("pib_cresc_pct"))
-            if v_g is not None and _pode("pib_2026"):
-                _set("pib_2026", _fmt_br_num(v_g, 1, True, "%"), v_g, "Crescimento Real PIB", "pos" if v_g > 0 else ("neg" if v_g < 0 else ""))
-            v_des = _parse_num_m(reg.get("desemprego_pct"))
-            if v_des is not None and _pode("desemprego"):
-                _set("desemprego", _fmt_br_num(v_des, 1, False, "%"), v_des, "Desemprego")
-            v_inf_t = _parse_num_m(reg.get("informalidade_pct"))
-            if v_inf_t is not None and _pode("informalidade"):
-                _set("informalidade", _fmt_br_num(v_inf_t, 1, False, "%"), v_inf_t, "Informalidade")
-            v_cpi = _parse_num_m(reg.get("inflacao_pct"))
-            if v_cpi is not None and _pode("inflacao"):
-                _set("inflacao", _fmt_br_num(v_cpi, 1, False, "%"), v_cpi, "Inflação CPI")
-            v_jur = _parse_num_m(reg.get("juros_aa_pct"))
-            if v_jur is not None and _pode("juros"):
-                _set("juros", _fmt_br_num(v_jur, 2, False, "%"), v_jur, "Juros BC")
-            v_prim = _parse_num_m(reg.get("primario_pib_pct"))
-            if v_prim is not None and _pode("primario"):
-                _set("primario", _fmt_br_num(v_prim, 2, True, "%"), v_prim, "Primário % PIB", "pos" if v_prim > 0 else ("neg" if v_prim < 0 else ""))
-            v_nom = _parse_num_m(reg.get("nominal_pib_pct"))
-            if v_nom is not None and _pode("nominal"):
-                _set("nominal", _fmt_br_num(v_nom, 1, True, "%"), v_nom, "Nominal % PIB", "pos" if v_nom > 0 else ("neg" if v_nom < 0 else ""))
-            v_dj = _parse_num_m(reg.get("desp_juros_pib_pct"))
-            if v_dj is None and v_prim is not None and v_nom is not None:
-                v_dj = v_prim - v_nom
-            if v_dj is not None and _pode("desp_juros"):
-                _set("desp_juros", _fmt_br_num(v_dj, 2, False, "%"), v_dj, "Despesa c/ Juros % PIB")
-            v_div = _parse_num_m(reg.get("divida_pib_pct"))
-            if v_div is not None and _pode("divida_pib"):
-                _set("divida_pib", _fmt_br_num(v_div, 1, False, "%"), v_div, "Dívida/PIB")
-            v_di = _parse_num_m(reg.get("div_int_pct"))
-            v_de = _parse_num_m(reg.get("div_ext_pct"))
-            if v_di is not None and v_de is not None and _pode("div_int_ext"):
-                _set("div_int_ext", f"{_fmt_br_num(v_di, 1, suf='%')} / {_fmt_br_num(v_de, 1, suf='%')}", v_de, "Dívida Int. / Ext.", html_txt=f"{_fmt_br_num(v_di, 1, suf='%')} /<br>{_fmt_br_num(v_de, 1, suf='%')}")
-            v_fx_d = _parse_num_m(reg.get("div_moeda_estr_pct"))
-            if v_fx_d is not None and _pode("div_moeda_estr"):
-                _set("div_moeda_estr", _fmt_br_num(v_fx_d, 1, False, "%"), v_fx_d, "Dívida Moeda Estrangeira")
-            v_pm = _parse_num_m(reg.get("prazo_medio_anos"))
-            v_v12 = _parse_num_m(reg.get("venc_12m_pct"))
-            if (v_pm is not None or v_v12 is not None) and _pode("prazo_venc"):
-                pv_t = f"{_fmt_br_num(v_pm, 1, suf=' a') if v_pm is not None else '—'} / {_fmt_br_num(v_v12, 1, suf='%') if v_v12 is not None else '—'}"
-                pv_h = f"{_fmt_br_num(v_pm, 1, suf=' a') if v_pm is not None else '—'} /<br>{_fmt_br_num(v_v12, 1, suf='%') if v_v12 is not None else '—'}"
-                _set("prazo_venc", pv_t, v_pm if v_pm is not None else v_v12, "Prazo Médio / Venc. 12m", html_txt=pv_h)
-            v_ca = _parse_num_m(reg.get("conta_corrente_pct"))
-            if v_ca is not None and _pode("conta_corrente"):
-                _set("conta_corrente", _fmt_br_num(v_ca, 1, True, "%"), v_ca, "Conta Corrente % PIB", "pos" if v_ca > 0 else ("neg" if v_ca < 0 else ""))
-            v_cy = _parse_num_m(reg.get("cambio_ytd_pct"))
-            if v_cy is not None and _pode("cambio_ytd"):
-                _set("cambio_ytd", _fmt_br_num(v_cy, 1, True, "%"), v_cy, "Câmbio YTD vs USD", "pos" if v_cy > 0 else ("neg" if v_cy < 0 else ""))
-                cels["cambio_ytd"]["fixa"] = False
-            v_rp = _parse_num_m(reg.get("reservas_pib_pct"))
-            if v_rp is not None and _pode("reservas_pib"):
-                _set("reservas_pib", _fmt_br_num(v_rp, 1, False, "%"), v_rp, "Reservas/PIB")
-            v_rm = _parse_num_m(reg.get("reservas_meses_imp"))
-            if v_rm is not None and _pode("reservas_imp"):
-                _set("reservas_imp", _fmt_br_num(v_rm, 1, False, " m"), v_rm, "Reservas Meses Importação")
-            v_rc = _parse_num_m(reg.get("reservas_cp_x"))
-            if v_rc is not None and _pode("reservas_cp"):
-                _set("reservas_cp", _fmt_br_num(v_rc, 2, False, "x"), v_rc, "Reservas / Dív. Ext. Curto Prazo")
-            rt_d = {"sp": reg.get("rating_sp"), "moodys": reg.get("rating_moodys"), "fitch": reg.get("rating_fitch")}
-            rt_d = {k: str(v).strip() for k, v in rt_d.items() if v and str(v).strip().lower() not in {"null", "none", "n/a", "—", "-"}}
-            if rt_d and _pode("rating"):
-                rt_s = " / ".join([rt_d.get("sp") or "—", rt_d.get("moodys") or "—", rt_d.get("fitch") or "—"])
-                _set("rating", rt_s, _score_rating_soberano(rt_d), f"Rating Soberano ({rt_s})")
-            v_cds = _parse_num_m(reg.get("cds_5y_bps"))
-            if v_cds is not None and v_cds > 0 and _pode("cds_5y"):
-                _set("cds_5y", _fmt_br_num(v_cds, 0, False, " bps"), v_cds, "CDS 5Y")
-
-            # Recalcular Juro Real (Fisher) e Diferencial r - g
-            j_u = _parse_num_m((cels.get("juros") or {}).get("sort"))
-            i_u = _parse_num_m((cels.get("inflacao") or {}).get("sort"))
-            g_u = _parse_num_m((cels.get("pib_2026") or {}).get("sort"))
-            d_u = _parse_num_m((cels.get("divida_pib") or {}).get("sort"))
-            dj_u = _parse_num_m((cels.get("desp_juros") or {}).get("sort"))
-            jr_u = None
-            if j_u is not None and i_u is not None and (1.0 + i_u / 100.0) > 0.05:
-                jr_u = (((1.0 + j_u / 100.0) / (1.0 + i_u / 100.0)) - 1.0) * 100.0
-                _set("juro_real", _fmt_br_num(jr_u, 2, True, "%"), jr_u, f"Fisher: (1+Juro)/(1+Infl)−1", "pos" if jr_u > 0 else ("neg" if jr_u < 0 else ""))
-            if g_u is not None:
-                rr_u = None
-                if dj_u is not None and d_u is not None and d_u > 1.0 and i_u is not None and (1.0 + i_u / 100.0) > 0.05:
-                    rn = (dj_u / d_u) * 100.0
-                    rr_u = (((1.0 + rn / 100.0) / (1.0 + i_u / 100.0)) - 1.0) * 100.0
-                elif jr_u is not None:
-                    rr_u = jr_u
-                if rr_u is not None:
-                    rg_u = rr_u - g_u
-                    _set("dif_rg", _fmt_br_num(rg_u, 2, True, " p.p."), rg_u, f"r − g ({rr_u:.2f}% − {g_u:.2f}%)", "neg" if rg_u > 0 else ("pos" if rg_u < 0 else ""))
+        _aplicar_registros_ia_pacote(
+            pacote, regs, mapa_linhas, somente_vazios, cols_set, stats, fonte_padrao="Gemini Web Search"
+        )
 
     pacote["atualizado_em"] = datetime.now(timezone.utc).strftime("%d/%m/%Y %H:%M UTC")
     with _CACHE_LOCK:

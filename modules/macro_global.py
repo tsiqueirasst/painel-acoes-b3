@@ -2207,11 +2207,11 @@ def criar_fig_ranking_deficits(
         title=dict(
             text=f"<b>Ranking Global de Resultado Fiscal ({criterio}{sub_escopo})</b><br><span style='font-size:11.5px;color:#94a3b8;'>Vermelho = Déficit fiscal | Verde = Superávit primário - Valores em % do PIB ({len(dados_corte)} países)</span>",
             x=0.01,
-            y=0.99,
+            y=0.98,
             yanchor="top",
             font=dict(size=14, color="#f8fafc"),
         ),
-        margin=dict(l=165, r=32, t=110, b=40),
+        margin=dict(l=165, r=32, t=95, b=40),
         paper_bgcolor="rgba(5,12,28,0.88)",
         plot_bgcolor="rgba(8,16,36,0.85)",
         height=alt_calc,
@@ -2234,6 +2234,7 @@ def criar_fig_ranking_deficits(
             tickfont=dict(size=11, color="#e2e8f0"),
             showgrid=False,
             showline=False,
+            automargin=True,
         ),
     )
     return fig
@@ -2649,6 +2650,17 @@ def criar_fig_personalizado(
                 )
             )
         else:
+            # Em barras verticais com escalas discrepantes (ex: PIB de trilhões vs Inflação de 5%), ativa eixo secundario automatico se necessario
+            usar_y2 = False
+            if not eh_horiz and len(inds) > 1:
+                vals_validos = [v for v in vals if v is not None and not math.isnan(v)]
+                if vals_validos:
+                    max_v, min_v = max(vals_validos), min(vals_validos)
+                    # Se este indicador for 50x maior que o primeiro, joga para o eixo Y2
+                    first_vals = [v for v in _valor_indicador_macro(itens_plot[0], inds[0], em_brl, usd_brl, brl_ytd) if v is not None]
+                    if first_vals and max_v > abs(first_vals[0]) * 45:
+                        usar_y2 = True
+
             fig.add_trace(
                 go.Bar(
                     x=vals if eh_horiz else nomes_p,
@@ -2661,6 +2673,7 @@ def criar_fig_personalizado(
                     textposition="outside" if (mostrar_valores and len(nomes_p) <= 25 and len(inds) <= 2) else "none",
                     textfont=dict(size=10, color="#e2e8f0"),
                     hovertemplate=f"<b>%{{{'y' if eh_horiz else 'x'}}}</b><br>{mapa_lbl[k]}: <b>%{{text}}</b><extra></extra>",
+                    yaxis="y2" if usar_y2 else "y1",
                 )
             )
 

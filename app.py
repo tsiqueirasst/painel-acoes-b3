@@ -188,8 +188,10 @@ from modules.macro_global import (
     COLUNAS_MACRO,
     GRUPOS_CONTINENTES_MACRO,
     VISOES_COLUNAS_MACRO,
+    aplicar_json_macro_ia,
     carregar_macro_global,
     completar_macro_global_com_ia,
+    gerar_prompt_macro_ia,
     limpar_cache_macro_global,
     listar_modelos_gemini,
 )
@@ -29734,9 +29736,173 @@ with tab4:
 
             with col_exp_dir:
                 with st.expander("🤖 Completar / Atualizar Dados com IA (Gemini + Google Search)", expanded=False):
-                    _gem_secret = str(get_secret("GEMINI_API_KEY", "") or "").strip()
-                    c_ia1, c_ia2 = st.columns([1.6, 1.0], vertical_alignment="bottom")
-                    with c_ia1:
+                    _ia_exec_modo = st.radio(
+                        "Modo de atualização:",
+                        ["📋 Prompt p/ Google AI Studio (Grátis · Sem erro 429)", "⚡ API Automática (Chave Gemini)"],
+                        index=0,
+                        horizontal=True,
+                        key="mg_ia_exec_modo",
+                    )
+
+                    _c_ps1, _c_ps2 = st.columns([1.8, 1.0], vertical_alignment="bottom")
+                    with _c_ps1:
+                        _paises_modo_ia = st.selectbox(
+                            "🌐 Países:",
+                            ["Filtro atual da tabela", "Todos os países (~193)", "Escolher países específicos..."],
+                            index=0,
+                            key="mg_ia_paises_modo",
+                        )
+                    with _c_ps2:
+                        _ia_max_opcoes = ["Todos", "5", "10", "20", "30", "50"]
+                        _def_max_idx = 0 if _ia_exec_modo.startswith("📋") else 2
+                        _ia_max_sel = st.selectbox("🔢 Máx. países", _ia_max_opcoes, index=_def_max_idx, key="mg_ia_max")
+
+                    if _paises_modo_ia == "Todos os países (~193)":
+                        _pool_ia_base = list(linhas_todas)
+                    elif _paises_modo_ia == "Escolher países específicos...":
+                        _nomes_todos_mg = [l["nome_pt"] for l in linhas_todas]
+                        _def_paises_mg = [p for p in ("Brasil", "Estados Unidos", "China", "Alemanha", "Japão") if p in _nomes_todos_mg]
+                        _paises_esp_sel = st.multiselect(
+                            "Escolha os países:",
+                            options=_nomes_todos_mg,
+                            default=_def_paises_mg,
+                            placeholder="Digite para buscar países...",
+                            key="mg_ia_paises_custom",
+                        )
+                        _esp_set_mg = set(_paises_esp_sel)
+                        _pool_ia_base = [l for l in linhas_todas if l["nome_pt"] in _esp_set_mg]
+                    else:
+                        _pool_ia_base = list(filtradas)
+
+                    _ia_max_num = len(_pool_ia_base) if _ia_max_sel == "Todos" else int(_ia_max_sel)
+                    _paises_alvo_ia = _pool_ia_base[:_ia_max_num]
+
+                    _opcoes_escopo = [
+                        "Somente lacunas (—) e antigos",
+                        "Atualizar todos os indicadores",
+                        "Escolher indicadores específicos...",
+                    ]
+                    _ia_modo = st.selectbox("🎯 Escopo dos Indicadores", _opcoes_escopo, index=1 if _ia_exec_modo.startswith("📋") else 0, key="mg_ia_modo")
+
+                    _cols_especificas_sel = None
+                    if _ia_modo == "Escolher indicadores específicos...":
+                        _todas_lbls_dict = {c["lbl"].replace("<br>", " "): c["k"] for c in COLUNAS_MACRO if c["k"] != "pais"}
+                        _escolhidas_lbls = st.multiselect(
+                            "Escolha os indicadores:",
+                            options=list(_todas_lbls_dict.keys()),
+                            default=[
+                                "Primário (% PIB)", "Nominal (% PIB)", "Dívida/PIB (%)",
+                                "Juros atuais (% a.a.)", "Inflação Atual (%)", "Rating Soberano (S&P / Moody's / Fitch)",
+                            ],
+                            key="mg_ia_cols_custom",
+                        )
+                        _cols_especificas_sel = [_todas_lbls_dict[lb] for lb in _escolhidas_lbls if lb in _todas_lbls_dict]
+
+                    if _ia_exec_modo.startswith("📋"):
+                        _isos_prompt = [x["iso3"] for x in _paises_alvo_ia]
+                        if len(_isos_prompt) > 40:
+                            _c_lt1, _c_lt2 = st.columns([1.8, 1.0], vertical_alignment="bottom")
+                            with _c_lt1:
+                                _modo_lote_pr = st.selectbox(
+                                    "📦 Tamanho do Prompt (evita corte na resposta):",
+                                    ["Dividir em lotes de 40 países (recomendado)", "Tudo em 1 prompt único"],
+                                    index=0,
+                                    key="mg_ia_lote_modo",
+                                )
+                            if _modo_lote_pr.startswith("Dividir"):
+                                _n_lotes_pr = max(1, (len(_isos_prompt) + 39) // 40)
+                                with _c_lt2:
+                                    _lote_idx_pr = int(st.selectbox(
+                                        f"Lote (1 a {_n_lotes_pr}):",
+                                        options=list(range(1, _n_lotes_pr + 1)),
+                                        format_func=lambda n_l: f"Lote {n_l}/{_n_lotes_pr}",
+                                        key="mg_ia_lote_num",
+                                    ))
+                                _ini_l = (_lote_idx_pr - 1) * 40
+                                _isos_prompt = _isos_prompt[_ini_l:_ini_l + 40]
+
+                        if _isos_prompt:
+                            _prompt_txt, _meta_pr = gerar_prompt_macro_ia(
+                                dados_mg,
+                                _isos_prompt,
+                                somente_vazios=_ia_modo.startswith("Somente"),
+                                cols_alvo=_cols_especificas_sel,
+                            )
+                            _payload_pr_js = (
+                                json.dumps(_prompt_txt, ensure_ascii=False)
+                                .replace("</", "<\\/")
+                                .replace("\u2028", "\\u2028")
+                                .replace("\u2029", "\\u2029")
+                            )
+                            st.caption(
+                                f"📝 Prompt pronto para **{_meta_pr['qtd_paises']} país(es)** · "
+                                f"**{_meta_pr['qtd_indicadores']} indicador(es)**. "
+                                "Copie, cole no Google AI Studio (com **Grounding with Google Search** ativado) e cole o JSON abaixo."
+                            )
+                            components.html(
+                                f"""<!DOCTYPE html><html><body style="margin:0;padding:0;background:transparent;font-family:system-ui,-apple-system,sans-serif;">
+                                <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+                                  <button id="btn-cp-mg-pr" type="button" style="padding:8px 15px;border-radius:9px;border:1px solid rgba(56,189,248,0.65);background:linear-gradient(135deg,#0284c7,#2563eb);color:#ffffff;font-weight:700;font-size:13px;cursor:pointer;box-shadow:0 2px 10px rgba(37,99,235,0.32);">📋 Copiar Prompt ({_meta_pr['qtd_paises']} países)</button>
+                                  <a href="https://aistudio.google.com/prompts/new_chat" target="_blank" style="padding:8px 13px;border-radius:9px;border:1px solid rgba(148,163,184,0.35);background:rgba(15,23,42,0.88);color:#93c5fd;font-weight:600;font-size:12.5px;text-decoration:none;">Abrir Google AI Studio ↗</a>
+                                  <span id="lbl-cp-mg-pr" style="font-size:12px;color:#4ade80;font-weight:600;"></span>
+                                </div>
+                                <script>(function(){{
+                                  const txt={_payload_pr_js};
+                                  const btn=document.getElementById("btn-cp-mg-pr"),lbl=document.getElementById("lbl-cp-mg-pr");
+                                  btn.addEventListener("click",async function(){{
+                                    let ok=false;
+                                    try{{if(navigator.clipboard&&navigator.clipboard.writeText){{await navigator.clipboard.writeText(txt);ok=true;}}}}catch(e){{}}
+                                    if(!ok){{try{{const ta=document.createElement("textarea");ta.value=txt;ta.style.position="fixed";ta.style.left="-9999px";document.body.appendChild(ta);ta.select();ok=document.execCommand("copy");document.body.removeChild(ta);}}catch(e){{}}}}
+                                    if(!ok){{try{{if(window.parent&&window.parent.navigator&&window.parent.navigator.clipboard){{await window.parent.navigator.clipboard.writeText(txt);ok=true;}}}}catch(e){{}}}}
+                                    if(ok){{btn.textContent="✓ Prompt copiado!";btn.style.background="linear-gradient(135deg,#16a34a,#22c55e)";lbl.textContent="Cole no AI Studio e ative Google Search";setTimeout(function(){{btn.textContent="📋 Copiar Prompt ({_meta_pr['qtd_paises']} países)";btn.style.background="linear-gradient(135deg,#0284c7,#2563eb)";}},2800);}}
+                                    else{{lbl.style.color="#f87171";lbl.textContent="Use o ícone de copiar abaixo";}}
+                                  }});
+                                }})();</script></body></html>""",
+                                height=44,
+                            )
+                            with st.expander("👁️ Visualizar Prompt Gerado", expanded=False):
+                                st.code(_prompt_txt, language=None)
+                        else:
+                            st.info("Selecione pelo menos 1 país acima para gerar o prompt.")
+
+                        if st.session_state.pop("_mg_clear_paste", False):
+                            st.session_state["mg_ia_paste_json"] = ""
+                        _texto_colado_mg = st.text_area(
+                            "📥 Cole aqui a resposta JSON retornada pelo Google AI Studio:",
+                            height=135,
+                            placeholder='Cole aqui o bloco ```json [...] ``` gerado pelo Google AI Studio...',
+                            key="mg_ia_paste_json",
+                        )
+                        _c_ap1, _c_ap2 = st.columns([2.3, 1.3], vertical_alignment="center")
+                        with _c_ap1:
+                            _paste_overwrite = st.checkbox(
+                                "Sobrescrever valores já existentes na tabela",
+                                value=True,
+                                key="mg_ia_paste_overwrite",
+                                help="Marcado: atualiza todas as células retornadas no JSON. Desmarcado: preenche apenas lacunas (—) e anos antigos.",
+                            )
+                        with _c_ap2:
+                            _btn_aplicar_paste = st.button(
+                                "✅ Aplicar na Tabela",
+                                type="primary",
+                                key="mg_btn_ia_paste_apply",
+                                use_container_width=True,
+                                disabled=not bool(_texto_colado_mg.strip()),
+                            )
+                        if _btn_aplicar_paste and _texto_colado_mg.strip():
+                            _pac_novo, _st_paste = aplicar_json_macro_ia(
+                                dados_mg,
+                                _texto_colado_mg,
+                                cols_alvo=_cols_especificas_sel,
+                                somente_vazios=not _paste_overwrite,
+                            )
+                            st.session_state["mg_dados"] = _pac_novo
+                            st.session_state["mg_ia_resumo"] = _st_paste
+                            if _st_paste.get("celulas_att", 0) > 0:
+                                st.session_state["_mg_clear_paste"] = True
+                            st.rerun()
+                    else:
+                        _gem_secret = str(get_secret("GEMINI_API_KEY", "") or "").strip()
                         if _gem_secret:
                             st.caption("✅ Chave `GEMINI_API_KEY` detectada nos Secrets.")
                             _gem_key_uso = _gem_secret
@@ -29747,95 +29913,66 @@ with tab4:
                                 placeholder="AIza... ou AQ...",
                                 key="mg_gemini_key_inp",
                             ).strip()
-                    with c_ia2:
-                        _ia_max_opcoes = ["5", "10", "20", "30", "50", "Todos"]
-                        _ia_max_sel = st.selectbox("🌐 Máx. países", _ia_max_opcoes, index=2, key="mg_ia_max")
-                        _ia_max_num = len(filtradas) if _ia_max_sel == "Todos" else int(_ia_max_sel)
 
-                    # Busca dinâmica dos modelos disponíveis para a chave informada (ordenados do melhor ao pior)
-                    _mods_lista = []
-                    if _gem_key_uso:
-                        _cache_mod_k = f"mg_mods_gemini_{_gem_key_uso[:8]}"
-                        if _cache_mod_k not in st.session_state:
-                            st.session_state[_cache_mod_k] = listar_modelos_gemini(_gem_key_uso)
-                        _mods_lista = st.session_state.get(_cache_mod_k) or []
+                        _mods_lista = []
+                        if _gem_key_uso:
+                            _cache_mod_k = f"mg_mods_gemini_{_gem_key_uso[:8]}"
+                            if _cache_mod_k not in st.session_state:
+                                st.session_state[_cache_mod_k] = listar_modelos_gemini(_gem_key_uso)
+                            _mods_lista = st.session_state.get(_cache_mod_k) or []
 
-                    _opcoes_modelos = ["Automático (Prioriza Gemini 4 Hydrogen / 3.8 Flash)"] + [m["nome"] for m in _mods_lista]
-                    _mapa_mod_id = {m["nome"]: m["id"] for m in _mods_lista}
-                    _mod_escolhido_nome = st.selectbox(
-                        "🧠 Modelo Gemini (Ordenado: Melhor ➔ Menor custo · Gratuito vs Pago)",
-                        options=_opcoes_modelos,
-                        index=0,
-                        key="mg_ia_modelo_sel",
-                        help="Os modelos estão ordenados do mais avançado ao mais simples. Etiquetas indicam se o modelo opera no nível gratuito ou se exige faturamento pago.",
-                    )
-                    _mod_escolhido_id = _mapa_mod_id.get(_mod_escolhido_nome) if not _mod_escolhido_nome.startswith("Automático") else None
-
-                    # Informação de tokens e cotas
-                    st.markdown(
-                        "<div style='font-size:11.5px;color:#94a3b8;margin:2px 0 6px 0;'>"
-                        "📊 <b>Cota de Tokens:</b> A API do Google não envia os tokens restantes por cabeçalho HTTP. "
-                        "Você pode acompanhar seu saldo, consumo e limites em tempo real em: "
-                        "<a href='https://aistudio.google.com/usage' target='_blank' style='color:#60a5fa;text-decoration:underline;font-weight:600;'>Google AI Studio (Uso de Tokens)</a> · "
-                        "<a href='https://aistudio.google.com/rate-limit' target='_blank' style='color:#60a5fa;text-decoration:underline;font-weight:600;'>Limites de Taxa</a>. "
-                        "O total de tokens consumidos em cada busca será exibido aqui abaixo ao concluir.</div>",
-                        unsafe_allow_html=True,
-                    )
-
-                    _opcoes_escopo = [
-                        "Somente lacunas (—) e antigos",
-                        "Atualizar todos os indicadores",
-                        "Escolher colunas específicas...",
-                    ]
-                    _ia_modo = st.selectbox("🎯 Escopo da IA", _opcoes_escopo, index=0, key="mg_ia_modo")
-
-                    _cols_especificas_sel = None
-                    if _ia_modo == "Escolher colunas específicas...":
-                        _todas_lbls_dict = {c["lbl"].replace("<br>", " "): c["k"] for c in COLUNAS_MACRO if c["k"] != "pais"}
-                        _escolhidas_lbls = st.multiselect(
-                            "Escolha os indicadores que a IA deve buscar:",
-                            options=list(_todas_lbls_dict.keys()),
-                            default=[
-                                "Primário (% PIB)", "Nominal (% PIB)", "Dívida/PIB (%)",
-                                "Juros atuais (% a.a.)", "Inflação Atual (%)", "Rating Soberano (S&P / Moody's / Fitch)",
-                            ],
-                            key="mg_ia_cols_custom",
+                        _opcoes_modelos = ["Automático (Prioriza modelos compatíveis / fallback em 429)"] + [m["nome"] for m in _mods_lista]
+                        _mapa_mod_id = {m["nome"]: m["id"] for m in _mods_lista}
+                        _mod_escolhido_nome = st.selectbox(
+                            "🧠 Modelo Gemini (Ordenado: Melhor ➔ Menor custo · Gratuito vs Pago)",
+                            options=_opcoes_modelos,
+                            index=0,
+                            key="mg_ia_modelo_sel",
+                            help="No modo Automático, se um modelo der HTTP 429, o painel tenta automaticamente o próximo modelo disponível.",
                         )
-                        _cols_especificas_sel = [_todas_lbls_dict[lb] for lb in _escolhidas_lbls if lb in _todas_lbls_dict]
+                        _mod_escolhido_id = _mapa_mod_id.get(_mod_escolhido_nome) if not _mod_escolhido_nome.startswith("Automático") else None
 
-                    c_act_ia1, c_act_ia2 = st.columns([3.0, 1.2], vertical_alignment="center")
-                    with c_act_ia1:
-                        _qtd_alvo_ia = min(len(filtradas), _ia_max_num)
-                        st.caption(f"Buscar para **{_qtd_alvo_ia}** país(es) do filtro atual via Google Search em tempo real.")
-                    with c_act_ia2:
-                        _btn_ia = st.button(
-                            "🤖 Buscar",
-                            type="primary",
-                            key="mg_btn_ia_run",
-                            use_container_width=True,
-                            disabled=(not bool(_gem_key_uso) or _qtd_alvo_ia == 0),
+                        st.markdown(
+                            "<div style='font-size:11.5px;color:#94a3b8;margin:2px 0 6px 0;'>"
+                            "📊 <b>Cota de Tokens:</b> A API gratuita tem limite estrito para chamadas com Google Search (causa do HTTP 429). "
+                            "Se persistir na API, use a aba <b>📋 Prompt p/ Google AI Studio</b> acima (sem limite de 429). "
+                            "<a href='https://aistudio.google.com/usage' target='_blank' style='color:#60a5fa;text-decoration:underline;font-weight:600;'>Uso de Tokens ↗</a></div>",
+                            unsafe_allow_html=True,
                         )
 
-                    if _btn_ia and _gem_key_uso:
-                        _isos_ia = [x["iso3"] for x in filtradas[:_qtd_alvo_ia]]
-                        _ph_ia = st.empty()
+                        c_act_ia1, c_act_ia2 = st.columns([3.0, 1.2], vertical_alignment="center")
+                        with c_act_ia1:
+                            _qtd_alvo_ia = len(_paises_alvo_ia)
+                            st.caption(f"Buscar para **{_qtd_alvo_ia}** país(es) selecionado(s) via Google Search em tempo real.")
+                        with c_act_ia2:
+                            _btn_ia = st.button(
+                                "🤖 Buscar",
+                                type="primary",
+                                key="mg_btn_ia_run",
+                                use_container_width=True,
+                                disabled=(not bool(_gem_key_uso) or _qtd_alvo_ia == 0),
+                            )
 
-                        def _on_ia_step(idx_l: int, tot_l: int, nomes_l: list[str]):
-                            _ph_ia.info(f"🤖 Pesquisando lote {idx_l + 1}/{tot_l} via Gemini + Google Search: **{', '.join(nomes_l)}**...")
+                        if _btn_ia and _gem_key_uso:
+                            _isos_ia = [x["iso3"] for x in _paises_alvo_ia]
+                            _ph_ia = st.empty()
 
-                        _pac_novo, _st_ia = completar_macro_global_com_ia(
-                            dados_mg,
-                            _gem_key_uso,
-                            _isos_ia,
-                            somente_vazios=(_ia_modo.startswith("Somente")),
-                            cols_alvo=_cols_especificas_sel,
-                            modelo_alvo=_mod_escolhido_id,
-                            on_step=_on_ia_step,
-                        )
-                        _ph_ia.empty()
-                        st.session_state["mg_dados"] = _pac_novo
-                        st.session_state["mg_ia_resumo"] = _st_ia
-                        st.rerun()
+                            def _on_ia_step(idx_l: int, tot_l: int, nomes_l: list[str]):
+                                _ph_ia.info(f"🤖 Pesquisando lote {idx_l + 1}/{tot_l} via Gemini + Google Search: **{', '.join(nomes_l)}**...")
+
+                            _pac_novo, _st_ia = completar_macro_global_com_ia(
+                                dados_mg,
+                                _gem_key_uso,
+                                _isos_ia,
+                                somente_vazios=(_ia_modo.startswith("Somente")),
+                                cols_alvo=_cols_especificas_sel,
+                                modelo_alvo=_mod_escolhido_id,
+                                on_step=_on_ia_step,
+                            )
+                            _ph_ia.empty()
+                            st.session_state["mg_dados"] = _pac_novo
+                            st.session_state["mg_ia_resumo"] = _st_ia
+                            st.rerun()
 
                     if st.session_state.get("mg_ia_resumo"):
                         _rs_i = st.session_state["mg_ia_resumo"]

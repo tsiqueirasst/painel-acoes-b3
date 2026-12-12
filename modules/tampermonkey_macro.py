@@ -840,3 +840,522 @@ _TM_PART_3 = r"""
             return { completo: false, json: melhorTexto, paisesDetectados: qtdPaisesDetectados };
         }
 """
+
+_TM_PART_4 = r"""
+        async function processarPromptNoAiStudio() {
+            if (emExecucao || !estaVisivel()) return;
+            const promptFila = GM_getValue("sync_prompt_atual", null);
+            const statusAtual = GM_getValue("sync_status", "idle");
+            if (!promptFila || statusAtual !== "enviar_prompt") return;
+
+            const novaAbaTs = Number(GM_getValue("tm_nova_aba_ts", 0) || 0);
+            if (novaAbaTs > 0 && TAB_LOAD_TS < novaAbaTs - 3000 && Date.now() - novaAbaTs < 6000) {
+                return;
+            }
+
+            GM_setValue("tm_active_ai_tab", TAB_ID);
+            emExecucao = true;
+
+            try {
+                if (!(await aguardarSePausado())) return;
+
+                let permStage = Number(GM_getValue("tm_perm_stage", 0) || 0);
+
+                if (modeloAtualEhBloqueado()) {
+                    GM_setValue("tm_perm_stage", 2);
+                    GM_setValue("sync_status", "enviar_prompt");
+                    window.location.href = "https://aistudio.google.com/prompts/new_chat?model=gemini-4-hydrogen";
+                    return;
+                }
+
+                if (document.querySelectorAll('ms-chat-turn').length > 0) {
+                    setProgresso({
+                        fracaoLote: 0.08,
+                        etapa: "Etapa 2/6 · Abrindo novo chat limpo...",
+                        detalhe: "Iniciando sessão limpa para o lote"
+                    });
+                    GM_setValue("tm_nova_aba_ts", 0);
+                    const modUrl = permStage === 1 ? "gemini-2.5-flash" : "gemini-4-hydrogen";
+                    window.location.href = `https://aistudio.google.com/prompts/new_chat?model=${modUrl}`;
+                    return;
+                }
+
+                const prog = getProgresso();
+                const paisesNoLote = Math.max(1, Number(prog.paisesLote || 40));
+
+                setProgresso({
+                    estado: "running",
+                    fracaoLote: 0.12,
+                    titulo: `Lote ${prog.loteAtual}/${prog.totalLotes}`,
+                    etapa: "Etapa 2/6 · Conectado ao Google AI Studio",
+                    detalhe: "Localizando caixa de prompt..."
+                });
+
+                const inputEl = await esperarInput();
+                if (inputEl === "BLOQUEADO") {
+                    GM_setValue("tm_perm_stage", 2);
+                    GM_setValue("sync_status", "enviar_prompt");
+                    window.location.href = "https://aistudio.google.com/prompts/new_chat?model=gemini-4-hydrogen";
+                    return;
+                }
+                if (!inputEl) {
+                    if (estaVisivel() && GM_getValue("sync_status", "idle") !== "idle") {
+                        setProgresso({
+                            etapa: "Erro · Caixa de prompt não encontrada",
+                            detalhe: "Recarregue a página do Google AI Studio."
+                        });
+                    }
+                    return;
+                }
+
+                if (!(await aguardarSePausado())) return;
+
+                let indiceModelo = Number(GM_getValue("tm_modelo_idx", 0) || 0);
+                let usarSearch = permStage < 2;
+
+                if (permStage !== 1) {
+                    await selecionarModeloDaLista(HIERARQUIA_MODELOS_GRATIS, indiceModelo);
+                }
+
+                if (!(await aguardarSePausado())) return;
+
+                setProgresso({
+                    fracaoLote: 0.25,
+                    etapa: usarSearch
+                        ? "Etapa 3/6 · Garantindo Google Search..."
+                        : "Etapa 3/6 · Rodando Gemini 4 Hydrogen (sem Search)...",
+                    detalhe: `Lote ${prog.loteAtual}/${prog.totalLotes} · ${paisesNoLote} países`
+                });
+                await definirGoogleSearch(usarSearch);
+
+                if (!(await aguardarSePausado())) return;
+
+                GM_setValue("sync_status", "digitando");
+                setProgresso({
+                    fracaoLote: 0.30,
+                    etapa: "Etapa 4/6 · Inserindo e enviando prompt...",
+                    detalhe: `Lote ${prog.loteAtual}/${prog.totalLotes} · ${paisesNoLote} países`
+                });
+
+                const promptEnvio = prepararPromptParaEnvio(promptFila, usarSearch);
+
+                inputEl.focus();
+                if (inputEl.tagName === "TEXTAREA" || inputEl.tagName === "INPUT") {
+                    const proto = inputEl.tagName === "TEXTAREA"
+                        ? window.HTMLTextAreaElement.prototype
+                        : window.HTMLInputElement.prototype;
+                    const setter = Object.getOwnPropertyDescriptor(proto, "value").set;
+                    setter.call(inputEl, promptEnvio);
+                    inputEl.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true, data: promptEnvio, inputType: "insertText" }));
+                    inputEl.dispatchEvent(new Event("input", { bubbles: true }));
+                    inputEl.dispatchEvent(new Event("change", { bubbles: true }));
+                } else {
+                    inputEl.textContent = promptEnvio;
+                    inputEl.dispatchEvent(new InputEvent("input", { bubbles: true, composed: true }));
+                }
+
+                let btnRun = null;
+                for (let k = 0; k < 24; k++) {
+                    if (!(await aguardarSePausado())) return;
+                    await new Promise(r => setTimeout(r, 250));
+                    btnRun = encontrarBotaoRun();
+                    if (btnRun && !btnRun.disabled && btnRun.getAttribute("aria-disabled") !== "true") break;
+                }
+
+                if (!(await aguardarSePausado())) return;
+
+                if (btnRun && !btnRun.disabled) {
+                    btnRun.click();
+                } else {
+                    inputEl.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true }));
+                }
+
+                GM_setValue("sync_status", "aguardando_resposta");
+                setProgresso({
+                    fracaoLote: 0.35,
+                    etapa: usarSearch
+                        ? "Etapa 5/6 · Pesquisando na Web & gerando JSON..."
+                        : "Etapa 5/6 · Gerando JSON (Gemini 4 Hydrogen)...",
+                    detalhe: `Lote ${prog.loteAtual}/${prog.totalLotes} · 0/${paisesNoLote} países`
+                });
+
+                const tEnvio = Date.now();
+                const tLimite = tEnvio + 420000;
+                let tempoSemStop = 0;
+                let ultLenJson = 0;
+                let tempoSemCrescer = 0;
+                let capturou = false;
+
+                while (Date.now() < tLimite) {
+                    if (!(await aguardarSePausado())) return;
+                    await new Promise(r => setTimeout(r, 1000));
+                    if (!(await aguardarSePausado())) return;
+
+                    const tipoErro = detectarErroNaPagina();
+                    if (tipoErro === "permission_denied") {
+                        if (permStage === 0) {
+                            GM_setValue("tm_perm_stage", 1);
+                            GM_setValue("sync_status", "enviar_prompt");
+                            setProgresso({
+                                etapa: "Etapa 3/6 · Search bloqueado no Free Tier...",
+                                detalhe: "Testando Gemini 2.5 Flash com Search..."
+                            });
+                            window.location.href = "https://aistudio.google.com/prompts/new_chat?model=gemini-2.5-flash";
+                            return;
+                        }
+                        if (permStage === 1) {
+                            GM_setValue("tm_perm_stage", 2);
+                            GM_setValue("sync_status", "enviar_prompt");
+                            setProgresso({
+                                etapa: "Etapa 3/6 · Desativando Search no Free Tier...",
+                                detalhe: "Abrindo Gemini 4 Hydrogen gratuito..."
+                            });
+                            window.location.href = "https://aistudio.google.com/prompts/new_chat?model=gemini-4-hydrogen";
+                            return;
+                        }
+                        pararAutomacao(false, {
+                            etapa: "⛔ Permissão negada pelo Google AI Studio",
+                            detalhe: "Verifique seu projeto/verificação de conta ou faturamento em aistudio.google.com."
+                        });
+                        return;
+                    }
+
+                    if (tipoErro === "quota") {
+                        indiceModelo += 1;
+                        GM_setValue("tm_modelo_idx", indiceModelo);
+                        setProgresso({
+                            etapa: "Etapa 3/6 · Cota atingida, trocando modelo...",
+                            detalhe: `Tentando fallback gratuito #${indiceModelo + 1}`
+                        });
+                        await selecionarModeloDaLista(HIERARQUIA_MODELOS_GRATIS, indiceModelo);
+                        await new Promise(r => setTimeout(r, 800));
+                        if (!(await aguardarSePausado())) return;
+                        const rBtn = encontrarBotaoRun();
+                        if (rBtn && !rBtn.disabled) rBtn.click();
+                        continue;
+                    }
+
+                    const gerandoAgora = estaGerando();
+                    const ext = extrairJsonRespostaAtual();
+
+                    if (ext.json.length !== ultLenJson) {
+                        ultLenJson = ext.json.length;
+                        tempoSemCrescer = 0;
+                    } else if (ext.json.length > 0) {
+                        tempoSemCrescer += 1000;
+                    }
+
+                    if (ext.paisesDetectados > 0) {
+                        const frStream = 0.35 + 0.50 * Math.min(1, ext.paisesDetectados / paisesNoLote);
+                        setProgresso({
+                            fracaoLote: frStream,
+                            etapa: "Etapa 5/6 · Gerando JSON dos países...",
+                            detalhe: `Lote ${prog.loteAtual}/${prog.totalLotes} · ${Math.min(ext.paisesDetectados, paisesNoLote)}/${paisesNoLote} países capturados`
+                        });
+                    }
+
+                    if (Date.now() - tEnvio < 4000) continue;
+
+                    if (!gerandoAgora) tempoSemStop += 1000;
+                    else tempoSemStop = 0;
+
+                    const prontoStrict = ext.completo && (!gerandoAgora || tempoSemStop >= 2000 || tempoSemCrescer >= 3000);
+                    const prontoFallback = !gerandoAgora && tempoSemStop >= 20000 && tempoSemCrescer >= 15000 && ext.paisesDetectados >= 1 && ext.json.length > 100;
+
+                    if (prontoStrict || prontoFallback) {
+                        if (!(await aguardarSePausado())) return;
+                        setProgresso({
+                            fracaoLote: 0.88,
+                            etapa: "Etapa 6/6 · JSON capturado! Enviando ao Painel...",
+                            detalhe: `Lote ${prog.loteAtual}/${prog.totalLotes} · ${ext.paisesDetectados} países prontos`
+                        });
+                        GM_setValue("sync_resposta_json", ext.json);
+                        GM_setValue("sync_status", "resposta_pronta");
+                        GM_deleteValue("sync_prompt_atual");
+                        capturou = true;
+                        break;
+                    }
+                }
+
+                if (!capturou && GM_getValue("sync_status", "idle") !== "idle") {
+                    pararAutomacao(false, {
+                        etapa: "⏱ Tempo limite esgotado (7 min)",
+                        detalhe: "O modelo não concluiu o JSON a tempo. Clique em Abrir Google AI Studio ↗ para tentar novamente."
+                    });
+                }
+            } finally {
+                emExecucao = false;
+            }
+        }
+
+        setTimeout(processarPromptNoAiStudio, 1200);
+        GM_addValueChangeListener("sync_status", function (_name, _oldVal, newVal) {
+            if (newVal === "enviar_prompt") {
+                setTimeout(processarPromptNoAiStudio, 400);
+            }
+        });
+        return;
+    }
+
+    pararAutomacao(true);
+
+    let aplicandoNoPainel = false;
+
+    function encontrarDocsPainel(docRaiz = document, depth = 0, out = []) {
+        if (!docRaiz || depth > 4) return out;
+        out.push(docRaiz);
+        let iframes = [];
+        try {
+            iframes = Array.from(docRaiz.querySelectorAll("iframe"));
+        } catch (e) {
+            return out;
+        }
+        for (const ifr of iframes) {
+            try {
+                const subDoc = ifr.contentDocument || ifr.contentWindow?.document;
+                if (subDoc) encontrarDocsPainel(subDoc, depth + 1, out);
+            } catch (e) {}
+        }
+        return out;
+    }
+
+    function lerBridgeDoPainel() {
+        for (const doc of encontrarDocsPainel()) {
+            try {
+                const scriptData = doc.getElementById("mg-pr-data");
+                if (scriptData && scriptData.textContent) {
+                    const dados = JSON.parse(scriptData.textContent);
+                    return { doc, dados };
+                }
+            } catch (e) {}
+        }
+        return null;
+    }
+
+    function textoCompletoPainel() {
+        const partes = [];
+        for (const doc of encontrarDocsPainel()) {
+            try {
+                if (doc.body && doc.body.innerText) partes.push(doc.body.innerText);
+            } catch (e) {}
+        }
+        return partes.join("\n");
+    }
+
+    function encontrarTextareaJsonPainel() {
+        for (const doc of encontrarDocsPainel()) {
+            try {
+                const ta = doc.querySelector('textarea[aria-label*="Cole aqui a resposta JSON"]')
+                    || doc.querySelector('textarea[placeholder*="json"]');
+                if (ta) return { doc, ta };
+            } catch (e) {}
+        }
+        return null;
+    }
+
+    function encontrarBotaoAplicarPainel() {
+        for (const doc of encontrarDocsPainel()) {
+            try {
+                const btns = Array.from(doc.querySelectorAll('button'));
+                const btn = btns.find(b => (b.innerText || "").includes("Aplicar na Tabela"));
+                if (btn) return btn;
+            } catch (e) {}
+        }
+        return null;
+    }
+
+    function dispararLoteParaAiStudio(dados, origemMsg, abrindoNovaAba = false) {
+        if (!dados || !dados.prompt) return false;
+
+        GM_setValue("tm_hud_visivel", true);
+        GM_setValue("tm_pausado", false);
+        GM_deleteValue("tm_tempo_acumulado_ms");
+        if (abrindoNovaAba || !GM_getValue("tm_t0", null)) {
+            GM_setValue("tm_t0", Date.now());
+        }
+        if (abrindoNovaAba) {
+            GM_setValue("tm_modelo_idx", 0);
+            GM_setValue("tm_perm_stage", 0);
+            GM_setValue("tm_nova_aba_ts", Date.now());
+        } else {
+            GM_setValue("tm_nova_aba_ts", 0);
+        }
+
+        GM_setValue("tm_lote_enviado", dados.lote_atual);
+        GM_setValue("tm_sig_enviada", dados.sig);
+        GM_setValue("sync_prompt_atual", dados.prompt);
+        GM_setValue("sync_status", "enviar_prompt");
+
+        setProgresso({
+            estado: "running",
+            pct: Math.round(((dados.lote_atual - 1) / Math.max(1, dados.total_lotes)) * 100),
+            titulo: `Lote ${dados.lote_atual}/${dados.total_lotes}`,
+            etapa: origemMsg || "Etapa 1/6 · Prompt enviado para a fila!",
+            detalhe: `${dados.paises_lote} países neste lote (${dados.total_paises} no total)`,
+            loteAtual: dados.lote_atual,
+            totalLotes: dados.total_lotes,
+            paisesLote: dados.paises_lote,
+            totalPaises: dados.total_paises,
+            fracaoLote: 0.05
+        });
+        return true;
+    }
+
+    async function aplicarRespostaNoPainel() {
+        if (aplicandoNoPainel || !estaVisivel()) return;
+        if (GM_getValue("sync_status", "idle") !== "resposta_pronta") return;
+        const jsonResp = GM_getValue("sync_resposta_json", "");
+        if (!jsonResp) return;
+
+        aplicandoNoPainel = true;
+        try {
+            if (!(await aguardarSePausado())) return;
+
+            const prog = getProgresso();
+            setProgresso({
+                fracaoLote: 0.92,
+                etapa: "Etapa 6/6 · Aplicando JSON na tabela...",
+                detalhe: `Lote ${prog.loteAtual}/${prog.totalLotes}`
+            });
+
+            const achadoTa = encontrarTextareaJsonPainel();
+            if (!achadoTa) return;
+            const { doc: docTa, ta: txtArea } = achadoTa;
+            const winTa = docTa.defaultView || window;
+
+            txtArea.focus();
+            const setter = Object.getOwnPropertyDescriptor(winTa.HTMLTextAreaElement.prototype, "value").set;
+            setter.call(txtArea, jsonResp);
+            txtArea.dispatchEvent(new winTa.InputEvent("input", { bubbles: true, composed: true }));
+            txtArea.dispatchEvent(new winTa.Event("change", { bubbles: true }));
+            txtArea.dispatchEvent(new winTa.KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true }));
+            txtArea.blur();
+
+            let btnAplicar = null;
+            for (let i = 0; i < 120; i++) {
+                if (!(await aguardarSePausado())) return;
+                await new Promise(r => setTimeout(r, 250));
+                btnAplicar = encontrarBotaoAplicarPainel();
+                if (btnAplicar && !btnAplicar.disabled && btnAplicar.getAttribute("aria-disabled") !== "true") {
+                    break;
+                }
+                if (i > 0 && i % 12 === 0) {
+                    txtArea.dispatchEvent(new winTa.Event("change", { bubbles: true }));
+                    txtArea.blur();
+                }
+            }
+
+            if (!(await aguardarSePausado())) return;
+
+            if (btnAplicar && !btnAplicar.disabled) {
+                btnAplicar.click();
+                GM_setValue("sync_status", "aplicado");
+                GM_deleteValue("sync_resposta_json");
+                setProgresso({
+                    fracaoLote: 0.97,
+                    etapa: "Etapa 6/6 · Salvando dados e verificando próximo lote...",
+                    detalhe: `Lote ${prog.loteAtual}/${prog.totalLotes}`
+                });
+                aguardarProximoLoteOuFim();
+            } else {
+                setProgresso({
+                    etapa: "⚠️ Clique manualmente em 'Aplicar na Tabela'",
+                    detalhe: "O JSON já foi colado na caixa."
+                });
+            }
+        } finally {
+            aplicandoNoPainel = false;
+        }
+    }
+
+    function inicializarNoPainel() {
+        const res = lerBridgeDoPainel();
+        if (res) {
+            const { doc, dados } = res;
+            const linkAi = doc.getElementById("lnk-ai-mg-pr") || doc.querySelector('a[href*="aistudio.google.com"]');
+
+            if (linkAi && linkAi.dataset.tmBound !== dados.sig) {
+                linkAi.dataset.tmBound = dados.sig;
+                linkAi.addEventListener("click", function () {
+                    const atual = lerBridgeDoPainel()?.dados || dados;
+                    dispararLoteParaAiStudio(atual, "Etapa 1/6 · Abrindo Google AI Studio...", true);
+                });
+            }
+        }
+
+        if (estaVisivel() && !estaPausado() && GM_getValue("sync_status", "idle") === "resposta_pronta") {
+            aplicarRespostaNoPainel();
+        }
+    }
+
+    GM_addValueChangeListener("sync_status", function (_name, _oldVal, newVal) {
+        if (newVal === "resposta_pronta") {
+            aplicarRespostaNoPainel();
+        }
+    });
+
+    async function aguardarProximoLoteOuFim(tentativas = 0) {
+        if (!estaVisivel() || GM_getValue("sync_status", "idle") === "idle") return;
+        if (!(await aguardarSePausado())) return;
+
+        const txtBody = textoCompletoPainel();
+        const loteEnv = Number(GM_getValue("tm_lote_enviado", 1) || 1);
+        const sigEnv = GM_getValue("tm_sig_enviada", "");
+        const res = lerBridgeDoPainel();
+        const dados = res?.dados;
+
+        const concluiuMulti = txtBody.includes("Todos os") && txtBody.includes("lotes foram aplicados");
+        const concluiuBridge = Boolean(dados && dados.concluido);
+        const concluiuUnico = Boolean(
+            dados && dados.total_lotes === 1 &&
+            (txtBody.includes("IA concluída") || txtBody.includes("células atualizadas"))
+        );
+        const voltouAoLote1 = Boolean(
+            dados && dados.total_lotes > 1 && loteEnv >= dados.total_lotes && dados.lote_atual === 1 && dados.sig !== sigEnv
+        );
+
+        if (concluiuMulti || concluiuBridge || concluiuUnico || voltouAoLote1) {
+            const t0 = GM_getValue("tm_t0", null);
+            let tempoTotalTxt = "";
+            if (t0) {
+                const totalSec = Math.floor((Date.now() - Number(t0)) / 1000);
+                const m = Math.floor(totalSec / 60);
+                const s = totalSec % 60;
+                tempoTotalTxt = m > 0 ? `${m}m ${s}s` : `${s} segundos`;
+            }
+            GM_deleteValue("tm_t0");
+            GM_deleteValue("tm_tempo_acumulado_ms");
+            GM_deleteValue("tm_modelo_idx");
+            GM_deleteValue("tm_perm_stage");
+            GM_deleteValue("tm_active_ai_tab");
+            GM_deleteValue("tm_lote_enviado");
+            GM_deleteValue("tm_sig_enviada");
+            GM_setValue("tm_pausado", false);
+            GM_setValue("sync_status", "idle");
+
+            setProgresso({
+                estado: "done",
+                pct: 100,
+                titulo: "🎉 Concluído!",
+                etapa: "100% finalizado e salvo!",
+                detalhe: tempoTotalTxt ? `Tempo total: ${tempoTotalTxt}` : "Tabela atualizada."
+            });
+            alert(`🎉 Atualização Macro Global Concluída!\n\nTempo total: ${tempoTotalTxt || "concluído"}\nTodos os dados foram salvos permanentemente.`);
+            return;
+        }
+
+        if (dados && dados.sig !== sigEnv && dados.lote_atual > loteEnv) {
+            inicializarNoPainel();
+            dispararLoteParaAiStudio(dados, `Etapa 1/6 · Lote ${dados.lote_atual}/${dados.total_lotes} pronto! Enviando...`, false);
+            return;
+        }
+
+        if (tentativas < 125) {
+            setTimeout(() => aguardarProximoLoteOuFim(tentativas + 1), 600);
+        }
+    }
+
+    setInterval(inicializarNoPainel, 1000);
+})();"""
+
+TAMPERMONKEY_SCRIPT_MACRO = _TM_PART_1 + _TM_PART_2 + _TM_PART_3 + _TM_PART_4

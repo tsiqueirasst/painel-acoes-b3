@@ -192,6 +192,9 @@ from modules.macro_global import (
     aplicar_overrides_macro_ia,
     carregar_macro_global,
     completar_macro_global_com_ia,
+    criar_fig_dispersao_juros_primario,
+    criar_fig_historico_primario_juros,
+    criar_fig_ranking_deficits,
     gerar_prompt_macro_ia,
     limpar_cache_macro_global,
     listar_modelos_gemini,
@@ -14945,6 +14948,24 @@ def modal_confirmar_limpar_tudo():
             st.session_state["lancamentos"] = []
             st.session_state["proventos_open_finance"] = []
             salvar_dados_usuario_nuvem()
+            st.rerun()
+
+
+@st.dialog("⚠️ Limpar dados da IA do Macro Global")
+def modal_confirmar_limpar_macro_ia():
+    _ov_conf = ler_macro_ia_persistido()
+    _n_conf = len((_ov_conf or {}).get("registros") or {})
+    st.markdown(f"Deseja realmente apagar os dados salvos pela IA para **{_n_conf} país(es)**?")
+    st.warning("Esta ação removerá todos os dados importados do Google AI Studio na nuvem e localmente, restaurando as fontes oficiais padrão. Esta ação não pode ser desfeita.")
+    c_l1, c_l2 = st.columns(2)
+    with c_l1:
+        if st.button("Cancelar", use_container_width=True, key="btn_limp_mg_cancel"):
+            st.rerun()
+    with c_l2:
+        if st.button("🗑️ Sim, apagar dados IA", type="primary", use_container_width=True, key="btn_limp_mg_confirm"):
+            limpar_macro_ia_persistido()
+            st.session_state.pop("mg_ia_resumo", None)
+            st.session_state["mg_forcar_refresh"] = True
             st.rerun()
 
 
@@ -29708,17 +29729,11 @@ with tab4:
             _sync_visao_mg()
 
         with st.container(key="mg_hero_card"):
-            c_t1, c_t2 = st.columns([3.3, 1.1], vertical_alignment="center")
-            with c_t1:
-                st.markdown(
-                    f"<div style='font-size:22px;font-weight:800;color:#f8fafc;letter-spacing:-0.2px;'>🌍 Panorama Macro, Fiscal &amp; Soberano Global ({ANO_ALVO_MACRO})</div>"
-                    "<div style='font-size:12.5px;color:#94a3b8;'>Todos os países do mundo em 25 indicadores — passe o mouse nos cabeçalhos e valores para ver explicação, cálculo e fonte.</div>",
-                    unsafe_allow_html=True,
-                )
-            with c_t2:
-                if st.button("🔄 Atualizar Dados Globais", key="mg_btn_refresh", use_container_width=True):
-                    st.session_state["mg_forcar_refresh"] = True
-                    st.rerun()
+            st.markdown(
+                f"<div style='font-size:22px;font-weight:800;color:#f8fafc;letter-spacing:-0.2px;'>🌍 Panorama Macro, Fiscal &amp; Soberano Global ({ANO_ALVO_MACRO})</div>"
+                "<div style='font-size:12.5px;color:#94a3b8;margin-bottom:6px;'>Todos os países do mundo em 25 indicadores — passe o mouse nos cabeçalhos e valores para ver explicação, cálculo e fonte.</div>",
+                unsafe_allow_html=True,
+            )
 
             st.markdown(
                 "<div class='mg-pills-row'>"
@@ -30163,18 +30178,79 @@ with tab4:
                         else:
                             st.success(f"✅ IA concluída: **{_rs_i['paises_proc']}** países processados · **{_rs_i['celulas_att']}** células atualizadas{_tk_txt} (salvo {_dest_sv}).")
 
-                    _ov_salvo_qtd = len((ler_macro_ia_persistido() or {}).get("registros") or {})
+                    _ov_salvo_dados = ler_macro_ia_persistido() or {}
+                    _ov_salvo_qtd = len(_ov_salvo_dados.get("registros") or {})
                     if _ov_salvo_qtd > 0:
-                        _c_sv1, _c_sv2 = st.columns([2.8, 1.4], vertical_alignment="center")
+                        _c_sv1, _c_sv2, _c_sv3 = st.columns([2.4, 1.1, 1.1], vertical_alignment="center")
                         with _c_sv1:
                             _onde_sv = "nuvem (Gist privado)" if gist_configurado() else "arquivo local"
-                            st.caption(f"💾 **{_ov_salvo_qtd} país(es)** com dados da IA salvos permanentemente ({_onde_sv}).")
+                            st.caption(f"💾 **{_ov_salvo_qtd} país(es)** salvos permanentemente ({_onde_sv}).")
                         with _c_sv2:
+                            st.download_button(
+                                "📦 Backup JSON",
+                                data=json.dumps(_ov_salvo_dados, ensure_ascii=False, indent=2).encode("utf-8"),
+                                file_name=f"backup_macro_global_ia_{ANO_ALVO_MACRO}.json",
+                                mime="application/json",
+                                use_container_width=True,
+                                help="Baixa um arquivo JSON com 100% dos dados salvos para você guardar como garantia offline permanente.",
+                            )
+                        with _c_sv3:
                             if st.button("🗑️ Limpar dados IA", key="mg_btn_limpar_ov", use_container_width=True, help="Remove os dados salvos pela IA e restaura apenas as fontes oficiais (FMI/Banco Mundial/BCs)"):
-                                limpar_macro_ia_persistido()
-                                st.session_state.pop("mg_ia_resumo", None)
-                                st.session_state["mg_forcar_refresh"] = True
-                                st.rerun()
+                                modal_confirmar_limpar_macro_ia()
+
+            # --- PAINEL DE GRÁFICOS VISUAIS: RANKING DE DÉFICIT & HISTÓRICO PRIMÁRIO VS JUROS ---
+            with st.expander("📊 Gráficos Interativos: Ranking de Déficit / Superávit, Juros e Histórico", expanded=False):
+                _tab_g1, _tab_g2, _tab_g3 = st.tabs([
+                    "📉 Ranking Fiscal (Déficit / Superávit & Juros)",
+                    "📈 Histórico Temporal: Déficit vs Juros (1995–Atual)",
+                    "🎯 Dispersão: Déficit Primário x Taxa de Juros",
+                ])
+
+                with _tab_g1:
+                    _cg1_1, _cg1_2 = st.columns([2.4, 1.2], vertical_alignment="bottom")
+                    with _cg1_1:
+                        _crit_rk_g = st.radio(
+                            "Ordenar ranking por:",
+                            ["Maior déficit primeiro", "Menor déficit primeiro", "Maior juro primeiro", "Menor juro primeiro"],
+                            index=0,
+                            horizontal=True,
+                            key="mg_g_crit_rk",
+                        )
+                    with _cg1_2:
+                        _lim_rk_g = int(st.selectbox(
+                            "Quantidade de países:",
+                            [15, 25, 40, 60, "Todos"],
+                            index=1,
+                            key="mg_g_lim_rk",
+                            format_func=lambda x: f"Top {x}" if isinstance(x, int) else "Todos os filtrados",
+                        ) if st.session_state.get("mg_g_lim_rk") != "Todos" else len(filtradas))
+                    _fig_rk_def = criar_fig_ranking_deficits(filtradas, _crit_rk_g, _lim_rk_g)
+                    st.plotly_chart(_fig_rk_def, use_container_width=True)
+
+                with _tab_g2:
+                    _paises_hist_map = {l["nome_pt"]: l["iso3"] for l in filtradas if l.get("iso3")}
+                    if not _paises_hist_map:
+                        _paises_hist_map = {l["nome_pt"]: l["iso3"] for l in linhas_todas if l.get("iso3")}
+                    _opcs_hist_nomes = sorted(_paises_hist_map.keys())
+                    _def_nome_h = next((p for p in ("China", "Estados Unidos", "Brasil") if p in _paises_hist_map), _opcs_hist_nomes[0])
+                    _cg2_1, _cg2_2 = st.columns([1.8, 2.2], vertical_alignment="bottom")
+                    with _cg2_1:
+                        _nome_p_hist = st.selectbox(
+                            "Selecione o país para visualizar a série histórica:",
+                            options=_opcs_hist_nomes,
+                            index=_opcs_hist_nomes.index(_def_nome_h) if _def_nome_h in _opcs_hist_nomes else 0,
+                            key="mg_g_hist_pais",
+                        )
+                    with _cg2_2:
+                        st.caption("Evolução anual desde 1995: barras verticais = Resultado Primário (% PIB) | linha azul = Taxa Básica de Juros do Banco Central.")
+                    _iso_sel_h = _paises_hist_map[_nome_p_hist]
+                    _fig_hist_pj = criar_fig_historico_primario_juros(_iso_sel_h, _nome_p_hist)
+                    st.plotly_chart(_fig_hist_pj, use_container_width=True)
+
+                with _tab_g3:
+                    st.caption("Mapeamento visual da relação entre política fiscal (Déficit/Superávit no eixo horizontal) e aperto monetário (Taxa de juros no eixo vertical).")
+                    _fig_disp_pj = criar_fig_dispersao_juros_primario(filtradas)
+                    st.plotly_chart(_fig_disp_pj, use_container_width=True)
 
             c_inf, c_csv = st.columns([3.7, 1.0], vertical_alignment="center")
             with c_inf:

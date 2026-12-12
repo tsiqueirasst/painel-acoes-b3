@@ -540,7 +540,7 @@ class _BackgroundLoader:
                             _CACHE_YF_LEVE.set(tk_r, dados_r, ttl=None if dados_r else TTL_FALHA_YAHOO)
                     self._avancar(1.0, "Cotações")
 
-                _executar_lote_cancelavel_bg(self.falt_leve, _w_leve, 4, _on_leve, self.cancel_ev)
+                _executar_lote_cancelavel_bg(self.falt_leve, _w_leve, 8, _on_leve, self.cancel_ev)
 
             def _run_yf():
                 if not self.falt_yf or self.cancel_ev.is_set():
@@ -726,7 +726,7 @@ def _html_card_bg(snap: dict) -> str:
             "<span style='color:rgba(148,163,184,0.32);'>|</span>"
             f"<span>🎯 <strong style='color:#f8fafc;'>{fmt_num(pct, 2)}%</strong></span>"
             "<span style='color:rgba(148,163,184,0.32);'>|</span>"
-            f"<span>⏱️ decorrido: <strong style='color:#f8fafc;'>{_html_decorrido_vivo(elapsed)}</strong></span>"
+            f"<span>⏱️ decorrido: <strong class='bgc-live-timer' data-start='{elapsed:.2f}' style='color:#f8fafc;'>{_html_decorrido_vivo(elapsed)}</strong></span>"
             "<span style='color:rgba(148,163,184,0.32);'>|</span>"
             f"<span>⏳ <strong style='color:#f8fafc;'>{html.escape(eta_txt)}</strong></span>"
             + (f"<span style='color:rgba(148,163,184,0.32);'>|</span><span>🧩 {etapas_html}</span>" if etapas_html else "")
@@ -741,6 +741,25 @@ def _html_card_bg(snap: dict) -> str:
             "color:#38bdf8;font-size:12px;font-weight:800;font-style:italic;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;'>i</span>"
             "<span style='font-size:13px;font-style:italic;color:rgba(226,232,240,0.88);'>Você já pode clicar e mexer nos ativos abaixo enquanto carrega</span>"
             "</div>"
+            "<script>(function(){"
+            "try{"
+            "const pDoc = window.parent && window.parent.document ? window.parent.document : document;"
+            "const el = pDoc.querySelector('.bgc-live-timer');"
+            "if(!el) return;"
+            "const sBase = parseFloat(el.getAttribute('data-start') || '0');"
+            "const t0_js = Date.now() - (sBase * 1000);"
+            "if(pDoc.__bgc_timer_h) clearInterval(pDoc.__bgc_timer_h);"
+            "pDoc.__bgc_timer_h = setInterval(function(){"
+            "  const targets = pDoc.querySelectorAll('.bgc-live-timer');"
+            "  if(!targets.length){ clearInterval(pDoc.__bgc_timer_h); return; }"
+            "  const sec = Math.max(0, Math.floor((Date.now() - t0_js) / 1000));"
+            "  const m = Math.floor(sec / 60);"
+            "  const r = sec % 60;"
+            "  const sTxt = m > 0 ? (m + 'm ' + (r < 10 ? '0' : '') + r + 's') : (r + 's');"
+            "  targets.forEach(function(t){ t.textContent = sTxt; });"
+            "}, 500);"
+            "}catch(_){}"
+            "})();</script>"
             "</div>"
     )
 
@@ -775,7 +794,7 @@ def _iniciar_ticker_card(job, ph):
     th.start()
 
 
-@st.fragment(run_every=timedelta(seconds=1.5))
+@st.fragment(run_every=timedelta(seconds=0.8))
 def _frag_progresso_bg():
     job_f = st.session_state.get("_bg_job")
     if job_f is None or job_f.cancelled:
@@ -4433,9 +4452,9 @@ def _fetch_yf_chart_v8(
         url = f"https://{host}/v8/finance/chart/{ticker}.SA"
         for tent in range(2):
             try:
-                with sess.get(url, params=params, headers=HEADERS, timeout=8) as resp:
+                with sess.get(url, params=params, headers=HEADERS, timeout=5) as resp:
                     if resp.status_code == 429 and tent == 0:
-                        time.sleep(0.8)
+                        time.sleep(0.4)
                         continue
                     if resp.status_code != 200:
                         break

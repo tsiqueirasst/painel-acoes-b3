@@ -2737,6 +2737,17 @@ def _agrupar_indicadores_por_escala(
     return grupos
 
 
+def _hex_to_rgba_macro(hex_c: str, alpha: float = 0.20) -> str:
+    h = str(hex_c or "#38bdf8").lstrip("#")
+    if len(h) == 6:
+        try:
+            r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+            return f"rgba({r},{g},{b},{alpha})"
+        except Exception:
+            pass
+    return f"rgba(56,189,248,{alpha})"
+
+
 def criar_fig_personalizado(
     itens: list[dict],
     tipo_grafico: str,
@@ -2751,8 +2762,9 @@ def criar_fig_personalizado(
     brl_ytd: float = 0.0,
     modo_escala: str = "Auto (Painéis por escala)",
     usar_log: bool = False,
+    formatos_ind: dict[str, str] | None = None,
 ) -> go.Figure:
-    """Construtor de gráfico personalizado com tratamento inteligente de escalas discrepantes e outliers."""
+    """Construtor de gráfico personalizado com tratamento inteligente de escalas, outliers e formatos mistos."""
     mapa_lbl = {c["k"]: c["lbl"].replace("<br>", " ") for c in COLUNAS_MACRO}
     if em_brl:
         mapa_lbl["pib_total"] = "PIB Total (R$)"
@@ -2962,10 +2974,63 @@ def criar_fig_personalizado(
             "fam": _familia_unidade_macro(k),
         }
 
+    eh_misto = (tipo_grafico == "Misto (Barras + Linhas)")
+    def _fmt_tipo_ind(k_i: str) -> str:
+        if tipo_grafico == "Linhas":
+            return "Linha"
+        if eh_horiz:
+            return "Barra"
+        if not eh_misto:
+            return "Barra"
+        raw_f = str((formatos_ind or {}).get(k_i) or "").lower()
+        if "lin" in raw_f:
+            return "Linha"
+        if "área" in raw_f or "area" in raw_f:
+            return "Área"
+        if "bar" in raw_f:
+            return "Barra"
+        return "Linha" if k_i in ("juros", "juro_real", "inflacao", "desemprego", "dif_rg", "cds_5y", "rating") else "Barra"
+
+    fmt_por_k = {k: _fmt_tipo_ind(k) for k in inds}
+
     eh_normalizado = (modo_escala == "Normalizado (0–100%)")
-    grupos = _agrupar_indicadores_por_escala(inds, series_ind, modo_escala)
+    eh_duplo_manual = (eh_misto and modo_escala == "Eixo duplo (Y1 + Y2)" and len(inds) >= 2)
+    grupos_auto = _agrupar_indicadores_por_escala(inds, series_ind, "Auto (Painéis por escala)")
+
+    # Em modo Misto + Auto com exatamente 2 escalas onde um grupo não tem barras, mescla em Eixo Duplo (Y1 + Y2)
+    eh_duplo_auto = False
+    if eh_misto and modo_escala == "Auto (Painéis por escala)" and len(grupos_auto) == 2:
+        g0_tem_bar = any(fmt_por_k[k] == "Barra" for k in grupos_auto[0])
+        g1_tem_bar = any(fmt_por_k[k] == "Barra" for k in grupos_auto[1])
+        if not (g0_tem_bar and g1_tem_bar):
+            eh_duplo_auto = True
+
+    eh_duplo = (eh_duplo_manual or eh_duplo_auto)
+    if eh_duplo:
+        if len(grupos_auto) == 2:
+            g0_bar = any(fmt_por_k[k] == "Barra" for k in grupos_auto[0])
+            g1_bar = any(fmt_por_k[k] == "Barra" for k in grupos_auto[1])
+            if g1_bar and not g0_bar:
+                grupos_y2 = [grupos_auto[1], grupos_auto[0]]
+            else:
+                grupos_y2 = [grupos_auto[0], grupos_auto[1]]
+        else:
+            g_bars = [k for k in inds if fmt_por_k[k] == "Barra"]
+            g_lines = [k for k in inds if fmt_por_k[k] != "Barra"]
+            if g_bars and g_lines:
+                grupos_y2 = [g_bars, g_lines]
+            else:
+                grupos_y2 = [[inds[0]], inds[1:]]
+        grupos = [list(inds)]
+    elif modo_escala == "Eixo duplo (Y1 + Y2)":
+        grupos = _agrupar_indicadores_por_escala(inds, series_ind, "Auto (Painéis por escala)")
+        grupos_y2 = []
+    else:
+        grupos = _agrupar_indicadores_por_escala(inds, series_ind, modo_escala)
+        grupos_y2 = []
+
     n_paineis = len(grupos)
-    eh_grade = (modo_escala == "Grade 2 colunas (1 por indicador)" and n_paineis >= 2)
+    eh_grade = (modo_escala == "Grade 2 colunas (1 por indicador)" and n_paineis >= 2 and not eh_duplo)
     n_cols = 2 if eh_grade else 1
     n_rows = math.ceil(n_paineis / 2) if eh_grade else n_paineis
 
@@ -2979,7 +3044,9 @@ def criar_fig_personalizado(
                 lbl_g += " (escala log)"
             titulos_paineis.append(lbl_g)
 
-    if n_paineis > 1:
+    if eh_duplo:
+        fig = make_subplots(rows=1, cols=1, specs=[[{"secondary_y": True}]])
+    elif n_paineis > 1:
         v_sp = min(0.11 if not eh_grade else 0.14, 0.28 / max(1, n_rows - 1))
         fig = make_subplots(
             rows=n_rows,
@@ -2995,15 +3062,76 @@ def criar_fig_personalizado(
 
     cor_por_k = {k: paleta[idx_i % len(paleta)] for idx_i, k in enumerate(inds)}
 
+    def _montar_axis_kw(vals_eixo: list[float], fam_e: str, eh_log_e: bool, base_e: float | None, pos_txt_e: str, eh_linha_only: bool, eh_sec_y2: bool = False) -> dict:
+        kw_e: dict = dict(
+            showgrid=(not eh_sec_y2),
+            gridcolor="rgba(148,163,184,0.16)",
+            griddash="dot",
+            showline=True,
+            linecolor="rgba(148,163,184,0.32)",
+            color="#93c5fd" if eh_sec_y2 else "#cbd5e1",
+            tickfont=dict(size=11, color="#93c5fd" if eh_sec_y2 else "#cbd5e1"),
+        )
+        if eh_normalizado and not eh_duplo:
+            kw_e.update(
+                autorange=False,
+                range=[0, 116],
+                zeroline=True,
+                zerolinecolor="rgba(255,255,255,0.35)",
+                tickvals=[0, 25, 50, 75, 100],
+                ticktext=["0", "25", "50", "75", "100"],
+                title=dict(text="Escala relativa (0–100)", font=dict(size=11, color="#94a3b8")) if not eh_horiz else dict(text="Escala 0–100", font=dict(size=11, color="#94a3b8")),
+            )
+        elif eh_log_e and vals_eixo and base_e is not None:
+            mn_p, mx_p = min(vals_eixo), max(vals_eixo)
+            lo_log = mn_p * 0.72 if eh_linha_only else base_e
+            hi_log = mx_p * (1.45 if pos_txt_e == "outside" else 1.25)
+            tks_log = _nice_ticks_log(mn_p, mx_p)
+            kw_e.update(
+                type="log",
+                autorange=False,
+                range=[math.log10(lo_log), math.log10(hi_log)],
+                zeroline=False,
+            )
+            if tks_log:
+                kw_e["tickvals"] = tks_log
+                kw_e["ticktext"] = [_fmt_tick_eixo_macro(tv, fam_e, em_brl) for tv in tks_log]
+        elif vals_eixo:
+            mn_p, mx_p = min(vals_eixo), max(vals_eixo)
+            span_p = max(mx_p - mn_p, abs(mx_p) * 0.2, 1.0)
+            pad_hi = span_p * (0.24 if pos_txt_e == "outside" else 0.14)
+            pad_lo = span_p * (0.22 if (mn_p < 0 and pos_txt_e == "outside") else 0.12)
+            lo_lin = 0.0 if mn_p >= 0 else (mn_p - pad_lo)
+            hi_lin = 0.0 if mx_p <= 0 else (mx_p + pad_hi)
+            if hi_lin <= lo_lin:
+                hi_lin = lo_lin + 1.0
+            tks_lin = _nice_ticks_linear(lo_lin, hi_lin, alvo_n=5)
+            kw_e.update(
+                autorange=False,
+                range=[lo_lin, hi_lin],
+                zeroline=(not eh_sec_y2),
+                zerolinecolor="rgba(255,255,255,0.4)",
+                zerolinewidth=1.2,
+                tickvals=tks_lin,
+                ticktext=[_fmt_tick_eixo_macro(tv, fam_e, em_brl) for tv in tks_lin],
+            )
+        return kw_e
+
     for p_idx, g in enumerate(grupos):
         r_pos = ((p_idx // 2) + 1) if eh_grade else (p_idx + 1)
         c_pos = ((p_idx % 2) + 1) if eh_grade else 1
 
-        vals_g_all = [v for k in g for v in series_ind[k]["vals_validos"]]
-        panel_log = bool((not eh_normalizado) and usar_log and vals_g_all and min(vals_g_all) > 0)
-        base_log = (min(vals_g_all) * 0.55) if (panel_log and vals_g_all) else None
+        # Em eixo duplo, cada lado (Y1 e Y2) tem seu próprio cálculo log/base
+        y2_set = set(grupos_y2[1]) if (eh_duplo and len(grupos_y2) == 2) else set()
+        vals_y1_all = [v for k in g if k not in y2_set for v in series_ind[k]["vals_validos"]]
+        vals_y2_all = [v for k in g if k in y2_set for v in series_ind[k]["vals_validos"]]
 
-        n_bars_panel = len(nomes_p) * len(g)
+        y1_log = bool((not eh_normalizado) and usar_log and vals_y1_all and min(vals_y1_all) > 0)
+        y2_log = bool((not eh_normalizado) and usar_log and vals_y2_all and min(vals_y2_all) > 0)
+        base_y1 = (min(vals_y1_all) * 0.55) if (y1_log and vals_y1_all) else None
+        base_y2 = (min(vals_y2_all) * 0.55) if (y2_log and vals_y2_all) else None
+
+        n_bars_panel = len(nomes_p) * max(1, sum(1 for k in g if fmt_por_k[k] == "Barra"))
         if not mostrar_valores:
             pos_txt_bar = "none"
         elif n_bars_panel <= 36:
@@ -3019,8 +3147,10 @@ def criar_fig_personalizado(
             txts_full = st_k["txts_full"]
             txts_curto = st_k["txts_curto"]
             cor_i = cor_por_k[k]
+            fmt_k = fmt_por_k[k]
+            is_sec = (k in y2_set)
 
-            if eh_normalizado:
+            if eh_normalizado and not eh_duplo:
                 vals_v_k = st_k["vals_validos"]
                 mn_k = min(vals_v_k) if vals_v_k else 0.0
                 mx_k = max(vals_v_k) if vals_v_k else 0.0
@@ -3046,34 +3176,43 @@ def criar_fig_personalizado(
                 vals_plot = vals_orig
                 hv_extra = txts_full
 
-            if (len(inds) == 1 or len(g) == 1) and k in ("primario", "nominal", "pib_2026", "cambio_ytd", "conta_corrente", "juro_real") and len(inds) == 1:
+            if len(inds) == 1 and k in ("primario", "nominal", "pib_2026", "cambio_ytd", "conta_corrente", "juro_real"):
                 cor_bar = [("#ef4444" if (v is not None and v < 0) else "#22c55e") for v in vals_orig]
             else:
                 cor_bar = cor_i
 
-            if tipo_grafico == "Linhas":
+            add_kw = {"row": r_pos, "col": c_pos}
+            if eh_duplo:
+                add_kw["secondary_y"] = is_sec
+
+            if fmt_k in ("Linha", "Área"):
+                eh_area = (fmt_k == "Área")
+                n_lines_side = sum(1 for kk in g if ((kk in y2_set) == is_sec) and fmt_por_k[kk] in ("Linha", "Área"))
                 fig.add_trace(
                     go.Scatter(
                         x=nomes_p,
                         y=vals_plot,
-                        mode="lines+markers+text" if (mostrar_valores and len(nomes_p) <= 18 and len(g) <= 2) else "lines+markers",
-                        name=mapa_lbl[k],
+                        mode="lines+markers+text" if (mostrar_valores and len(nomes_p) <= 18 and n_lines_side <= 2) else "lines+markers",
+                        name=mapa_lbl[k] + (" (Y2)" if (eh_duplo and is_sec) else ""),
                         legendgroup=k,
-                        line=dict(color=cor_i, width=2.6),
+                        line=dict(color=cor_i, width=2.7),
                         marker=dict(size=7.5, color=cor_i, line=dict(color="#e0f2fe", width=1)),
+                        fill="tozeroy" if eh_area else None,
+                        fillcolor=_hex_to_rgba_macro(cor_i, 0.22) if eh_area else None,
                         text=txts_curto if mostrar_valores else None,
                         textposition="top center",
                         textfont=dict(size=10.5, color="#e2e8f0"),
                         customdata=hv_extra,
                         hovertemplate=f"<b>%{{x}}</b><br>{mapa_lbl[k]}: <b>%{{customdata}}</b><extra></extra>",
                     ),
-                    row=r_pos,
-                    col=c_pos,
+                    **add_kw,
                 )
             else:
-                if panel_log and base_log is not None:
-                    vals_bar = [(v - base_log) if v is not None else None for v in vals_plot]
-                    bar_base = base_log
+                lado_log = y2_log if is_sec else y1_log
+                lado_base = base_y2 if is_sec else base_y1
+                if lado_log and lado_base is not None:
+                    vals_bar = [(v - lado_base) if v is not None else None for v in vals_plot]
+                    bar_base = lado_base
                 else:
                     vals_bar = vals_plot
                     bar_base = None
@@ -3084,9 +3223,9 @@ def criar_fig_personalizado(
                         y=nomes_p if eh_horiz else vals_bar,
                         base=bar_base,
                         orientation="h" if eh_horiz else "v",
-                        name=mapa_lbl[k],
+                        name=mapa_lbl[k] + (" (Y2)" if (eh_duplo and is_sec) else ""),
                         legendgroup=k,
-                        marker=dict(color=cor_bar, opacity=0.95, line=dict(width=0)),
+                        marker=dict(color=cor_bar, opacity=0.92 if eh_duplo else 0.95, line=dict(width=0)),
                         text=txts_curto if pos_txt_bar != "none" else None,
                         textposition=pos_txt_bar,
                         cliponaxis=False,
@@ -3094,67 +3233,38 @@ def criar_fig_personalizado(
                         customdata=hv_extra,
                         hovertemplate=f"<b>%{{{'y' if eh_horiz else 'x'}}}</b><br>{mapa_lbl[k]}: <b>%{{customdata}}</b><extra></extra>",
                     ),
-                    row=r_pos,
-                    col=c_pos,
+                    **add_kw,
                 )
 
-        # Configura eixo de valores do painel atual (com autorange=False explícito)
-        fam_g = series_ind[g[0]]["fam"]
-        axis_kw: dict = dict(
-            showgrid=True,
-            gridcolor="rgba(148,163,184,0.16)",
-            griddash="dot",
-            showline=True,
-            linecolor="rgba(148,163,184,0.32)",
-            color="#cbd5e1",
-            tickfont=dict(size=11, color="#cbd5e1"),
-        )
-        if eh_normalizado:
-            axis_kw.update(
-                autorange=False,
-                range=[0, 116],
-                zeroline=True,
-                zerolinecolor="rgba(255,255,255,0.35)",
-                tickvals=[0, 25, 50, 75, 100],
-                ticktext=["0", "25", "50", "75", "100"],
-                title=dict(text="Escala relativa (0–100)", font=dict(size=11, color="#94a3b8")) if not eh_horiz else dict(text="Escala 0–100", font=dict(size=11, color="#94a3b8")),
-            )
-        elif panel_log and vals_g_all and base_log is not None:
-            mn_p, mx_p = min(vals_g_all), max(vals_g_all)
-            lo_log = base_log if tipo_grafico != "Linhas" else mn_p * 0.72
-            hi_log = mx_p * (1.45 if pos_txt_bar == "outside" else 1.25)
-            tks_log = _nice_ticks_log(mn_p, mx_p)
-            axis_kw.update(
-                type="log",
-                autorange=False,
-                range=[math.log10(lo_log), math.log10(hi_log)],
-                zeroline=False,
-            )
-            if tks_log:
-                axis_kw["tickvals"] = tks_log
-                axis_kw["ticktext"] = [_fmt_tick_eixo_macro(tv, fam_g, em_brl) for tv in tks_log]
-        elif vals_g_all:
-            mn_p, mx_p = min(vals_g_all), max(vals_g_all)
-            span_p = max(mx_p - mn_p, abs(mx_p) * 0.2, 1.0)
-            pad_hi = span_p * (0.24 if pos_txt_bar == "outside" else 0.12)
-            pad_lo = span_p * (0.22 if (mn_p < 0 and pos_txt_bar == "outside") else 0.10)
-            lo_lin = 0.0 if mn_p >= 0 else (mn_p - pad_lo)
-            hi_lin = 0.0 if mx_p <= 0 else (mx_p + pad_hi)
-            if hi_lin <= lo_lin:
-                hi_lin = lo_lin + 1.0
-            tks_lin = _nice_ticks_linear(lo_lin, hi_lin, alvo_n=5)
-            axis_kw.update(
-                autorange=False,
-                range=[lo_lin, hi_lin],
-                zeroline=True,
-                zerolinecolor="rgba(255,255,255,0.4)",
-                zerolinewidth=1.2,
-                tickvals=tks_lin,
-                ticktext=[_fmt_tick_eixo_macro(tv, fam_g, em_brl) for tv in tks_lin],
-            )
+        # Configura eixo(s) do painel atual
+        y1_keys = [k for k in g if k not in y2_set] or g
+        fam_y1 = series_ind[y1_keys[0]]["fam"]
+        y1_linhas_only = all(fmt_por_k[k] != "Barra" for k in y1_keys)
+        axis_kw_y1 = _montar_axis_kw(vals_y1_all, fam_y1, y1_log, base_y1, pos_txt_bar, y1_linhas_only, eh_sec_y2=False)
 
-        if eh_horiz:
-            fig.update_xaxes(**axis_kw, row=r_pos, col=c_pos)
+        if eh_duplo and vals_y2_all:
+            y2_keys = [k for k in g if k in y2_set]
+            fam_y2 = series_ind[y2_keys[0]]["fam"]
+            y2_linhas_only = all(fmt_por_k[k] != "Barra" for k in y2_keys)
+            axis_kw_y2 = _montar_axis_kw(vals_y2_all, fam_y2, y2_log, base_y2, pos_txt_bar, y2_linhas_only, eh_sec_y2=True)
+            axis_kw_y1["title"] = dict(text=" · ".join(mapa_lbl[k] for k in y1_keys[:2]), font=dict(size=11, color="#cbd5e1"))
+            axis_kw_y2["title"] = dict(text=" · ".join(mapa_lbl[k] for k in y2_keys[:2]), font=dict(size=11, color="#93c5fd"))
+            fig.update_yaxes(**axis_kw_y1, automargin=True, row=1, col=1, secondary_y=False)
+            fig.update_yaxes(**axis_kw_y2, automargin=True, row=1, col=1, secondary_y=True)
+            fig.update_xaxes(
+                showgrid=True,
+                gridcolor="rgba(148,163,184,0.14)",
+                griddash="dot",
+                showline=True,
+                linecolor="rgba(148,163,184,0.32)",
+                color="#cbd5e1",
+                tickfont=dict(size=11, color="#e2e8f0"),
+                tickangle=-25 if len(nomes_p) > 8 else 0,
+                row=1,
+                col=1,
+            )
+        elif eh_horiz:
+            fig.update_xaxes(**axis_kw_y1, row=r_pos, col=c_pos)
             fig.update_yaxes(
                 showgrid=False,
                 showline=True,
@@ -3166,7 +3276,7 @@ def criar_fig_personalizado(
                 col=c_pos,
             )
         else:
-            fig.update_yaxes(**axis_kw, automargin=True, row=r_pos, col=c_pos)
+            fig.update_yaxes(**axis_kw_y1, automargin=True, row=r_pos, col=c_pos)
             fig.update_xaxes(
                 showgrid=True,
                 gridcolor="rgba(148,163,184,0.14)",
@@ -3196,7 +3306,11 @@ def criar_fig_personalizado(
 
     tit_inds = " · ".join(mapa_lbl[k] for k in inds[:3]) + ("..." if len(inds) > 3 else "")
     tags_tit = []
-    if eh_normalizado:
+    if eh_misto:
+        tags_tit.append("Misto")
+    if eh_duplo:
+        tags_tit.append("Eixo duplo Y1+Y2")
+    elif eh_normalizado:
         tags_tit.append("Normalizado 0–100%")
     elif eh_grade:
         tags_tit.append(f"Grade 2 colunas · {n_paineis} painéis")
@@ -3206,10 +3320,10 @@ def criar_fig_personalizado(
         tags_tit.append("Log")
     suf_tit = f"  <span style='font-size:11px;color:#94a3b8;font-weight:400;'>({', '.join(tags_tit)})</span>" if tags_tit else ""
 
-    top_m = 122 if (n_paineis > 1 and len(inds) > 3) else (106 if n_paineis > 1 else 74)
+    top_m = 122 if (n_paineis > 1 and len(inds) > 3) else (106 if n_paineis > 1 else 78)
     fig.update_layout(
         title=dict(text=f"<b>Gráfico Personalizado: {tit_inds}</b>{suf_tit}", x=0.01, y=0.988 if n_paineis > 1 else 0.97, font=dict(size=14, color="#f8fafc")),
-        margin=dict(l=145 if eh_horiz else 62, r=28, t=top_m, b=66 if not eh_horiz else 44),
+        margin=dict(l=145 if eh_horiz else 64, r=64 if eh_duplo else 28, t=top_m, b=66 if not eh_horiz else 44),
         paper_bgcolor="rgba(5,12,28,0.88)",
         plot_bgcolor="rgba(8,16,36,0.85)",
         height=alt_calc,

@@ -528,8 +528,8 @@ def _fetch_imf_indicador(codigo: str) -> dict[str, tuple[float, int]]:
         if tent == 0:
             time.sleep(0.5)
 
-    # Fallback via DBnomics IMF/WEO (sem sufixo :latest)
-    for ds_code in ("WEO", "WEO_2025_10", "WEO_2026_04"):
+    # Fallback via DBnomics IMF/WEO (formato com dois-pontos e hifen: WEO:latest)
+    for ds_code in ("WEO:latest", "WEO:2026-04", "WEO:2025-10", "WEO:2024-10", "WEO"):
         try:
             u_db = (
                 f"https://api.db.nomics.world/v22/series/IMF/{ds_code}"
@@ -539,6 +539,7 @@ def _fetch_imf_indicador(codigo: str) -> dict[str, tuple[float, int]]:
             if r_db.status_code != 200:
                 continue
             docs = ((r_db.json() or {}).get("series") or {}).get("docs") or []
+            hist_db: dict[str, dict[int, float]] = {}
             for doc in docs:
                 dims = doc.get("dimensions") or {}
                 iso3 = str(dims.get("weo-country") or str(doc.get("series_code") or "").split(".")[0]).upper()
@@ -546,18 +547,24 @@ def _fetch_imf_indicador(codigo: str) -> dict[str, tuple[float, int]]:
                     continue
                 pers = doc.get("period") or []
                 vals_d = doc.get("value") or []
-                p_map = {}
+                p_map: dict[int, float] = {}
                 for p_s, v_s in zip(pers, vals_d):
                     try:
-                        p_map[int(str(p_s)[:4])] = v_s
+                        yr_d = int(str(p_s)[:4])
+                        fv_d = _parse_num_m(v_s)
+                        if fv_d is not None:
+                            p_map[yr_d] = fv_d
                     except Exception:
                         continue
+                if p_map:
+                    hist_db[iso3] = {yr: val for yr, val in p_map.items() if 1995 <= yr <= ANO_ALVO_MACRO}
                 for yr in anos_busca:
                     if yr in p_map:
-                        fv = _parse_num_m(p_map[yr])
-                        if fv is not None:
-                            out[iso3] = (fv, yr)
-                            break
+                        out[iso3] = (p_map[yr], yr)
+                        break
+            if hist_db:
+                with _HIST_IMF_LOCK:
+                    _HIST_SERIES_IMF[codigo] = hist_db
             if out:
                 return out
         except Exception:

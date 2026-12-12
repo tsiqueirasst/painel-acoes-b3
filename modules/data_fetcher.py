@@ -115,7 +115,7 @@ class _BoundedTTLCache:
 
 
 @st.cache_resource(show_spinner=False)
-def _criar_estado_persistente(_v: int = 9) -> dict:
+def _criar_estado_persistente(_v: int = 10) -> dict:
     """Criado uma única vez por processo para sobreviver entre reruns e threads."""
     miss = object()
     limites = {
@@ -130,6 +130,11 @@ def _criar_estado_persistente(_v: int = 9) -> dict:
         "caches": {k: _BoundedTTLCache(mx, ttl, miss) for k, (mx, ttl) in limites.items()},
         "cvm_lock": threading.Lock(),
         "cvm_locks": {},
+        "fundamentus": {
+            "lock": threading.Lock(),
+            "ativos": [],
+            "setores": {},
+        },
         "setores": {
             "lock": threading.Lock(),
             "thread": None,
@@ -224,7 +229,7 @@ def _escrever_rankear_disco(tks_up: set[str], snw_up: set[str], expira_em: float
         }
         ult_nw = meta_nw.get("ultima_atualizacao")
     payload = {
-        "schema_v": 4,
+        "schema_v": 5,
         "expira_em": float(expira_em),
         "tickers": sorted(tks_up),
         "sem_news": sorted(snw_up),
@@ -273,7 +278,7 @@ def carregar_rankear_persistido() -> tuple[set[str], set[str], float]:
                     exp_salvo = float(salvo.get("expira_em") or 0.0)
                 except (TypeError, ValueError):
                     exp_salvo = 0.0
-                if salvo.get("schema_v") == 4 and exp_salvo > agora:
+                if salvo.get("schema_v") == 5 and exp_salvo > agora:
                     est["tickers"] = {str(t).strip().upper() for t in (salvo.get("tickers") or []) if str(t).strip()}
                     est["sem_news"] = {str(t).strip().upper() for t in (salvo.get("sem_news") or []) if str(t).strip()}
                     est["expira_em"] = min(exp_salvo, agora + TTL_RANKEAR_PERSIST)
@@ -344,53 +349,150 @@ def atualizar_caches_rankear_disco():
     _escrever_rankear_disco(tks_up, snw_up, expira_em)
 
 
-@st.cache_data(ttl=86400, show_spinner=False, max_entries=2)
-def carregar_setores_fundamentus() -> dict[str, str]:
-    url = "https://www.fundamentus.com.br/buscaavancada.php"
-    soup = None
+_ARQ_FUNDAMENTUS_FALLBACK = os.path.join(tempfile.gettempdir(), "painel_b3_fundamentus_v1.json")
+_FUND_HEADERS = {
+    **HEADERS,
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+    "Accept-Language": "pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7",
+    "Referer": "https://www.fundamentus.com.br/",
+    "Upgrade-Insecure-Requests": "1",
+}
+
+
+def _salvar_fundamentus_fallback(ativos: list[dict] | None = None, setores: dict[str, str] | None = None):
+    est_f = _ESTADO["fundamentus"]
+    with est_f["lock"]:
+        if ativos:
+            est_f["ativos"] = list(ativos)
+        if setores:
+            est_f["setores"] = dict(setores)
+        payload = {
+            "ts": time.time(),
+            "ativos": est_f["ativos"],
+            "setores": est_f["setores"],
+        }
+        try:
+            tmp_f = f"{_ARQ_FUNDAMENTUS_FALLBACK}.tmp"
+            with open(tmp_f, "w", encoding="utf-8") as fp:
+                json.dump(payload, fp, ensure_ascii=False)
+            os.replace(tmp_f, _ARQ_FUNDAMENTUS_FALLBACK)
+        except OSError:
+            pass
+
+
+def _ler_fundamentus_fallback() -> tuple[list[dict], dict[str, str]]:
+    est_f = _ESTADO["fundamentus"]
+    with est_f["lock"]:
+        ativos_mem = list(est_f["ativos"])
+        setores_mem = dict(est_f["setores"])
+    if ativos_mem or setores_mem:
+        return ativos_mem, setores_mem
     try:
-        with _get_http_session().get(url, headers=HEADERS, timeout=15) as resp:
-            resp.raise_for_status()
-            soup = BeautifulSoup(resp.text, "lxml")
-        select = soup.find("select", {"name": "setor"})
-        setores = {}
-        if select:
-            for opt in select.find_all("option"):
-                val = (opt.get("value") or "").strip()
-                nome = " ".join(opt.text.split())
-                if val and nome:
-                    setores[nome] = val
-        return setores
-    finally:
-        if soup is not None:
-            soup.decompose()
+        if os.path.exists(_ARQ_FUNDAMENTUS_FALLBACK):
+            with open(_ARQ_FUNDAMENTUS_FALLBACK, encoding="utf-8") as fp:
+                salvo = json.load(fp)
+            if isinstance(salvo, dict):
+                ativos_d = salvo.get("ativos") or []
+                setores_d = salvo.get("setores") or {}
+                with est_f["lock"]:
+                    if ativos_d and not est_f["ativos"]:
+                        est_f["ativos"] = list(ativos_d)
+                    if setores_d and not est_f["setores"]:
+                        est_f["setores"] = dict(setores_d)
+                return list(ativos_d), dict(setores_d)
+    except (OSError, ValueError):
+        pass
+    return [], {}
+
+
+@st.cache_data(ttl=86400, show_spinner=False, max_entries=2)
+def _carregar_setores_fundamentus_cached() -> dict[str, str]:
+    url = "https://www.fundamentus.com.br/buscaavancada.php"
+    for tent in range(3):
+        soup = None
+        sess_local = None
+        try:
+            cliente = _get_http_session() if tent == 0 else requests.Session()
+            if tent > 0:
+                sess_local = cliente
+            with cliente.get(url, headers=_FUND_HEADERS, timeout=15) as resp:
+                resp.raise_for_status()
+                soup = BeautifulSoup(resp.text, "lxml")
+            select = soup.find("select", {"name": "setor"})
+            setores = {}
+            if select:
+                for opt in select.find_all("option"):
+                    val = (opt.get("value") or "").strip()
+                    nome = " ".join(opt.text.split())
+                    if val and nome:
+                        setores[nome] = val
+            if setores:
+                _salvar_fundamentus_fallback(setores=setores)
+                return setores
+        except Exception:
+            pass
+        finally:
+            if soup is not None:
+                soup.decompose()
+            if sess_local is not None:
+                sess_local.close()
+        if tent < 2:
+            time.sleep(0.5 * (tent + 1))
+    raise RuntimeError("Lista de setores vazia do Fundamentus")
+
+
+def carregar_setores_fundamentus() -> dict[str, str]:
+    try:
+        setores = _carregar_setores_fundamentus_cached()
+        if setores:
+            return setores
+    except Exception:
+        pass
+    _, setores_fb = _ler_fundamentus_fallback()
+    return setores_fb
 
 
 def _ler_tabela_fundamentus(url: str, session: requests.Session | None = None, timeout: float = 20) -> list[dict]:
-    cliente = session or _get_http_session()
-    soup = None
-    try:
-        with cliente.get(url, headers=HEADERS, timeout=timeout) as resp:
-            resp.raise_for_status()
-            if not resp.encoding or resp.encoding.lower() in ("ascii", "utf-8"):
-                resp.encoding = "ISO-8859-1"
-            soup = BeautifulSoup(resp.text, "lxml")
-        tabela = soup.find("table", {"id": "resultado"})
-        if not tabela:
-            return []
-        cabecalho = [th.get_text(strip=True) for th in tabela.find("thead").find_all("th")]
-        registros = []
-        tbody = tabela.find("tbody")
-        if not tbody:
-            return []
-        for tr in tbody.find_all("tr"):
-            celulas = [td.get_text(strip=True) for td in tr.find_all("td")]
-            if len(celulas) == len(cabecalho):
-                registros.append(dict(zip(cabecalho, celulas)))
-        return registros
-    finally:
-        if soup is not None:
-            soup.decompose()
+    tentativas = 1 if session is not None else 3
+    for tent in range(tentativas):
+        soup = None
+        sess_local = None
+        try:
+            if session is not None:
+                cliente = session
+            elif tent == 0:
+                cliente = _get_http_session()
+            else:
+                sess_local = requests.Session()
+                cliente = sess_local
+            with cliente.get(url, headers=_FUND_HEADERS, timeout=timeout) as resp:
+                resp.raise_for_status()
+                if not resp.encoding or resp.encoding.lower() in ("ascii", "utf-8"):
+                    resp.encoding = "ISO-8859-1"
+                soup = BeautifulSoup(resp.text, "lxml")
+            tabela = soup.find("table", {"id": "resultado"})
+            if tabela:
+                cabecalho = [th.get_text(strip=True) for th in tabela.find("thead").find_all("th")]
+                registros = []
+                tbody = tabela.find("tbody")
+                if tbody:
+                    for tr in tbody.find_all("tr"):
+                        celulas = [td.get_text(strip=True) for td in tr.find_all("td")]
+                        if len(celulas) == len(cabecalho):
+                            registros.append(dict(zip(cabecalho, celulas)))
+                if registros:
+                    return registros
+        except Exception:
+            if session is not None:
+                raise
+        finally:
+            if soup is not None:
+                soup.decompose()
+            if sess_local is not None:
+                sess_local.close()
+        if tent + 1 < tentativas:
+            time.sleep(0.6 * (tent + 1))
+    return []
 
 
 def buscar_detalhes_fundamentus(ticker: str) -> dict:
@@ -467,11 +569,24 @@ def _carregar_todos_ativos_b3_cached(_v: int = 3) -> list[dict]:
         })
     if not ativos:
         raise RuntimeError("Lista de ativos vazia do Fundamentus")
+    _salvar_fundamentus_fallback(ativos=ativos)
     return ativos
 
 
 def carregar_todos_ativos_b3() -> list[dict]:
-    return _carregar_todos_ativos_b3_cached()
+    try:
+        ativos = _carregar_todos_ativos_b3_cached()
+        if ativos:
+            return ativos
+    except Exception:
+        ativos_fb, _ = _ler_fundamentus_fallback()
+        if ativos_fb:
+            return ativos_fb
+        raise
+    ativos_fb, _ = _ler_fundamentus_fallback()
+    if ativos_fb:
+        return ativos_fb
+    raise RuntimeError("Lista de ativos vazia do Fundamentus")
 
 
 def formatar_nome_empresa_completo(nome_bruto: str) -> str:

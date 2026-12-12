@@ -3050,6 +3050,37 @@ def _fetch_statusinvest_fallback(ticker: str) -> dict:
             soup.decompose()
 
 
+def _fetch_cotacao_api_i10(ticker: str) -> tuple[float | None, float | None]:
+    """Obtém cotação e variação diretamente da API JSON do Investidor10 (mesma fonte do gráfico)."""
+    try:
+        agora_b = datetime.now(BRT)
+        hoje_b = agora_b.date()
+        em_dia_util = hoje_b.weekday() < 5 and agora_b.hour >= 10
+        s_30, _ = _buscar_serie_investidor10_chart_base(ticker, "30 D", False)
+        s_1d = pd.Series(dtype=float)
+        if em_dia_util or s_30.empty:
+            s_1d, _ = _buscar_serie_investidor10_chart_base(ticker, "1 D", False)
+        dt_30 = s_30.index[-1].date() if not s_30.empty else None
+        dt_1d = s_1d.index[-1].date() if not s_1d.empty else None
+        cot_api = None
+        var_api = None
+        if not s_1d.empty and (dt_30 is None or dt_1d >= dt_30):
+            cot_api = float(s_1d.iloc[-1])
+            if not s_30.empty:
+                s_ant = s_30[s_30.index.date < dt_1d]
+                if not s_ant.empty and float(s_ant.iloc[-1]) > 0:
+                    var_api = ((cot_api / float(s_ant.iloc[-1])) - 1.0) * 100.0
+        elif not s_30.empty:
+            cot_api = float(s_30.iloc[-1])
+            if len(s_30) >= 2 and float(s_30.iloc[-2]) > 0:
+                var_api = ((cot_api / float(s_30.iloc[-2])) - 1.0) * 100.0
+        if cot_api is not None and cot_api > 0:
+            return cot_api, var_api
+    except Exception:
+        pass
+    return None, None
+
+
 def _fetch_investidor10(ticker: str) -> tuple[str, dict]:
     i10_headers = {
         **HEADERS,
@@ -3083,12 +3114,26 @@ def _fetch_investidor10(ticker: str) -> tuple[str, dict]:
             with _I10_PARSE_SEM:
                 tk_out, dados_out = _parse_investidor10_html(ticker, html_txt)
             if dados_out:
+                cot_api_i10, var_api_i10 = _fetch_cotacao_api_i10(ticker)
+                if cot_api_i10 and (not dados_out.get("cotacao_i10") or 0.5 <= (cot_api_i10 / float(dados_out["cotacao_i10"])) <= 2.0):
+                    dados_out["cotacao_i10"] = cot_api_i10
+                    if dados_out.get("var_dia_i10") is None and var_api_i10 is not None:
+                        dados_out["var_dia_i10"] = var_api_i10
+                dados_out["_cot_ts"] = time.time()
                 return tk_out, dados_out
             break
         except Exception:
             if tent == 0:
                 time.sleep(0.4)
     dados_fb = _fetch_statusinvest_fallback(ticker)
+    cot_api_i10, var_api_i10 = _fetch_cotacao_api_i10(ticker)
+    if cot_api_i10:
+        if not dados_fb.get("cotacao_i10") or 0.5 <= (cot_api_i10 / float(dados_fb["cotacao_i10"])) <= 2.0:
+            dados_fb["cotacao_i10"] = cot_api_i10
+            if dados_fb.get("var_dia_i10") is None and var_api_i10 is not None:
+                dados_fb["var_dia_i10"] = var_api_i10
+    if dados_fb:
+        dados_fb["_cot_ts"] = time.time()
     return ticker, dados_fb
 
 
@@ -3279,7 +3324,8 @@ def buscar_investidor10_lote(tickers_tuple: tuple[str, ...], _v: int = 2, on_ste
 
         def _on_item_i10(res):
             tk, dados = res
-            _CACHE_I10.set(tk, dados, ttl=None if dados else TTL_FALHA_YAHOO)
+            tem_ind_i10 = bool(dados and any(k in dados for k in ("pl_i10", "pvp_i10", "lpa_i10", "vpa_i10", "roe_i10", "dy_i10")))
+            _CACHE_I10.set(tk, dados, ttl=None if tem_ind_i10 else TTL_FALHA_YAHOO)
             out[tk] = dados
             if on_step:
                 on_step()
@@ -4930,6 +4976,7 @@ def _fetch_yf(ticker: str) -> tuple[str, dict]:
             "evento_serie_nao_ajustada": evento_serie_nao_ajustada,
             "razao_volume": float(razao_volume) if razao_volume is not None else None,
             "atr_pct": float(atr_pct) if atr_pct is not None else None,
+            "_cot_ts": time.time(),
         }
     except Exception:
         return ticker, {}
@@ -4992,14 +5039,19 @@ def _fetch_yf_leve(ticker: str) -> tuple[str, dict]:
         idx_brt = _idx_para_brt_naive(close_s.index) if not close_s.empty else pd.DatetimeIndex([])
         agora_brt = datetime.now(BRT)
         hoje_brt_d = agora_brt.date()
-        if (not cot_live_yf or not fi_pc) or (
-            not close_s.empty and idx_brt[-1].date() < hoje_brt_d and hoje_brt_d.weekday() < 5 and agora_brt.hour >= 10
-        ):
+        precisa_v8_l = (
+            not cot_live_yf
+            or not fi_pc
+            or (not close_s.empty and abs(float(cot_live_yf) - float(close_s.iloc[-1])) > 0.005)
+            or (not close_s.empty and idx_brt[-1].date() < hoje_brt_d and hoje_brt_d.weekday() < 5 and agora_brt.hour >= 10)
+        )
+        if precisa_v8_l:
             try:
                 hist_v8, _, meta_v8 = _fetch_yf_chart_v8(ticker, "5d", "1d", include_divs=False)
                 if meta_v8:
-                    if not cot_live_yf:
-                        cot_live_yf = meta_v8.get("regularMarketPrice")
+                    reg_v8 = meta_v8.get("regularMarketPrice")
+                    if reg_v8 and float(reg_v8) > 0:
+                        cot_live_yf = float(reg_v8)
                     if not fi_pc:
                         fi_pc = meta_v8.get("previousClose") or meta_v8.get("chartPreviousClose")
                 if hist_v8 is not None and not hist_v8.empty and "Close" in hist_v8.columns:
@@ -5087,6 +5139,7 @@ def _fetch_yf_leve(ticker: str) -> tuple[str, dict]:
             "dpa_med_6a": float(dpa_med_6a) if dpa_med_6a is not None else None,
             "anos_hist": anos_hist,
             "anos_divs_consec": anos_divs_consec,
+            "_cot_ts": time.time(),
         }
     except Exception:
         return ticker, {}
@@ -5130,6 +5183,72 @@ def buscar_yahoo_leve_lote(tickers_tuple: tuple[str, ...], on_step=None) -> dict
 
         _executar_lote_cancelavel(faltantes, _worker_yf_leve, max_workers=6, on_item=_on_item_yf_leve)
     return resultados
+
+
+def _refrescar_cotacoes_cache_lote(
+    tickers: tuple[str, ...],
+    dados_yf_d: dict,
+    dados_i10_d: dict,
+    ttl_fresh: float = 300.0,
+):
+    """Atualiza apenas cotação/variação em entradas de cache antigas (>5 min) sem invalidar indicadores do ranking."""
+    if not tickers:
+        return
+    agora = time.time()
+    alvos_i10 = [
+        tk for tk in dict.fromkeys(tickers)
+        if dados_i10_d.get(tk) and (agora - float(dados_i10_d[tk].get("_cot_ts") or 0.0)) > ttl_fresh
+    ]
+    alvos_yf = [
+        tk for tk in dict.fromkeys(tickers)
+        if dados_yf_d.get(tk) and (agora - float(dados_yf_d[tk].get("_cot_ts") or 0.0)) > ttl_fresh
+    ]
+
+    if alvos_i10:
+        def _upd_i10(tk_i: str):
+            cot_api, var_api = _fetch_cotacao_api_i10(tk_i)
+            return tk_i, cot_api, var_api
+
+        with ThreadPoolExecutor(max_workers=6) as ex_ri:
+            for tk_i, cot_api, var_api in ex_ri.map(_upd_i10, alvos_i10):
+                novo_i = dict(dados_i10_d[tk_i])
+                if cot_api and (not novo_i.get("cotacao_i10") or 0.5 <= (cot_api / float(novo_i["cotacao_i10"])) <= 2.0):
+                    novo_i["cotacao_i10"] = cot_api
+                    if var_api is not None:
+                        novo_i["var_dia_i10"] = var_api
+                novo_i["_cot_ts"] = agora
+                tem_ind_i10 = any(k in novo_i for k in ("pl_i10", "pvp_i10", "lpa_i10", "vpa_i10", "roe_i10", "dy_i10"))
+                _CACHE_I10.set(tk_i, novo_i, ttl=None if tem_ind_i10 else TTL_FALHA_YAHOO)
+                dados_i10_d[tk_i] = novo_i
+
+    if alvos_yf:
+        def _upd_yf(tk_y: str):
+            try:
+                hist_v8, _, meta_v8 = _fetch_yf_chart_v8(tk_y, "5d", "1d", include_divs=False)
+                reg_v8 = (meta_v8 or {}).get("regularMarketPrice")
+                pc_v8 = (meta_v8 or {}).get("previousClose") or (meta_v8 or {}).get("chartPreviousClose")
+                cot_v8 = float(reg_v8) if (reg_v8 and float(reg_v8) > 0) else None
+                if not cot_v8 and hist_v8 is not None and not hist_v8.empty and "Close" in hist_v8.columns:
+                    c_v8 = hist_v8["Close"].dropna()
+                    if not c_v8.empty:
+                        cot_v8 = float(c_v8.iloc[-1])
+                var_v8 = None
+                if cot_v8 and pc_v8 and float(pc_v8) > 0:
+                    var_v8 = ((cot_v8 / float(pc_v8)) - 1.0) * 100.0
+                return tk_y, cot_v8, var_v8
+            except Exception:
+                return tk_y, None, None
+
+        with ThreadPoolExecutor(max_workers=6) as ex_ry:
+            for tk_y, cot_v8, var_v8 in ex_ry.map(_upd_yf, alvos_yf):
+                novo_y = dict(dados_yf_d[tk_y])
+                if cot_v8 and (not novo_y.get("cotacao_yf") or 0.5 <= (cot_v8 / float(novo_y["cotacao_yf"])) <= 2.0):
+                    novo_y["cotacao_yf"] = cot_v8
+                    if var_v8 is not None:
+                        novo_y["var_dia_pct"] = var_v8
+                novo_y["_cot_ts"] = agora
+                _CACHE_YF.set(tk_y, novo_y)
+                dados_yf_d[tk_y] = novo_y
 
 
 
@@ -16731,8 +16850,22 @@ with st.sidebar:
             pass
         tks_atu_filt = list(st.session_state.get("_tab1_exibir_tickers") or [])
         if tks_atu_filt:
+            _tks_cart_upd = [
+                str(l.get("ticker") or "").strip().upper()
+                for l in (st.session_state.get("lancamentos") or [])
+                if not _eh_renda_fixa(l.get("tipo_ativo", "")) and l.get("ticker")
+            ]
+            _tks_atu_extra = [
+                *_tks_cart_upd,
+                *(st.session_state.get("favoritos") or []),
+                *(st.session_state.get("comp_selecionados") or []),
+                *([st.session_state.get("raiox_ativo_sel")] if st.session_state.get("raiox_ativo_sel") else []),
+                *([st.session_state.get("cart_raiox_ativo_sel")] if st.session_state.get("cart_raiox_ativo_sel") else []),
+                *([st.query_params.get("ativo", "").strip().upper()] if st.query_params.get("ativo", "").strip() else []),
+            ]
+            _tks_atu_limpar = list(dict.fromkeys([*tks_atu_filt, *(t for t in _tks_atu_extra if t)]))
             for c_mem in (_CACHE_YF, _CACHE_YF_LEVE, _CACHE_I10, _CACHE_FUND_DET, _CACHE_DIVS_AT, _CACHE_DIVS_CART):
-                c_mem.delete_keys(tks_atu_filt)
+                c_mem.delete_keys(_tks_atu_limpar)
             for c_p in (_CACHE_OHLCV, _CACHE_I10_CHART, _CACHE_SELIC):
                 c_p.clear()
         else:
@@ -16999,12 +17132,14 @@ dados_yf = _ler_cache_lote(_CACHE_YF, tks_cache_ler)
 dados_i10 = _ler_cache_lote(_CACHE_I10, tks_cache_ler)
 dados_news = _ler_sentimento_noticias_cache_lote(tuple(tks_cache_ler))
 
-for tk_rx_dir in (raiox_tk_ativo, ativo_url):
-    if tk_rx_dir:
-        if tk_rx_dir not in dados_yf:
-            dados_yf.update(buscar_yahoo_lote((tk_rx_dir,)))
-        if tk_rx_dir not in dados_i10:
-            dados_i10.update(buscar_investidor10_lote((tk_rx_dir,)))
+_tks_rx_dir = tuple(tk_r for tk_r in dict.fromkeys((raiox_tk_ativo, ativo_url)) if tk_r)
+for tk_rx_dir in _tks_rx_dir:
+    if tk_rx_dir not in dados_yf:
+        dados_yf.update(buscar_yahoo_lote((tk_rx_dir,)))
+    if tk_rx_dir not in dados_i10:
+        dados_i10.update(buscar_investidor10_lote((tk_rx_dir,)))
+if _tks_rx_dir:
+    _refrescar_cotacoes_cache_lote(_tks_rx_dir, dados_yf, dados_i10)
 
 ibov_ret_30d_global = buscar_ret_ibov_30d() if dados_yf else None
 dados_yf_leve: dict[str, dict] = _ler_cache_lote(_CACHE_YF_LEVE, tks_cache_ler)
@@ -24988,14 +25123,10 @@ with tab3:
                     and not _bg_job_c.done
                     and not _bg_job_c.cancelled
                 )
-                _bg_tks_c = (
-                    set(getattr(_bg_job_c, "tks_yf", ()))
-                    | set(getattr(_bg_job_c, "tks_i10", ()))
-                    | set(getattr(_bg_job_c, "tks_leve", ()))
-                    if _bg_ativo_c
-                    else set()
-                )
-                faltantes_c = tuple(t for t in tickers_cart_b3 if t not in dados_yf and t not in _bg_tks_c)
+                _bg_yf_c = set(getattr(_bg_job_c, "tks_yf", ())) if _bg_ativo_c else set()
+                _bg_i10_c = set(getattr(_bg_job_c, "tks_i10", ())) if _bg_ativo_c else set()
+                _bg_nw_c = set(getattr(_bg_job_c, "tks_news", ())) if _bg_ativo_c else set()
+                faltantes_c = tuple(t for t in tickers_cart_b3 if t not in dados_yf and t not in _bg_yf_c)
                 if faltantes_c:
                     dados_yf.update(buscar_yahoo_lote(faltantes_c))
                 faltantes_cn = tuple(t for t in tickers_cart_b3 if t not in dados_news)
@@ -25004,13 +25135,14 @@ with tab3:
                 _sem_nw_cart = st.session_state.get("rankear_sem_news_tickers", set())
                 faltantes_cn_rk = tuple(
                     t for t in tickers_cart_b3
-                    if t in rankear_tickers and t not in _sem_nw_cart and _CACHE_NEWS.get(t) is _CACHE_MISS and t not in _bg_tks_c
+                    if t in rankear_tickers and t not in _sem_nw_cart and _CACHE_NEWS.get(t) is _CACHE_MISS and t not in _bg_nw_c
                 )
                 if faltantes_cn_rk:
                     dados_news.update(buscar_sentimento_noticias_lote(faltantes_cn_rk))
-                faltantes_ci = tuple(t for t in tickers_cart_b3 if t not in dados_i10 and t not in _bg_tks_c)
+                faltantes_ci = tuple(t for t in tickers_cart_b3 if t not in dados_i10 and t not in _bg_i10_c)
                 if faltantes_ci:
                     dados_i10.update(buscar_investidor10_lote(faltantes_ci))
+                _refrescar_cotacoes_cache_lote(tickers_cart_b3, dados_yf, dados_i10)
                 hist_cart = buscar_divs_e_precos_carteira(tickers_cart)
                 mapa_setores_full = carregar_mapa_todos_setores()
             else:

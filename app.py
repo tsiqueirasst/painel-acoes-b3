@@ -5981,9 +5981,40 @@ def _fetch_fawaz_brl_com_var() -> dict[str, dict]:
     return out
 
 
+def _fetch_awesomeapi_fx_lote(codigos: tuple[str, ...]) -> dict[str, dict]:
+    """Lê cotações comerciais MOEDA/BRL com variação diária em lote via AwesomeAPI."""
+    out: dict[str, dict] = {}
+    limpos = [str(c or "").strip().upper() for c in codigos if str(c or "").strip()]
+    if not limpos:
+        return out
+    try:
+        pares = ",".join(f"{c}-BRL" for c in limpos)
+        with _get_http_session().get(f"https://economia.awesomeapi.com.br/json/last/{pares}", headers=HEADERS, timeout=6) as resp:
+            if resp.status_code != 200:
+                return out
+            js = resp.json()
+        if not isinstance(js, dict):
+            return out
+        for c in limpos:
+            d = js.get(f"{c}BRL")
+            if not isinstance(d, dict):
+                continue
+            try:
+                v = float(d.get("bid") or 0.0)
+                pct_raw = d.get("pctChange")
+                pct = float(pct_raw) if pct_raw not in (None, "") else None
+                if v > 0.0:
+                    out[c] = {"valor": v, "var_pct": pct}
+            except (TypeError, ValueError):
+                continue
+    except Exception:
+        pass
+    return out
+
+
 def _fetch_yahoo_fx_fallback(codigo: str) -> dict | None:
     cod = str(codigo or "").strip().upper()
-    syms = ["BRL=X", "USDBRL=X"] if cod == "USD" else [f"{cod}BRL=X"]
+    syms = ["USDBRL=X", "BRL=X"] if cod == "USD" else [f"{cod}BRL=X"]
     for sym in syms:
         try:
             tk = yf.Ticker(sym)
@@ -6046,12 +6077,28 @@ def _fetch_yahoo_fx_fallback(codigo: str) -> dict | None:
 
 
 @st.cache_data(ttl=60, show_spinner=False, max_entries=24)
-def buscar_cotacao_fx_painel(codigo: str, _v: int = 4) -> dict | None:
-    """Cotação MOEDA/BRL com variação do dia (%). Prioriza Google Finance (Morningstar) com Yahoo 24/5, AwesomeAPI e DolarApi como reservas."""
+def buscar_cotacao_fx_painel(codigo: str, _v: int = 5) -> dict | None:
+    """Cotação MOEDA/BRL com variação do dia (%). Prioriza Google Finance (Morningstar), AwesomeAPI e DolarApi antes do Yahoo."""
     cod = str(codigo or "").strip().upper()
     out = _fetch_google_finance_fx(cod)
     if out is not None and out.get("valor") and out.get("var_pct") is not None:
         return out
+
+    if out is None or out.get("var_pct") is None:
+        aw = _fetch_awesomeapi_fx_lote((cod,)).get(cod)
+        if aw:
+            if out is None:
+                out = dict(aw)
+            elif out.get("var_pct") is None and aw.get("var_pct") is not None:
+                out["var_pct"] = aw["var_pct"]
+
+    if out is None or out.get("var_pct") is None:
+        da = _fetch_dolarapi_fx_lote().get(cod)
+        if da:
+            if out is None:
+                out = dict(da)
+            elif out.get("var_pct") is None and da.get("var_pct") is not None:
+                out["var_pct"] = da["var_pct"]
 
     if out is None or out.get("var_pct") is None:
         yf_fb = _fetch_yahoo_fx_fallback(cod)
@@ -6060,29 +6107,6 @@ def buscar_cotacao_fx_painel(codigo: str, _v: int = 4) -> dict | None:
                 out = yf_fb
             elif out.get("var_pct") is None and yf_fb.get("var_pct") is not None:
                 out["var_pct"] = yf_fb["var_pct"]
-
-    if out is None or out.get("var_pct") is None:
-        try:
-            with _get_http_session().get(f"https://economia.awesomeapi.com.br/json/last/{cod}-BRL", headers=HEADERS, timeout=6) as resp:
-                if resp.status_code == 200:
-                    d = resp.json().get(f"{cod}BRL")
-                    if isinstance(d, dict):
-                        v = float(d.get("bid") or 0.0)
-                        pct = float(d.get("pctChange") or 0.0)
-                        if out is None and v > 0.0:
-                            out = {"valor": v, "var_pct": pct}
-                        elif out is not None and out.get("var_pct") is None:
-                            out["var_pct"] = pct
-        except Exception:
-            pass
-
-    if out is None or out.get("var_pct") is None:
-        da = _fetch_dolarapi_fx_lote().get(cod)
-        if da:
-            if out is None:
-                out = da
-            elif out.get("var_pct") is None and da.get("var_pct") is not None:
-                out["var_pct"] = da["var_pct"]
 
     if out is None or out.get("var_pct") is None:
         er_v = _fetch_open_er_brl().get(cod)
@@ -6106,7 +6130,7 @@ def _fetch_historico_fx_lote(codigos: tuple[str, ...]) -> tuple[dict[str, list[l
     def _hist_yf_one(cod_h: str):
         pts_1y: list[list] = []
         pts_5d: list[list] = []
-        syms = ["BRL=X", "USDBRL=X"] if cod_h == "USD" else [f"{cod_h}BRL=X"]
+        syms = ["USDBRL=X", "BRL=X"] if cod_h == "USD" else [f"{cod_h}BRL=X"]
         for sym in syms:
             try:
                 tk = yf.Ticker(sym)
@@ -6203,8 +6227,8 @@ def _fetch_historico_fx_lote(codigos: tuple[str, ...]) -> tuple[dict[str, list[l
 
 
 @st.cache_data(ttl=60, show_spinner=False, max_entries=4)
-def buscar_cotacoes_fx_lote(codigos: tuple, _v: int = 5) -> dict:
-    """Cotações MOEDA/BRL, variação do dia e série histórica sincronizadas com o Google Finance (Morningstar)."""
+def buscar_cotacoes_fx_lote(codigos: tuple, _v: int = 6) -> dict:
+    """Cotações MOEDA/BRL, variação do dia e série histórica (Google Finance / AwesomeAPI / DolarApi, com Yahoo como reserva)."""
     out: dict = {c: None for c in codigos}
     if not codigos:
         return out
@@ -6215,13 +6239,32 @@ def buscar_cotacoes_fx_lote(codigos: tuple, _v: int = 5) -> dict:
         gf_map = {c: f.result() for c, f in fut_gfs.items()}
         hist_1y_map, hist_5d_map = fut_hist.result()
 
-    falt_yf: list[str] = []
+    falt_br: list[str] = []
     for c in codigos:
         item = gf_map.get(c)
         out[c] = item
         if item is None or not item.get("valor") or item.get("var_pct") is None:
-            falt_yf.append(c)
+            falt_br.append(c)
 
+    if falt_br:
+        with ThreadPoolExecutor(max_workers=2) as ex_br:
+            fut_aw = ex_br.submit(_fetch_awesomeapi_fx_lote, tuple(falt_br))
+            fut_da = ex_br.submit(_fetch_dolarapi_fx_lote)
+            awesome_map = fut_aw.result()
+            dolarapi_map = fut_da.result()
+
+        for c_b in falt_br:
+            cur = out.get(c_b)
+            for fonte_d in (awesome_map.get(c_b), dolarapi_map.get(c_b)):
+                if not fonte_d or not fonte_d.get("valor"):
+                    continue
+                if cur is None or not cur.get("valor"):
+                    cur = dict(fonte_d)
+                    out[c_b] = cur
+                elif cur.get("var_pct") is None and fonte_d.get("var_pct") is not None:
+                    cur["var_pct"] = fonte_d["var_pct"]
+
+    falt_yf = [c for c in codigos if out.get(c) is None or not out[c].get("valor") or out[c].get("var_pct") is None]
     if falt_yf:
         with ThreadPoolExecutor(max_workers=min(4, len(falt_yf))) as ex_yf:
             for c_y, d_yf in zip(falt_yf, ex_yf.map(_fetch_yahoo_fx_fallback, falt_yf)):
@@ -6234,50 +6277,24 @@ def buscar_cotacoes_fx_lote(codigos: tuple, _v: int = 5) -> dict:
 
     falt_fb = [c for c in codigos if out.get(c) is None or not out[c].get("valor") or out[c].get("var_pct") is None]
     if falt_fb:
-        with ThreadPoolExecutor(max_workers=3) as ex_fb:
-            fut_da = ex_fb.submit(_fetch_dolarapi_fx_lote)
+        with ThreadPoolExecutor(max_workers=2) as ex_fb:
             fut_er = ex_fb.submit(_fetch_open_er_brl)
             fut_fw = ex_fb.submit(_fetch_fawaz_brl_com_var)
-            dolarapi_map = fut_da.result()
             open_er_map = fut_er.result()
             fawaz_map = fut_fw.result()
 
-        def _fb_rest(cod_f: str):
+        for cod_f in falt_fb:
             res = out.get(cod_f)
-            if res is None or res.get("var_pct") is None:
-                try:
-                    with _get_http_session().get(f"https://economia.awesomeapi.com.br/json/last/{cod_f}-BRL", headers=HEADERS, timeout=5) as resp:
-                        if resp.status_code == 200:
-                            d = resp.json().get(f"{cod_f}BRL")
-                            if isinstance(d, dict):
-                                v = float(d.get("bid") or 0.0)
-                                pct = float(d.get("pctChange") or 0.0)
-                                if res is None and v > 0.0:
-                                    res = {"valor": v, "var_pct": pct}
-                                elif res is not None and res.get("var_pct") is None:
-                                    res["var_pct"] = pct
-                except Exception:
-                    pass
-            da = dolarapi_map.get(cod_f)
             er_v = open_er_map.get(cod_f)
             fw = fawaz_map.get(cod_f)
             if res is None or not res.get("valor"):
-                if da and da.get("valor"):
-                    res = dict(da)
-                elif er_v:
+                if er_v:
                     res = {"valor": float(er_v), "var_pct": fw.get("var_pct") if fw else None}
                 elif fw and fw.get("valor"):
                     res = dict(fw)
-            if res is not None and res.get("var_pct") is None:
-                if da and da.get("var_pct") is not None:
-                    res["var_pct"] = da["var_pct"]
-                elif fw and fw.get("var_pct") is not None:
-                    res["var_pct"] = fw["var_pct"]
-            return cod_f, res
-
-        with ThreadPoolExecutor(max_workers=min(4, len(falt_fb))) as ex_fr:
-            for c_f, d_fb in ex_fr.map(_fb_rest, falt_fb):
-                out[c_f] = d_fb
+            if res is not None and res.get("var_pct") is None and fw and fw.get("var_pct") is not None:
+                res["var_pct"] = fw["var_pct"]
+            out[cod_f] = res
 
     agora_brt = datetime.now(BRT)
     hoje_brt = agora_brt.date()
@@ -6300,7 +6317,7 @@ def buscar_cotacoes_fx_lote(codigos: tuple, _v: int = 5) -> dict:
                 hist_c[-1][1] = val_rnd
             else:
                 hist_c.append([dt_live_iso, val_rnd])
-            if hist_5d_c and hist_5d_c[-1][0] >= dt_live_hm:
+            if hist_5d_c and (hist_5d_c[-1][0] >= dt_live_hm or hist_5d_c[-1][0][:13] == dt_live_hm[:13]):
                 hist_5d_c[-1][1] = val_rnd
             else:
                 hist_5d_c.append([dt_live_hm, val_rnd])
@@ -13823,7 +13840,7 @@ def partes_faixa_macro_carteira(
     # --- Moeda (escolha)
     nome_m, simb_m, casas_m = _MOEDAS_PAINEL.get(moeda_sel, (moeda_sel, "$", 4))
     svg_m = f"<text x='12' y='17' text-anchor='middle' font-size='14' font-weight='700' fill='#d4d4d4' stroke='none'>{html.escape(simb_m)}</text>"
-    fx_cab = _cab(svg_m, "Moeda hoje", f"Cotação {moeda_sel}/BRL ({nome_m}) — Google Finance / Yahoo Finance — e variação frente ao fechamento anterior.")
+    fx_cab = _cab(svg_m, "Moeda hoje", f"Cotação {moeda_sel}/BRL ({nome_m}) — Google Finance / AwesomeAPI / Yahoo Finance — e variação frente ao fechamento anterior.")
     d = macro.get("fx_sel")
     if not d:
         fx_corpo = _corpo("<div class='pc-mbig'>—</div><div class='pc-msub'>Cotação indisponível</div>")
@@ -14191,17 +14208,38 @@ def html_card_secao_carteira(
                 f"{rotulo} {fmt_num(rv, 2)}% {st_}</span>"
             )
 
+        sub_vb_p = sub_db_p = sub_vl_p = sub_dl_p = tag_sp = ""
+        if bl.get("valor_bruto_prov") is not None and bl.get("valor_liq_prov") is not None:
+            dt_bp, cd_bp = _dif_txt_bl(bl["valor_bruto_prov"])
+            dt_lp, cd_lp = _dif_txt_bl(bl["valor_liq_prov"])
+            tag_sp = " <span class='cart-sec-prov-tag'>s/ prov.</span>"
+            sub_vb_p = (
+                "<span class='cart-sec-stat-sub' title='Valor bruto somando proventos brutos recebidos'>"
+                f"<span class='cart-sec-prov-tag'>c/ prov.</span> <strong>R$ {fmt_num(bl['valor_bruto_prov'])}</strong></span>"
+            )
+            sub_db_p = (
+                "<span class='cart-sec-stat-sub' title='Diferença bruta sobre o investido somando proventos brutos recebidos'>"
+                f"<span class='cart-sec-prov-tag'>c/ prov.</span> <strong style='color:{cd_bp};'>{dt_bp}</strong></span>"
+            )
+            sub_vl_p = (
+                "<span class='cart-sec-stat-sub' title='Valor líquido somando proventos líquidos recebidos'>"
+                f"<span class='cart-sec-prov-tag'>c/ prov.</span> <strong>R$ {fmt_num(bl['valor_liq_prov'])}</strong></span>"
+            )
+            sub_dl_p = (
+                "<span class='cart-sec-stat-sub' title='Diferença líquida sobre o investido somando proventos líquidos recebidos'>"
+                f"<span class='cart-sec-prov-tag'>c/ prov.</span> <strong style='color:{cd_lp};'>{dt_lp}</strong></span>"
+            )
         bloco_valor_dif = (
             "<div class='cart-sec-stat-l'><span class='cart-sec-stat-lbl'>Valor bruto</span>"
-            f"<span class='cart-sec-stat-val'>R$ {fmt_num(bl['valor_bruto'])}</span></div>"
+            f"<span class='cart-sec-stat-val'>R$ {fmt_num(bl['valor_bruto'])}{tag_sp}</span>{sub_vb_p}</div>"
             "<div class='cart-sec-stat-l' title='Diferença bruta entre o valor atual (sem desconto de IR/IOF) e o valor investido (em R$ e %)'>"
             "<span class='cart-sec-stat-lbl'>Diferença bruta ⓘ</span>"
-            f"<span class='cart-sec-stat-val' style='color:{cd_b};'>{dt_b}</span></div>"
+            f"<span class='cart-sec-stat-val' style='color:{cd_b};'>{dt_b}{tag_sp}</span>{sub_db_p}</div>"
             "<div class='cart-sec-stat-l'><span class='cart-sec-stat-lbl'>Valor líquido</span>"
-            f"<span class='cart-sec-stat-val'>R$ {fmt_num(bl['valor_liq'])}</span></div>"
+            f"<span class='cart-sec-stat-val'>R$ {fmt_num(bl['valor_liq'])}{tag_sp}</span>{sub_vl_p}</div>"
             "<div class='cart-sec-stat-l' title='Diferença líquida entre o valor atual (já descontando IR/IOF estimado) e o valor investido (em R$ e %)'>"
             "<span class='cart-sec-stat-lbl'>Diferença líquida ⓘ</span>"
-            f"<span class='cart-sec-stat-val' style='color:{cd_l};'>{dt_l}</span></div>"
+            f"<span class='cart-sec-stat-val' style='color:{cd_l};'>{dt_l}{tag_sp}</span>{sub_dl_p}</div>"
         )
         bloco_rent = (
             "<div class='cart-sec-stat' title='Rentabilidade ponderada pelo tempo, incluindo proventos (bruta / líquida de impostos estimados)'>"
@@ -25885,6 +25923,8 @@ with tab3:
                 ".cart-sec-stat{display:flex;flex-direction:column;align-items:flex-end;gap:2px;min-width:64px;}"
                 ".cart-sec-stat-lbl{font-size:11px;color:rgba(203,213,225,0.68);line-height:1.15;white-space:nowrap;}"
                 ".cart-sec-stat-val{font-size:14.5px;font-weight:700;color:#f8fafc;line-height:1.2;white-space:nowrap;}"
+                ".cart-sec-stat-sub{font-size:11.5px;color:#cbd5e1;line-height:1.22;white-space:nowrap;padding-left:7px;border-left:2px solid rgba(148,163,184,0.28);margin-top:2px;}"
+                ".cart-sec-prov-tag{font-size:10px;font-weight:600;color:rgba(148,163,184,0.82);}"
                 ".cart-sec-pill{display:inline-flex;align-items:center;gap:4px;padding:2px 10px;border-radius:999px;font-size:13px;font-weight:700;line-height:1.3;white-space:nowrap;}"
                 ".cart-sec-chev{width:30px;height:30px;border-radius:50%;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.14);color:#cbd5e1;display:inline-flex;align-items:center;justify-content:center;font-size:14px;transition:transform 0.18s ease,background 0.15s ease;flex-shrink:0;}"
                 "details.cart-sec-card:not([open]) .cart-sec-chev{transform:rotate(180deg);}"
@@ -26128,9 +26168,15 @@ with tab3:
                 sal_s = sum(x["saldo"] for x in itens)
                 sal_b = sum(x["saldo_bruto"] for x in itens)
                 sal_l = sum(x["saldo_liq"] for x in itens)
+                div_b = sum(float(x.get("div_bruto") or 0.0) for x in itens)
+                div_l = sum(float(x.get("div_liq") or 0.0) for x in itens)
                 tks_s = [x["ticker"] for x in itens]
                 rent_b = _rent_twr_tickers(tks_s, False) if itens else 0.0
                 rent_l = _rent_twr_tickers(tks_s, True) if itens else 0.0
+                bl_res = {"valor_bruto": sal_b, "valor_liq": sal_l, "rent_bruto": rent_b, "rent_liq": rent_l}
+                if div_b > 0.004 or div_l > 0.004 or any(x.get("classe") == "Ações" for x in itens):
+                    bl_res["valor_bruto_prov"] = sal_b + div_b
+                    bl_res["valor_liq_prov"] = sal_l + div_l
                 return {
                     "n": len(itens),
                     "inv": inv_s,
@@ -26138,7 +26184,7 @@ with tab3:
                     "var": ((sal_s / inv_s) - 1) * 100 if inv_s > 0 else 0.0,
                     "rent": rent_l if descontar_ir_cart else rent_b,
                     "pct": (sal_s / total_atual * 100) if total_atual > 0 else 0.0,
-                    "bl": {"valor_bruto": sal_b, "valor_liq": sal_l, "rent_bruto": rent_b, "rent_liq": rent_l},
+                    "bl": bl_res,
                 }
 
             def _aviso_vazio(msg_html: str) -> str:

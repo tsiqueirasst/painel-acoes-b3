@@ -4494,6 +4494,112 @@ def _prev_close_ajustado_provento(prev_ref: float | None, hist_df, close_s) -> f
     return prev_ref
 
 
+def _fetch_google_finance_acao(ticker: str) -> tuple[float | None, float | None]:
+    """Lê cotação oficial da B3 e variação diária diretamente do Google Finance (com fallback na API do Investidor10)."""
+    tk_up = str(ticker or "").strip().upper()
+    if not tk_up:
+        return None, None
+    soup = None
+    html_gf = ""
+    tentativas_gf = (
+        (
+            f"https://www.google.com/finance/quote/{tk_up}:BVMF?hl=en",
+            {
+                **HEADERS,
+                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+                "Accept-Language": "en-US,en;q=0.9,pt-BR;q=0.8,pt;q=0.7",
+                "Cache-Control": "no-cache",
+                "Pragma": "no-cache",
+                "Upgrade-Insecure-Requests": "1",
+                "Cookie": "CONSENT=YES+cb.20210328-17-p0.en+FX+299; SOCS=CAISHAgBEhJnd3NfMjAyMzA4MTAtMF9SQzIaAmVuIAEaBgiAo_CmBg",
+            },
+        ),
+        (
+            f"https://www.google.com/finance/quote/{tk_up}:BVMF?hl=pt",
+            {
+                **HEADERS,
+                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+                "Accept-Language": "pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7",
+                "Cache-Control": "no-cache",
+                "Pragma": "no-cache",
+                "Upgrade-Insecure-Requests": "1",
+            },
+        ),
+    )
+    try:
+        for url_gf, hdrs_gf in tentativas_gf:
+            try:
+                with requests.Session() as sess_gf:
+                    with sess_gf.get(url_gf, headers=hdrs_gf, timeout=6) as resp:
+                        if resp.status_code != 200 or "consent.google" in str(resp.url or "").lower():
+                            continue
+                        cand_html = resp.text or ""
+                if "before you continue" in cand_html[:8000].lower():
+                    continue
+                if cand_html:
+                    html_gf = cand_html
+                    break
+            except Exception:
+                continue
+        if html_gf:
+            soup = BeautifulSoup(html_gf, "lxml")
+            main_el = soup.select_one("main") or soup
+            last_price = None
+            prev_close = None
+            el_px = (
+                soup.find(attrs={"data-source": tk_up, "data-last-price": True})
+                or soup.find(attrs={"data-last-price": True})
+            )
+            if el_px:
+                try:
+                    lp = float(el_px["data-last-price"])
+                    if lp > 0.0:
+                        last_price = lp
+                except (TypeError, ValueError):
+                    pass
+                if el_px.get("data-previous-close"):
+                    try:
+                        pc_v = float(el_px["data-previous-close"])
+                        if pc_v > 0.0:
+                            prev_close = pc_v
+                    except (TypeError, ValueError):
+                        pass
+            if last_price is None:
+                el_main_px = main_el.select_one("div.YMlKec.fxKbKc") or soup.select_one("div.YMlKec.fxKbKc")
+                if el_main_px:
+                    lp_txt = _parse_gf_num_fx(el_main_px.get_text(" ", strip=True))
+                    if lp_txt and lp_txt > 0.0:
+                        last_price = lp_txt
+            if prev_close is None:
+                for row_gf in main_el.select("div.gyFHrc"):
+                    lbl_el = row_gf.select_one("div.mfs7Fc")
+                    val_el = row_gf.select_one("div.P6K39c")
+                    if lbl_el and val_el:
+                        tn = _norm_txt(lbl_el.get_text(" ", strip=True))
+                        if any(k in tn for k in ("previous close", "prev close", "fechamento anterior", "fech. ant")):
+                            pc_txt = _parse_gf_num_fx(val_el.get_text(" ", strip=True))
+                            if pc_txt and pc_txt > 0.0:
+                                prev_close = pc_txt
+                            break
+            var_gf = None
+            if last_price and prev_close and prev_close > 0.0:
+                var_gf = ((last_price / prev_close) - 1.0) * 100.0
+            if last_price and last_price > 0.0:
+                return float(last_price), (float(var_gf) if var_gf is not None else None)
+    except Exception:
+        pass
+    finally:
+        if soup is not None:
+            soup.decompose()
+    try:
+        cot_i10_fb, var_i10_fb = _fetch_cotacao_api_i10(tk_up)
+        if cot_i10_fb and cot_i10_fb > 0.0:
+            return float(cot_i10_fb), (float(var_i10_fb) if var_i10_fb is not None else None)
+    except Exception:
+        pass
+    return None, None
+
+
 def _fetch_yf(ticker: str) -> tuple[str, dict]:
     try:
         tk = yf.Ticker(f"{ticker}.SA")
@@ -4511,9 +4617,10 @@ def _fetch_yf(ticker: str) -> tuple[str, dict]:
                         time.sleep(0.4)
             return h_out
 
-        # O histórico (1 ano) não depende do .info: baixa os dois ao mesmo tempo.
-        _ex_hist = ThreadPoolExecutor(max_workers=1)
+        # Histórico (1 ano) e Google Finance correm em paralelo com o .info.
+        _ex_hist = ThreadPoolExecutor(max_workers=2)
         _fut_hist = _ex_hist.submit(_baixar_hist_1y)
+        _fut_gf = _ex_hist.submit(_fetch_google_finance_acao, ticker)
         _ex_hist.shutdown(wait=False)
         for tent_i in range(2):
             try:
@@ -5050,9 +5157,17 @@ def _fetch_yf(ticker: str) -> tuple[str, dict]:
         else:
             dpa_proj = None
 
+        cot_gf, var_gf = (None, None)
+        try:
+            cot_gf, var_gf = _fut_gf.result()
+        except Exception:
+            pass
+
         return ticker, {
             "nome": nome,
             "cotacao_yf": float(cot_yf) if cot_yf else None,
+            "cotacao_gf": float(cot_gf) if cot_gf else None,
+            "var_dia_gf": float(var_gf) if var_gf is not None else None,
             "var_dia_pct": float(var_dia_pct) if var_dia_pct is not None else None,
             "ret_5d_pct": float(ret_5d_pct) if ret_5d_pct is not None else None,
             "ret_30d_pct": float(ret_30d_pct) if ret_30d_pct is not None else None,
@@ -5127,10 +5242,22 @@ def buscar_yahoo_lote(tickers_tuple: tuple[str, ...], _v: int = 2, on_step=None)
 
 def _fetch_yf_leve(ticker: str) -> tuple[str, dict]:
     try:
+        _ex_gf_l = ThreadPoolExecutor(max_workers=1)
+        _fut_gf_l = _ex_gf_l.submit(_fetch_google_finance_acao, ticker)
+        _ex_gf_l.shutdown(wait=False)
         tk = yf.Ticker(f"{ticker}.SA")
         ano_ini = datetime.now(BRT).year - 5
         hist = tk.history(start=f"{ano_ini}-01-01", interval="1d", actions=True, auto_adjust=False)
         if hist is None or hist.empty or "Close" not in hist.columns:
+            cot_gf_l, var_gf_l = _fut_gf_l.result()
+            if cot_gf_l:
+                return ticker, {
+                    "cotacao_gf": float(cot_gf_l),
+                    "var_dia_gf": float(var_gf_l) if var_gf_l is not None else None,
+                    "cotacao_yf": float(cot_gf_l),
+                    "var_dia_pct": float(var_gf_l) if var_gf_l is not None else None,
+                    "_cot_ts": time.time(),
+                }
             return ticker, {}
 
         cot_live_yf = None
@@ -5239,9 +5366,16 @@ def _fetch_yf_leve(ticker: str) -> tuple[str, dict]:
                     anos_divs_consec += 1
                     yr_chk -= 1
 
+        cot_gf_l, var_gf_l = (None, None)
+        try:
+            cot_gf_l, var_gf_l = _fut_gf_l.result()
+        except Exception:
+            pass
         del hist, tk
         return ticker, {
             "cotacao_yf": cot_yf,
+            "cotacao_gf": float(cot_gf_l) if cot_gf_l else None,
+            "var_dia_gf": float(var_gf_l) if var_gf_l is not None else None,
             "var_dia_pct": float(var_dia_pct) if var_dia_pct is not None else None,
             "dpa_12m_yf": float(dpa_12m) if dpa_12m is not None else None,
             "dpa_med_6a": float(dpa_med_6a) if dpa_med_6a is not None else None,
@@ -5298,8 +5432,9 @@ def _refrescar_cotacoes_cache_lote(
     dados_yf_d: dict,
     dados_i10_d: dict,
     ttl_fresh: float = 300.0,
+    dados_yf_leve_d: dict | None = None,
 ):
-    """Atualiza apenas cotação/variação em entradas de cache antigas (>5 min) sem invalidar indicadores do ranking."""
+    """Atualiza apenas cotação/variação em entradas antigas (>5 min) ou sem cotação oficial Google Finance/I10."""
     if not tickers:
         return
     agora = time.time()
@@ -5307,10 +5442,14 @@ def _refrescar_cotacoes_cache_lote(
         tk for tk in dict.fromkeys(tickers)
         if dados_i10_d.get(tk) and (agora - float(dados_i10_d[tk].get("_cot_ts") or 0.0)) > ttl_fresh
     ]
-    alvos_yf = [
-        tk for tk in dict.fromkeys(tickers)
-        if dados_yf_d.get(tk) and (agora - float(dados_yf_d[tk].get("_cot_ts") or 0.0)) > ttl_fresh
-    ]
+    alvos_gf_set: list[str] = []
+    for tk in dict.fromkeys(tickers):
+        d_full = dados_yf_d.get(tk)
+        d_leve = dados_yf_leve_d.get(tk) if dados_yf_leve_d is not None else None
+        if d_full and ((agora - float(d_full.get("_cot_ts") or 0.0)) > ttl_fresh or not d_full.get("cotacao_gf")):
+            alvos_gf_set.append(tk)
+        elif d_leve and ((agora - float(d_leve.get("_cot_ts") or 0.0)) > ttl_fresh or not d_leve.get("cotacao_gf")):
+            alvos_gf_set.append(tk)
 
     if alvos_i10:
         def _upd_i10(tk_i: str):
@@ -5329,34 +5468,56 @@ def _refrescar_cotacoes_cache_lote(
                 _CACHE_I10.set(tk_i, novo_i, ttl=None if tem_ind_i10 else TTL_FALHA_YAHOO)
                 dados_i10_d[tk_i] = novo_i
 
-    if alvos_yf:
-        def _upd_yf(tk_y: str):
-            try:
-                hist_v8, _, meta_v8 = _fetch_yf_chart_v8(tk_y, "5d", "1d", include_divs=False)
-                reg_v8 = (meta_v8 or {}).get("regularMarketPrice")
-                pc_v8 = (meta_v8 or {}).get("previousClose") or (meta_v8 or {}).get("chartPreviousClose")
-                cot_v8 = float(reg_v8) if (reg_v8 and float(reg_v8) > 0) else None
-                if not cot_v8 and hist_v8 is not None and not hist_v8.empty and "Close" in hist_v8.columns:
-                    c_v8 = hist_v8["Close"].dropna()
-                    if not c_v8.empty:
-                        cot_v8 = float(c_v8.iloc[-1])
-                var_v8 = None
-                if cot_v8 and pc_v8 and float(pc_v8) > 0:
-                    var_v8 = ((cot_v8 / float(pc_v8)) - 1.0) * 100.0
-                return tk_y, cot_v8, var_v8
-            except Exception:
-                return tk_y, None, None
+    if alvos_gf_set:
+        def _upd_yf_gf(tk_y: str):
+            cot_gf, var_gf = _fetch_google_finance_acao(tk_y)
+            cot_v8 = None
+            var_v8 = None
+            d_ref = dados_yf_d.get(tk_y) or (dados_yf_leve_d.get(tk_y) if dados_yf_leve_d is not None else None) or {}
+            if (agora - float(d_ref.get("_cot_ts") or 0.0)) > ttl_fresh or not cot_gf:
+                try:
+                    hist_v8, _, meta_v8 = _fetch_yf_chart_v8(tk_y, "5d", "1d", include_divs=False)
+                    reg_v8 = (meta_v8 or {}).get("regularMarketPrice")
+                    pc_v8 = (meta_v8 or {}).get("previousClose") or (meta_v8 or {}).get("chartPreviousClose")
+                    cot_v8 = float(reg_v8) if (reg_v8 and float(reg_v8) > 0) else None
+                    if not cot_v8 and hist_v8 is not None and not hist_v8.empty and "Close" in hist_v8.columns:
+                        c_v8 = hist_v8["Close"].dropna()
+                        if not c_v8.empty:
+                            cot_v8 = float(c_v8.iloc[-1])
+                    if cot_v8 and pc_v8 and float(pc_v8) > 0:
+                        var_v8 = ((cot_v8 / float(pc_v8)) - 1.0) * 100.0
+                except Exception:
+                    pass
+            return tk_y, cot_gf, var_gf, cot_v8, var_v8
 
         with ThreadPoolExecutor(max_workers=6) as ex_ry:
-            for tk_y, cot_v8, var_v8 in ex_ry.map(_upd_yf, alvos_yf):
-                novo_y = dict(dados_yf_d[tk_y])
-                if cot_v8 and (not novo_y.get("cotacao_yf") or 0.5 <= (cot_v8 / float(novo_y["cotacao_yf"])) <= 2.0):
-                    novo_y["cotacao_yf"] = cot_v8
-                    if var_v8 is not None:
-                        novo_y["var_dia_pct"] = var_v8
-                novo_y["_cot_ts"] = agora
-                _CACHE_YF.set(tk_y, novo_y)
-                dados_yf_d[tk_y] = novo_y
+            for tk_y, cot_gf, var_gf, cot_v8, var_v8 in ex_ry.map(_upd_yf_gf, alvos_gf_set):
+                if tk_y in dados_yf_d and dados_yf_d[tk_y]:
+                    novo_y = dict(dados_yf_d[tk_y])
+                    if cot_gf:
+                        novo_y["cotacao_gf"] = float(cot_gf)
+                        if var_gf is not None:
+                            novo_y["var_dia_gf"] = float(var_gf)
+                    if cot_v8 and (not novo_y.get("cotacao_yf") or 0.5 <= (cot_v8 / float(novo_y["cotacao_yf"])) <= 2.0):
+                        novo_y["cotacao_yf"] = cot_v8
+                        if var_v8 is not None:
+                            novo_y["var_dia_pct"] = var_v8
+                    novo_y["_cot_ts"] = agora
+                    _CACHE_YF.set(tk_y, novo_y)
+                    dados_yf_d[tk_y] = novo_y
+                if dados_yf_leve_d is not None and tk_y in dados_yf_leve_d and dados_yf_leve_d[tk_y]:
+                    novo_l = dict(dados_yf_leve_d[tk_y])
+                    if cot_gf:
+                        novo_l["cotacao_gf"] = float(cot_gf)
+                        if var_gf is not None:
+                            novo_l["var_dia_gf"] = float(var_gf)
+                    if cot_v8 and (not novo_l.get("cotacao_yf") or 0.5 <= (cot_v8 / float(novo_l["cotacao_yf"])) <= 2.0):
+                        novo_l["cotacao_yf"] = cot_v8
+                        if var_v8 is not None:
+                            novo_l["var_dia_pct"] = var_v8
+                    novo_l["_cot_ts"] = agora
+                    _CACHE_YF_LEVE.set(tk_y, novo_l)
+                    dados_yf_leve_d[tk_y] = novo_l
 
 
 
@@ -16669,6 +16830,16 @@ except Exception as exc:
     st.error(f"Erro ao conectar com o Fundamentus: {exc}")
     st.stop()
 
+_TOP_10_PREF_B3 = ("PETR4", "VALE3", "ITUB4", "BBDC4", "BBAS3", "WEGE3", "ABEV3", "B3SA3", "ITSA4", "RENT3")
+_tks_b3_set = {a["ticker"] for a in todos_ativos}
+_top10_lista = [t for t in _TOP_10_PREF_B3 if t in _tks_b3_set]
+if len(_top10_lista) < 10:
+    _top10_liq = sorted((a for a in todos_ativos if a["ticker"] not in _top10_lista), key=lambda x: float(x.get("liq_2m") or 0.0), reverse=True)
+    _top10_lista.extend(a["ticker"] for a in _top10_liq[: 10 - len(_top10_lista)])
+top10_set = set(_top10_lista)
+posicoes_carteira = consolidar_carteira_por_ativo(st.session_state["lancamentos"]) if usuario_atual else {}
+_cart_tem_ativos_b3 = any(t in _tks_b3_set for t in posicoes_carteira)
+
 slot_topo_abas = st.container()
 st.markdown(
     "<style>"
@@ -16843,7 +17014,7 @@ with st.sidebar:
             )
             if st.button("🚪 Sair da Conta", use_container_width=True):
                 metodo = st.session_state.get("metodo_auth")
-                for k in ("usuario_email", "metodo_auth", "nuvem_carregada_para"):
+                for k in ("usuario_email", "metodo_auth", "nuvem_carregada_para", "sb_filtro_listas", "_sb_auto_lista_origem"):
                     st.session_state.pop(k, None)
                 for k_cdb in [k for k in st.session_state.keys() if k.startswith("cdb_cmp_")]:
                     st.session_state.pop(k_cdb, None)
@@ -16873,9 +17044,10 @@ with st.sidebar:
         )
 
         opcoes_listas = [
+            "💼 Apenas Minha Carteira",
+            "🔥 Top 10 Principais da B3",
             "🌟 BESST (Bancos, Energia, Saneamento, Seguros e Telecom)",
             "⭐ Apenas Meus Favoritos",
-            "💼 Apenas Minha Carteira",
         ]
         opcoes_setores_exibir = sorted(
             [SETOR_ALIAS.get(s, s) for s in setores_dict.keys()],
@@ -16894,9 +17066,26 @@ with st.sidebar:
         default_setores = [
             SETOR_ALIAS.get(x, x) for x in setores_url if SETOR_ALIAS.get(x, x) in opcoes_setores_exibir
         ]
+        busca_url_ini = str(st.query_params.get("busca", "") or "").strip()
 
         if "sb_filtro_listas" not in st.session_state:
-            st.session_state["sb_filtro_listas"] = default_listas
+            if default_listas or default_setores or busca_url_ini:
+                st.session_state["sb_filtro_listas"] = default_listas
+                st.session_state["_sb_auto_lista_origem"] = "url"
+            elif _cart_tem_ativos_b3:
+                st.session_state["sb_filtro_listas"] = ["💼 Apenas Minha Carteira"]
+                st.session_state["_sb_auto_lista_origem"] = "cart"
+            else:
+                st.session_state["sb_filtro_listas"] = ["🔥 Top 10 Principais da B3"]
+                st.session_state["_sb_auto_lista_origem"] = "top10"
+        elif (
+            st.session_state.get("_sb_auto_lista_origem") == "top10"
+            and _cart_tem_ativos_b3
+            and st.session_state.get("sb_filtro_listas") == ["🔥 Top 10 Principais da B3"]
+        ):
+            st.session_state["sb_filtro_listas"] = ["💼 Apenas Minha Carteira"]
+            st.session_state["_sb_auto_lista_origem"] = "cart"
+
         if "sb_filtro_setores" not in st.session_state:
             st.session_state["sb_filtro_setores"] = default_setores
 
@@ -17184,8 +17373,6 @@ if busca_tickers.strip():
 elif "busca" in st.query_params:
     del st.query_params["busca"]
 
-posicoes_carteira = consolidar_carteira_por_ativo(st.session_state["lancamentos"]) if usuario_atual else {}
-
 mapa_setores_ativos: dict[str, str] = {}
 try:
     mapa_setores_ativos.update(carregar_mapa_todos_setores())
@@ -17196,6 +17383,8 @@ completar_setores_por_empresa(mapa_setores_ativos, [a["ticker"] for a in todos_a
 
 ativos_filtrados = todos_ativos
 
+if "🔥 Top 10 Principais da B3" in filtro_listas and top10_set:
+    ativos_filtrados = [a for a in ativos_filtrados if a["ticker"] in top10_set]
 if "⭐ Apenas Meus Favoritos" in filtro_listas:
     fav_set = set(st.session_state["favoritos"])
     ativos_filtrados = [a for a in ativos_filtrados if a["ticker"] in fav_set]
@@ -17206,7 +17395,7 @@ if busca_tickers.strip():
     lista_busca = {x.strip().upper().replace(".SA", "") for x in busca_tickers.split(",") if x.strip()}
     ativos_filtrados = [a for a in ativos_filtrados if a["ticker"] in lista_busca]
 
-if liq_min > 0:
+if liq_min > 0 and "💼 Apenas Minha Carteira" not in filtro_listas and "🔥 Top 10 Principais da B3" not in filtro_listas and not busca_tickers.strip():
     ativos_filtrados = [a for a in ativos_filtrados if a["liq_2m"] >= liq_min]
 
 setores_alvo: set[str] = set()
@@ -17321,11 +17510,14 @@ for tk_rx_dir in _tks_rx_dir:
         dados_yf.update(buscar_yahoo_lote((tk_rx_dir,)))
     if tk_rx_dir not in dados_i10:
         dados_i10.update(buscar_investidor10_lote((tk_rx_dir,)))
-if _tks_rx_dir:
-    _refrescar_cotacoes_cache_lote(_tks_rx_dir, dados_yf, dados_i10)
-
 ibov_ret_30d_global = buscar_ret_ibov_30d() if dados_yf else None
 dados_yf_leve: dict[str, dict] = _ler_cache_lote(_CACHE_YF_LEVE, tks_cache_ler)
+
+_tks_refrescar_ini = list(dict.fromkeys(
+    list(_tks_rx_dir) + [tk_c for tk_c in tks_cache_ler[:25] if tk_c in dados_yf or tk_c in dados_yf_leve]
+))
+if _tks_refrescar_ini:
+    _refrescar_cotacoes_cache_lote(tuple(_tks_refrescar_ini), dados_yf, dados_i10, dados_yf_leve_d=dados_yf_leve)
 
 nomes_cvm_mapa = carregar_nomes_cvm_tickers()
 tks_meta_alvo = [tk_m for tk_m in tks_cache_ler if tk_m in dados_yf or tk_m in dados_yf_leve or tk_m in (raiox_tk_ativo, ativo_url)]
@@ -29671,34 +29863,32 @@ with tab4:
             return dados_novo
 
         if not st.session_state.get("mg_ativado"):
-            _cache_mg_auto = obter_macro_global_cache()
-            if _cache_mg_auto is not None:
-                ov_mg_auto = ler_macro_ia_persistido()
-                if ov_mg_auto and ov_mg_auto.get("registros") and not st.session_state.get("_mg_ov_aplicado"):
-                    _cache_mg_auto, _ = aplicar_overrides_macro_ia(_cache_mg_auto, ov_mg_auto)
-                st.session_state["_mg_ov_aplicado"] = True
-                st.session_state["mg_dados"] = _cache_mg_auto
-                st.session_state["mg_ativado"] = True
-            else:
-                _ov_intro = ler_macro_ia_persistido()
-                _n_ov_intro = len((_ov_intro or {}).get("registros") or {})
-                _av_ov_intro = (
-                    f"<div style='font-size:12px;color:#4ade80;margin:0 0 10px 0;'>💾 Dados salvos pela IA para <b>{_n_ov_intro}</b> países detectados — serão restaurados automaticamente ao carregar.</div>"
-                    if _n_ov_intro > 0
-                    else ""
+            _cache_mg_disp = obter_macro_global_cache() is not None
+            _ov_intro = ler_macro_ia_persistido()
+            _n_ov_intro = len((_ov_intro or {}).get("registros") or {})
+            _av_cache_intro = (
+                "<div style='font-size:12px;color:#38bdf8;margin:0 0 6px 0;'>⚡ Cache local pronto — ativação instantânea sem baixar tudo novamente.</div>"
+                if _cache_mg_disp
+                else ""
+            )
+            _av_ov_intro = (
+                f"<div style='font-size:12px;color:#4ade80;margin:0 0 10px 0;'>💾 Dados salvos pela IA para <b>{_n_ov_intro}</b> países detectados — serão restaurados automaticamente ao ativar.</div>"
+                if _n_ov_intro > 0
+                else ""
+            )
+            with st.container(key="mg_intro_card"):
+                st.markdown(
+                    f"<div style='font-size:22px;font-weight:800;color:#f8fafc;'>🌍 Panorama Macro, Fiscal &amp; Soberano Global ({ANO_ALVO_MACRO})</div>"
+                    "<div style='font-size:13px;color:#94a3b8;margin:4px 0 8px 0;'>Desativado por padrão para manter o site rápido. Ative abaixo quando quiser consultar ou editar o Macro Global (você pode desativar novamente a qualquer momento).</div>"
+                    + _av_cache_intro
+                    + _av_ov_intro,
+                    unsafe_allow_html=True,
                 )
-                with st.container(key="mg_intro_card"):
-                    st.markdown(
-                        f"<div style='font-size:22px;font-weight:800;color:#f8fafc;'>🌍 Panorama Macro, Fiscal &amp; Soberano Global ({ANO_ALVO_MACRO})</div>"
-                        "<div style='font-size:13px;color:#94a3b8;margin:4px 0 8px 0;'>Para não sobrecarregar o painel ao abrir o site, o carregamento global fica desativado até você clicar abaixo.</div>"
-                        + _av_ov_intro,
-                        unsafe_allow_html=True,
-                    )
-                    if st.button("🚀 Ativar e Carregar Macro Global", type="primary", key="mg_btn_ativar"):
-                        st.session_state["mg_dados"] = _rodar_carga_com_card(False)
-                        st.session_state["mg_ativado"] = True
-                        st.rerun(scope="fragment")
-                return
+                if st.button("🚀 Ativar e Carregar Macro Global", type="primary", key="mg_btn_ativar"):
+                    st.session_state["mg_dados"] = _rodar_carga_com_card(False)
+                    st.session_state["mg_ativado"] = True
+                    st.rerun(scope="fragment")
+            return
 
         if st.session_state.pop("mg_forcar_refresh", False):
             limpar_cache_macro_global()
@@ -29752,11 +29942,22 @@ with tab4:
             _sync_visao_mg()
 
         with st.container(key="mg_hero_card"):
-            st.markdown(
-                f"<div style='font-size:22px;font-weight:800;color:#f8fafc;letter-spacing:-0.2px;'>🌍 Panorama Macro, Fiscal &amp; Soberano Global ({ANO_ALVO_MACRO})</div>"
-                "<div style='font-size:12.5px;color:#94a3b8;margin-bottom:6px;'>Todos os países do mundo em 25 indicadores — passe o mouse nos cabeçalhos e valores para ver explicação, cálculo e fonte.</div>",
-                unsafe_allow_html=True,
-            )
+            c_mg_tit, c_mg_ref, c_mg_des = st.columns([3.2, 0.9, 1.0], vertical_alignment="center")
+            with c_mg_tit:
+                st.markdown(
+                    f"<div style='font-size:22px;font-weight:800;color:#f8fafc;letter-spacing:-0.2px;'>🌍 Panorama Macro, Fiscal &amp; Soberano Global ({ANO_ALVO_MACRO})</div>"
+                    "<div style='font-size:12.5px;color:#94a3b8;margin-bottom:6px;'>Todos os países do mundo em 25 indicadores — passe o mouse nos cabeçalhos e valores para ver explicação, cálculo e fonte.</div>",
+                    unsafe_allow_html=True,
+                )
+            with c_mg_ref:
+                if st.button("🔄 Atualizar", key="mg_btn_refresh_top", use_container_width=True, help="Recarregar dados oficiais do FMI, Banco Mundial, BCs e CDS"):
+                    st.session_state["mg_forcar_refresh"] = True
+                    st.rerun(scope="fragment")
+            with c_mg_des:
+                if st.button("⏸️ Desativar", key="mg_btn_desativar", use_container_width=True, help="Desativa a renderização do Macro Global para deixar o restante do site mais rápido"):
+                    st.session_state["mg_ativado"] = False
+                    st.session_state.pop("mg_dados", None)
+                    st.rerun(scope="fragment")
 
             st.markdown(
                 "<div class='mg-pills-row'>"

@@ -408,7 +408,7 @@ def _executar_lote_cancelavel_bg(
                         res = None
                     if res is not None and not cancel_ev.is_set():
                         on_item(res)
-            elif (time.monotonic() - ultimo_prog) >= 20.0:
+            elif (time.monotonic() - ultimo_prog) >= 10.0:
                 break
     finally:
         ex.shutdown(wait=False, cancel_futures=True)
@@ -540,7 +540,7 @@ class _BackgroundLoader:
                     _CACHE_YF_LEVE.set(tk_r, dados_r, ttl=None if dados_r else TTL_FALHA_YAHOO)
                     self._avancar(1.0, "Cotações")
 
-                _executar_lote_cancelavel_bg(self.falt_leve, _w_leve, 8, _on_leve, self.cancel_ev)
+                _executar_lote_cancelavel_bg(self.falt_leve, _w_leve, 5, _on_leve, self.cancel_ev)
 
             def _run_yf():
                 if not self.falt_yf or self.cancel_ev.is_set():
@@ -782,14 +782,14 @@ def _frag_progresso_bg():
         return
     if st.session_state.get("bg_estado") != "running":
         return
+    _ph_bg = st.empty()
     snap = job_f.snapshot()
     if snap["done"]:
+        _ph_bg.empty()
         if st.session_state.get("_bg_applied_job_id") != job_f.job_id:
             st.session_state["_bg_applied_job_id"] = job_f.job_id
             st.rerun(scope="app")
         return
-
-    _ph_bg = st.empty()
     with _ph_bg.container(key="bg_prog_card"):
         # Estilo via classe da key (st-key-*), que independe da versão do Streamlit.
         # O host+CSS fica num markdown próprio: o container dele é ocultado, então o card não pode estar junto.
@@ -3210,41 +3210,36 @@ def _fetch_google_finance_acao(ticker: str) -> tuple[float | None, float | None]
             **HEADERS,
             "Accept-Language": "pt-BR,pt;q=0.9,en-US;q=0.8",
         }
-        with sess.get(url_gf, headers=hdrs_gf, timeout=(2.5, 4.0)) as resp:
-            if resp.status_code != 200 or "consent.google" in str(resp.url or "").lower():
-                _GF_ACAO_CACHE.set(tk, (None, None), ttl=15.0)
-                return None, None
-            html_gf = resp.text or ""
+        html_gf = ""
+        for tent_gf in range(2):
+            try:
+                with sess.get(url_gf, headers=hdrs_gf, timeout=(2.0, 3.5)) as resp:
+                    if resp.status_code == 200 and "consent.google" not in str(resp.url or "").lower() and resp.text:
+                        html_gf = resp.text
+                        break
+            except Exception:
+                pass
+            if tent_gf == 0:
+                time.sleep(0.25)
         if not html_gf:
             _GF_ACAO_CACHE.set(tk, (None, None), ttl=15.0)
             return None, None
-        m_af = re.search(
-            rf'\["{re.escape(tk)}"\s*,\s*"BVMF"\].{{0,320}}?\[(\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)',
-            html_gf,
-        )
-        if m_af:
-            try:
-                lp_af = float(m_af.group(1))
-                chg_af = float(m_af.group(2))
-                pct_af = float(m_af.group(3))
-                if 0.01 <= lp_af <= 50000.0 and abs(chg_af) < lp_af * 0.5:
-                    out = (lp_af, pct_af)
-                    _GF_ACAO_CACHE.set(tk, out, ttl=60.0)
-                    return out
-            except (TypeError, ValueError):
-                pass
         soup = BeautifulSoup(html_gf, "lxml")
         main_el = soup.select_one("main") or soup
         last_price = None
         prev_close = None
+        el_hero = main_el.select_one("div.YMlKec.fxKbKc")
+        if el_hero:
+            last_price = _parse_gf_en_num(el_hero.get_text(" ", strip=True))
         el_meta = soup.find(attrs={"data-source": tk, "data-last-price": True}) or main_el.find(attrs={"data-last-price": True})
         if el_meta:
-            try:
-                lp_m = float(el_meta["data-last-price"])
-                if lp_m > 0.0:
-                    last_price = lp_m
-            except (TypeError, ValueError):
-                pass
+            if last_price is None:
+                try:
+                    lp_m = float(el_meta["data-last-price"])
+                    if lp_m > 0.0:
+                        last_price = lp_m
+                except (TypeError, ValueError):
+                    pass
             if el_meta.get("data-previous-close"):
                 try:
                     pc_m = float(el_meta["data-previous-close"])
@@ -3253,9 +3248,20 @@ def _fetch_google_finance_acao(ticker: str) -> tuple[float | None, float | None]
                 except (TypeError, ValueError):
                     pass
         if last_price is None:
-            el_hero = main_el.select_one("div.YMlKec.fxKbKc")
-            if el_hero:
-                last_price = _parse_gf_en_num(el_hero.get_text(" ", strip=True))
+            m_af = re.search(
+                rf'\["{re.escape(tk)}"\s*,\s*"BVMF"\].{{0,360}}?\[(\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)',
+                html_gf,
+            )
+            if m_af:
+                try:
+                    lp_af = float(m_af.group(1))
+                    chg_af = float(m_af.group(2))
+                    if 0.01 <= lp_af <= 50000.0 and abs(chg_af) < lp_af * 0.5:
+                        last_price = lp_af
+                        if prev_close is None and (lp_af - chg_af) > 0:
+                            prev_close = lp_af - chg_af
+                except (TypeError, ValueError):
+                    pass
         if prev_close is None:
             for row_gf in main_el.select("div.gyFHrc"):
                 lbl_el = row_gf.select_one("div.mfs7Fc")
@@ -3348,11 +3354,9 @@ def _fetch_investidor10(ticker: str) -> tuple[str, dict]:
                         dados_out["cotacao_i10"] = gf_px_i
                         if dados_out.get("var_dia_i10") is None and gf_var_i is not None:
                             dados_out["var_dia_i10"] = gf_var_i
-                if (not dados_out.get("cotacao_i10")) or (dados_out.get("var_dia_i10") is None):
-                    cot_api_i10, var_api_i10 = _fetch_cotacao_api_i10(ticker)
-                    if not dados_out.get("cotacao_i10") and cot_api_i10:
-                        dados_out["cotacao_i10"] = cot_api_i10
-                    if dados_out.get("var_dia_i10") is None and var_api_i10 is not None:
+                if dados_out.get("var_dia_i10") is None:
+                    _, var_api_i10 = _fetch_cotacao_api_i10(ticker)
+                    if var_api_i10 is not None:
                         dados_out["var_dia_i10"] = var_api_i10
                 dados_out["_cot_ts"] = time.time()
                 return tk_out, dados_out
@@ -3367,11 +3371,9 @@ def _fetch_investidor10(ticker: str) -> tuple[str, dict]:
             dados_fb["cotacao_i10"] = gf_px
             if dados_fb.get("var_dia_i10") is None and gf_var is not None:
                 dados_fb["var_dia_i10"] = gf_var
-    if not dados_fb.get("cotacao_i10") or dados_fb.get("var_dia_i10") is None:
-        cot_api_i10, var_api_i10 = _fetch_cotacao_api_i10(ticker)
-        if not dados_fb.get("cotacao_i10") and cot_api_i10:
-            dados_fb["cotacao_i10"] = cot_api_i10
-        if dados_fb.get("var_dia_i10") is None and var_api_i10 is not None:
+    if dados_fb.get("var_dia_i10") is None:
+        _, var_api_i10 = _fetch_cotacao_api_i10(ticker)
+        if var_api_i10 is not None:
             dados_fb["var_dia_i10"] = var_api_i10
     if dados_fb:
         dados_fb["_cot_ts"] = time.time()
@@ -5284,24 +5286,14 @@ def _fetch_yf_leve(ticker: str) -> tuple[str, dict]:
 
         cot_live_yf = gf_px_l if (gf_px_l and gf_px_l > 0) else None
         fi_pc = None
-        if not cot_live_yf:
-            try:
-                fi = tk.fast_info
-                if fi:
-                    cot_live_yf = fi.get("lastPrice") or fi.get("regularMarketPrice")
-                    fi_pc = fi.get("previousClose") or fi.get("regularMarketPreviousClose")
-            except Exception:
-                pass
-
         close_s = hist["Close"].dropna()
         idx_brt = _idx_para_brt_naive(close_s.index) if not close_s.empty else pd.DatetimeIndex([])
         agora_brt = datetime.now(BRT)
         hoje_brt_d = agora_brt.date()
         precisa_v8_l = (not gf_px_l) and (
             not cot_live_yf
-            or not fi_pc
-            or (not close_s.empty and abs(float(cot_live_yf) - float(close_s.iloc[-1])) > 0.005)
-            or (not close_s.empty and idx_brt[-1].date() < hoje_brt_d and hoje_brt_d.weekday() < 5 and agora_brt.hour >= 10)
+            or close_s.empty
+            or (idx_brt[-1].date() < hoje_brt_d and hoje_brt_d.weekday() < 5 and agora_brt.hour >= 10)
         )
         if precisa_v8_l:
             try:
@@ -10339,7 +10331,13 @@ def render_grafico_e_tabela_ativo(
         if i10_cache_rx is _CACHE_MISS:
             i10_cache_rx = buscar_investidor10_lote((ticker,)).get(ticker, {})
         cot_i10_rx = (i10_cache_rx if i10_cache_rx is not _CACHE_MISS and isinstance(i10_cache_rx, dict) else {}).get("cotacao_i10") or ((base_ativo or {}).get("cotacao_i10"))
-        cot_ref_live = float(cot_i10_rx) if (cot_i10_rx and float(cot_i10_rx) > 0) else (float(base_ativo.get("cotacao") or 0.0) if base_ativo else None)
+        cot_base_rx = float(base_ativo.get("cotacao") or 0.0) if base_ativo else 0.0
+        cot_gf_rx, _ = _fetch_google_finance_acao(ticker)
+        cot_ref_live = (
+            float(cot_gf_rx)
+            if (cot_gf_rx and float(cot_gf_rx) > 0)
+            else (cot_base_rx if cot_base_rx > 0 else (float(cot_i10_rx) if (cot_i10_rx and float(cot_i10_rx) > 0) else None))
+        )
         chart_box = st.container(border=True)
         with chart_box:
             st.markdown("<span class='cot-chart-box-host' style='display:none;'></span>", unsafe_allow_html=True)
@@ -18601,14 +18599,16 @@ def render_tabela_e_raiox(
     visivel = st.session_state.get(rx_vis_key, False)
     ativo_escolhido = st.session_state.get(rx_sel_key, opcoes_rx[0])
     if visivel and ativo_escolhido and scope == "tab1":
-        _precisa_rerun_rx = False
-        if _CACHE_I10.get(ativo_escolhido) is _CACHE_MISS:
-            buscar_investidor10_lote((ativo_escolhido,))
-            _precisa_rerun_rx = True
-        if _CACHE_YF.get(ativo_escolhido) is _CACHE_MISS:
-            buscar_yahoo_lote((ativo_escolhido,))
-            _precisa_rerun_rx = True
-        if _precisa_rerun_rx:
+        _miss_i10_rx = _CACHE_I10.get(ativo_escolhido) is _CACHE_MISS
+        _miss_yf_rx = _CACHE_YF.get(ativo_escolhido) is _CACHE_MISS
+        if _miss_i10_rx or _miss_yf_rx:
+            with ThreadPoolExecutor(max_workers=2) as ex_rx:
+                f_rxi = ex_rx.submit(buscar_investidor10_lote, (ativo_escolhido,)) if _miss_i10_rx else None
+                f_rxy = ex_rx.submit(buscar_yahoo_lote, (ativo_escolhido,)) if _miss_yf_rx else None
+                if f_rxi is not None:
+                    f_rxi.result()
+                if f_rxy is not None:
+                    f_rxy.result()
             st.rerun(scope="app")
 
     fav_set = set(st.session_state["favoritos"])

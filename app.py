@@ -193,6 +193,7 @@ from modules.macro_global import (
     carregar_macro_global,
     _HIST_SERIES_IMF,
     buscar_historico_pais_online,
+    obter_meta_historico_pais,
     obter_serie_historica_pais,
     criar_fig_dispersao_juros_primario,
     criar_fig_historico_primario_juros,
@@ -30332,19 +30333,33 @@ with tab4:
                             )
                         _iso_sel_h = _paises_hist_map[_nome_p_hist]
                         with _cg2_2:
-                            if st.button("🌐 Buscar Dados FMI", key="mg_btn_fetch_hist_online", use_container_width=True, help="Consulta a API aberta do FMI/Banco Mundial para puxar a série histórica completa de 1995 até hoje para este país."):
+                            if st.button("🌐 Buscar Histórico Online", key="mg_btn_fetch_hist_online", use_container_width=True, help="Consulta em paralelo FMI WEO, DBnomics, Banco Mundial e BIS para puxar séries fiscais e de juros de 1995 até hoje."):
                                 _res_hist_on = buscar_historico_pais_online(_iso_sel_h)
+                                _meta_h = obter_meta_historico_pais(_iso_sel_h)
                                 if _res_hist_on:
-                                    st.success(f"Série histórica de **{_nome_p_hist}** atualizada ({len(_res_hist_on)} anos encontrados)!")
+                                    _fontes_ok = [f for f in (_meta_h.get("prim_fonte"), _meta_h.get("jur_fonte")) if f]
+                                    _msg_ok = f"Série histórica de {_nome_p_hist} atualizada ({len(_res_hist_on)} anos)" + (f" · {' | '.join(_fontes_ok)}" if _fontes_ok else "")
+                                    st.session_state["_mg_hist_feedback"] = ("ok", _iso_sel_h, _msg_ok)
                                 else:
-                                    st.info(f"O FMI não possui série histórica pública adicional para {_nome_p_hist}.")
+                                    st.session_state["_mg_hist_feedback"] = ("info", _iso_sel_h, f"Nenhuma série pública histórica adicional encontrada para {_nome_p_hist} no FMI, Banco Mundial ou BIS.")
                                 st.rerun(scope="fragment")
-                            if not any(v is not None for v in obter_serie_historica_pais(_iso_sel_h)[1]):
-                                st.warning("⚠️ Sem dados históricos locais para este país. Clique em **Buscar Dados FMI** ao lado.")
+                            _fb_h = st.session_state.get("_mg_hist_feedback")
+                            if _fb_h and _fb_h[1] == _iso_sel_h:
+                                if _fb_h[0] == "ok":
+                                    st.success(_fb_h[2])
+                                else:
+                                    st.info(_fb_h[2])
+                            _, _chk_p_h, _chk_j_h = obter_serie_historica_pais(_iso_sel_h)
+                            if not any(v is not None for v in _chk_p_h) and not any(v is not None for v in _chk_j_h):
+                                st.warning("⚠️ Sem dados históricos locais para este país. Clique em **Buscar Histórico Online** acima.")
                         with _cg2_3:
-                            st.caption("Evolução anual desde 1995: barras = Primário (% PIB) | linha azul = Juros do BC.")
+                            _meta_h_exib = obter_meta_historico_pais(_iso_sel_h)
+                            if _meta_h_exib.get("prim_fonte") or _meta_h_exib.get("jur_fonte"):
+                                st.caption(f"Fontes ativas: **{_meta_h_exib.get('prim_fonte') or '—'}** · **{_meta_h_exib.get('jur_fonte') or '—'}**")
+                            else:
+                                st.caption("Evolução anual desde 1995: barras = Fiscal (% PIB) | linha azul = Juros (FMI / Banco Mundial / BIS).")
                         _fig_hist_pj = criar_fig_historico_primario_juros(_iso_sel_h, _nome_p_hist)
-                        st.plotly_chart(_fig_hist_pj, use_container_width=True)
+                        st.plotly_chart(_fig_hist_pj, use_container_width=True, key=f"mg_hist_pj_{_iso_sel_h}")
 
                     with _tab_g3:
                         _blocos_disp = [g for g in GRUPOS_CONTINENTES_MACRO if g != "Todos"]
@@ -30419,7 +30434,14 @@ with tab4:
                         with _cc4:
                             _tipo_graf_c = st.selectbox(
                                 "📊 Tipo de Gráfico:",
-                                ["Barras Verticais", "Barras Horizontais", "Linhas", "Dispersão (X vs Y)", "Mapa de Calor"],
+                                [
+                                    "Barras Verticais",
+                                    "Barras Horizontais",
+                                    "Linhas",
+                                    "Misto (Barras + Linhas)",
+                                    "Dispersão (X vs Y)",
+                                    "Mapa de Calor",
+                                ],
                                 index=0,
                                 key="mg_cust_tipo",
                             )
@@ -30436,6 +30458,7 @@ with tab4:
                                 "⚖️ Escala / Discrepância:",
                                 [
                                     "Auto (Painéis por escala)",
+                                    "Eixo duplo (Y1 + Y2)",
                                     "Grade 2 colunas (1 por indicador)",
                                     "1 Painel por indicador",
                                     "Normalizado (0–100%)",
@@ -30444,7 +30467,7 @@ with tab4:
                                 index=0,
                                 key="mg_cust_escala",
                                 disabled=(_tipo_graf_c in ("Dispersão (X vs Y)", "Mapa de Calor")),
-                                help="Auto separa escalas discrepantes em painéis alinhados. Grade 2 colunas mostra cada indicador em um card maior lado a lado (ideal p/ 4+ indicadores). Normalizado coloca tudo de 0 a 100 mantendo valores reais.",
+                                help="Auto separa escalas discrepantes em painéis (ou Y1+Y2 no modo Misto). Eixo duplo sobrepõe barras no eixo esquerdo e linhas no direito. Grade 2 colunas exibe 1 card por indicador.",
                             )
                         with _cc7:
                             _show_val_c = st.checkbox("Mostrar valores", value=True, key="mg_cust_vals")
@@ -30509,29 +30532,54 @@ with tab4:
                             st.session_state["_mg_cust_inds_ordem"] = _ordem_atual
                             _inds_sel_c = _ordem_atual
 
-                            if len(_inds_sel_c) >= 2:
+                        _formatos_ind_c: dict[str, str] = {}
+                        if _tipo_graf_c != "Dispersão (X vs Y)" and (len(_inds_sel_c) >= 2 or (_tipo_graf_c == "Misto (Barras + Linhas)" and len(_inds_sel_c) >= 1)):
+                            if _tipo_graf_c == "Misto (Barras + Linhas)":
+                                st.caption("🎛️ **Escolha o formato (Barra, Linha ou Área) e a posição de cada indicador:**")
+                                _rate_keys_def = {"juros", "juro_real", "inflacao", "desemprego", "dif_rg", "cds_5y", "rating"}
+                                _all_bar_def = all((kp not in _rate_keys_def) for kp in _inds_sel_c if f"mg_cust_fmt_{kp}" not in st.session_state)
+                                for idx_init, k_init in enumerate(_inds_sel_c):
+                                    if f"mg_cust_fmt_{k_init}" not in st.session_state:
+                                        if k_init in _rate_keys_def or (_all_bar_def and len(_inds_sel_c) >= 2 and idx_init == 1):
+                                            st.session_state[f"mg_cust_fmt_{k_init}"] = "📈 Linha"
+                                        else:
+                                            st.session_state[f"mg_cust_fmt_{k_init}"] = "📊 Barra"
+                            else:
                                 st.caption("↔️ **Ajustar posição dos indicadores no gráfico (mover esquerda / direita):**")
-                                cols_ord_pills = st.columns(len(_inds_sel_c))
-                                for idx_pill, k_pill in enumerate(_inds_sel_c):
-                                    with cols_ord_pills[idx_pill]:
+
+                            _n_por_linha = len(_inds_sel_c) if len(_inds_sel_c) <= 6 else 5
+                            for ini_l in range(0, len(_inds_sel_c), _n_por_linha):
+                                _chunk_inds = _inds_sel_c[ini_l:ini_l + _n_por_linha]
+                                cols_ord_pills = st.columns(len(_chunk_inds))
+                                for off_p, k_pill in enumerate(_chunk_inds):
+                                    idx_pill = ini_l + off_p
+                                    with cols_ord_pills[off_p]:
                                         st.markdown(
                                             f"<div style='background:rgba(15,23,42,0.85);border:1px solid rgba(56,189,248,0.38);border-radius:8px;padding:4px 6px;text-align:center;font-size:11px;color:#f8fafc;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;' title='{_mapa_k_lbl_c.get(k_pill, k_pill)}'>"
                                             f"<b>{idx_pill + 1}.</b> {_mapa_k_lbl_c.get(k_pill, k_pill)}</div>",
                                             unsafe_allow_html=True,
                                         )
-                                        c_btn_l, c_btn_r = st.columns(2)
-                                        with c_btn_l:
-                                            if st.button("◀", key=f"mg_pill_l_{k_pill}_{idx_pill}", disabled=(idx_pill == 0), help="Mover indicador para a esquerda", use_container_width=True):
-                                                _tmp_ord = list(_inds_sel_c)
-                                                _tmp_ord[idx_pill - 1], _tmp_ord[idx_pill] = _tmp_ord[idx_pill], _tmp_ord[idx_pill - 1]
-                                                st.session_state["_mg_cust_inds_ordem"] = _tmp_ord
-                                                st.rerun(scope="fragment")
-                                        with c_btn_r:
-                                            if st.button("▶", key=f"mg_pill_r_{k_pill}_{idx_pill}", disabled=(idx_pill == len(_inds_sel_c) - 1), help="Mover indicador para a direita", use_container_width=True):
-                                                _tmp_ord = list(_inds_sel_c)
-                                                _tmp_ord[idx_pill + 1], _tmp_ord[idx_pill] = _tmp_ord[idx_pill], _tmp_ord[idx_pill + 1]
-                                                st.session_state["_mg_cust_inds_ordem"] = _tmp_ord
-                                                st.rerun(scope="fragment")
+                                        if len(_inds_sel_c) >= 2:
+                                            c_btn_l, c_btn_r = st.columns(2)
+                                            with c_btn_l:
+                                                if st.button("◀", key=f"mg_pill_l_{k_pill}_{idx_pill}", disabled=(idx_pill == 0), help="Mover indicador para a esquerda", use_container_width=True):
+                                                    _tmp_ord = list(_inds_sel_c)
+                                                    _tmp_ord[idx_pill - 1], _tmp_ord[idx_pill] = _tmp_ord[idx_pill], _tmp_ord[idx_pill - 1]
+                                                    st.session_state["_mg_cust_inds_ordem"] = _tmp_ord
+                                                    st.rerun(scope="fragment")
+                                            with c_btn_r:
+                                                if st.button("▶", key=f"mg_pill_r_{k_pill}_{idx_pill}", disabled=(idx_pill == len(_inds_sel_c) - 1), help="Mover indicador para a direita", use_container_width=True):
+                                                    _tmp_ord = list(_inds_sel_c)
+                                                    _tmp_ord[idx_pill + 1], _tmp_ord[idx_pill] = _tmp_ord[idx_pill], _tmp_ord[idx_pill + 1]
+                                                    st.session_state["_mg_cust_inds_ordem"] = _tmp_ord
+                                                    st.rerun(scope="fragment")
+                                        if _tipo_graf_c == "Misto (Barras + Linhas)":
+                                            _formatos_ind_c[k_pill] = st.selectbox(
+                                                f"Formato {k_pill}",
+                                                ["📊 Barra", "📈 Linha", "🌊 Área"],
+                                                key=f"mg_cust_fmt_{k_pill}",
+                                                label_visibility="collapsed",
+                                            )
 
                         _itens_cust_base = [l for l in _pool_c if not _paises_esp_c or l["nome_pt"] in set(_paises_esp_c)]
                         if isinstance(_lim_c, int):
@@ -30551,10 +30599,12 @@ with tab4:
                             brl_ytd=brl_ytd,
                             modo_escala=_escala_c,
                             usar_log=_usar_log_c,
+                            formatos_ind=_formatos_ind_c,
                         )
                         if len(_inds_sel_c) >= 4 and _tipo_graf_c not in ("Dispersão (X vs Y)", "Mapa de Calor") and _escala_c not in ("Grade 2 colunas (1 por indicador)", "Normalizado (0–100%)"):
                             st.caption("💡 **Dica p/ muitos indicadores:** experimente **Escala → Grade 2 colunas (1 por indicador)**, **Normalizado (0–100%)** ou **Tipo → Mapa de Calor** para ver todos os números maiores e sem poluição.")
-                        _chart_key_c = f"mg_cust_plt_{_tipo_graf_c}_{_escala_c}_{int(_usar_log_c)}_{int(_show_val_c)}_{'_'.join(_inds_sel_c)}"
+                        _fmt_sig = "_".join(f"{k}:{_formatos_ind_c.get(k, '')}" for k in _inds_sel_c)
+                        _chart_key_c = f"mg_cust_plt_{_tipo_graf_c}_{_escala_c}_{int(_usar_log_c)}_{int(_show_val_c)}_{_fmt_sig}"
                         st.plotly_chart(_fig_cust, use_container_width=True, key=_chart_key_c)
 
                         # --- BARRA DE SALVAR / CARREGAR / EXCLUIR GRÁFICOS PERSONALIZADOS ---
@@ -30581,6 +30631,7 @@ with tab4:
                                     "usar_log": _usar_log_c,
                                     "mostrar_valores": _show_val_c,
                                     "indicadores": list(_inds_sel_c),
+                                    "formatos_ind": dict(_formatos_ind_c),
                                     "ind_x": _ind_x_c,
                                     "ind_y": _ind_y_c,
                                     "ind_tam": _ind_tam_c,
@@ -30609,6 +30660,8 @@ with tab4:
                                 st.session_state["mg_cust_vals"] = _cfg_c.get("mostrar_valores", True)
                                 st.session_state["mg_cust_inds"] = _cfg_c.get("indicadores", [])
                                 st.session_state["_mg_cust_inds_ordem"] = _cfg_c.get("indicadores", [])
+                                for k_fmt, v_fmt in (_cfg_c.get("formatos_ind") or {}).items():
+                                    st.session_state[f"mg_cust_fmt_{k_fmt}"] = v_fmt
                                 if _cfg_c.get("ind_x"):
                                     st.session_state["mg_cust_x"] = _cfg_c["ind_x"]
                                 if _cfg_c.get("ind_y"):

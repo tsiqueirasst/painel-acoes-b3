@@ -455,8 +455,8 @@ class _BackgroundLoader:
         self.etapa_total_etapas = sum(1 for q in (self.n_leve, self.n_yf, self.n_nw, self.n_i10) if q > 0)
         self.etapa_feitos = 0
         self.etapa_total = 0
-        self.eh_ranking = (self.n_yf > 0 or self.n_nw > 0 or self.n_i10 > 0)
-        self.n_alvo = len(set(self.tks_yf + self.tks_news + self.tks_i10)) if self.eh_ranking else self.n_leve
+        self.eh_ranking = (self.n_yf > 0 or self.n_nw > 0)
+        self.n_alvo = len(set(self.tks_yf + self.tks_news)) if self.eh_ranking else max(self.n_leve, self.n_i10, len(set(self.tks_leve + self.tks_i10)))
         self.etapas_prog: dict[str, list[int]] = {}
         if self.n_leve > 0:
             self.etapas_prog["Cotações"] = [0, self.n_leve]
@@ -470,7 +470,7 @@ class _BackgroundLoader:
         if self.eh_ranking:
             self.titulo = f"Calculando Ranking (técnicos e notícias) para {self.n_alvo} ativo(s)"
         else:
-            self.titulo = f"Carregando cotações e dividendos para {self.n_leve} ativo(s)"
+            self.titulo = f"Carregando cotações e indicadores para {self.n_alvo} ativo(s)"
 
         self._thread = threading.Thread(target=self._run, daemon=True)
 
@@ -3227,9 +3227,10 @@ def _fetch_investidor10(ticker: str) -> tuple[str, dict]:
             with _I10_PARSE_SEM:
                 tk_out, dados_out = _parse_investidor10_html(ticker, html_txt)
             if dados_out:
-                cot_api_i10, var_api_i10 = _fetch_cotacao_api_i10(ticker)
-                if cot_api_i10 and (not dados_out.get("cotacao_i10") or 0.5 <= (cot_api_i10 / float(dados_out["cotacao_i10"])) <= 2.0):
-                    dados_out["cotacao_i10"] = cot_api_i10
+                if (not dados_out.get("cotacao_i10")) or (dados_out.get("var_dia_i10") is None):
+                    cot_api_i10, var_api_i10 = _fetch_cotacao_api_i10(ticker)
+                    if not dados_out.get("cotacao_i10") and cot_api_i10:
+                        dados_out["cotacao_i10"] = cot_api_i10
                     if dados_out.get("var_dia_i10") is None and var_api_i10 is not None:
                         dados_out["var_dia_i10"] = var_api_i10
                 dados_out["_cot_ts"] = time.time()
@@ -3958,7 +3959,16 @@ def buscar_serie_investidor10_chart_com_info(
     s_base, diag = _buscar_serie_investidor10_chart_base(ticker, periodo_label, ajustada, _v=_v)
     if s_base.empty:
         return s_base, diag
-    return s_base.copy(), diag
+    s_out = s_base.copy()
+    try:
+        if cot_live is not None and float(cot_live) > 0 and len(s_out) >= 1:
+            ult_val = float(s_out.iloc[-1])
+            hoje_b = datetime.now(BRT).date()
+            if ult_val > 0 and 0.85 <= (float(cot_live) / ult_val) <= 1.15 and (hoje_b - s_out.index[-1].date()).days <= 7:
+                s_out.iloc[-1] = float(cot_live)
+    except Exception:
+        pass
+    return s_out, diag
 
 
 def buscar_serie_investidor10_chart(
@@ -5319,16 +5329,16 @@ def _refrescar_cotacoes_cache_lote(
 
     if alvos_i10:
         def _upd_i10(tk_i: str):
-            cot_api, var_api = _fetch_cotacao_api_i10(tk_i)
-            return tk_i, cot_api, var_api
+            _, fresh_i = _fetch_investidor10(tk_i)
+            return tk_i, fresh_i
 
         with ThreadPoolExecutor(max_workers=6) as ex_ri:
-            for tk_i, cot_api, var_api in ex_ri.map(_upd_i10, alvos_i10):
+            for tk_i, fresh_i in ex_ri.map(_upd_i10, alvos_i10):
                 novo_i = dict(dados_i10_d[tk_i])
-                if cot_api and (not novo_i.get("cotacao_i10") or 0.5 <= (cot_api / float(novo_i["cotacao_i10"])) <= 2.0):
-                    novo_i["cotacao_i10"] = cot_api
-                    if var_api is not None:
-                        novo_i["var_dia_i10"] = var_api
+                if fresh_i:
+                    cot_fresh = fresh_i.get("cotacao_i10")
+                    if cot_fresh and (not novo_i.get("cotacao_i10") or 0.5 <= (float(cot_fresh) / float(novo_i["cotacao_i10"])) <= 2.0):
+                        novo_i.update(fresh_i)
                 novo_i["_cot_ts"] = agora
                 tem_ind_i10 = any(k in novo_i for k in ("pl_i10", "pvp_i10", "lpa_i10", "vpa_i10", "roe_i10", "dy_i10"))
                 _CACHE_I10.set(tk_i, novo_i, ttl=None if tem_ind_i10 else TTL_FALHA_YAHOO)
@@ -10181,7 +10191,7 @@ def render_grafico_e_tabela_ativo(
             sub_per_desc, span_kpi_lbl = mapa_sub_per.get(periodo, (f"Período {periodo}", "no período"))
 
         i10_cache_rx = _CACHE_I10.get(ticker)
-        if i10_cache_rx is _CACHE_MISS and (st.session_state[k_candles] or periodo == "1 D"):
+        if i10_cache_rx is _CACHE_MISS:
             i10_cache_rx = buscar_investidor10_lote((ticker,)).get(ticker, {})
         cot_i10_rx = (i10_cache_rx if i10_cache_rx is not _CACHE_MISS and isinstance(i10_cache_rx, dict) else {}).get("cotacao_i10") or ((base_ativo or {}).get("cotacao_i10"))
         cot_ref_live = float(cot_i10_rx) if (cot_i10_rx and float(cot_i10_rx) > 0) else (float(base_ativo.get("cotacao") or 0.0) if base_ativo else None)
@@ -16749,6 +16759,21 @@ st.markdown(
 )
 
 tickers_b3 = sorted([a["ticker"] for a in todos_ativos])
+TOP_10_ACOES_B3 = ("PETR4", "VALE3", "ITUB4", "BBDC4", "BBAS3", "WEGE3", "ABEV3", "RENT3", "ELET3", "B3SA3")
+_by_tk_b3_pre = {a["ticker"]: a for a in todos_ativos}
+_top10_b3_lista = [t for t in TOP_10_ACOES_B3 if t in _by_tk_b3_pre]
+if len(_top10_b3_lista) < 10:
+    _raizes_t10 = {t[:4] for t in _top10_b3_lista}
+    for _a_t10 in sorted(todos_ativos, key=lambda x: float(x.get("liq_2m") or 0.0), reverse=True):
+        _tk_t10 = _a_t10["ticker"]
+        if _tk_t10 not in _top10_b3_lista and _tk_t10[:4] not in _raizes_t10:
+            _top10_b3_lista.append(_tk_t10)
+            _raizes_t10.add(_tk_t10[:4])
+            if len(_top10_b3_lista) >= 10:
+                break
+_top10_b3_set = set(_top10_b3_lista)
+_pos_carteira_pre = consolidar_carteira_por_ativo(st.session_state["lancamentos"]) if usuario_atual else {}
+_tks_carteira_b3_pre = [t for t in _pos_carteira_pre.keys() if t in _by_tk_b3_pre]
 
 # --- BARRA LATERAL ---
 with st.sidebar:
@@ -16848,7 +16873,7 @@ with st.sidebar:
             )
             if st.button("🚪 Sair da Conta", use_container_width=True):
                 metodo = st.session_state.get("metodo_auth")
-                for k in ("usuario_email", "metodo_auth", "nuvem_carregada_para"):
+                for k in ("usuario_email", "metodo_auth", "nuvem_carregada_para", "sb_filtro_listas", "_sb_listas_auto_default"):
                     st.session_state.pop(k, None)
                 for k_cdb in [k for k in st.session_state.keys() if k.startswith("cdb_cmp_")]:
                     st.session_state.pop(k_cdb, None)
@@ -16878,6 +16903,7 @@ with st.sidebar:
         )
 
         opcoes_listas = [
+            "🔥 Top 10 Principais da B3",
             "🌟 BESST (Bancos, Energia, Saneamento, Seguros e Telecom)",
             "⭐ Apenas Meus Favoritos",
             "💼 Apenas Minha Carteira",
@@ -16900,8 +16926,25 @@ with st.sidebar:
             SETOR_ALIAS.get(x, x) for x in setores_url if SETOR_ALIAS.get(x, x) in opcoes_setores_exibir
         ]
 
+        _tem_filtro_url_ini = bool(
+            listas_url or setores_url or setor_url or st.query_params.get("busca", "").strip()
+        )
+        _auto_lista_alvo = (
+            ["💼 Apenas Minha Carteira"] if _tks_carteira_b3_pre else ["🔥 Top 10 Principais da B3"]
+        )
+        if not _tem_filtro_url_ini and not default_listas:
+            default_listas = list(_auto_lista_alvo)
+
         if "sb_filtro_listas" not in st.session_state:
             st.session_state["sb_filtro_listas"] = default_listas
+            st.session_state["_sb_listas_auto_default"] = (not _tem_filtro_url_ini)
+        elif (
+            st.session_state.get("_sb_listas_auto_default")
+            and not _tem_filtro_url_ini
+            and st.session_state["sb_filtro_listas"] == ["🔥 Top 10 Principais da B3"]
+            and _tks_carteira_b3_pre
+        ):
+            st.session_state["sb_filtro_listas"] = ["💼 Apenas Minha Carteira"]
         if "sb_filtro_setores" not in st.session_state:
             st.session_state["sb_filtro_setores"] = default_setores
 
@@ -17177,7 +17220,10 @@ with st.sidebar:
             components.html(_js_favs_paste, height=0)
 
 st.query_params["liq"] = liq_label
-if filtro_listas:
+if st.session_state.get("_sb_listas_auto_default") and filtro_listas != _auto_lista_alvo:
+    st.session_state["_sb_listas_auto_default"] = False
+_eh_padrao_auto = bool(st.session_state.get("_sb_listas_auto_default") and filtro_listas == _auto_lista_alvo)
+if filtro_listas and not _eh_padrao_auto:
     st.query_params["listas"] = filtro_listas
 elif "listas" in st.query_params:
     del st.query_params["listas"]
@@ -17202,6 +17248,8 @@ completar_setores_por_empresa(mapa_setores_ativos, [a["ticker"] for a in todos_a
 
 ativos_filtrados = todos_ativos
 
+if "🔥 Top 10 Principais da B3" in filtro_listas:
+    ativos_filtrados = [a for a in ativos_filtrados if a["ticker"] in _top10_b3_set]
 if "⭐ Apenas Meus Favoritos" in filtro_listas:
     fav_set = set(st.session_state["favoritos"])
     ativos_filtrados = [a for a in ativos_filtrados if a["ticker"] in fav_set]
@@ -17212,7 +17260,7 @@ if busca_tickers.strip():
     lista_busca = {x.strip().upper().replace(".SA", "") for x in busca_tickers.split(",") if x.strip()}
     ativos_filtrados = [a for a in ativos_filtrados if a["ticker"] in lista_busca]
 
-if liq_min > 0:
+if liq_min > 0 and "💼 Apenas Minha Carteira" not in filtro_listas:
     ativos_filtrados = [a for a in ativos_filtrados if a["liq_2m"] >= liq_min]
 
 setores_alvo: set[str] = set()
@@ -21137,11 +21185,12 @@ with tab1:
         )
 
         exibir_tks_bg = list(dict.fromkeys(r["ticker"] for r in _exibir_pre))
-        # Sem Rankear: só a carga leve (1 requisição por ativo). Com Rankear: completa + notícias + Investidor10.
+        # Sem Rankear: carga leve + Investidor10 oficial para os ativos exibidos (até 50) garantindo cotação exata B3.
         _sem_nw_bg = st.session_state.get("rankear_sem_news_tickers", set())
         tks_rk_bg = [t for t in exibir_tks_bg if t in rankear_tickers]
         tks_nw_bg = [t for t in tks_rk_bg if t not in _sem_nw_bg]
         tks_leve_bg = [t for t in exibir_tks_bg if t not in rankear_tickers]
+        tks_i10_bg = list(exibir_tks_bg[:50])
 
         n_miss_leve = sum(
             1 for t in tks_leve_bg
@@ -21149,10 +21198,10 @@ with tab1:
         )
         n_miss_yf = sum(1 for t in tks_rk_bg if _CACHE_YF.get(t) is _CACHE_MISS)
         n_miss_nw = sum(1 for t in tks_nw_bg if _CACHE_NEWS.get(t) is _CACHE_MISS)
-        n_miss_i10 = 0  # Investidor10 fora do ranking em lote (buscado sob demanda no Raio-X / carteira / favoritas)
+        n_miss_i10 = sum(1 for t in tks_i10_bg if _CACHE_I10.get(t) is _CACHE_MISS)
         n_miss_total = n_miss_leve + n_miss_yf + n_miss_nw + n_miss_i10
 
-        req_sig_bg = (tuple(tks_leve_bg), tuple(tks_rk_bg), tuple(tks_nw_bg))
+        req_sig_bg = (tuple(tks_leve_bg), tuple(tks_rk_bg), tuple(tks_nw_bg), tuple(tks_i10_bg))
         bg_estado = st.session_state.get("bg_estado", "idle")
         bg_paused_sig = st.session_state.get("bg_paused_sig")
         cur_job_bg = st.session_state.get("_bg_job")
@@ -21231,7 +21280,7 @@ with tab1:
             if precisa_novo:
                 if cur_job_bg is not None:
                     cur_job_bg.stop()
-                cur_job_bg = _BackgroundLoader(req_sig_bg, tks_rk_bg, tks_nw_bg, [], tks_leve_bg)
+                cur_job_bg = _BackgroundLoader(req_sig_bg, tks_rk_bg, tks_nw_bg, tks_i10_bg, tks_leve_bg)
                 cur_job_bg.start()
                 st.session_state["_bg_job"] = cur_job_bg
                 st.session_state["_bg_rendered_itens"] = 0
@@ -29748,11 +29797,18 @@ with tab4:
             _sync_visao_mg()
 
         with st.container(key="mg_hero_card"):
-            st.markdown(
-                f"<div style='font-size:22px;font-weight:800;color:#f8fafc;letter-spacing:-0.2px;'>🌍 Panorama Macro, Fiscal &amp; Soberano Global ({ANO_ALVO_MACRO})</div>"
-                "<div style='font-size:12.5px;color:#94a3b8;margin-bottom:6px;'>Todos os países do mundo em 25 indicadores — passe o mouse nos cabeçalhos e valores para ver explicação, cálculo e fonte.</div>",
-                unsafe_allow_html=True,
-            )
+            c_mg_h1, c_mg_h2 = st.columns([4.4, 1.15], vertical_alignment="center")
+            with c_mg_h1:
+                st.markdown(
+                    f"<div style='font-size:22px;font-weight:800;color:#f8fafc;letter-spacing:-0.2px;'>🌍 Panorama Macro, Fiscal &amp; Soberano Global ({ANO_ALVO_MACRO})</div>"
+                    "<div style='font-size:12.5px;color:#94a3b8;margin-bottom:6px;'>Todos os países do mundo em 25 indicadores — passe o mouse nos cabeçalhos e valores para ver explicação, cálculo e fonte.</div>",
+                    unsafe_allow_html=True,
+                )
+            with c_mg_h2:
+                if st.button("🔌 Desativar Macro Global", key="mg_btn_desativar", use_container_width=True, help="Desativa o Macro Global para liberar memória e acelerar a abertura do site."):
+                    st.session_state["mg_ativado"] = False
+                    st.session_state.pop("mg_dados", None)
+                    st.rerun(scope="fragment")
 
             st.markdown(
                 "<div class='mg-pills-row'>"

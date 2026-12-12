@@ -189,11 +189,14 @@ from modules.macro_global import (
     GRUPOS_CONTINENTES_MACRO,
     VISOES_COLUNAS_MACRO,
     aplicar_json_macro_ia,
+    aplicar_overrides_macro_ia,
     carregar_macro_global,
     completar_macro_global_com_ia,
     gerar_prompt_macro_ia,
     limpar_cache_macro_global,
     listar_modelos_gemini,
+    mesclar_overrides_macro,
+    obter_macro_global_cache,
 )
 
 
@@ -979,7 +982,11 @@ def ler_db_gist() -> tuple[dict, str]:
     files = data.get("files", {})
     if not files:
         return {"usuarios": {}}, "dados_painel.json"
-    filename = "dados_painel.json" if "dados_painel.json" in files else next(iter(files.keys()))
+    filename = (
+        "dados_painel.json"
+        if "dados_painel.json" in files
+        else next((f for f in files.keys() if f != "macro_global_ia.json"), "dados_painel.json")
+    )
     conteudo = files[filename].get("content", "{}").strip() or "{}"
     try:
         db = json.loads(conteudo)
@@ -996,6 +1003,98 @@ def salvar_db_gist(db: dict, filename: str):
     payload = {"files": {filename: {"content": json.dumps(db, ensure_ascii=False, indent=2)}}}
     resp = requests.patch(url, headers=_gist_headers(), json=payload, timeout=15)
     resp.raise_for_status()
+
+
+_ARQ_MACRO_IA_LOCAL = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".painel_macro_ia.json")
+
+
+@st.cache_resource(show_spinner=False)
+def _cache_macro_ia_mem() -> dict:
+    return {"loaded": False, "dados": {}}
+
+
+def ler_macro_ia_persistido() -> dict:
+    """Lê os dados atualizados via IA do Macro Global (Gist privado na nuvem com fallback local)."""
+    mem = _cache_macro_ia_mem()
+    if mem.get("loaded") and isinstance(mem.get("dados"), dict):
+        return mem["dados"]
+    dados: dict = {}
+    if gist_configurado():
+        try:
+            gist_id = get_secret("GIST_ID")
+            url = f"https://api.github.com/gists/{gist_id}"
+            resp = requests.get(url, headers=_gist_headers(), timeout=15)
+            if resp.status_code == 200:
+                files = (resp.json() or {}).get("files") or {}
+                f_mg = files.get("macro_global_ia.json")
+                if isinstance(f_mg, dict):
+                    conteudo = f_mg.get("content") or ""
+                    if f_mg.get("truncated") and f_mg.get("raw_url"):
+                        r_raw = requests.get(f_mg["raw_url"], headers=_gist_headers(), timeout=15)
+                        if r_raw.status_code == 200:
+                            conteudo = r_raw.text or ""
+                    if conteudo.strip():
+                        parsed = json.loads(conteudo)
+                        if isinstance(parsed, dict) and isinstance(parsed.get("registros"), dict):
+                            dados = parsed
+        except Exception:
+            pass
+    if not dados:
+        try:
+            if os.path.exists(_ARQ_MACRO_IA_LOCAL):
+                with open(_ARQ_MACRO_IA_LOCAL, encoding="utf-8") as f_mg_loc:
+                    parsed_loc = json.load(f_mg_loc)
+                if isinstance(parsed_loc, dict) and isinstance(parsed_loc.get("registros"), dict):
+                    dados = parsed_loc
+        except Exception:
+            pass
+    mem["loaded"] = True
+    mem["dados"] = dados
+    return dados
+
+
+def salvar_macro_ia_persistido(overrides: dict) -> str:
+    """Salva os overrides do Macro Global localmente e no Gist privado (persiste entre atualizações do site)."""
+    mem = _cache_macro_ia_mem()
+    mem["loaded"] = True
+    mem["dados"] = overrides
+    try:
+        tmp = _ARQ_MACRO_IA_LOCAL + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f_mg_loc:
+            json.dump(overrides, f_mg_loc, ensure_ascii=False)
+        os.replace(tmp, _ARQ_MACRO_IA_LOCAL)
+    except Exception:
+        pass
+    if gist_configurado():
+        try:
+            gist_id = get_secret("GIST_ID")
+            url = f"https://api.github.com/gists/{gist_id}"
+            payload = {"files": {"macro_global_ia.json": {"content": json.dumps(overrides, ensure_ascii=False)}}}
+            resp = requests.patch(url, headers=_gist_headers(), json=payload, timeout=15)
+            resp.raise_for_status()
+            return "nuvem"
+        except Exception:
+            pass
+    return "local"
+
+
+def limpar_macro_ia_persistido():
+    mem = _cache_macro_ia_mem()
+    mem["loaded"] = True
+    mem["dados"] = {"v": 1, "registros": {}}
+    try:
+        if os.path.exists(_ARQ_MACRO_IA_LOCAL):
+            os.remove(_ARQ_MACRO_IA_LOCAL)
+    except Exception:
+        pass
+    if gist_configurado():
+        try:
+            gist_id = get_secret("GIST_ID")
+            url = f"https://api.github.com/gists/{gist_id}"
+            payload = {"files": {"macro_global_ia.json": {"content": json.dumps({"v": 1, "registros": {}}, ensure_ascii=False)}}}
+            requests.patch(url, headers=_gist_headers(), json=payload, timeout=15)
+        except Exception:
+            pass
 
 
 def hash_senha(senha: str, salt_hex: str | None = None) -> tuple[str, str]:
@@ -29520,21 +29619,42 @@ with tab4:
                 ph_card.markdown(card_h, unsafe_allow_html=True)
 
             dados_novo = carregar_macro_global(forcar=forcar_carga, on_step=_on_mg_step)
+            ov_mg = ler_macro_ia_persistido()
+            if ov_mg and ov_mg.get("registros"):
+                dados_novo, _ = aplicar_overrides_macro_ia(dados_novo, ov_mg)
+                st.session_state["_mg_ov_aplicado"] = True
             ph_card.empty()
             return dados_novo
 
         if not st.session_state.get("mg_ativado"):
-            with st.container(key="mg_intro_card"):
-                st.markdown(
-                    f"<div style='font-size:22px;font-weight:800;color:#f8fafc;'>🌍 Panorama Macro, Fiscal &amp; Soberano Global ({ANO_ALVO_MACRO})</div>"
-                    "<div style='font-size:13px;color:#94a3b8;margin:4px 0 10px 0;'>Para não sobrecarregar o painel ao abrir o site, o carregamento global fica desativado até você clicar abaixo.</div>",
-                    unsafe_allow_html=True,
+            _cache_mg_auto = obter_macro_global_cache()
+            if _cache_mg_auto is not None:
+                ov_mg_auto = ler_macro_ia_persistido()
+                if ov_mg_auto and ov_mg_auto.get("registros") and not st.session_state.get("_mg_ov_aplicado"):
+                    _cache_mg_auto, _ = aplicar_overrides_macro_ia(_cache_mg_auto, ov_mg_auto)
+                st.session_state["_mg_ov_aplicado"] = True
+                st.session_state["mg_dados"] = _cache_mg_auto
+                st.session_state["mg_ativado"] = True
+            else:
+                _ov_intro = ler_macro_ia_persistido()
+                _n_ov_intro = len((_ov_intro or {}).get("registros") or {})
+                _av_ov_intro = (
+                    f"<div style='font-size:12px;color:#4ade80;margin:0 0 10px 0;'>💾 Dados salvos pela IA para <b>{_n_ov_intro}</b> países detectados — serão restaurados automaticamente ao carregar.</div>"
+                    if _n_ov_intro > 0
+                    else ""
                 )
-                if st.button("🚀 Ativar e Carregar Macro Global", type="primary", key="mg_btn_ativar"):
-                    st.session_state["mg_dados"] = _rodar_carga_com_card(False)
-                    st.session_state["mg_ativado"] = True
-                    st.rerun()
-            return
+                with st.container(key="mg_intro_card"):
+                    st.markdown(
+                        f"<div style='font-size:22px;font-weight:800;color:#f8fafc;'>🌍 Panorama Macro, Fiscal &amp; Soberano Global ({ANO_ALVO_MACRO})</div>"
+                        "<div style='font-size:13px;color:#94a3b8;margin:4px 0 8px 0;'>Para não sobrecarregar o painel ao abrir o site, o carregamento global fica desativado até você clicar abaixo.</div>"
+                        + _av_ov_intro,
+                        unsafe_allow_html=True,
+                    )
+                    if st.button("🚀 Ativar e Carregar Macro Global", type="primary", key="mg_btn_ativar"):
+                        st.session_state["mg_dados"] = _rodar_carga_com_card(False)
+                        st.session_state["mg_ativado"] = True
+                        st.rerun()
+                return
 
         if st.session_state.pop("mg_forcar_refresh", False):
             limpar_cache_macro_global()
@@ -29544,6 +29664,12 @@ with tab4:
         if not dados_mg:
             st.session_state["mg_dados"] = _rodar_carga_com_card(False)
             dados_mg = st.session_state["mg_dados"]
+        elif not st.session_state.get("_mg_ov_aplicado"):
+            ov_mg_sess = ler_macro_ia_persistido()
+            if ov_mg_sess and ov_mg_sess.get("registros"):
+                dados_mg, _ = aplicar_overrides_macro_ia(dados_mg, ov_mg_sess)
+                st.session_state["mg_dados"] = dados_mg
+            st.session_state["_mg_ov_aplicado"] = True
 
         linhas_todas = dados_mg.get("linhas") or []
         res_f = dados_mg.get("resumo_fontes") or {}
@@ -29799,27 +29925,44 @@ with tab4:
                         _cols_especificas_sel = [_todas_lbls_dict[lb] for lb in _escolhidas_lbls if lb in _todas_lbls_dict]
 
                     if _ia_exec_modo.startswith("📋"):
-                        _isos_prompt = [x["iso3"] for x in _paises_alvo_ia]
-                        if len(_isos_prompt) > 40:
-                            _c_lt1, _c_lt2 = st.columns([1.8, 1.0], vertical_alignment="bottom")
-                            with _c_lt1:
-                                _modo_lote_pr = st.selectbox(
-                                    "📦 Tamanho do Prompt (evita corte na resposta):",
-                                    ["Dividir em lotes de 40 países (recomendado)", "Tudo em 1 prompt único"],
-                                    index=0,
-                                    key="mg_ia_lote_modo",
+                        _isos_todos_pr = [x["iso3"] for x in _paises_alvo_ia]
+                        _modo_lote_pr = "Tudo em 1 prompt único"
+                        if len(_isos_todos_pr) > 40:
+                            _modo_lote_pr = st.selectbox(
+                                "📦 Tamanho do Prompt (evita corte na resposta):",
+                                ["Dividir em lotes de 40 países (automático: Lote 1 → Lote 2 → ...)", "Tudo em 1 prompt único"],
+                                index=0,
+                                key="mg_ia_lote_modo",
+                            )
+                        _sig_lote_pr = (
+                            tuple(_isos_todos_pr),
+                            _ia_modo,
+                            tuple(_cols_especificas_sel or ()),
+                            _modo_lote_pr,
+                        )
+                        if st.session_state.get("_mg_lote_sig") != _sig_lote_pr:
+                            st.session_state["_mg_lote_sig"] = _sig_lote_pr
+                            st.session_state["_mg_lote_idx"] = 0
+                            st.session_state["_mg_lote_aviso_prox"] = False
+                            st.session_state["_mg_lote_concluido"] = False
+
+                        _n_lotes_pr = max(1, (len(_isos_todos_pr) + 39) // 40) if (_modo_lote_pr.startswith("Dividir") and len(_isos_todos_pr) > 40) else 1
+                        _cur_idx_pr = min(int(st.session_state.get("_mg_lote_idx", 0) or 0), _n_lotes_pr - 1)
+                        _isos_prompt = (
+                            _isos_todos_pr[_cur_idx_pr * 40:(_cur_idx_pr + 1) * 40]
+                            if _n_lotes_pr > 1
+                            else _isos_todos_pr
+                        )
+
+                        if _n_lotes_pr > 1:
+                            if st.session_state.pop("_mg_lote_concluido", False):
+                                st.success(f"🎉 Todos os **{_n_lotes_pr}** lotes foram aplicados e salvos! A tabela inteira está atualizada.")
+                            elif st.session_state.get("_mg_lote_aviso_prox"):
+                                st.info(
+                                    f"➡️ **Lote {_cur_idx_pr}/{_n_lotes_pr}** aplicado e salvo! "
+                                    f"Agora clique em **📋 Copiar Prompt — Lote {_cur_idx_pr + 1}/{_n_lotes_pr}** abaixo, "
+                                    "cole no Google AI Studio e aplique a resposta."
                                 )
-                            if _modo_lote_pr.startswith("Dividir"):
-                                _n_lotes_pr = max(1, (len(_isos_prompt) + 39) // 40)
-                                with _c_lt2:
-                                    _lote_idx_pr = int(st.selectbox(
-                                        f"Lote (1 a {_n_lotes_pr}):",
-                                        options=list(range(1, _n_lotes_pr + 1)),
-                                        format_func=lambda n_l: f"Lote {n_l}/{_n_lotes_pr}",
-                                        key="mg_ia_lote_num",
-                                    ))
-                                _ini_l = (_lote_idx_pr - 1) * 40
-                                _isos_prompt = _isos_prompt[_ini_l:_ini_l + 40]
 
                         if _isos_prompt:
                             _prompt_txt, _meta_pr = gerar_prompt_macro_ia(
@@ -29834,15 +29977,28 @@ with tab4:
                                 .replace("\u2028", "\\u2028")
                                 .replace("\u2029", "\\u2029")
                             )
-                            st.caption(
-                                f"📝 Prompt pronto para **{_meta_pr['qtd_paises']} país(es)** · "
-                                f"**{_meta_pr['qtd_indicadores']} indicador(es)**. "
-                                "Copie, cole no Google AI Studio (com **Grounding with Google Search** ativado) e cole o JSON abaixo."
+                            _lbl_lote_btn = (
+                                f"Lote {_cur_idx_pr + 1}/{_n_lotes_pr} · {_meta_pr['qtd_paises']} países"
+                                if _n_lotes_pr > 1
+                                else f"{_meta_pr['qtd_paises']} países"
                             )
+                            _c_cap1, _c_cap2 = st.columns([3.2, 1.1], vertical_alignment="center")
+                            with _c_cap1:
+                                st.caption(
+                                    f"📝 Prompt pronto: **{_lbl_lote_btn}** · **{_meta_pr['qtd_indicadores']} indicador(es)**. "
+                                    "Copie, cole no Google AI Studio (com **Grounding with Google Search** ativado) e cole o JSON abaixo."
+                                )
+                            with _c_cap2:
+                                if _n_lotes_pr > 1 and _cur_idx_pr > 0:
+                                    if st.button("↺ Voltar ao Lote 1", key="mg_btn_lote_reset", use_container_width=True):
+                                        st.session_state["_mg_lote_idx"] = 0
+                                        st.session_state["_mg_lote_aviso_prox"] = False
+                                        st.rerun()
+
                             components.html(
                                 f"""<!DOCTYPE html><html><body style="margin:0;padding:0;background:transparent;font-family:system-ui,-apple-system,sans-serif;">
                                 <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
-                                  <button id="btn-cp-mg-pr" type="button" style="padding:8px 15px;border-radius:9px;border:1px solid rgba(56,189,248,0.65);background:linear-gradient(135deg,#0284c7,#2563eb);color:#ffffff;font-weight:700;font-size:13px;cursor:pointer;box-shadow:0 2px 10px rgba(37,99,235,0.32);">📋 Copiar Prompt ({_meta_pr['qtd_paises']} países)</button>
+                                  <button id="btn-cp-mg-pr" type="button" style="padding:8px 15px;border-radius:9px;border:1px solid rgba(56,189,248,0.65);background:linear-gradient(135deg,#0284c7,#2563eb);color:#ffffff;font-weight:700;font-size:13px;cursor:pointer;box-shadow:0 2px 10px rgba(37,99,235,0.32);">📋 Copiar Prompt ({_lbl_lote_btn})</button>
                                   <a href="https://aistudio.google.com/prompts/new_chat" target="_blank" style="padding:8px 13px;border-radius:9px;border:1px solid rgba(148,163,184,0.35);background:rgba(15,23,42,0.88);color:#93c5fd;font-weight:600;font-size:12.5px;text-decoration:none;">Abrir Google AI Studio ↗</a>
                                   <span id="lbl-cp-mg-pr" style="font-size:12px;color:#4ade80;font-weight:600;"></span>
                                 </div>
@@ -29854,7 +30010,7 @@ with tab4:
                                     try{{if(navigator.clipboard&&navigator.clipboard.writeText){{await navigator.clipboard.writeText(txt);ok=true;}}}}catch(e){{}}
                                     if(!ok){{try{{const ta=document.createElement("textarea");ta.value=txt;ta.style.position="fixed";ta.style.left="-9999px";document.body.appendChild(ta);ta.select();ok=document.execCommand("copy");document.body.removeChild(ta);}}catch(e){{}}}}
                                     if(!ok){{try{{if(window.parent&&window.parent.navigator&&window.parent.navigator.clipboard){{await window.parent.navigator.clipboard.writeText(txt);ok=true;}}}}catch(e){{}}}}
-                                    if(ok){{btn.textContent="✓ Prompt copiado!";btn.style.background="linear-gradient(135deg,#16a34a,#22c55e)";lbl.textContent="Cole no AI Studio e ative Google Search";setTimeout(function(){{btn.textContent="📋 Copiar Prompt ({_meta_pr['qtd_paises']} países)";btn.style.background="linear-gradient(135deg,#0284c7,#2563eb)";}},2800);}}
+                                    if(ok){{btn.textContent="✓ Prompt copiado!";btn.style.background="linear-gradient(135deg,#16a34a,#22c55e)";lbl.textContent="Cole no AI Studio e ative Google Search";setTimeout(function(){{btn.textContent="📋 Copiar Prompt ({_lbl_lote_btn})";btn.style.background="linear-gradient(135deg,#0284c7,#2563eb)";}},2800);}}
                                     else{{lbl.style.color="#f87171";lbl.textContent="Use o ícone de copiar abaixo";}}
                                   }});
                                 }})();</script></body></html>""",
@@ -29896,10 +30052,25 @@ with tab4:
                                 cols_alvo=_cols_especificas_sel,
                                 somente_vazios=not _paste_overwrite,
                             )
+                            if _st_paste.get("celulas_att", 0) > 0:
+                                _ov_cur = ler_macro_ia_persistido()
+                                _ov_novo = mesclar_overrides_macro(
+                                    _ov_cur,
+                                    _st_paste.get("regs_validos") or [],
+                                    somente_vazios=not _paste_overwrite,
+                                )
+                                _st_paste["salvo_em"] = salvar_macro_ia_persistido(_ov_novo)
+                                st.session_state["_mg_clear_paste"] = True
+                                if _n_lotes_pr > 1:
+                                    if _cur_idx_pr + 1 < _n_lotes_pr:
+                                        st.session_state["_mg_lote_idx"] = _cur_idx_pr + 1
+                                        st.session_state["_mg_lote_aviso_prox"] = True
+                                    else:
+                                        st.session_state["_mg_lote_idx"] = 0
+                                        st.session_state["_mg_lote_aviso_prox"] = False
+                                        st.session_state["_mg_lote_concluido"] = True
                             st.session_state["mg_dados"] = _pac_novo
                             st.session_state["mg_ia_resumo"] = _st_paste
-                            if _st_paste.get("celulas_att", 0) > 0:
-                                st.session_state["_mg_clear_paste"] = True
                             st.rerun()
                     else:
                         _gem_secret = str(get_secret("GEMINI_API_KEY", "") or "").strip()
@@ -29970,6 +30141,14 @@ with tab4:
                                 on_step=_on_ia_step,
                             )
                             _ph_ia.empty()
+                            if _st_ia.get("celulas_att", 0) > 0:
+                                _ov_cur_a = ler_macro_ia_persistido()
+                                _ov_novo_a = mesclar_overrides_macro(
+                                    _ov_cur_a,
+                                    _st_ia.get("regs_validos") or [],
+                                    somente_vazios=_ia_modo.startswith("Somente"),
+                                )
+                                _st_ia["salvo_em"] = salvar_macro_ia_persistido(_ov_novo_a)
                             st.session_state["mg_dados"] = _pac_novo
                             st.session_state["mg_ia_resumo"] = _st_ia
                             st.rerun()
@@ -29978,10 +30157,24 @@ with tab4:
                         _rs_i = st.session_state["mg_ia_resumo"]
                         _tk_tot = int(_rs_i.get("tokens_in") or 0) + int(_rs_i.get("tokens_out") or 0)
                         _tk_txt = f" · Consumo: **{_tk_tot:,} tokens** (Prompt: {_rs_i.get('tokens_in', 0):,} | Resposta: {_rs_i.get('tokens_out', 0):,})".replace(",", ".") if _tk_tot > 0 else ""
+                        _dest_sv = "na nuvem (Gist) e no cache" if _rs_i.get("salvo_em") == "nuvem" else "no armazenamento local e cache"
                         if _rs_i.get("erros"):
                             st.warning(f"IA concluída com avisos: {_rs_i['paises_proc']} países · {_rs_i['celulas_att']} células{_tk_txt} | Erro: {_rs_i['erros'][0]}")
                         else:
-                            st.success(f"✅ IA concluída: **{_rs_i['paises_proc']}** países processados · **{_rs_i['celulas_att']}** células atualizadas{_tk_txt} (salvo no cache).")
+                            st.success(f"✅ IA concluída: **{_rs_i['paises_proc']}** países processados · **{_rs_i['celulas_att']}** células atualizadas{_tk_txt} (salvo {_dest_sv}).")
+
+                    _ov_salvo_qtd = len((ler_macro_ia_persistido() or {}).get("registros") or {})
+                    if _ov_salvo_qtd > 0:
+                        _c_sv1, _c_sv2 = st.columns([2.8, 1.4], vertical_alignment="center")
+                        with _c_sv1:
+                            _onde_sv = "nuvem (Gist privado)" if gist_configurado() else "arquivo local"
+                            st.caption(f"💾 **{_ov_salvo_qtd} país(es)** com dados da IA salvos permanentemente ({_onde_sv}).")
+                        with _c_sv2:
+                            if st.button("🗑️ Limpar dados IA", key="mg_btn_limpar_ov", use_container_width=True, help="Remove os dados salvos pela IA e restaura apenas as fontes oficiais (FMI/Banco Mundial/BCs)"):
+                                limpar_macro_ia_persistido()
+                                st.session_state.pop("mg_ia_resumo", None)
+                                st.session_state["mg_forcar_refresh"] = True
+                                st.rerun()
 
             c_inf, c_csv = st.columns([3.7, 1.0], vertical_alignment="center")
             with c_inf:

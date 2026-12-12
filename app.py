@@ -30320,7 +30320,7 @@ with tab4:
                             _paises_hist_map = {l["nome_pt"]: l["iso3"] for l in linhas_todas if l.get("iso3")}
                         _opcs_hist_nomes = sorted(_paises_hist_map.keys())
                         _def_nome_h = next((p for p in ("China", "Estados Unidos", "Brasil") if p in _paises_hist_map), _opcs_hist_nomes[0])
-                        _cg2_1, _cg2_2 = st.columns([1.8, 2.2], vertical_alignment="bottom")
+                        _cg2_1, _cg2_2, _cg2_3 = st.columns([1.7, 1.1, 1.2], vertical_alignment="bottom")
                         with _cg2_1:
                             _nome_p_hist = st.selectbox(
                                 "Selecione o país para visualizar a série histórica:",
@@ -30328,36 +30328,50 @@ with tab4:
                                 index=_opcs_hist_nomes.index(_def_nome_h) if _def_nome_h in _opcs_hist_nomes else 0,
                                 key="mg_g_hist_pais",
                             )
-                        with _cg2_2:
-                            st.caption("Evolução anual desde 1995: barras verticais = Resultado Primário (% PIB) | linha azul = Taxa Básica de Juros do Banco Central.")
                         _iso_sel_h = _paises_hist_map[_nome_p_hist]
+                        with _cg2_2:
+                            if st.button("🌐 Buscar Dados FMI", key="mg_btn_fetch_hist_online", use_container_width=True, help="Consulta a API aberta do FMI/Banco Mundial para puxar a série histórica completa de 1995 até hoje para este país."):
+                                _res_hist_on = buscar_historico_pais_online(_iso_sel_h)
+                                if _res_hist_on:
+                                    st.success(f"Série histórica de **{_nome_p_hist}** atualizada ({len(_res_hist_on)} anos encontrados)!")
+                                else:
+                                    st.info(f"O FMI não possui série histórica pública adicional para {_nome_p_hist}.")
+                                st.rerun(scope="fragment")
+                        with _cg2_3:
+                            st.caption("Evolução anual desde 1995: barras = Primário (% PIB) | linha azul = Juros do BC.")
                         _fig_hist_pj = criar_fig_historico_primario_juros(_iso_sel_h, _nome_p_hist)
                         st.plotly_chart(_fig_hist_pj, use_container_width=True)
 
                     with _tab_g3:
                         _blocos_disp = [g for g in GRUPOS_CONTINENTES_MACRO if g != "Todos"]
                         _nomes_disp_todos = sorted([l["nome_pt"] for l in linhas_todas])
-                        _opcs_disp = ["Todos os países"] + _blocos_disp + _nomes_disp_todos
-                        _cd3_1, _cd3_2 = st.columns([2.0, 2.2], vertical_alignment="bottom")
+                        _cd3_1, _cd3_2, _cd3_3 = st.columns([1.3, 2.0, 1.1], vertical_alignment="bottom")
                         with _cd3_1:
-                            _disp_sel = st.selectbox(
-                                "Selecione o país ou bloco para visualizar no gráfico:",
-                                options=_opcs_disp,
+                            _bloco_disp_sel = st.selectbox(
+                                "🧩 Bloco / Continente:",
+                                ["Todos"] + _blocos_disp,
                                 index=0,
-                                key="mg_g_disp_filtro",
-                                format_func=lambda x: f"Bloco: {x}" if x in _blocos_disp else x,
+                                key="mg_g_disp_bloco",
                             )
+                        _pool_disp_c = [l for l in linhas_todas if _bloco_disp_sel == "Todos" or _bloco_disp_sel in l.get("grupos", [])]
+                        _nomes_pool_disp = sorted([l["nome_pt"] for l in _pool_disp_c])
+                        _def_disp_mult = [p for p in ("Brasil", "China", "Estados Unidos", "Argentina") if p in _nomes_pool_disp] if _bloco_disp_sel == "Todos" else []
                         with _cd3_2:
-                            st.caption("Relação entre resultado primário (% PIB) e taxa básica de juros do Banco Central, agrupado por continente.")
-                        if _disp_sel == "Todos os países":
-                            _itens_disp = filtradas
-                            _dest_disp = None
-                        elif _disp_sel in _blocos_disp:
-                            _itens_disp = [l for l in linhas_todas if _disp_sel in l.get("grupos", [])]
-                            _dest_disp = [l["nome_pt"] for l in _itens_disp]
+                            _paises_mult_disp = st.multiselect(
+                                "🌐 Países para analisar juntos:",
+                                options=_nomes_pool_disp,
+                                default=_def_disp_mult,
+                                placeholder="Vazio = todos do bloco (ou escolha ex: Brasil, China, EUA, Argentina...)",
+                                key="mg_g_disp_mult_paises",
+                            )
+                        with _cd3_3:
+                            st.caption("Relação entre resultado primário (% PIB) e juros do BC, colorido por continente.")
+                        if _paises_mult_disp:
+                            _itens_disp = [l for l in _pool_disp_c if l["nome_pt"] in set(_paises_mult_disp)]
+                            _dest_disp = list(_paises_mult_disp)
                         else:
-                            _itens_disp = filtradas if any(l["nome_pt"] == _disp_sel for l in filtradas) else linhas_todas
-                            _dest_disp = [_disp_sel]
+                            _itens_disp = _pool_disp_c
+                            _dest_disp = None
                         _fig_disp_pj = criar_fig_dispersao_juros_primario(_itens_disp, paises_destaque=_dest_disp)
                         st.plotly_chart(_fig_disp_pj, use_container_width=True)
 

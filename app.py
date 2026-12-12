@@ -30415,7 +30415,7 @@ with tab4:
                                 key="mg_cust_lim",
                             )
 
-                        _cc4, _cc5, _cc6 = st.columns([1.8, 1.3, 1.2], vertical_alignment="bottom")
+                        _cc4, _cc5, _cc6, _cc7 = st.columns([1.45, 1.15, 1.65, 1.15], vertical_alignment="bottom")
                         with _cc4:
                             _tipo_graf_c = st.selectbox(
                                 "📊 Tipo de Gráfico:",
@@ -30432,7 +30432,27 @@ with tab4:
                                 disabled=(_tipo_graf_c == "Dispersão (X vs Y)"),
                             )
                         with _cc6:
+                            _escala_c = st.selectbox(
+                                "⚖️ Escala / Discrepância:",
+                                [
+                                    "Auto (Painéis por escala)",
+                                    "1 Painel por indicador",
+                                    "Normalizado (0–100%)",
+                                    "Eixo único (Original)",
+                                ],
+                                index=0,
+                                key="mg_cust_escala",
+                                disabled=(_tipo_graf_c in ("Dispersão (X vs Y)", "Mapa de Calor")),
+                                help="Auto separa indicadores de escalas muito diferentes em painéis alinhados. Normalizado coloca todos de 0 a 100 mantendo os valores reais nos rótulos.",
+                            )
+                        with _cc7:
                             _show_val_c = st.checkbox("Mostrar valores", value=True, key="mg_cust_vals")
+                            _usar_log_c = st.checkbox(
+                                "📐 Suavizar outliers (Log)",
+                                value=False,
+                                key="mg_cust_log",
+                                help="Aplica escala logarítmica em indicadores positivos para evitar que valores extremos achatem os demais países.",
+                            )
 
                         if _tipo_graf_c == "Dispersão (X vs Y)":
                             _cx1, _cx2, _cx3 = st.columns(3, vertical_alignment="bottom")
@@ -30528,6 +30548,8 @@ with tab4:
                             em_brl=em_brl,
                             usd_brl=usd_brl,
                             brl_ytd=brl_ytd,
+                            modo_escala=_escala_c,
+                            usar_log=_usar_log_c,
                         )
                         st.plotly_chart(_fig_cust, use_container_width=True)
 
@@ -30551,6 +30573,8 @@ with tab4:
                                     "limite": _lim_c,
                                     "tipo": _tipo_graf_c,
                                     "ordenacao": _ord_c,
+                                    "escala": _escala_c,
+                                    "usar_log": _usar_log_c,
                                     "mostrar_valores": _show_val_c,
                                     "indicadores": list(_inds_sel_c),
                                     "ind_x": _ind_x_c,
@@ -30576,6 +30600,8 @@ with tab4:
                                 st.session_state["mg_cust_lim"] = _cfg_c.get("limite", "Todos")
                                 st.session_state["mg_cust_tipo"] = _cfg_c.get("tipo", "Barras Verticais")
                                 st.session_state["mg_cust_ord"] = _cfg_c.get("ordenacao", "Maior primeiro")
+                                st.session_state["mg_cust_escala"] = _cfg_c.get("escala", "Auto (Painéis por escala)")
+                                st.session_state["mg_cust_log"] = _cfg_c.get("usar_log", False)
                                 st.session_state["mg_cust_vals"] = _cfg_c.get("mostrar_valores", True)
                                 st.session_state["mg_cust_inds"] = _cfg_c.get("indicadores", [])
                                 st.session_state["_mg_cust_inds_ordem"] = _cfg_c.get("indicadores", [])

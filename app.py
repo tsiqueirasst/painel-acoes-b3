@@ -3205,60 +3205,46 @@ def _fetch_google_finance_acao(ticker: str) -> tuple[float | None, float | None]
             sess.mount("https://", adapter)
             sess.mount("http://", adapter)
             _GF_ACAO_LOCAL.sess = sess
-        tentativas_gf = (
-            (
-                f"https://www.google.com/finance/quote/{tk}:BVMF?hl=en",
-                {
-                    **HEADERS,
-                    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-                    "Accept-Language": "en-US,en;q=0.9,pt-BR;q=0.8",
-                    "Cache-Control": "no-cache",
-                    "Pragma": "no-cache",
-                    "Cookie": "CONSENT=YES+cb.20210328-17-p0.en+FX+299; SOCS=CAISHAgBEhJnd3NfMjAyMzA4MTAtMF9SQzIaAmVuIAEaBgiAo_CmBg",
-                },
-            ),
-            (
-                f"https://www.google.com/finance/quote/{tk}:BVMF?hl=pt",
-                {
-                    **HEADERS,
-                    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-                    "Accept-Language": "pt-BR,pt;q=0.9,en-US;q=0.8",
-                    "Cache-Control": "no-cache",
-                    "Pragma": "no-cache",
-                },
-            ),
-        )
-        html_gf = ""
-        for url_gf, hdrs_gf in tentativas_gf:
-            try:
-                with sess.get(url_gf, headers=hdrs_gf, timeout=(3, 5)) as resp:
-                    if resp.status_code != 200 or "consent.google" in str(resp.url or "").lower():
-                        continue
-                    cand_gf = resp.text or ""
-                if cand_gf and "before you continue" not in cand_gf[:8000].lower():
-                    html_gf = cand_gf
-                    break
-            except Exception:
-                continue
+        url_gf = f"https://www.google.com/finance/quote/{tk}:BVMF?hl=pt"
+        hdrs_gf = {
+            **HEADERS,
+            "Accept-Language": "pt-BR,pt;q=0.9,en-US;q=0.8",
+        }
+        with sess.get(url_gf, headers=hdrs_gf, timeout=(2.5, 4.0)) as resp:
+            if resp.status_code != 200 or "consent.google" in str(resp.url or "").lower():
+                _GF_ACAO_CACHE.set(tk, (None, None), ttl=15.0)
+                return None, None
+            html_gf = resp.text or ""
         if not html_gf:
             _GF_ACAO_CACHE.set(tk, (None, None), ttl=15.0)
             return None, None
+        m_af = re.search(
+            rf'\["{re.escape(tk)}"\s*,\s*"BVMF"\].{{0,320}}?\[(\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)',
+            html_gf,
+        )
+        if m_af:
+            try:
+                lp_af = float(m_af.group(1))
+                chg_af = float(m_af.group(2))
+                pct_af = float(m_af.group(3))
+                if 0.01 <= lp_af <= 50000.0 and abs(chg_af) < lp_af * 0.5:
+                    out = (lp_af, pct_af)
+                    _GF_ACAO_CACHE.set(tk, out, ttl=60.0)
+                    return out
+            except (TypeError, ValueError):
+                pass
         soup = BeautifulSoup(html_gf, "lxml")
         main_el = soup.select_one("main") or soup
         last_price = None
         prev_close = None
-        el_hero = main_el.select_one("div.YMlKec.fxKbKc")
-        if el_hero:
-            last_price = _parse_gf_en_num(el_hero.get_text(" ", strip=True))
-        el_meta = main_el.find(attrs={"data-last-price": True})
+        el_meta = soup.find(attrs={"data-source": tk, "data-last-price": True}) or main_el.find(attrs={"data-last-price": True})
         if el_meta:
-            if last_price is None:
-                try:
-                    lp_m = float(el_meta["data-last-price"])
-                    if lp_m > 0.0:
-                        last_price = lp_m
-                except (TypeError, ValueError):
-                    pass
+            try:
+                lp_m = float(el_meta["data-last-price"])
+                if lp_m > 0.0:
+                    last_price = lp_m
+            except (TypeError, ValueError):
+                pass
             if el_meta.get("data-previous-close"):
                 try:
                     pc_m = float(el_meta["data-previous-close"])
@@ -3266,6 +3252,10 @@ def _fetch_google_finance_acao(ticker: str) -> tuple[float | None, float | None]
                         prev_close = pc_m
                 except (TypeError, ValueError):
                     pass
+        if last_price is None:
+            el_hero = main_el.select_one("div.YMlKec.fxKbKc")
+            if el_hero:
+                last_price = _parse_gf_en_num(el_hero.get_text(" ", strip=True))
         if prev_close is None:
             for row_gf in main_el.select("div.gyFHrc"):
                 lbl_el = row_gf.select_one("div.mfs7Fc")
@@ -3352,6 +3342,12 @@ def _fetch_investidor10(ticker: str) -> tuple[str, dict]:
             with _I10_PARSE_SEM:
                 tk_out, dados_out = _parse_investidor10_html(ticker, html_txt)
             if dados_out:
+                if not dados_out.get("cotacao_i10"):
+                    gf_px_i, gf_var_i = _fetch_google_finance_acao(ticker)
+                    if gf_px_i and gf_px_i > 0:
+                        dados_out["cotacao_i10"] = gf_px_i
+                        if dados_out.get("var_dia_i10") is None and gf_var_i is not None:
+                            dados_out["var_dia_i10"] = gf_var_i
                 if (not dados_out.get("cotacao_i10")) or (dados_out.get("var_dia_i10") is None):
                     cot_api_i10, var_api_i10 = _fetch_cotacao_api_i10(ticker)
                     if not dados_out.get("cotacao_i10") and cot_api_i10:
@@ -5207,6 +5203,7 @@ def _fetch_yf(ticker: str) -> tuple[str, dict]:
             "ret_30d_pct": float(ret_30d_pct) if ret_30d_pct is not None else None,
             "lpa_yf": float(lpa) if lpa is not None else None,
             "vpa_yf": float(vpa) if vpa is not None else None,
+            "cotacao_gf": locals().get("gf_px_yf"),
             "roe_yf": float(roe) if roe is not None else None,
             "div_liq_ebitda_yf": float(div_liq_ebitda_yf) if div_liq_ebitda_yf is not None else None,
             "div_liq_fco_yf": float(div_liq_fco_yf) if div_liq_fco_yf is not None else None,
@@ -5276,27 +5273,31 @@ def buscar_yahoo_lote(tickers_tuple: tuple[str, ...], _v: int = 2, on_step=None)
 
 def _fetch_yf_leve(ticker: str) -> tuple[str, dict]:
     try:
+        gf_px_l, gf_var_l = _fetch_google_finance_acao(ticker)
         tk = yf.Ticker(f"{ticker}.SA")
         ano_ini = datetime.now(BRT).year - 5
         hist = tk.history(start=f"{ano_ini}-01-01", interval="1d", actions=True, auto_adjust=False, timeout=8)
         if hist is None or hist.empty or "Close" not in hist.columns:
+            if gf_px_l and gf_px_l > 0:
+                return ticker, {"cotacao_yf": gf_px_l, "cotacao_gf": gf_px_l, "var_dia_pct": gf_var_l, "_cot_ts": time.time()}
             return ticker, {}
 
-        cot_live_yf = None
+        cot_live_yf = gf_px_l if (gf_px_l and gf_px_l > 0) else None
         fi_pc = None
-        try:
-            fi = tk.fast_info
-            if fi:
-                cot_live_yf = fi.get("lastPrice") or fi.get("regularMarketPrice")
-                fi_pc = fi.get("previousClose") or fi.get("regularMarketPreviousClose")
-        except Exception:
-            pass
+        if not cot_live_yf:
+            try:
+                fi = tk.fast_info
+                if fi:
+                    cot_live_yf = fi.get("lastPrice") or fi.get("regularMarketPrice")
+                    fi_pc = fi.get("previousClose") or fi.get("regularMarketPreviousClose")
+            except Exception:
+                pass
 
         close_s = hist["Close"].dropna()
         idx_brt = _idx_para_brt_naive(close_s.index) if not close_s.empty else pd.DatetimeIndex([])
         agora_brt = datetime.now(BRT)
         hoje_brt_d = agora_brt.date()
-        precisa_v8_l = (
+        precisa_v8_l = (not gf_px_l) and (
             not cot_live_yf
             or not fi_pc
             or (not close_s.empty and abs(float(cot_live_yf) - float(close_s.iloc[-1])) > 0.005)
@@ -5324,7 +5325,6 @@ def _fetch_yf_leve(ticker: str) -> tuple[str, dict]:
             if (cot_live_yf and float(cot_live_yf) > 0)
             else (float(close_s.iloc[-1]) if not close_s.empty else None)
         )
-        gf_px_l, gf_var_l = _fetch_google_finance_acao(ticker)
         if gf_px_l and gf_px_l > 0 and (not cot_yf or 0.5 <= (gf_px_l / float(cot_yf)) <= 2.0):
             cot_yf = gf_px_l
         var_dia_pct = None
@@ -5392,8 +5392,11 @@ def _fetch_yf_leve(ticker: str) -> tuple[str, dict]:
                     yr_chk -= 1
 
         del hist, tk
+        if var_dia_pct is None and gf_var_l is not None:
+            var_dia_pct = gf_var_l
         return ticker, {
             "cotacao_yf": cot_yf,
+            "cotacao_gf": gf_px_l,
             "var_dia_pct": float(var_dia_pct) if var_dia_pct is not None else None,
             "dpa_12m_yf": float(dpa_12m) if dpa_12m is not None else None,
             "dpa_med_6a": float(dpa_med_6a) if dpa_med_6a is not None else None,
@@ -25496,6 +25499,14 @@ with tab3:
             mapa_todos = {a["ticker"]: a for a in todos_ativos}
             tickers_cart = tuple(posicoes_rv.keys())
             tickers_cart_b3 = tuple(t for t in tickers_cart if "-" not in t)  # cripto (SIGLA-BRL) não tem dados de ações
+            lanc_ord_rv = sorted(
+                [l for l in st.session_state["lancamentos"] if not _eh_renda_fixa(l.get("tipo_ativo", ""))],
+                key=lambda x: str(x.get("data") or ""),
+            )
+            tickers_hist = tuple(dict.fromkeys(l["ticker"] for l in lanc_ord_rv))
+            vendidos = tuple(t for t in tickers_hist if t not in posicoes_rv)
+            tks_pag_hist = tuple(t for t in tickers_hist if "-" not in t)
+
             if tickers_cart:
                 _bg_job_c = st.session_state.get("_bg_job")
                 _bg_ativo_c = (
@@ -25508,8 +25519,6 @@ with tab3:
                 _bg_i10_c = set(getattr(_bg_job_c, "tks_i10", ())) if _bg_ativo_c else set()
                 _bg_nw_c = set(getattr(_bg_job_c, "tks_news", ())) if _bg_ativo_c else set()
                 faltantes_c = tuple(t for t in tickers_cart_b3 if t not in dados_yf and t not in _bg_yf_c)
-                if faltantes_c:
-                    dados_yf.update(buscar_yahoo_lote(faltantes_c))
                 faltantes_cn = tuple(t for t in tickers_cart_b3 if t not in dados_news)
                 if faltantes_cn:
                     dados_news.update(_ler_sentimento_noticias_cache_lote(faltantes_cn))
@@ -25518,31 +25527,32 @@ with tab3:
                     t for t in tickers_cart_b3
                     if t in rankear_tickers and t not in _sem_nw_cart and _CACHE_NEWS.get(t) is _CACHE_MISS and t not in _bg_nw_c
                 )
-                if faltantes_cn_rk:
-                    dados_news.update(buscar_sentimento_noticias_lote(faltantes_cn_rk))
                 faltantes_ci = tuple(t for t in tickers_cart_b3 if t not in dados_i10 and t not in _bg_i10_c)
-                if faltantes_ci:
-                    dados_i10.update(buscar_investidor10_lote(faltantes_ci))
+                tks_hist_all = tuple(dict.fromkeys(tickers_cart + vendidos))
+                with ThreadPoolExecutor(max_workers=5) as ex_cart:
+                    f_cyf = ex_cart.submit(buscar_yahoo_lote, faltantes_c) if faltantes_c else None
+                    f_ci10 = ex_cart.submit(buscar_investidor10_lote, faltantes_ci) if faltantes_ci else None
+                    f_cnw = ex_cart.submit(buscar_sentimento_noticias_lote, faltantes_cn_rk) if faltantes_cn_rk else None
+                    f_chist = ex_cart.submit(buscar_divs_e_precos_carteira, tks_hist_all)
+                    f_cpag = ex_cart.submit(buscar_pagamentos_proventos, tks_pag_hist) if tks_pag_hist else None
+                    if f_cyf is not None:
+                        dados_yf.update(f_cyf.result())
+                    if f_ci10 is not None:
+                        dados_i10.update(f_ci10.result())
+                    if f_cnw is not None:
+                        dados_news.update(f_cnw.result())
+                    hist_cart = f_chist.result()
+                    pagamentos_cart = f_cpag.result() if f_cpag is not None else {}
                 _refrescar_cotacoes_cache_lote(tickers_cart_b3, dados_yf, dados_i10)
-                hist_cart = buscar_divs_e_precos_carteira(tickers_cart)
                 mapa_setores_full = carregar_mapa_todos_setores()
             else:
-                hist_cart = {}
+                hist_cart = buscar_divs_e_precos_carteira(vendidos) if vendidos else {}
+                pagamentos_cart = buscar_pagamentos_proventos(tks_pag_hist) if tks_pag_hist else {}
                 mapa_setores_full = {}
 
             hoje_dt = pd.Timestamp.now(tz=BRT).tz_localize(None)
             hoje_norm_dt = hoje_dt.normalize()
             inicio_12m_dt = hoje_norm_dt - pd.DateOffset(months=12)
-
-            lanc_ord_rv = sorted(
-                [l for l in st.session_state["lancamentos"] if not _eh_renda_fixa(l.get("tipo_ativo", ""))],
-                key=lambda x: str(x.get("data") or ""),
-            )
-            tickers_hist = tuple(dict.fromkeys(l["ticker"] for l in lanc_ord_rv))
-            vendidos = tuple(t for t in tickers_hist if t not in posicoes_rv)
-            if vendidos:
-                hist_cart = {**hist_cart, **buscar_divs_e_precos_carteira(vendidos)}
-            pagamentos_cart = buscar_pagamentos_proventos(tuple(t for t in tickers_hist if "-" not in t))
             # Proventos calculados nos DOIS modos: bruto (igual Investidor 10) e líquido (IRRF sobre JCP descontado)
             prov_liq_por_ativo: dict[str, list] = {}
             prov_bru_por_ativo: dict[str, list] = {}

@@ -3163,6 +3163,110 @@ def _fetch_statusinvest_fallback(ticker: str) -> dict:
             soup.decompose()
 
 
+_GF_ACAO_CACHE = _BoundedTTLCache(maxsize=600, ttl=60.0, miss=_CACHE_MISS)
+_GF_ACAO_LOCAL = threading.local()
+
+
+def _parse_gf_en_num(txt: str) -> float | None:
+    s = re.sub(r"[^\d.,-]", "", (txt or "").strip())
+    if not s or s in ("-", ".", ","):
+        return None
+    if "," in s and "." in s:
+        if s.rfind(".") > s.rfind(","):
+            s = s.replace(",", "")
+        else:
+            s = s.replace(".", "").replace(",", ".")
+    elif "," in s:
+        if len(s.split(",")[-1]) == 2:
+            s = s.replace(",", ".")
+        else:
+            s = s.replace(",", "")
+    try:
+        v = float(s)
+        return v if (math.isfinite(v) and v > 0.0) else None
+    except ValueError:
+        return None
+
+
+def _fetch_google_finance_acao(ticker: str) -> tuple[float | None, float | None]:
+    """Obtém cotação B3 oficial e variação diária diretamente do Google Finance ({ticker}:BVMF)."""
+    tk = str(ticker or "").strip().upper().replace(".SA", "")
+    if not tk:
+        return None, None
+    cached = _GF_ACAO_CACHE.get(tk)
+    if cached is not _CACHE_MISS:
+        return cached
+    soup = None
+    try:
+        sess = getattr(_GF_ACAO_LOCAL, "sess", None)
+        if sess is None:
+            sess = requests.Session()
+            adapter = HTTPAdapter(pool_connections=16, pool_maxsize=16)
+            sess.mount("https://", adapter)
+            sess.mount("http://", adapter)
+            _GF_ACAO_LOCAL.sess = sess
+        hdrs = {
+            **HEADERS,
+            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            "Accept-Language": "en-US,en;q=0.9,pt-BR;q=0.8",
+            "Cache-Control": "no-cache",
+            "Pragma": "no-cache",
+            "Cookie": "CONSENT=YES+cb.20210328-17-p0.en+FX+299; SOCS=CAISHAgBEhJnd3NfMjAyMzA4MTAtMF9SQzIaAmVuIAEaBgiAo_CmBg",
+        }
+        url = f"https://www.google.com/finance/quote/{tk}:BVMF?hl=en"
+        with sess.get(url, headers=hdrs, timeout=(3, 5)) as resp:
+            if resp.status_code != 200 or "consent.google" in str(resp.url or "").lower():
+                _GF_ACAO_CACHE.set(tk, (None, None), ttl=15.0)
+                return None, None
+            html_gf = resp.text or ""
+        if not html_gf or "before you continue" in html_gf[:8000].lower():
+            _GF_ACAO_CACHE.set(tk, (None, None), ttl=15.0)
+            return None, None
+        soup = BeautifulSoup(html_gf, "lxml")
+        main_el = soup.select_one("main") or soup
+        last_price = None
+        prev_close = None
+        el_hero = main_el.select_one("div.YMlKec.fxKbKc")
+        if el_hero:
+            last_price = _parse_gf_en_num(el_hero.get_text(" ", strip=True))
+        el_meta = main_el.find(attrs={"data-last-price": True})
+        if el_meta:
+            if last_price is None:
+                try:
+                    lp_m = float(el_meta["data-last-price"])
+                    if lp_m > 0.0:
+                        last_price = lp_m
+                except (TypeError, ValueError):
+                    pass
+            if el_meta.get("data-previous-close"):
+                try:
+                    pc_m = float(el_meta["data-previous-close"])
+                    if pc_m > 0.0:
+                        prev_close = pc_m
+                except (TypeError, ValueError):
+                    pass
+        if prev_close is None:
+            for row_gf in main_el.select("div.gyFHrc"):
+                lbl_el = row_gf.select_one("div.mfs7Fc")
+                val_el = row_gf.select_one("div.P6K39c")
+                if lbl_el and val_el:
+                    tn = _norm_txt(lbl_el.get_text(" ", strip=True))
+                    if any(k in tn for k in ("previous close", "prev close", "fechamento anterior")):
+                        prev_close = _parse_gf_en_num(val_el.get_text(" ", strip=True))
+                        if prev_close:
+                            break
+        var_pct = ((last_price / prev_close) - 1.0) * 100.0 if (last_price and prev_close and prev_close > 0.0) else None
+        out = (last_price, var_pct)
+        _GF_ACAO_CACHE.set(tk, out, ttl=60.0 if last_price else 15.0)
+        return out
+    except Exception:
+        _GF_ACAO_CACHE.set(tk, (None, None), ttl=15.0)
+        return None, None
+    finally:
+        if soup is not None:
+            soup.decompose()
+
+
 def _fetch_cotacao_api_i10(ticker: str) -> tuple[float | None, float | None]:
     """Obtém cotação e variação diretamente da API JSON do Investidor10 (mesma fonte do gráfico)."""
     try:
@@ -3240,12 +3344,18 @@ def _fetch_investidor10(ticker: str) -> tuple[str, dict]:
             if tent == 0:
                 time.sleep(0.4)
     dados_fb = _fetch_statusinvest_fallback(ticker)
-    cot_api_i10, var_api_i10 = _fetch_cotacao_api_i10(ticker)
-    if cot_api_i10:
-        if not dados_fb.get("cotacao_i10") or 0.5 <= (cot_api_i10 / float(dados_fb["cotacao_i10"])) <= 2.0:
+    if not dados_fb.get("cotacao_i10"):
+        gf_px, gf_var = _fetch_google_finance_acao(ticker)
+        if gf_px and gf_px > 0:
+            dados_fb["cotacao_i10"] = gf_px
+            if dados_fb.get("var_dia_i10") is None and gf_var is not None:
+                dados_fb["var_dia_i10"] = gf_var
+    if not dados_fb.get("cotacao_i10") or dados_fb.get("var_dia_i10") is None:
+        cot_api_i10, var_api_i10 = _fetch_cotacao_api_i10(ticker)
+        if not dados_fb.get("cotacao_i10") and cot_api_i10:
             dados_fb["cotacao_i10"] = cot_api_i10
-            if dados_fb.get("var_dia_i10") is None and var_api_i10 is not None:
-                dados_fb["var_dia_i10"] = var_api_i10
+        if dados_fb.get("var_dia_i10") is None and var_api_i10 is not None:
+            dados_fb["var_dia_i10"] = var_api_i10
     if dados_fb:
         dados_fb["_cot_ts"] = time.time()
     return ticker, dados_fb
@@ -4641,6 +4751,9 @@ def _fetch_yf(ticker: str) -> tuple[str, dict]:
                                 close_s = pd.Series(dtype=float)
                 if not cot_yf and not close_s.empty:
                     cot_yf = float(close_s.iloc[-1])
+                gf_px_yf, _ = _fetch_google_finance_acao(ticker)
+                if gf_px_yf and gf_px_yf > 0 and (not cot_yf or 0.5 <= (gf_px_yf / float(cot_yf)) <= 2.0):
+                    cot_yf = gf_px_yf
 
                 px_ref = float(cot_yf) if cot_yf else (float(close_s.iloc[-1]) if not close_s.empty else None)
 
@@ -5190,6 +5303,9 @@ def _fetch_yf_leve(ticker: str) -> tuple[str, dict]:
             if (cot_live_yf and float(cot_live_yf) > 0)
             else (float(close_s.iloc[-1]) if not close_s.empty else None)
         )
+        gf_px_l, gf_var_l = _fetch_google_finance_acao(ticker)
+        if gf_px_l and gf_px_l > 0 and (not cot_yf or 0.5 <= (gf_px_l / float(cot_yf)) <= 2.0):
+            cot_yf = gf_px_l
         var_dia_pct = None
         if not close_s.empty and cot_yf and cot_yf > 0:
             ult_d_h = idx_brt[-1].date()
@@ -5347,6 +5463,7 @@ def _refrescar_cotacoes_cache_lote(
     if alvos_yf:
         def _upd_yf(tk_y: str):
             try:
+                gf_px_r, gf_var_r = _fetch_google_finance_acao(tk_y)
                 hist_v8, _, meta_v8 = _fetch_yf_chart_v8(tk_y, "5d", "1d", include_divs=False)
                 reg_v8 = (meta_v8 or {}).get("regularMarketPrice")
                 pc_v8 = (meta_v8 or {}).get("previousClose") or (meta_v8 or {}).get("chartPreviousClose")
@@ -5355,9 +5472,13 @@ def _refrescar_cotacoes_cache_lote(
                     c_v8 = hist_v8["Close"].dropna()
                     if not c_v8.empty:
                         cot_v8 = float(c_v8.iloc[-1])
+                if gf_px_r and gf_px_r > 0 and (not cot_v8 or 0.5 <= (gf_px_r / float(cot_v8)) <= 2.0):
+                    cot_v8 = gf_px_r
                 var_v8 = None
                 if cot_v8 and pc_v8 and float(pc_v8) > 0:
                     var_v8 = ((cot_v8 / float(pc_v8)) - 1.0) * 100.0
+                elif gf_var_r is not None:
+                    var_v8 = gf_var_r
                 return tk_y, cot_v8, var_v8
             except Exception:
                 return tk_y, None, None
@@ -17075,6 +17196,7 @@ with st.sidebar:
         except Exception:
             pass
         try:
+            _GF_ACAO_CACHE.clear()
             buscar_cotacao_fx_painel.clear()
             buscar_cotacoes_fx_lote.clear()
         except Exception:

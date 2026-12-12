@@ -191,6 +191,7 @@ from modules.macro_global import (
     aplicar_json_macro_ia,
     aplicar_overrides_macro_ia,
     carregar_macro_global,
+    buscar_historico_pais_online,
     criar_fig_dispersao_juros_primario,
     criar_fig_historico_primario_juros,
     criar_fig_personalizado,
@@ -14967,6 +14968,24 @@ def modal_confirmar_limpar_macro_ia():
             st.session_state.pop("mg_ia_resumo", None)
             st.session_state["mg_forcar_refresh"] = True
             st.rerun()
+
+
+@st.dialog("🗑️ Excluir Gráfico Salvo")
+def modal_confirmar_excluir_grafico_salvo(nome_grafico: str):
+    st.markdown(f"Deseja realmente excluir o gráfico personalizado **'{nome_grafico}'**?")
+    st.caption("Esta ação não pode ser desfeita.")
+    c_g1, c_g2 = st.columns(2)
+    with c_g1:
+        if st.button("Cancelar", use_container_width=True, key="btn_del_graf_cancel"):
+            st.rerun(scope="fragment")
+    with c_g2:
+        if st.button("🗑️ Sim, excluir", type="primary", use_container_width=True, key="btn_del_graf_confirm"):
+            salvos = dict(st.session_state.get("mg_graficos_salvos") or {})
+            if nome_grafico in salvos:
+                del salvos[nome_grafico]
+                st.session_state["mg_graficos_salvos"] = salvos
+            st.session_state["_mg_grafico_carregado"] = "Nenhum (Criar novo)"
+            st.rerun(scope="fragment")
 
 
 @st.dialog("🗑️ Excluir Lançamentos do Excel")

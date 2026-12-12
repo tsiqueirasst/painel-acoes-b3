@@ -29969,8 +29969,9 @@ with tab4:
                             else _isos_todos_pr
                         )
 
+                        _lote_concluido_flag = bool(st.session_state.pop("_mg_lote_concluido", False)) if _n_lotes_pr > 1 else False
                         if _n_lotes_pr > 1:
-                            if st.session_state.pop("_mg_lote_concluido", False):
+                            if _lote_concluido_flag:
                                 st.success(f"🎉 Todos os **{_n_lotes_pr}** lotes foram aplicados e salvos! A tabela inteira está atualizada.")
                             elif st.session_state.get("_mg_lote_aviso_prox"):
                                 st.info(
@@ -29988,6 +29989,24 @@ with tab4:
                             )
                             _payload_pr_js = (
                                 json.dumps(_prompt_txt, ensure_ascii=False)
+                                .replace("</", "<\\/")
+                                .replace("\u2028", "\\u2028")
+                                .replace("\u2029", "\\u2029")
+                            )
+                            _bridge_meta_js = (
+                                json.dumps(
+                                    {
+                                        "prompt": _prompt_txt,
+                                        "lote_atual": _cur_idx_pr + 1,
+                                        "total_lotes": _n_lotes_pr,
+                                        "paises_lote": _meta_pr["qtd_paises"],
+                                        "total_paises": len(_isos_todos_pr),
+                                        "indicadores": _meta_pr["qtd_indicadores"],
+                                        "concluido": _lote_concluido_flag,
+                                        "sig": f"{_cur_idx_pr + 1}/{_n_lotes_pr}:{','.join(_isos_prompt[:3])}:{len(_prompt_txt)}",
+                                    },
+                                    ensure_ascii=False,
+                                )
                                 .replace("</", "<\\/")
                                 .replace("\u2028", "\\u2028")
                                 .replace("\u2029", "\\u2029")
@@ -30012,22 +30031,28 @@ with tab4:
 
                             components.html(
                                 f"""<!DOCTYPE html><html><body style="margin:0;padding:0;background:transparent;font-family:system-ui,-apple-system,sans-serif;">
+                                <script type="application/json" id="mg-pr-data">{_bridge_meta_js}</script>
                                 <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
                                   <button id="btn-cp-mg-pr" type="button" style="padding:8px 15px;border-radius:9px;border:1px solid rgba(56,189,248,0.65);background:linear-gradient(135deg,#0284c7,#2563eb);color:#ffffff;font-weight:700;font-size:13px;cursor:pointer;box-shadow:0 2px 10px rgba(37,99,235,0.32);">📋 Copiar Prompt ({_lbl_lote_btn})</button>
-                                  <a href="https://aistudio.google.com/prompts/new_chat" target="_blank" style="padding:8px 13px;border-radius:9px;border:1px solid rgba(148,163,184,0.35);background:rgba(15,23,42,0.88);color:#93c5fd;font-weight:600;font-size:12.5px;text-decoration:none;">Abrir Google AI Studio ↗</a>
+                                  <a id="lnk-ai-mg-pr" href="https://aistudio.google.com/prompts/new_chat" target="_blank" style="padding:8px 13px;border-radius:9px;border:1px solid rgba(148,163,184,0.35);background:rgba(15,23,42,0.88);color:#93c5fd;font-weight:600;font-size:12.5px;text-decoration:none;">Abrir Google AI Studio ↗</a>
                                   <span id="lbl-cp-mg-pr" style="font-size:12px;color:#4ade80;font-weight:600;"></span>
                                 </div>
                                 <script>(function(){{
                                   const txt={_payload_pr_js};
-                                  const btn=document.getElementById("btn-cp-mg-pr"),lbl=document.getElementById("lbl-cp-mg-pr");
-                                  btn.addEventListener("click",async function(){{
+                                  const btn=document.getElementById("btn-cp-mg-pr"),lnk=document.getElementById("lnk-ai-mg-pr"),lbl=document.getElementById("lbl-cp-mg-pr");
+                                  async function copiar(){{
                                     let ok=false;
                                     try{{if(navigator.clipboard&&navigator.clipboard.writeText){{await navigator.clipboard.writeText(txt);ok=true;}}}}catch(e){{}}
                                     if(!ok){{try{{const ta=document.createElement("textarea");ta.value=txt;ta.style.position="fixed";ta.style.left="-9999px";document.body.appendChild(ta);ta.select();ok=document.execCommand("copy");document.body.removeChild(ta);}}catch(e){{}}}}
                                     if(!ok){{try{{if(window.parent&&window.parent.navigator&&window.parent.navigator.clipboard){{await window.parent.navigator.clipboard.writeText(txt);ok=true;}}}}catch(e){{}}}}
+                                    return ok;
+                                  }}
+                                  btn.addEventListener("click",async function(){{
+                                    const ok=await copiar();
                                     if(ok){{btn.textContent="✓ Prompt copiado!";btn.style.background="linear-gradient(135deg,#16a34a,#22c55e)";lbl.textContent="Cole no AI Studio e ative Google Search";setTimeout(function(){{btn.textContent="📋 Copiar Prompt ({_lbl_lote_btn})";btn.style.background="linear-gradient(135deg,#0284c7,#2563eb)";}},2800);}}
                                     else{{lbl.style.color="#f87171";lbl.textContent="Use o ícone de copiar abaixo";}}
                                   }});
+                                  if(lnk){{lnk.addEventListener("click",function(){{copiar();}});}}
                                 }})();</script></body></html>""",
                                 height=44,
                             )

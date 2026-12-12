@@ -1959,69 +1959,205 @@ _HIST_JUROS_REF: dict[str, dict[int, float]] = {
 }
 
 
-def buscar_historico_pais_online(iso3: str) -> dict[int, float]:
-    """Busca diretamente na API aberta do FMI/World Bank a série histórica de resultado primário para o país."""
-    iso_up = str(iso3 or "").strip().upper()
-    anos = list(range(1995, ANO_ALVO_MACRO + 1))
-    sess = _get_http_session()
+_HIST_JUROS_ONLINE: dict[str, dict[int, float]] = {}
+_HIST_META_ONLINE: dict[str, dict[str, str]] = {}
 
-    # 1) FMI DataMapper para o país específico
+
+def obter_meta_historico_pais(iso3: str) -> dict[str, str]:
+    iso_up = str(iso3 or "").strip().upper()
+    with _HIST_IMF_LOCK:
+        meta = dict(_HIST_META_ONLINE.get(iso_up) or {})
+    if not meta and "_CACHE_MEM" in globals() and isinstance(_CACHE_MEM.get("dados"), dict):
+        meta = dict((_CACHE_MEM["dados"].get("hist_meta_online") or {}).get(iso_up) or {})
+    return meta
+
+
+def _fetch_imf_hist_serie_pais(codigo: str, iso_up: str, sess: requests.Session) -> dict[int, float]:
+    imf_hdrs = {**_WEB_HEADERS, "Accept": "application/json, text/plain, */*"}
     try:
-        url_imf = f"https://www.imf.org/external/datamapper/api/v1/GGXONLB_NGDP/{iso_up}"
-        r = sess.get(url_imf, headers=_WEB_HEADERS, timeout=12)
+        r = sess.get(f"https://www.imf.org/external/datamapper/api/v1/{codigo}/{iso_up}", headers=imf_hdrs, timeout=11)
         if r.status_code == 200:
-            vals = ((r.json() or {}).get("values") or {}).get("GGXONLB_NGDP", {}).get(iso_up) or {}
-            out_imf = {}
+            vals = ((r.json() or {}).get("values") or {}).get(codigo, {}).get(iso_up) or {}
+            out = {}
             for k_y, v_y in vals.items():
                 try:
                     ay = int(str(k_y)[:4])
                     fv = _parse_num_m(v_y)
-                    if fv is not None and 1990 <= ay <= ANO_ALVO_MACRO:
-                        out_imf[ay] = fv
+                    if fv is not None and 1995 <= ay <= ANO_ALVO_MACRO:
+                        out[ay] = fv
                 except Exception:
                     pass
-            if out_imf:
-                with _HIST_IMF_LOCK:
-                    _HIST_SERIES_IMF.setdefault("GGXONLB_NGDP", {})[iso_up] = out_imf
-                    if "_CACHE_MEM" in globals() and isinstance(_CACHE_MEM.get("dados"), dict):
-                        _CACHE_MEM["dados"].setdefault("imf_hist_prim", {})[iso_up] = out_imf
-                return out_imf
+            if out:
+                return out
     except Exception:
         pass
 
-    # 2) Fallback Banco Mundial (GC.BAL.CASH.GD.ZS)
+    # Fallback espelho DBnomics IMF/WEO
+    for ds_code in ("WEO", "WEO_2026_04", "WEO_2025_10", "WEO_2024_10"):
+        try:
+            u_db = (
+                f"https://api.db.nomics.world/v22/series/IMF/{ds_code}"
+                f"?dimensions=%7B%22weo-country%22%3A%5B%22{iso_up}%22%5D%2C%22weo-subject%22%3A%5B%22{codigo}%22%5D%7D"
+                f"&observations=1&limit=20"
+            )
+            r_db = sess.get(u_db, timeout=11, headers={"Accept": "application/json"})
+            if r_db.status_code != 200:
+                continue
+            docs = ((r_db.json() or {}).get("series") or {}).get("docs") or []
+            out_db: dict[int, float] = {}
+            for doc in docs:
+                for p_s, v_s in zip(doc.get("period") or [], doc.get("value") or []):
+                    try:
+                        ay = int(str(p_s)[:4])
+                        fv = _parse_num_m(v_s)
+                        if fv is not None and 1995 <= ay <= ANO_ALVO_MACRO:
+                            out_db[ay] = fv
+                    except Exception:
+                        pass
+            if out_db:
+                return out_db
+        except Exception:
+            continue
+    return {}
+
+
+def _fetch_wb_hist_serie_pais(codigo: str, iso_up: str, sess: requests.Session) -> dict[int, float]:
     try:
-        url_wb = f"https://api.worldbank.org/v2/country/{iso_up}/indicator/GC.BAL.CASH.GD.ZS?format=json&per_page=60"
-        r_wb = sess.get(url_wb, timeout=12)
+        url_wb = f"https://api.worldbank.org/v2/country/{iso_up}/indicator/{codigo}?format=json&date=1995:{ANO_ALVO_MACRO}&per_page=100"
+        r_wb = sess.get(url_wb, timeout=11, headers={"Accept": "application/json"})
         if r_wb.status_code == 200:
             js = r_wb.json()
             if isinstance(js, list) and len(js) > 1 and isinstance(js[1], list):
-                out_wb = {}
+                out_wb: dict[int, float] = {}
                 for row in js[1]:
                     try:
                         ay = int(str(row.get("date") or "0")[:4])
                         fv = _parse_num_m(row.get("value"))
-                        if fv is not None and 1990 <= ay <= ANO_ALVO_MACRO:
+                        if fv is not None and 1995 <= ay <= ANO_ALVO_MACRO:
                             out_wb[ay] = fv
                     except Exception:
                         pass
-                if out_wb:
-                    return out_wb
+                return out_wb
     except Exception:
         pass
     return {}
 
 
+def _fetch_bis_hist_juros_pais(iso_up: str, sess: requests.Session) -> dict[int, float]:
+    if iso_up in EUROZONA_ISO3:
+        iso2_bis = "XM"
+    elif iso_up in USD_DOLLARIZED_ISO3:
+        iso2_bis = "US"
+    else:
+        iso2_bis = (PAISES_BASE.get(iso_up) or ("", ""))[0]
+    if not iso2_bis:
+        return {}
+    try:
+        u_bis = f"https://stats.bis.org/api/v1/data/WS_CBPOL/M.{iso2_bis}?startPeriod=1995-01&detail=dataonly&format=csv"
+        r_bis = sess.get(u_bis, timeout=11, headers=HEADERS)
+        if r_bis.status_code == 200 and "OBS_VALUE" in r_bis.text:
+            df_b = pd.read_csv(pd.io.common.StringIO(r_bis.text))
+            col_per = "TIME_PERIOD" if "TIME_PERIOD" in df_b.columns else None
+            if col_per and "OBS_VALUE" in df_b.columns:
+                out_b: dict[int, tuple[str, float]] = {}
+                for _, row in df_b.iterrows():
+                    p_str = str(row.get(col_per) or "").strip()
+                    fv = _parse_num_m(row.get("OBS_VALUE"))
+                    if fv is None or len(p_str) < 4:
+                        continue
+                    try:
+                        ay = int(p_str[:4])
+                    except Exception:
+                        continue
+                    if 1995 <= ay <= ANO_ALVO_MACRO:
+                        prev = out_b.get(ay)
+                        if prev is None or p_str >= prev[0]:
+                            out_b[ay] = (p_str, fv)
+                return {ay: val for ay, (_, val) in out_b.items()}
+    except Exception:
+        pass
+    return {}
+
+
+def buscar_historico_pais_online(iso3: str) -> dict[int, float]:
+    """Busca em paralelo séries históricas fiscais (FMI/DBnomics/Banco Mundial) e de juros (BIS/Banco Mundial)."""
+    iso_up = str(iso3 or "").strip().upper()
+    sess = _get_http_session()
+
+    def _job_fiscal() -> tuple[dict[int, float], str]:
+        d1 = _fetch_imf_hist_serie_pais("GGXONLB_NGDP", iso_up, sess)
+        if d1:
+            return d1, "Primário (% PIB · FMI WEO)"
+        d2 = _fetch_wb_hist_serie_pais("GC.BAL.CASH.GD.ZS", iso_up, sess)
+        if d2:
+            return d2, "Saldo Fiscal Caixa (% PIB · Banco Mundial)"
+        d3 = _fetch_imf_hist_serie_pais("GGXCNL_NGDP", iso_up, sess)
+        if d3:
+            return d3, "Resultado Fiscal Global (% PIB · FMI WEO)"
+        return {}, ""
+
+    def _job_juros() -> tuple[dict[int, float], str]:
+        j1 = _fetch_bis_hist_juros_pais(iso_up, sess)
+        if j1:
+            return j1, "Taxa Básica BC (% a.a. · BIS)"
+        j2 = _fetch_wb_hist_serie_pais("FR.INR.DPST", iso_up, sess)
+        if j2:
+            return j2, "Taxa Depósito/Ref. (% a.a. · Banco Mundial/IFS)"
+        j3 = _fetch_wb_hist_serie_pais("FR.INR.LEND", iso_up, sess)
+        if j3:
+            return j3, "Taxa Empréstimo/Ref. (% a.a. · Banco Mundial/IFS)"
+        return {}, ""
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        fut_f = pool.submit(_job_fiscal)
+        fut_j = pool.submit(_job_juros)
+        out_fisc, f_src = fut_f.result()
+        out_jur, j_src = fut_j.result()
+
+    # Completa o ano corrente com os dados já carregados na tabela macro caso falte na série histórica
+    if "_CACHE_MEM" in globals() and isinstance(_CACHE_MEM.get("dados"), dict):
+        for it in (_CACHE_MEM["dados"].get("linhas") or []):
+            if str(it.get("iso3") or "").upper() == iso_up:
+                cels = it.get("celulas") or {}
+                sv_p = (cels.get("primario") or {}).get("sort")
+                if out_fisc and ANO_ALVO_MACRO not in out_fisc and isinstance(sv_p, (int, float)):
+                    out_fisc[ANO_ALVO_MACRO] = float(sv_p)
+                sv_j = (cels.get("juros") or {}).get("sort")
+                if isinstance(sv_j, (int, float)) and ANO_ALVO_MACRO not in out_jur:
+                    out_jur[ANO_ALVO_MACRO] = float(sv_j)
+                    if not j_src:
+                        j_src = "Taxa Atual BC"
+                break
+
+    with _HIST_IMF_LOCK:
+        if out_fisc:
+            _HIST_SERIES_IMF.setdefault("GGXONLB_NGDP", {})[iso_up] = out_fisc
+        if out_jur:
+            _HIST_JUROS_ONLINE[iso_up] = out_jur
+        _HIST_META_ONLINE[iso_up] = {"prim_fonte": f_src, "jur_fonte": j_src}
+        if "_CACHE_MEM" in globals() and isinstance(_CACHE_MEM.get("dados"), dict):
+            if out_fisc:
+                _CACHE_MEM["dados"].setdefault("imf_hist_prim", {})[iso_up] = out_fisc
+            if out_jur:
+                _CACHE_MEM["dados"].setdefault("hist_juros_online", {})[iso_up] = out_jur
+            _CACHE_MEM["dados"].setdefault("hist_meta_online", {})[iso_up] = {"prim_fonte": f_src, "jur_fonte": j_src}
+
+    return out_fisc if out_fisc else out_jur
+
+
 def obter_serie_historica_pais(iso3: str) -> tuple[list[int], list[float | None], list[float | None]]:
-    """Retorna (anos, primario_pib, juros_bc) de 1995 até o ano atual para o país."""
+    """Retorna (anos, primario_ou_fiscal_pib, juros_bc) de 1995 até o ano atual para o país."""
     iso_up = str(iso3 or "").strip().upper()
     anos = list(range(1995, ANO_ALVO_MACRO + 1))
 
-    # Tenta cache em memória do FMI, depois dados salvos no pacote, depois ref estática
     prim_fmi = _HIST_SERIES_IMF.get("GGXONLB_NGDP", {}).get(iso_up, {})
     if not prim_fmi and "_CACHE_MEM" in globals() and isinstance(_CACHE_MEM.get("dados"), dict):
         prim_fmi = (_CACHE_MEM["dados"].get("imf_hist_prim") or {}).get(iso_up) or {}
     prim_ref = _HIST_PRIMARIO_REF.get(iso_up, {})
+
+    jur_on = _HIST_JUROS_ONLINE.get(iso_up, {})
+    if not jur_on and "_CACHE_MEM" in globals() and isinstance(_CACHE_MEM.get("dados"), dict):
+        jur_on = (_CACHE_MEM["dados"].get("hist_juros_online") or {}).get(iso_up) or {}
     jur_ref = _HIST_JUROS_REF.get(iso_up, {})
 
     y_prim: list[float | None] = []
@@ -2029,16 +2165,19 @@ def obter_serie_historica_pais(iso3: str) -> tuple[list[int], list[float | None]
     for yr in anos:
         vp = prim_fmi.get(yr) if yr in prim_fmi else prim_ref.get(yr)
         y_prim.append(round(float(vp), 2) if vp is not None else None)
-        vj = jur_ref.get(yr)
+        vj = jur_ref.get(yr) if yr in jur_ref else jur_on.get(yr)
         y_jur.append(round(float(vj), 2) if vj is not None else None)
     return anos, y_prim, y_jur
 
 
 def criar_fig_historico_primario_juros(iso3: str, nome_pais: str = "") -> go.Figure:
-    """Gráfico histórico: Primário (% PIB em barras) e Juros do BC (linha azul contínua com marcadores)."""
+    """Gráfico histórico: Resultado Fiscal (% PIB em barras) e Juros (linha azul contínua com marcadores)."""
     anos, y_prim, y_jur = obter_serie_historica_pais(iso3)
+    meta = obter_meta_historico_pais(iso3)
     nome_exib = nome_pais or PAISES_BASE.get(iso3, (None, iso3))[1]
     tit_graf = f"{nome_exib}: déficit e juros ao longo do tempo"
+    lbl_fisc = meta.get("prim_fonte") or "Primário (% PIB: vermelho = déficit, verde = superávit)"
+    lbl_jur = meta.get("jur_fonte") or "Taxa básica de juros do Banco Central"
 
     cores_barras = [
         ("#ef4444" if (v is not None and v < 0) else "#22c55e")
@@ -2046,33 +2185,36 @@ def criar_fig_historico_primario_juros(iso3: str, nome_pais: str = "") -> go.Fig
     ]
 
     fig = go.Figure()
-    fig.add_trace(
-        go.Bar(
-            x=anos,
-            y=y_prim,
-            name="Primário (% do PIB)",
-            marker_color=cores_barras,
-            marker_line_width=0,
-            hovertemplate="<b>%{x}</b><br>Primário: <b>%{y:+.2f}% do PIB</b><extra></extra>",
-            yaxis="y1",
+    if any(v is not None for v in y_prim):
+        fig.add_trace(
+            go.Bar(
+                x=anos,
+                y=y_prim,
+                name="Resultado Fiscal (% PIB)",
+                marker_color=cores_barras,
+                marker_line_width=0,
+                hovertemplate="<b>%{x}</b><br>Fiscal: <b>%{y:+.2f}% do PIB</b><extra></extra>",
+                yaxis="y1",
+            )
         )
-    )
-    fig.add_trace(
-        go.Scatter(
-            x=anos,
-            y=y_jur,
-            mode="lines+markers",
-            name="Juros do Banco Central",
-            line=dict(color="#0ea5e9", width=2.5),
-            marker=dict(size=6.5, color="#0284c7", line=dict(color="#7dd3fc", width=1.4)),
-            hovertemplate="<b>%{x}</b><br>Taxa Básica (BC): <b>%{y:.2f}% a.a.</b><extra></extra>",
-            yaxis="y2",
+    if any(v is not None for v in y_jur):
+        fig.add_trace(
+            go.Scatter(
+                x=anos,
+                y=y_jur,
+                mode="lines+markers",
+                name="Juros (% a.a.)",
+                line=dict(color="#0ea5e9", width=2.5),
+                marker=dict(size=6.5, color="#0284c7", line=dict(color="#7dd3fc", width=1.4)),
+                hovertemplate="<b>%{x}</b><br>Juros: <b>%{y:.2f}% a.a.</b><extra></extra>",
+                yaxis="y2" if any(v is not None for v in y_prim) else "y1",
+            )
         )
-    )
 
+    tem_fisc = any(v is not None for v in y_prim)
     fig.update_layout(
         title=dict(
-            text=f"<b>{tit_graf}</b><br><span style='font-size:11.5px;color:#94a3b8;'>Barras = Primário (% PIB: vermelho = déficit, verde = superávit) · Linha azul = Taxa básica de juros do Banco Central</span>",
+            text=f"<b>{tit_graf}</b><br><span style='font-size:11.5px;color:#94a3b8;'>Barras = {lbl_fisc} · Linha azul = {lbl_jur}</span>",
             x=0.01,
             y=0.96,
             font=dict(size=14.5, color="#f8fafc"),
@@ -2096,7 +2238,7 @@ def criar_fig_historico_primario_juros(iso3: str, nome_pais: str = "") -> go.Fig
             tickfont=dict(size=11),
         ),
         yaxis=dict(
-            title=dict(text="Primário (% PIB)", font=dict(color="#f87171", size=11.5)),
+            title=dict(text="Fiscal (% PIB)" if tem_fisc else "Juros (% a.a.)", font=dict(color="#f87171" if tem_fisc else "#38bdf8", size=11.5)),
             showgrid=True,
             gridcolor="rgba(148,163,184,0.14)",
             griddash="dot",
@@ -2110,7 +2252,7 @@ def criar_fig_historico_primario_juros(iso3: str, nome_pais: str = "") -> go.Fig
             side="left",
         ),
         yaxis2=dict(
-            title=dict(text="Juros BC (% a.a.)", font=dict(color="#38bdf8", size=11.5)),
+            title=dict(text="Juros (% a.a.)", font=dict(color="#38bdf8", size=11.5)),
             showgrid=False,
             showline=True,
             linecolor="rgba(148,163,184,0.32)",

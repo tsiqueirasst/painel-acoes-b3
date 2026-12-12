@@ -765,7 +765,7 @@ def _iniciar_ticker_card(job, ph):
     th.start()
 
 
-@st.fragment(run_every=timedelta(seconds=0.5))
+@st.fragment(run_every=timedelta(seconds=1.5))
 def _frag_progresso_bg():
     job_f = st.session_state.get("_bg_job")
     if job_f is None or job_f.cancelled:
@@ -16656,6 +16656,7 @@ st.markdown(
     "min-height:0!important;overflow-anchor:none!important;overscroll-behavior-y:contain;}"
     "[data-testid='stMainBlockContainer']{"
     "overflow:visible!important;height:auto!important;max-height:none!important;}"
+    "[data-stale='true']{opacity:0.94!important;transition:opacity 0.15s ease!important;}"
     "div[data-testid='stExpander']{margin-bottom:10px;border-radius:8px;}"
     "div[data-testid='stExpander'] div[data-testid='stExpanderDetails']{padding:18px 22px 26px 22px!important;box-sizing:border-box!important;}"
     "div[data-testid='stElementContainer']:has(.rk-filtros-host),"
@@ -29673,7 +29674,7 @@ with tab4:
                     if st.button("🚀 Ativar e Carregar Macro Global", type="primary", key="mg_btn_ativar"):
                         st.session_state["mg_dados"] = _rodar_carga_com_card(False)
                         st.session_state["mg_ativado"] = True
-                        st.rerun()
+                        st.rerun(scope="fragment")
                 return
 
         if st.session_state.pop("mg_forcar_refresh", False):
@@ -30091,7 +30092,7 @@ with tab4:
                                 if st.button("↺ Voltar ao Lote 1", key="mg_btn_lote_reset", use_container_width=True):
                                     st.session_state["_mg_lote_idx"] = 0
                                     st.session_state["_mg_lote_aviso_prox"] = False
-                                    st.rerun()
+                                    st.rerun(scope="fragment")
 
                         if _eh_modo_tm:
                             _bridge_script_tag = f'<script type="application/json" id="mg-pr-data">{_bridge_meta_js}</script>'
@@ -30189,7 +30190,7 @@ with tab4:
                                     st.session_state["_mg_lote_concluido"] = True
                         st.session_state["mg_dados"] = _pac_novo
                         st.session_state["mg_ia_resumo"] = _st_paste
-                        st.rerun()
+                        st.rerun(scope="fragment")
 
                     if st.session_state.get("mg_ia_resumo"):
                         _rs_i = st.session_state["mg_ia_resumo"]

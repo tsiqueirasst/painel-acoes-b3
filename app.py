@@ -3205,21 +3205,42 @@ def _fetch_google_finance_acao(ticker: str) -> tuple[float | None, float | None]
             sess.mount("https://", adapter)
             sess.mount("http://", adapter)
             _GF_ACAO_LOCAL.sess = sess
-        hdrs = {
-            **HEADERS,
-            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-            "Accept-Language": "en-US,en;q=0.9,pt-BR;q=0.8",
-            "Cache-Control": "no-cache",
-            "Pragma": "no-cache",
-            "Cookie": "CONSENT=YES+cb.20210328-17-p0.en+FX+299; SOCS=CAISHAgBEhJnd3NfMjAyMzA4MTAtMF9SQzIaAmVuIAEaBgiAo_CmBg",
-        }
-        url = f"https://www.google.com/finance/quote/{tk}:BVMF?hl=en"
-        with sess.get(url, headers=hdrs, timeout=(3, 5)) as resp:
-            if resp.status_code != 200 or "consent.google" in str(resp.url or "").lower():
-                _GF_ACAO_CACHE.set(tk, (None, None), ttl=15.0)
-                return None, None
-            html_gf = resp.text or ""
-        if not html_gf or "before you continue" in html_gf[:8000].lower():
+        tentativas_gf = (
+            (
+                f"https://www.google.com/finance/quote/{tk}:BVMF?hl=en",
+                {
+                    **HEADERS,
+                    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                    "Accept-Language": "en-US,en;q=0.9,pt-BR;q=0.8",
+                    "Cache-Control": "no-cache",
+                    "Pragma": "no-cache",
+                    "Cookie": "CONSENT=YES+cb.20210328-17-p0.en+FX+299; SOCS=CAISHAgBEhJnd3NfMjAyMzA4MTAtMF9SQzIaAmVuIAEaBgiAo_CmBg",
+                },
+            ),
+            (
+                f"https://www.google.com/finance/quote/{tk}:BVMF?hl=pt",
+                {
+                    **HEADERS,
+                    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                    "Accept-Language": "pt-BR,pt;q=0.9,en-US;q=0.8",
+                    "Cache-Control": "no-cache",
+                    "Pragma": "no-cache",
+                },
+            ),
+        )
+        html_gf = ""
+        for url_gf, hdrs_gf in tentativas_gf:
+            try:
+                with sess.get(url_gf, headers=hdrs_gf, timeout=(3, 5)) as resp:
+                    if resp.status_code != 200 or "consent.google" in str(resp.url or "").lower():
+                        continue
+                    cand_gf = resp.text or ""
+                if cand_gf and "before you continue" not in cand_gf[:8000].lower():
+                    html_gf = cand_gf
+                    break
+            except Exception:
+                continue
+        if not html_gf:
             _GF_ACAO_CACHE.set(tk, (None, None), ttl=15.0)
             return None, None
         soup = BeautifulSoup(html_gf, "lxml")
@@ -21307,12 +21328,12 @@ with tab1:
         )
 
         exibir_tks_bg = list(dict.fromkeys(r["ticker"] for r in _exibir_pre))
-        # Sem Rankear: carga leve + Investidor10 oficial para os ativos exibidos (até 50) garantindo cotação exata B3.
+        # Sem Rankear: apenas carga leve (cotação oficial B3 via Google Finance + histórico/dividendos Yahoo).
         _sem_nw_bg = st.session_state.get("rankear_sem_news_tickers", set())
         tks_rk_bg = [t for t in exibir_tks_bg if t in rankear_tickers]
         tks_nw_bg = [t for t in tks_rk_bg if t not in _sem_nw_bg]
         tks_leve_bg = [t for t in exibir_tks_bg if t not in rankear_tickers]
-        tks_i10_bg = list(exibir_tks_bg[:50])
+        tks_i10_bg = []
 
         n_miss_leve = sum(
             1 for t in tks_leve_bg
@@ -21320,10 +21341,10 @@ with tab1:
         )
         n_miss_yf = sum(1 for t in tks_rk_bg if _CACHE_YF.get(t) is _CACHE_MISS)
         n_miss_nw = sum(1 for t in tks_nw_bg if _CACHE_NEWS.get(t) is _CACHE_MISS)
-        n_miss_i10 = sum(1 for t in tks_i10_bg if _CACHE_I10.get(t) is _CACHE_MISS)
+        n_miss_i10 = 0  # Investidor10 sob demanda no Raio-X; cotação vem do Google Finance na carga leve
         n_miss_total = n_miss_leve + n_miss_yf + n_miss_nw + n_miss_i10
 
-        req_sig_bg = (tuple(tks_leve_bg), tuple(tks_rk_bg), tuple(tks_nw_bg), tuple(tks_i10_bg))
+        req_sig_bg = (tuple(tks_leve_bg), tuple(tks_rk_bg), tuple(tks_nw_bg))
         bg_estado = st.session_state.get("bg_estado", "idle")
         bg_paused_sig = st.session_state.get("bg_paused_sig")
         cur_job_bg = st.session_state.get("_bg_job")

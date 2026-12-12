@@ -393,18 +393,23 @@ def _executar_lote_cancelavel_bg(
             return worker_fn(it, cancel_ev)
 
         pend = {ex.submit(_run, it) for it in itens}
+        ultimo_prog = time.monotonic()
         while pend and not cancel_ev.is_set():
             # Sondagem curta: ao parar, a etapa encerra na hora sem esperar a próxima resposta.
             done_f, pend = _cf_wait(pend, timeout=0.2, return_when=_CF_FIRST)
-            for fut in done_f:
-                if cancel_ev.is_set():
-                    break
-                try:
-                    res = fut.result()
-                except Exception:
-                    res = None
-                if res is not None and not cancel_ev.is_set():
-                    on_item(res)
+            if done_f:
+                ultimo_prog = time.monotonic()
+                for fut in done_f:
+                    if cancel_ev.is_set():
+                        break
+                    try:
+                        res = fut.result()
+                    except Exception:
+                        res = None
+                    if res is not None and not cancel_ev.is_set():
+                        on_item(res)
+            elif (time.monotonic() - ultimo_prog) >= 20.0:
+                break
     finally:
         ex.shutdown(wait=False, cancel_futures=True)
 
@@ -535,7 +540,7 @@ class _BackgroundLoader:
                     _CACHE_YF_LEVE.set(tk_r, dados_r, ttl=None if dados_r else TTL_FALHA_YAHOO)
                     self._avancar(1.0, "Cotações")
 
-                _executar_lote_cancelavel_bg(self.falt_leve, _w_leve, 12, _on_leve, self.cancel_ev)
+                _executar_lote_cancelavel_bg(self.falt_leve, _w_leve, 8, _on_leve, self.cancel_ev)
 
             def _run_yf():
                 if not self.falt_yf or self.cancel_ev.is_set():
@@ -556,7 +561,7 @@ class _BackgroundLoader:
                     _CACHE_YF.set(tk_r, dados_r, ttl=None if dados_r else TTL_FALHA_YAHOO)
                     self._avancar(2.0, "Yahoo")
 
-                _executar_lote_cancelavel_bg(self.falt_yf, _w_yf, 12, _on_yf, self.cancel_ev)
+                _executar_lote_cancelavel_bg(self.falt_yf, _w_yf, 8, _on_yf, self.cancel_ev)
 
             def _run_i10():
                 if not self.falt_i10 or self.cancel_ev.is_set():
@@ -5129,7 +5134,7 @@ def _fetch_yf_leve(ticker: str) -> tuple[str, dict]:
     try:
         tk = yf.Ticker(f"{ticker}.SA")
         ano_ini = datetime.now(BRT).year - 5
-        hist = tk.history(start=f"{ano_ini}-01-01", interval="1d", actions=True, auto_adjust=False)
+        hist = tk.history(start=f"{ano_ini}-01-01", interval="1d", actions=True, auto_adjust=False, timeout=8)
         if hist is None or hist.empty or "Close" not in hist.columns:
             return ticker, {}
 
@@ -17062,6 +17067,7 @@ with st.sidebar:
         st.session_state["_rank_persist_cleared_nonce"] = str(time.time_ns())
         salvar_rankear_persistido(set(), set())
         st.session_state["bg_estado"] = "running"
+        st.session_state["_bg_rendered_itens"] = 0
         st.session_state.pop("bg_paused_sig", None)
         st.session_state.pop("_bg_applied_job_id", None)
         st.session_state["bg_aviso_parado_oculto"] = False
@@ -29672,33 +29678,23 @@ with tab4:
 
         if not st.session_state.get("mg_ativado"):
             _cache_mg_auto = obter_macro_global_cache()
-            if _cache_mg_auto is not None:
-                ov_mg_auto = ler_macro_ia_persistido()
-                if ov_mg_auto and ov_mg_auto.get("registros") and not st.session_state.get("_mg_ov_aplicado"):
-                    _cache_mg_auto, _ = aplicar_overrides_macro_ia(_cache_mg_auto, ov_mg_auto)
-                st.session_state["_mg_ov_aplicado"] = True
-                st.session_state["mg_dados"] = _cache_mg_auto
-                st.session_state["mg_ativado"] = True
-            else:
-                _ov_intro = ler_macro_ia_persistido()
-                _n_ov_intro = len((_ov_intro or {}).get("registros") or {})
-                _av_ov_intro = (
-                    f"<div style='font-size:12px;color:#4ade80;margin:0 0 10px 0;'>💾 Dados salvos pela IA para <b>{_n_ov_intro}</b> países detectados — serão restaurados automaticamente ao carregar.</div>"
-                    if _n_ov_intro > 0
-                    else ""
+            _av_cache_intro = (
+                "<div style='font-size:12px;color:#38bdf8;margin:0 0 8px 0;'>⚡ Cache local pronto — a ativação será instantânea.</div>"
+                if _cache_mg_auto is not None
+                else ""
+            )
+            with st.container(key="mg_intro_card"):
+                st.markdown(
+                    f"<div style='font-size:22px;font-weight:800;color:#f8fafc;'>🌍 Panorama Macro, Fiscal &amp; Soberano Global ({ANO_ALVO_MACRO})</div>"
+                    "<div style='font-size:13px;color:#94a3b8;margin:4px 0 8px 0;'>Para acelerar a abertura do site, o Macro Global fica desativado até você ativar abaixo (e você poderá desativar a qualquer momento).</div>"
+                    + _av_cache_intro,
+                    unsafe_allow_html=True,
                 )
-                with st.container(key="mg_intro_card"):
-                    st.markdown(
-                        f"<div style='font-size:22px;font-weight:800;color:#f8fafc;'>🌍 Panorama Macro, Fiscal &amp; Soberano Global ({ANO_ALVO_MACRO})</div>"
-                        "<div style='font-size:13px;color:#94a3b8;margin:4px 0 8px 0;'>Para não sobrecarregar o painel ao abrir o site, o carregamento global fica desativado até você clicar abaixo.</div>"
-                        + _av_ov_intro,
-                        unsafe_allow_html=True,
-                    )
-                    if st.button("🚀 Ativar e Carregar Macro Global", type="primary", key="mg_btn_ativar"):
-                        st.session_state["mg_dados"] = _rodar_carga_com_card(False)
-                        st.session_state["mg_ativado"] = True
-                        st.rerun(scope="fragment")
-                return
+                if st.button("🚀 Ativar e Carregar Macro Global", type="primary", key="mg_btn_ativar"):
+                    st.session_state["mg_dados"] = _rodar_carga_com_card(False)
+                    st.session_state["mg_ativado"] = True
+                    st.rerun(scope="fragment")
+            return
 
         if st.session_state.pop("mg_forcar_refresh", False):
             limpar_cache_macro_global()

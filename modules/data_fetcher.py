@@ -115,7 +115,7 @@ class _BoundedTTLCache:
 
 
 @st.cache_resource(show_spinner=False)
-def _criar_estado_persistente(_v: int = 7) -> dict:
+def _criar_estado_persistente(_v: int = 8) -> dict:
     """Criado uma única vez por processo para sobreviver entre reruns e threads."""
     miss = object()
     limites = {
@@ -224,7 +224,7 @@ def _escrever_rankear_disco(tks_up: set[str], snw_up: set[str], expira_em: float
         }
         ult_nw = meta_nw.get("ultima_atualizacao")
     payload = {
-        "schema_v": 2,
+        "schema_v": 3,
         "expira_em": float(expira_em),
         "tickers": sorted(tks_up),
         "sem_news": sorted(snw_up),
@@ -273,7 +273,7 @@ def carregar_rankear_persistido() -> tuple[set[str], set[str], float]:
                     exp_salvo = float(salvo.get("expira_em") or 0.0)
                 except (TypeError, ValueError):
                     exp_salvo = 0.0
-                if salvo.get("schema_v") == 2 and exp_salvo > agora:
+                if salvo.get("schema_v") == 3 and exp_salvo > agora:
                     est["tickers"] = {str(t).strip().upper() for t in (salvo.get("tickers") or []) if str(t).strip()}
                     est["sem_news"] = {str(t).strip().upper() for t in (salvo.get("sem_news") or []) if str(t).strip()}
                     est["expira_em"] = min(exp_salvo, agora + TTL_RANKEAR_PERSIST)

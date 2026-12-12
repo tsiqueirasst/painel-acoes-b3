@@ -1944,6 +1944,117 @@ def gerar_prompt_macro_ia(
     return prompt, {"qtd_paises": len(lista_alvo), "qtd_indicadores": len(campos_usados), "chars": len(prompt)}
 
 
+def _filtrar_regs_para_override(
+    regs: list[dict],
+    mapa_linhas: dict[str, dict],
+    cols_set: set[str] | None,
+    fonte_padrao: str,
+) -> list[dict]:
+    chaves_permitidas = {"ano_ref", "fonte"}
+    if cols_set is not None:
+        for k_c in cols_set:
+            if k_c in _SCHEMA_CAMPOS_IA:
+                chaves_permitidas.update(_SCHEMA_CAMPOS_IA[k_c][0])
+        if "rating" in cols_set:
+            chaves_permitidas.add("rating")
+    out: list[dict] = []
+    for reg in regs:
+        if not isinstance(reg, dict):
+            continue
+        iso3 = str(reg.get("iso3") or reg.get("iso") or "").strip().upper()
+        if iso3 not in mapa_linhas:
+            nome_cand = str(reg.get("pais") or reg.get("country") or reg.get("nome") or reg.get("iso3") or "").strip()
+            iso_res = resolver_iso3_pais(nome_cand)
+            if iso_res and iso_res in mapa_linhas:
+                iso3 = iso_res
+        if iso3 not in mapa_linhas:
+            continue
+        limpo = {"iso3": iso3}
+        for k, v in reg.items():
+            if k in ("_tokens_in", "_tokens_out", "iso3", "iso", "pais", "country", "nome"):
+                continue
+            if v is None:
+                continue
+            if cols_set is not None and k not in chaves_permitidas:
+                continue
+            limpo[k] = v
+        if not limpo.get("fonte"):
+            limpo["fonte"] = fonte_padrao
+        if len(limpo) > 2:
+            out.append(limpo)
+    return out
+
+
+def mesclar_overrides_macro(
+    overrides_atuais: dict | None,
+    regs_validos: list[dict],
+    somente_vazios: bool,
+) -> dict:
+    """Mescla registros atualizados pela IA num dicionário compacto pronto para persistência."""
+    base = dict(overrides_atuais) if isinstance(overrides_atuais, dict) else {}
+    regs_map = dict(base.get("registros") or {})
+    chave_modo = "fill" if somente_vazios else "force"
+    for reg in regs_validos or []:
+        if not isinstance(reg, dict):
+            continue
+        iso3 = str(reg.get("iso3") or "").strip().upper()
+        if not iso3:
+            continue
+        atual_p = dict(regs_map.get(iso3) or {})
+        bloco_m = dict(atual_p.get(chave_modo) or {})
+        for k, v in reg.items():
+            if k == "iso3" or v is None:
+                continue
+            bloco_m[k] = v
+        atual_p[chave_modo] = bloco_m
+        regs_map[iso3] = atual_p
+    return {
+        "v": 1,
+        "atualizado_em": datetime.now(timezone.utc).strftime("%d/%m/%Y %H:%M UTC"),
+        "registros": regs_map,
+    }
+
+
+def aplicar_overrides_macro_ia(pacote: dict, overrides: dict | None) -> tuple[dict, int]:
+    """Reaplica os overrides salvos da IA sobre o pacote do Macro Global e atualiza cache em memória/disco."""
+    if not isinstance(overrides, dict) or not isinstance(pacote, dict):
+        return pacote, 0
+    regs_map = overrides.get("registros") or {}
+    if not isinstance(regs_map, dict) or not regs_map:
+        return pacote, 0
+    linhas = pacote.get("linhas") or []
+    mapa_linhas = {l["iso3"]: l for l in linhas if l.get("iso3")}
+    regs_fill: list[dict] = []
+    regs_force: list[dict] = []
+    for iso3, entry in regs_map.items():
+        if not isinstance(entry, dict) or iso3 not in mapa_linhas:
+            continue
+        if isinstance(entry.get("fill"), dict) and entry["fill"]:
+            regs_fill.append({"iso3": iso3, **entry["fill"]})
+        if isinstance(entry.get("force"), dict) and entry["force"]:
+            regs_force.append({"iso3": iso3, **entry["force"]})
+    if not regs_fill and not regs_force:
+        return pacote, 0
+
+    stats = {"paises_proc": 0, "celulas_att": 0, "tokens_in": 0, "tokens_out": 0, "erros": []}
+    if regs_fill:
+        _aplicar_registros_ia_pacote(
+            pacote, regs_fill, mapa_linhas, True, None, stats, fonte_padrao="Google AI Studio"
+        )
+    if regs_force:
+        _aplicar_registros_ia_pacote(
+            pacote, regs_force, mapa_linhas, False, None, stats, fonte_padrao="Google AI Studio"
+        )
+    if stats["celulas_att"] > 0:
+        if overrides.get("atualizado_em"):
+            pacote["atualizado_em"] = str(overrides["atualizado_em"])
+        with _CACHE_LOCK:
+            _CACHE_MEM["ts"] = time.monotonic()
+            _CACHE_MEM["dados"] = pacote
+        _salvar_cache_disco_macro(pacote)
+    return pacote, int(stats["celulas_att"])
+
+
 def aplicar_json_macro_ia(
     pacote: dict,
     texto_resposta: str,
@@ -1951,7 +2062,7 @@ def aplicar_json_macro_ia(
     somente_vazios: bool = False,
 ) -> tuple[dict, dict]:
     """Aplica na tabela Macro Global o JSON retornado pelo Google AI Studio e salva no cache."""
-    stats = {"paises_proc": 0, "celulas_att": 0, "tokens_in": 0, "tokens_out": 0, "erros": []}
+    stats = {"paises_proc": 0, "celulas_att": 0, "tokens_in": 0, "tokens_out": 0, "erros": [], "regs_validos": []}
     regs = _normalizar_lista_registros_ia(_extrair_json_ia(texto_resposta))
     if not regs:
         stats["erros"].append("Não foi possível encontrar um JSON válido na resposta colada. Cole o bloco ```json [...] ``` retornado pelo Google AI Studio.")
@@ -1966,6 +2077,7 @@ def aplicar_json_macro_ia(
         stats["erros"].append("O JSON foi lido, mas nenhum país/campo compatível foi atualizado. Verifique os códigos ISO3 e nomes das chaves.")
         return pacote, stats
 
+    stats["regs_validos"] = _filtrar_regs_para_override(regs, mapa_linhas, cols_set, "Google AI Studio")
     pacote["atualizado_em"] = datetime.now(timezone.utc).strftime("%d/%m/%Y %H:%M UTC")
     with _CACHE_LOCK:
         _CACHE_MEM["ts"] = time.monotonic()
@@ -1990,7 +2102,8 @@ def completar_macro_global_com_ia(
     mapa_linhas = {l["iso3"]: l for l in linhas if l.get("iso3") in alvo_set}
     lista_alvo = [mapa_linhas[i] for i in isos_alvo if i in mapa_linhas]
     lotes = [lista_alvo[i:i + 5] for i in range(0, len(lista_alvo), 5)]
-    stats = {"paises_proc": 0, "celulas_att": 0, "tokens_in": 0, "tokens_out": 0, "erros": []}
+    stats = {"paises_proc": 0, "celulas_att": 0, "tokens_in": 0, "tokens_out": 0, "erros": [], "regs_validos": []}
+    regs_acum: list[dict] = []
 
     for idx_l, lote in enumerate(lotes):
         if idx_l > 0:
@@ -2007,7 +2120,9 @@ def completar_macro_global_com_ia(
         _aplicar_registros_ia_pacote(
             pacote, regs, mapa_linhas, somente_vazios, cols_set, stats, fonte_padrao="Gemini Web Search"
         )
+        regs_acum.extend(_filtrar_regs_para_override(regs, mapa_linhas, cols_set, "Gemini Web Search"))
 
+    stats["regs_validos"] = regs_acum
     pacote["atualizado_em"] = datetime.now(timezone.utc).strftime("%d/%m/%Y %H:%M UTC")
     with _CACHE_LOCK:
         _CACHE_MEM["ts"] = time.monotonic()

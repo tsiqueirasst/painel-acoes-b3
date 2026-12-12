@@ -1975,7 +1975,7 @@ def obter_serie_historica_pais(iso3: str) -> tuple[list[int], list[float | None]
 
 
 def criar_fig_historico_primario_juros(iso3: str, nome_pais: str = "") -> go.Figure:
-    """Gráfico conforme Imagem 1: Primário (% PIB em barras) e Juros do BC (linha contínua azul)."""
+    """Gráfico histórico: Primário (% PIB em barras) e Juros do BC (linha azul contínua com marcadores)."""
     anos, y_prim, y_jur = obter_serie_historica_pais(iso3)
     nome_exib = nome_pais or PAISES_BASE.get(iso3, (None, iso3))[1]
     tit_graf = f"{nome_exib}: déficit e juros ao longo do tempo"
@@ -1984,14 +1984,8 @@ def criar_fig_historico_primario_juros(iso3: str, nome_pais: str = "") -> go.Fig
         ("#ef4444" if (v is not None and v < 0) else "#22c55e")
         for v in y_prim
     ]
-    txt_barras = [
-        (f"{v:+.2f}%" if v is not None else "")
-        for v in y_prim
-    ]
 
     fig = go.Figure()
-
-    # Barras verticais de Resultado Primário (% PIB)
     fig.add_trace(
         go.Bar(
             x=anos,
@@ -1999,22 +1993,18 @@ def criar_fig_historico_primario_juros(iso3: str, nome_pais: str = "") -> go.Fig
             name="Primário (% do PIB)",
             marker_color=cores_barras,
             marker_line_width=0,
-            text=txt_barras,
-            textposition="none",
             hovertemplate="<b>%{x}</b><br>Primário: <b>%{y:+.2f}% do PIB</b><extra></extra>",
             yaxis="y1",
         )
     )
-
-    # Linha com marcadores de Juros do Banco Central
     fig.add_trace(
         go.Scatter(
             x=anos,
             y=y_jur,
             mode="lines+markers",
             name="Juros do Banco Central",
-            line=dict(color="#3b82f6", width=2.6),
-            marker=dict(size=6, color="#1d4ed8", line=dict(color="#93c5fd", width=1.2)),
+            line=dict(color="#0ea5e9", width=2.5),
+            marker=dict(size=6.5, color="#0284c7", line=dict(color="#7dd3fc", width=1.4)),
             hovertemplate="<b>%{x}</b><br>Taxa Básica (BC): <b>%{y:.2f}% a.a.</b><extra></extra>",
             yaxis="y2",
         )
@@ -2022,38 +2012,48 @@ def criar_fig_historico_primario_juros(iso3: str, nome_pais: str = "") -> go.Fig
 
     fig.update_layout(
         title=dict(
-            text=f"<b>{tit_graf}</b><br><span style='font-size:12px;color:#94a3b8;'>Barras = Primário (% PIB: vermelho = déficit, verde = superávit) · Linha azul = Taxa básica de juros do Banco Central</span>",
+            text=f"<b>{tit_graf}</b><br><span style='font-size:11.5px;color:#94a3b8;'>Barras = Primário (% PIB: vermelho = déficit, verde = superávit) · Linha azul = Taxa básica de juros do Banco Central</span>",
             x=0.01,
             y=0.96,
-            font=dict(size=15, color="#f8fafc"),
+            font=dict(size=14.5, color="#f8fafc"),
         ),
-        margin=dict(l=48, r=52, t=65, b=35),
-        paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(15,23,42,0.55)",
-        height=380,
+        margin=dict(l=54, r=58, t=66, b=36),
+        paper_bgcolor="rgba(5,12,28,0.88)",
+        plot_bgcolor="rgba(8,16,36,0.85)",
+        height=390,
+        bargap=0.26,
         hovermode="x unified",
         separators=",.",
         xaxis=dict(
             tickmode="linear",
             dtick=5,
-            showgrid=False,
+            showgrid=True,
+            gridcolor="rgba(148,163,184,0.12)",
+            griddash="dot",
+            showline=True,
+            linecolor="rgba(148,163,184,0.32)",
             color="#cbd5e1",
             tickfont=dict(size=11),
         ),
         yaxis=dict(
-            title=dict(text="Primário (% PIB)", font=dict(color="#f87171", size=11)),
+            title=dict(text="Primário (% PIB)", font=dict(color="#f87171", size=11.5)),
             showgrid=True,
-            gridcolor="rgba(148,163,184,0.12)",
+            gridcolor="rgba(148,163,184,0.14)",
+            griddash="dot",
+            showline=True,
+            linecolor="rgba(148,163,184,0.32)",
             zeroline=True,
-            zerolinecolor="rgba(255,255,255,0.25)",
+            zerolinecolor="rgba(255,255,255,0.28)",
             zerolinewidth=1.2,
             ticksuffix="%",
             color="#cbd5e1",
             side="left",
         ),
         yaxis2=dict(
-            title=dict(text="Juros BC (% a.a.)", font=dict(color="#60a5fa", size=11)),
+            title=dict(text="Juros BC (% a.a.)", font=dict(color="#38bdf8", size=11.5)),
             showgrid=False,
+            showline=True,
+            linecolor="rgba(148,163,184,0.32)",
             zeroline=False,
             ticksuffix="%",
             color="#93c5fd",
@@ -2066,7 +2066,7 @@ def criar_fig_historico_primario_juros(iso3: str, nome_pais: str = "") -> go.Fig
             y=1.02,
             xanchor="right",
             x=1,
-            font=dict(size=11, color="#cbd5e1"),
+            font=dict(size=11, color="#e2e8f0"),
         ),
     )
     return fig
@@ -2076,8 +2076,9 @@ def criar_fig_ranking_deficits(
     itens_filtrados: list[dict],
     criterio: str = "Maior déficit primeiro",
     limite: int = 25,
+    escopo_lbl: str = "",
 ) -> go.Figure:
-    """Gráfico horizontal de barras conforme Imagem 2 (Ranking de Déficit/Superávit e Juros)."""
+    """Gráfico horizontal de barras: Ranking de Déficit/Superávit e Juros."""
     dados_p: list[dict] = []
     for it in itens_filtrados:
         iso3 = it["iso3"]
@@ -2098,8 +2099,8 @@ def criar_fig_ranking_deficits(
     if not dados_p:
         fig_vazia = go.Figure()
         fig_vazia.update_layout(
-            paper_bgcolor="rgba(0,0,0,0)",
-            plot_bgcolor="rgba(0,0,0,0)",
+            paper_bgcolor="rgba(5,12,28,0.88)",
+            plot_bgcolor="rgba(8,16,36,0.85)",
             height=200,
             annotations=[dict(text="Sem dados de resultado primário para os países selecionados.", showarrow=False, font=dict(color="#94a3b8", size=13))],
         )
@@ -2114,8 +2115,8 @@ def criar_fig_ranking_deficits(
     elif criterio == "Menor juro primeiro":
         dados_p.sort(key=lambda x: (x["juros"] is None, (x["juros"] or 0.0), x["primario"]))
 
-    dados_corte = dados_p[:limite]
-    # Inverte para o Plotly renderizar o 1º no topo
+    lim_eff = max(1, int(limite or len(dados_p)))
+    dados_corte = dados_p[:lim_eff]
     dados_corte_inv = list(reversed(dados_corte))
 
     nomes_y = [d["nome"] for d in dados_corte_inv]
@@ -2126,7 +2127,7 @@ def criar_fig_ranking_deficits(
     for d in dados_corte_inv:
         res_lbl = "DÉFICIT" if d["primario"] < 0 else "SUPERÁVIT"
         jur_txt = f"{d['juros']:.2f}%" if d["juros"] is not None else "N/D"
-        txt_custom.append(f"<b>{res_lbl}</b>: {d['primario']:+.1f}% | Juros: {jur_txt}")
+        txt_custom.append(f"<b>{res_lbl}</b>: {d['primario']:+.2f}% | Juros: {jur_txt}")
 
     fig = go.Figure()
     fig.add_trace(
@@ -2141,40 +2142,83 @@ def criar_fig_ranking_deficits(
         )
     )
 
-    alt_calc = max(340, len(dados_corte_inv) * 26 + 70)
+    sub_escopo = f" · {escopo_lbl}" if escopo_lbl else ""
+    alt_calc = max(380, len(dados_corte_inv) * 24 + 85)
     fig.update_layout(
         title=dict(
-            text=f"<b>Ranking Global de Resultado Fiscal ({criterio})</b><br><span style='font-size:11.5px;color:#94a3b8;'>Vermelho = Déficit fiscal · Verde = Superávit primário · Valores em % do PIB</span>",
+            text=f"<b>Ranking Global de Resultado Fiscal ({criterio}{sub_escopo})</b><br><span style='font-size:11.5px;color:#94a3b8;'>Vermelho = Déficit fiscal | Verde = Superávit primário - Valores em % do PIB ({len(dados_corte)} países)</span>",
             x=0.01,
-            y=0.98,
+            y=0.985,
             font=dict(size=14, color="#f8fafc"),
         ),
-        margin=dict(l=140, r=30, t=60, b=30),
-        paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(15,23,42,0.45)",
+        margin=dict(l=155, r=28, t=64, b=36),
+        paper_bgcolor="rgba(5,12,28,0.88)",
+        plot_bgcolor="rgba(8,16,36,0.85)",
         height=alt_calc,
+        bargap=0.28,
         separators=",.",
         xaxis=dict(
-            title=dict(text="Resultado Primário (% do PIB)", font=dict(size=11, color="#cbd5e1")),
+            title=dict(text="Resultado Primário (% do PIB)", font=dict(size=11.5, color="#cbd5e1")),
             ticksuffix="%",
             zeroline=True,
-            zerolinecolor="rgba(255,255,255,0.3)",
+            zerolinecolor="rgba(255,255,255,0.35)",
             zerolinewidth=1.4,
-            gridcolor="rgba(148,163,184,0.12)",
+            showgrid=True,
+            gridcolor="rgba(148,163,184,0.16)",
+            griddash="dot",
+            showline=True,
+            linecolor="rgba(148,163,184,0.32)",
             color="#cbd5e1",
         ),
         yaxis=dict(
-            autorange="reversed" if False else True,
             tickfont=dict(size=11, color="#e2e8f0"),
             showgrid=False,
+            showline=False,
         ),
     )
     return fig
 
 
-def criar_fig_dispersao_juros_primario(itens_filtrados: list[dict]) -> go.Figure:
-    """Gráfico de dispersão quadrante: Déficit Primário (% PIB) x Juro Básico (% a.a.)."""
-    xs, ys, textos, tamanhos, cores_p = [], [], [], [], []
+def _continente_grafico(it: dict) -> str:
+    grps = set(it.get("grupos") or [])
+    reg = str(it.get("regiao") or "")
+    if "América do Norte" in grps or "América Central/Caribe" in grps or "América do Norte" in reg or "Central" in reg:
+        return "América do Norte"
+    if "América do Sul" in grps or "América do Sul" in reg or "América Latina" in grps or "América Latina" in reg:
+        return "América do Sul"
+    if "Europa" in grps or "Europa" in reg:
+        return "Europa"
+    if "Ásia" in grps or "Oriente Médio" in grps or "Ásia" in reg or "Oriente Médio" in reg:
+        return "Ásia"
+    if "África" in grps or "África" in reg:
+        return "África"
+    if "Oceania" in grps or "Oceania" in reg:
+        return "Oceania"
+    return "Ásia"
+
+
+_CORES_CONTINENTE = {
+    "América do Norte": "#2563eb",
+    "Europa": "#22c55e",
+    "Ásia": "#f59e0b",
+    "América do Sul": "#a855f7",
+    "África": "#ef4444",
+    "Oceania": "#06b6d4",
+}
+
+_PAISES_DESTAQUE_DISPERSAO = {
+    "BRA", "USA", "CHN", "DEU", "JPN", "IND", "GBR", "FRA", "RUS", "TUR",
+    "ARG", "MEX", "ZAF", "ZWE", "IRN", "TLS", "NOR", "KWT", "UKR", "AUS",
+    "CAN", "KOR", "SAU", "IDN", "EGY", "NGA", "ITA", "ESP", "POL", "TUV",
+}
+
+
+def criar_fig_dispersao_juros_primario(
+    itens_filtrados: list[dict],
+    paises_destaque: list[str] | None = None,
+) -> go.Figure:
+    """Gráfico de dispersão por continente: Resultado Primário (% PIB) x Taxa de Juros (% a.a.)."""
+    pts: list[dict] = []
     for it in itens_filtrados:
         cels = it.get("celulas") or {}
         p = (cels.get("primario") or {}).get("sort")
@@ -2182,64 +2226,416 @@ def criar_fig_dispersao_juros_primario(itens_filtrados: list[dict]) -> go.Figure
         if p is None or j is None or not isinstance(p, (int, float)) or not isinstance(j, (int, float)):
             continue
         pib_v = (cels.get("pib_total") or {}).get("sort")
-        sz = 8.0
-        if isinstance(pib_v, (int, float)) and pib_v > 0:
-            sz = max(7.0, min(30.0, math.log10(pib_v / 1e8) * 5.0))
-        xs.append(float(p))
-        ys.append(float(j))
-        tamanhos.append(sz)
-        cor_c = "#ef4444" if p < -3.0 else ("#f59e0b" if p < 0 else "#22c55e")
-        cores_p.append(cor_c)
-        textos.append(f"<b>{it['nome_pt']}</b><br>Primário: {p:+.2f}% do PIB<br>Juros BC: {j:.2f}% a.a.")
+        pib_f = float(pib_v) if isinstance(pib_v, (int, float)) and pib_v > 0 else 1e9
+        sz = max(7.5, min(24.0, math.log10(max(1e8, pib_f) / 1e8) * 3.8))
+        pts.append({
+            "iso3": it["iso3"],
+            "nome": it["nome_pt"],
+            "cont": _continente_grafico(it),
+            "x": float(p),
+            "y": float(j),
+            "pib": pib_f,
+            "sz": sz,
+            "hover": f"<b>{it['nome_pt']}</b> ({_continente_grafico(it)})<br>Primário: <b>{p:+.2f}% do PIB</b><br>Juros BC: <b>{j:.2f}% a.a.</b>",
+        })
 
-    if not xs:
+    if not pts:
         fig_v = go.Figure()
-        fig_v.update_layout(paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)", height=200)
+        fig_v.update_layout(
+            paper_bgcolor="rgba(5,12,28,0.88)",
+            plot_bgcolor="rgba(8,16,36,0.85)",
+            height=220,
+            annotations=[dict(text="Sem dados suficientes de Primário e Juros para os países selecionados.", showarrow=False, font=dict(color="#94a3b8", size=13))],
+        )
         return fig_v
 
-    fig = go.Figure()
-    fig.add_trace(
-        go.Scatter(
-            x=xs,
-            y=ys,
-            mode="markers+text",
-            marker=dict(size=tamanhos, color=cores_p, opacity=0.78, line=dict(color="#ffffff", width=0.8)),
-            text=[it["nome_pt"] for it in itens_filtrados if (it.get("celulas", {}).get("primario", {}).get("sort") is not None and it.get("celulas", {}).get("juros", {}).get("sort") is not None)][: len(xs)],
-            textposition="top center",
-            textfont=dict(size=9.5, color="#cbd5e1"),
-            hovertemplate="%{customdata}<extra></extra>",
-            customdata=textos,
+    xs_all = [d["x"] for d in pts]
+    ys_all = [d["y"] for d in pts]
+    span_x = max(1.0, max(xs_all) - min(xs_all))
+    span_y = max(1.0, max(ys_all) - min(ys_all))
+
+    dest_set = set(paises_destaque or [])
+    mostrar_todos_rotulos = len(pts) <= 22
+
+    # Seleciona rótulos sem sobreposição visual
+    rotulados_coords: list[tuple[float, float]] = []
+    if mostrar_todos_rotulos:
+        cands_rot = pts
+    elif dest_set:
+        cands_rot = [d for d in pts if d["nome"] in dest_set or d["iso3"] in dest_set]
+    else:
+        cands_rot = sorted(
+            pts,
+            key=lambda d: (
+                d["iso3"] in _PAISES_DESTAQUE_DISPERSAO,
+                abs(d["x"]) > 10 or d["y"] > 12,
+                d["pib"],
+            ),
+            reverse=True,
         )
-    )
+
+    nomes_rotulados: set[str] = set()
+    for d in cands_rot:
+        nx, ny = d["x"] / span_x, d["y"] / span_y
+        if not mostrar_todos_rotulos and not dest_set:
+            if len(nomes_rotulados) >= 18:
+                break
+            if any(abs(nx - rx) < 0.085 and abs(ny - ry) < 0.095 for rx, ry in rotulados_coords):
+                continue
+        nomes_rotulados.add(d["iso3"])
+        rotulados_coords.append((nx, ny))
+
+    fig = go.Figure()
+    ordem_cont = ["América do Norte", "Europa", "Ásia", "América do Sul", "África", "Oceania"]
+    for cont in ordem_cont:
+        sub = [d for d in pts if d["cont"] == cont]
+        if not sub:
+            continue
+        cor = _CORES_CONTINENTE.get(cont, "#94a3b8")
+        fig.add_trace(
+            go.Scatter(
+                x=[d["x"] for d in sub],
+                y=[d["y"] for d in sub],
+                mode="markers+text",
+                name=cont,
+                marker=dict(
+                    size=[d["sz"] for d in sub],
+                    color=cor,
+                    opacity=0.88,
+                    line=dict(color="rgba(255,255,255,0.75)", width=1.0),
+                ),
+                text=[("EUA" if d["iso3"] == "USA" else d["nome"]) if d["iso3"] in nomes_rotulados else "" for d in sub],
+                textposition="top center",
+                textfont=dict(size=10.5, color="#f1f5f9"),
+                hovertemplate="%{customdata}<extra></extra>",
+                customdata=[d["hover"] for d in sub],
+            )
+        )
 
     fig.update_layout(
         title=dict(
-            text="<b>Relação Fiscal vs Monetária Global: Resultado Primário (% PIB) x Juros do BC (% a.a.)</b><br><span style='font-size:11.5px;color:#94a3b8;'>Quadrante superior-esquerdo = Alto déficit + Juros altos | Tamanho da bolha = PIB Nominal</span>",
+            text="<b>Dispersão: Déficit Primário x Taxa de Juros</b><br><span style='font-size:11.5px;color:#94a3b8;'>Relação entre resultado primário (% do PIB) e taxa básica de juros do Banco Central (tamanho = PIB Nominal)</span>",
             x=0.01,
             y=0.96,
             font=dict(size=14, color="#f8fafc"),
         ),
-        margin=dict(l=48, r=24, t=65, b=40),
-        paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(15,23,42,0.55)",
-        height=420,
+        margin=dict(l=52, r=24, t=72, b=44),
+        paper_bgcolor="rgba(5,12,28,0.88)",
+        plot_bgcolor="rgba(8,16,36,0.85)",
+        height=440,
         separators=",.",
         xaxis=dict(
-            title=dict(text="Resultado Primário (% do PIB) [Déficit ◄───► Superávit]", font=dict(size=11, color="#cbd5e1")),
+            title=dict(text="Resultado Primário (% do PIB) [Déficit ◄───► Superávit]", font=dict(size=11.5, color="#cbd5e1")),
             ticksuffix="%",
             zeroline=True,
             zerolinecolor="rgba(255,255,255,0.35)",
             zerolinewidth=1.4,
-            gridcolor="rgba(148,163,184,0.12)",
+            showgrid=True,
+            gridcolor="rgba(148,163,184,0.16)",
+            griddash="dot",
+            showline=True,
+            linecolor="rgba(148,163,184,0.32)",
             color="#cbd5e1",
         ),
         yaxis=dict(
-            title=dict(text="Taxa Básica de Juros (% a.a.)", font=dict(size=11, color="#cbd5e1")),
+            title=dict(text="Taxa de Juros (% a.a.)", font=dict(size=11.5, color="#cbd5e1")),
             ticksuffix="%",
             zeroline=True,
-            zerolinecolor="rgba(255,255,255,0.25)",
-            gridcolor="rgba(148,163,184,0.12)",
+            zerolinecolor="rgba(255,255,255,0.28)",
+            showgrid=True,
+            gridcolor="rgba(148,163,184,0.16)",
+            griddash="dot",
+            showline=True,
+            linecolor="rgba(148,163,184,0.32)",
             color="#cbd5e1",
         ),
+        legend=dict(
+            orientation="h",
+            yanchor="bottom",
+            y=1.02,
+            xanchor="right",
+            x=1,
+            font=dict(size=11, color="#e2e8f0"),
+            itemsizing="constant",
+        ),
+    )
+    return fig
+
+
+def _valor_indicador_macro(
+    it: dict,
+    col_k: str,
+    em_brl: bool = False,
+    usd_brl: float = 5.75,
+    brl_ytd: float = 0.0,
+) -> tuple[float | None, str]:
+    cel = (it.get("celulas") or {}).get(col_k) or {}
+    sv = cel.get("sort")
+    if sv is None or not isinstance(sv, (int, float)):
+        return None, "—"
+    v = float(sv)
+    txt = str(cel.get("txt") or f"{v:.2f}")
+    if em_brl:
+        if col_k == "pib_total":
+            v = v * usd_brl
+            txt = f"R$ {v / 1e12:.2f} Tri".replace(".", ",") if v >= 1e12 else f"R$ {v / 1e9:.1f} Bi".replace(".", ",")
+        elif col_k == "pib_pc":
+            v = v * usd_brl
+            txt = f"R$ {v:,.0f}".replace(",", ".")
+        elif col_k == "cambio_ytd":
+            if it.get("moeda") == "BRL":
+                v = 0.0
+            else:
+                v = (((1.0 + v / 100.0) / max(0.05, 1.0 + brl_ytd / 100.0)) - 1.0) * 100.0
+            txt = f"{v:+.1f}%".replace(".", ",")
+    return v, txt
+
+
+def criar_fig_personalizado(
+    itens: list[dict],
+    tipo_grafico: str,
+    indicadores: list[str],
+    ind_x: str | None = None,
+    ind_y: str | None = None,
+    ind_tam: str | None = None,
+    criterio_ord: str = "Maior primeiro",
+    mostrar_valores: bool = True,
+    em_brl: bool = False,
+    usd_brl: float = 5.75,
+    brl_ytd: float = 0.0,
+) -> go.Figure:
+    """Construtor de gráfico personalizado com qualquer combinação de países e indicadores."""
+    mapa_lbl = {c["k"]: c["lbl"].replace("<br>", " ") for c in COLUNAS_MACRO}
+    if em_brl:
+        mapa_lbl["pib_total"] = "PIB Total (R$)"
+        mapa_lbl["pib_pc"] = "PIB per Capita (R$)"
+        mapa_lbl["cambio_ytd"] = "Câmbio YTD vs BRL"
+
+    paleta = ["#38bdf8", "#ef4444", "#22c55e", "#f59e0b", "#a855f7", "#ec4899", "#14b8a6", "#f97316"]
+
+    if not itens:
+        fig_v = go.Figure()
+        fig_v.update_layout(
+            paper_bgcolor="rgba(5,12,28,0.88)",
+            plot_bgcolor="rgba(8,16,36,0.85)",
+            height=240,
+            annotations=[dict(text="Selecione pelo menos 1 país para montar o gráfico.", showarrow=False, font=dict(color="#94a3b8", size=13))],
+        )
+        return fig_v
+
+    if tipo_grafico == "Dispersão (X vs Y)":
+        kx = ind_x or "primario"
+        ky = ind_y or "juros"
+        kt = ind_tam if (ind_tam and ind_tam != "Nenhum") else None
+        lbl_x = mapa_lbl.get(kx, kx)
+        lbl_y = mapa_lbl.get(ky, ky)
+        fig = go.Figure()
+        pts_d = []
+        for it in itens:
+            vx, tx = _valor_indicador_macro(it, kx, em_brl, usd_brl, brl_ytd)
+            vy, ty = _valor_indicador_macro(it, ky, em_brl, usd_brl, brl_ytd)
+            if vx is None or vy is None:
+                continue
+            vt_val = None
+            vt_txt = ""
+            sz = 12.0
+            if kt:
+                vt_val, vt_txt = _valor_indicador_macro(it, kt, em_brl, usd_brl, brl_ytd)
+                if vt_val is not None:
+                    sz = max(8.0, min(32.0, 8.0 + abs(vt_val) ** 0.25 if vt_val > 1e6 else max(8.0, min(28.0, abs(vt_val) * 0.6 + 8.0))))
+            pts_d.append({
+                "nome": it["nome_pt"],
+                "cont": _continente_grafico(it),
+                "x": vx, "y": vy, "sz": sz,
+                "hover": f"<b>{it['nome_pt']}</b><br>{lbl_x}: <b>{tx}</b><br>{lbl_y}: <b>{ty}</b>" + (f"<br>{mapa_lbl.get(kt, kt)}: <b>{vt_txt}</b>" if kt and vt_val is not None else ""),
+            })
+        if not pts_d:
+            fig.update_layout(paper_bgcolor="rgba(5,12,28,0.88)", plot_bgcolor="rgba(8,16,36,0.85)", height=240, annotations=[dict(text="Sem dados numéricos suficientes para os eixos escolhidos.", showarrow=False, font=dict(color="#94a3b8", size=13))])
+            return fig
+
+        for cont in ["América do Norte", "Europa", "Ásia", "América do Sul", "África", "Oceania"]:
+            sub = [d for d in pts_d if d["cont"] == cont]
+            if not sub:
+                continue
+            fig.add_trace(
+                go.Scatter(
+                    x=[d["x"] for d in sub],
+                    y=[d["y"] for d in sub],
+                    mode="markers+text" if (mostrar_valores and len(pts_d) <= 45) else "markers",
+                    name=cont,
+                    marker=dict(size=[d["sz"] for d in sub], color=_CORES_CONTINENTE.get(cont, "#38bdf8"), opacity=0.88, line=dict(color="rgba(255,255,255,0.75)", width=1)),
+                    text=[d["nome"] for d in sub],
+                    textposition="top center",
+                    textfont=dict(size=10, color="#f1f5f9"),
+                    hovertemplate="%{customdata}<extra></extra>",
+                    customdata=[d["hover"] for d in sub],
+                )
+            )
+        fig.update_layout(
+            title=dict(text=f"<b>Gráfico Personalizado: {lbl_x} × {lbl_y}</b>", x=0.01, y=0.96, font=dict(size=14, color="#f8fafc")),
+            margin=dict(l=52, r=24, t=64, b=44),
+            paper_bgcolor="rgba(5,12,28,0.88)",
+            plot_bgcolor="rgba(8,16,36,0.85)",
+            height=440,
+            separators=",.",
+            xaxis=dict(title=lbl_x, showgrid=True, gridcolor="rgba(148,163,184,0.16)", griddash="dot", showline=True, linecolor="rgba(148,163,184,0.32)", zeroline=True, zerolinecolor="rgba(255,255,255,0.28)", color="#cbd5e1"),
+            yaxis=dict(title=lbl_y, showgrid=True, gridcolor="rgba(148,163,184,0.16)", griddash="dot", showline=True, linecolor="rgba(148,163,184,0.32)", zeroline=True, zerolinecolor="rgba(255,255,255,0.28)", color="#cbd5e1"),
+            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1, font=dict(size=11, color="#e2e8f0")),
+        )
+        return fig
+
+    inds = [k for k in (indicadores or []) if k in mapa_lbl]
+    if not inds:
+        fig_v = go.Figure()
+        fig_v.update_layout(paper_bgcolor="rgba(5,12,28,0.88)", plot_bgcolor="rgba(8,16,36,0.85)", height=220, annotations=[dict(text="Selecione pelo menos 1 indicador.", showarrow=False, font=dict(color="#94a3b8", size=13))])
+        return fig_v
+
+    # Ordena países com base no 1º indicador ou nome
+    ind_ref = inds[0]
+    def _ord_key(it):
+        v, _ = _valor_indicador_macro(it, ind_ref, em_brl, usd_brl, brl_ytd)
+        if criterio_ord == "Alfabética":
+            return (0, it["nome_pt"].lower())
+        if v is None:
+            return (1, 0.0)
+        return (0, -v if criterio_ord == "Maior primeiro" else v)
+
+    itens_ord = sorted(itens, key=_ord_key)
+    # Filtra países que tenham ao menos 1 dos indicadores escolhidos
+    itens_val = [
+        it for it in itens_ord
+        if any(_valor_indicador_macro(it, k, em_brl, usd_brl, brl_ytd)[0] is not None for k in inds)
+    ]
+    if not itens_val:
+        fig_v = go.Figure()
+        fig_v.update_layout(paper_bgcolor="rgba(5,12,28,0.88)", plot_bgcolor="rgba(8,16,36,0.85)", height=220, annotations=[dict(text="Sem dados numéricos disponíveis para os países/indicadores escolhidos.", showarrow=False, font=dict(color="#94a3b8", size=13))])
+        return fig_v
+
+    if tipo_grafico == "Mapa de Calor":
+        z_mat = []
+        txt_mat = []
+        for k in inds:
+            row_z, row_t = [], []
+            vals_k = []
+            for it in itens_val:
+                v, t = _valor_indicador_macro(it, k, em_brl, usd_brl, brl_ytd)
+                row_z.append(v)
+                row_t.append(t)
+                if v is not None:
+                    vals_k.append(v)
+            # Normaliza cada linha [0, 1] para comparação justa entre escalas diferentes
+            if vals_k and max(vals_k) > min(vals_k):
+                mn, mx = min(vals_k), max(vals_k)
+                row_z = [((v - mn) / (mx - mn)) if v is not None else None for v in row_z]
+            elif vals_k:
+                row_z = [0.5 if v is not None else None for v in row_z]
+            z_mat.append(row_z)
+            txt_mat.append(row_t)
+
+        fig = go.Figure(
+            data=go.Heatmap(
+                z=z_mat,
+                x=[it["nome_pt"] for it in itens_val],
+                y=[mapa_lbl[k] for k in inds],
+                text=txt_mat,
+                texttemplate="%{text}" if mostrar_valores else None,
+                textfont=dict(size=10.5, color="#f8fafc"),
+                colorscale=[[0.0, "#1e3a8a"], [0.5, "#0284c7"], [1.0, "#ef4444"]],
+                showscale=False,
+                hovertemplate="<b>%{x}</b><br>%{y}: <b>%{text}</b><extra></extra>",
+            )
+        )
+        fig.update_layout(
+            title=dict(text="<b>Mapa de Calor Comparativo (Países × Indicadores)</b>", x=0.01, y=0.96, font=dict(size=14, color="#f8fafc")),
+            margin=dict(l=160, r=24, t=58, b=64),
+            paper_bgcolor="rgba(5,12,28,0.88)",
+            plot_bgcolor="rgba(8,16,36,0.85)",
+            height=max(320, len(inds) * 44 + 120),
+            xaxis=dict(tickfont=dict(size=11, color="#e2e8f0"), tickangle=-25),
+            yaxis=dict(tickfont=dict(size=11, color="#e2e8f0"), autorange="reversed"),
+        )
+        return fig
+
+    fig = go.Figure()
+    eh_horiz = (tipo_grafico == "Barras Horizontais")
+    itens_plot = list(reversed(itens_val)) if eh_horiz else itens_val
+    nomes_p = [it["nome_pt"] for it in itens_plot]
+
+    for idx_i, k in enumerate(inds):
+        vals, txts = [], []
+        for it in itens_plot:
+            v, t = _valor_indicador_macro(it, k, em_brl, usd_brl, brl_ytd)
+            vals.append(v)
+            txts.append(t if v is not None else "")
+        cor_i = paleta[idx_i % len(paleta)]
+        if len(inds) == 1 and k in ("primario", "nominal", "pib_2026", "cambio_ytd", "conta_corrente", "juro_real"):
+            cor_bar = [("#ef4444" if (v is not None and v < 0) else "#22c55e") for v in vals]
+        else:
+            cor_bar = cor_i
+
+        if tipo_grafico == "Linhas":
+            fig.add_trace(
+                go.Scatter(
+                    x=nomes_p,
+                    y=vals,
+                    mode="lines+markers+text" if (mostrar_valores and len(nomes_p) <= 20) else "lines+markers",
+                    name=mapa_lbl[k],
+                    line=dict(color=cor_i, width=2.5),
+                    marker=dict(size=7, color=cor_i, line=dict(color="#e0f2fe", width=1)),
+                    text=txts,
+                    textposition="top center",
+                    textfont=dict(size=10, color="#e2e8f0"),
+                    hovertemplate=f"<b>%{{x}}</b><br>{mapa_lbl[k]}: <b>%{{text}}</b><extra></extra>",
+                )
+            )
+        else:
+            fig.add_trace(
+                go.Bar(
+                    x=vals if eh_horiz else nomes_p,
+                    y=nomes_p if eh_horiz else vals,
+                    orientation="h" if eh_horiz else "v",
+                    name=mapa_lbl[k],
+                    marker_color=cor_bar,
+                    marker_line_width=0,
+                    text=txts if mostrar_valores else None,
+                    textposition="outside" if (mostrar_valores and len(nomes_p) <= 25 and len(inds) <= 2) else "none",
+                    textfont=dict(size=10, color="#e2e8f0"),
+                    hovertemplate=f"<b>%{{{'y' if eh_horiz else 'x'}}}</b><br>{mapa_lbl[k]}: <b>%{{text}}</b><extra></extra>",
+                )
+            )
+
+    alt_calc = max(380, len(nomes_p) * 24 + 90) if eh_horiz else 420
+    tit_inds = " · ".join(mapa_lbl[k] for k in inds[:3]) + ("..." if len(inds) > 3 else "")
+    fig.update_layout(
+        title=dict(text=f"<b>Gráfico Personalizado: {tit_inds}</b>", x=0.01, y=0.97, font=dict(size=14, color="#f8fafc")),
+        margin=dict(l=150 if eh_horiz else 52, r=28, t=64, b=64 if not eh_horiz else 40),
+        paper_bgcolor="rgba(5,12,28,0.88)",
+        plot_bgcolor="rgba(8,16,36,0.85)",
+        height=alt_calc,
+        barmode="group",
+        bargap=0.25,
+        separators=",.",
+        xaxis=dict(
+            showgrid=True,
+            gridcolor="rgba(148,163,184,0.16)",
+            griddash="dot",
+            showline=True,
+            linecolor="rgba(148,163,184,0.32)",
+            zeroline=True,
+            zerolinecolor="rgba(255,255,255,0.3)",
+            color="#cbd5e1",
+            tickangle=-25 if (not eh_horiz and len(nomes_p) > 8) else 0,
+        ),
+        yaxis=dict(
+            showgrid=not eh_horiz,
+            gridcolor="rgba(148,163,184,0.16)",
+            griddash="dot",
+            showline=True,
+            linecolor="rgba(148,163,184,0.32)",
+            zeroline=not eh_horiz,
+            zerolinecolor="rgba(255,255,255,0.3)",
+            color="#cbd5e1",
+        ),
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1, font=dict(size=11, color="#e2e8f0")),
     )
     return fig

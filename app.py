@@ -191,6 +191,7 @@ from modules.macro_global import (
     aplicar_json_macro_ia,
     aplicar_overrides_macro_ia,
     carregar_macro_global,
+    _HIST_SERIES_IMF,
     buscar_historico_pais_online,
     criar_fig_dispersao_juros_primario,
     criar_fig_historico_primario_juros,

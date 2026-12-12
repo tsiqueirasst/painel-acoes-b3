@@ -389,22 +389,25 @@ def _executar_lote_cancelavel_bg(
     try:
         def _run(it: str):
             if cancel_ev.is_set():
-                return None
-            return worker_fn(it, cancel_ev)
+                return it, None
+            try:
+                res = worker_fn(it, cancel_ev)
+                return it, res
+            except Exception:
+                return it, None
 
         pend = {ex.submit(_run, it) for it in itens}
         while pend and not cancel_ev.is_set():
-            # Sondagem curta: ao parar, a etapa encerra na hora sem esperar a próxima resposta.
             done_f, pend = _cf_wait(pend, timeout=0.2, return_when=_CF_FIRST)
             for fut in done_f:
                 if cancel_ev.is_set():
                     break
                 try:
-                    res = fut.result()
+                    it_done, res = fut.result()
                 except Exception:
-                    res = None
-                if res is not None and not cancel_ev.is_set():
-                    on_item(res)
+                    it_done, res = None, None
+                if not cancel_ev.is_set():
+                    on_item(res if res is not None else (it_done, {}))
     finally:
         ex.shutdown(wait=False, cancel_futures=True)
 
@@ -526,16 +529,18 @@ class _BackgroundLoader:
 
                 def _w_leve(tk_f: str, ev: threading.Event):
                     if ev.is_set():
-                        return None
+                        return tk_f, {}
                     res = _fetch_yf_leve(tk_f)
-                    return None if ev.is_set() else res
+                    return (tk_f, {}) if (ev.is_set() or not res) else res
 
                 def _on_leve(res):
-                    tk_r, dados_r = res
-                    _CACHE_YF_LEVE.set(tk_r, dados_r, ttl=None if dados_r else TTL_FALHA_YAHOO)
+                    if res:
+                        tk_r, dados_r = res
+                        if tk_r:
+                            _CACHE_YF_LEVE.set(tk_r, dados_r, ttl=None if dados_r else TTL_FALHA_YAHOO)
                     self._avancar(1.0, "Cotações")
 
-                _executar_lote_cancelavel_bg(self.falt_leve, _w_leve, 12, _on_leve, self.cancel_ev)
+                _executar_lote_cancelavel_bg(self.falt_leve, _w_leve, 4, _on_leve, self.cancel_ev)
 
             def _run_yf():
                 if not self.falt_yf or self.cancel_ev.is_set():
@@ -5128,92 +5133,36 @@ def buscar_yahoo_lote(tickers_tuple: tuple[str, ...], _v: int = 2, on_step=None)
 
 def _fetch_yf_leve(ticker: str) -> tuple[str, dict]:
     try:
-        tk = yf.Ticker(f"{ticker}.SA")
-        ano_ini = datetime.now(BRT).year - 5
-        hist = tk.history(start=f"{ano_ini}-01-01", interval="1d", actions=True, auto_adjust=False)
-        if hist is None or hist.empty or "Close" not in hist.columns:
-            return ticker, {}
-
-        cot_live_yf = None
-        fi_pc = None
-        try:
-            fi = tk.fast_info
-            if fi:
-                cot_live_yf = fi.get("lastPrice") or fi.get("regularMarketPrice")
-                fi_pc = fi.get("previousClose") or fi.get("regularMarketPreviousClose")
-        except Exception:
-            pass
-
-        close_s = hist["Close"].dropna()
-        idx_brt = _idx_para_brt_naive(close_s.index) if not close_s.empty else pd.DatetimeIndex([])
-        agora_brt = datetime.now(BRT)
-        hoje_brt_d = agora_brt.date()
-        precisa_v8_l = (
-            not cot_live_yf
-            or not fi_pc
-            or (not close_s.empty and abs(float(cot_live_yf) - float(close_s.iloc[-1])) > 0.005)
-            or (not close_s.empty and idx_brt[-1].date() < hoje_brt_d and hoje_brt_d.weekday() < 5 and agora_brt.hour >= 10)
-        )
-        if precisa_v8_l:
-            try:
-                hist_v8, _, meta_v8 = _fetch_yf_chart_v8(ticker, "5d", "1d", include_divs=False)
-                if meta_v8:
-                    reg_v8 = meta_v8.get("regularMarketPrice")
-                    if reg_v8 and float(reg_v8) > 0:
-                        cot_live_yf = float(reg_v8)
-                    if not fi_pc:
-                        fi_pc = meta_v8.get("previousClose") or meta_v8.get("chartPreviousClose")
-                if hist_v8 is not None and not hist_v8.empty and "Close" in hist_v8.columns:
-                    c_v8 = hist_v8["Close"].dropna()
-                    if not c_v8.empty and (close_s.empty or c_v8.index[-1].date() > idx_brt[-1].date()):
-                        if not cot_live_yf:
-                            cot_live_yf = float(c_v8.iloc[-1])
-            except Exception:
-                pass
-
-        cot_yf = (
-            float(cot_live_yf)
-            if (cot_live_yf and float(cot_live_yf) > 0)
-            else (float(close_s.iloc[-1]) if not close_s.empty else None)
-        )
+        # Usa endpoint direto JSON v8 com timeout rigoroso e pool de conexões (evita travamento/hang de sockets)
+        hist_v8, divs_v8, meta_v8 = _fetch_yf_chart_v8(ticker, "5y", "1d", include_divs=True)
+        cot_yf = None
         var_dia_pct = None
-        if not close_s.empty and cot_yf and cot_yf > 0:
-            ult_d_h = idx_brt[-1].date()
-            c_ult = float(close_s.iloc[-1])
-            c_ant = float(close_s.iloc[-2]) if len(close_s) >= 2 else None
-            prev_ref = None
-            px_var = float(cot_yf)
-            _sessao_ult_barra = False
-            if ult_d_h == hoje_brt_d:
-                prev_ref = c_ant
-                _sessao_ult_barra = True
-            elif c_ant and (hoje_brt_d.weekday() >= 5 or agora_brt.hour < 10):
-                px_var, prev_ref = c_ult, c_ant
-                _sessao_ult_barra = True
-            elif fi_pc and float(fi_pc) > 0:
-                fi_pc_f = float(fi_pc)
-                if c_ant and abs(fi_pc_f - c_ant) <= max(0.03, c_ant * 0.005):
-                    prev_ref = c_ant
-                elif abs(fi_pc_f - c_ult) <= max(0.03, c_ult * 0.005):
-                    prev_ref = c_ult
-                else:
-                    prev_ref = fi_pc_f
-            elif abs(px_var - c_ult) > max(0.01, c_ult * 0.0005):
-                prev_ref = c_ult
-            elif c_ant:
-                px_var, prev_ref = c_ult, c_ant
-                _sessao_ult_barra = True
-            if _sessao_ult_barra and prev_ref:
-                prev_ref = _prev_close_ajustado_provento(prev_ref, hist, close_s)
-            if prev_ref and prev_ref > 0:
-                var_dia_pct = ((px_var / prev_ref) - 1.0) * 100.0
+
+        if meta_v8:
+            reg_v8 = meta_v8.get("regularMarketPrice")
+            pc_v8 = meta_v8.get("previousClose") or meta_v8.get("chartPreviousClose")
+            if reg_v8 and float(reg_v8) > 0:
+                cot_yf = float(reg_v8)
+            if cot_yf and pc_v8 and float(pc_v8) > 0:
+                var_dia_pct = ((cot_yf / float(pc_v8)) - 1.0) * 100.0
+
+        if hist_v8 is not None and not hist_v8.empty and "Close" in hist_v8.columns:
+            c_v8 = hist_v8["Close"].dropna()
+            if not c_v8.empty:
+                if not cot_yf:
+                    cot_yf = float(c_v8.iloc[-1])
+                if len(c_v8) >= 2 and float(c_v8.iloc[-2]) > 0 and var_dia_pct is None:
+                    var_dia_pct = ((cot_yf / float(c_v8.iloc[-2])) - 1.0) * 100.0
 
         dpa_12m = None
         dpa_med_6a = None
         anos_hist = 0
         anos_divs_consec = 0
-        if "Dividends" in hist.columns:
-            divs = hist["Dividends"]
+
+        divs = divs_v8 if (divs_v8 is not None and not divs_v8.empty) else (
+            hist_v8["Dividends"][hist_v8["Dividends"] > 0] if (hist_v8 is not None and "Dividends" in hist_v8.columns) else pd.Series(dtype=float)
+        )
+        if divs is not None and not divs.empty:
             divs = divs[divs > 0]
             if not divs.empty:
                 divs.index = pd.to_datetime(divs.index).tz_localize(None)
@@ -5240,7 +5189,6 @@ def _fetch_yf_leve(ticker: str) -> tuple[str, dict]:
                     anos_divs_consec += 1
                     yr_chk -= 1
 
-        del hist, tk
         return ticker, {
             "cotacao_yf": cot_yf,
             "var_dia_pct": float(var_dia_pct) if var_dia_pct is not None else None,
@@ -17422,24 +17370,7 @@ _HOLDINGS_PURAS_CTRL = {
 _TODOS_ATIVOS_MAPA_RAW = {a["ticker"]: a for a in todos_ativos}
 
 
-def _escolher_cotacao(yf_p, i10_p, fund_p) -> tuple[float | None, bool]:
-    """Consenso por maioria e prioridade B3: Investidor10 (fonte oficial BR e do gráfico) vence Yahoo quando válido.
-    Retorna (cotação, consenso_br_substituiu_yahoo)."""
-    def _v(x):
-        try:
-            x = float(x)
-            return x if x > 0 else None
-        except (TypeError, ValueError):
-            return None
-    yf_p, i10_p, fund_p = _v(yf_p), _v(i10_p), _v(fund_p)
-    if i10_p:
-        if yf_p and fund_p and 0.90 <= (yf_p / fund_p) <= 1.10 and not (0.65 <= (i10_p / yf_p) <= 1.50):
-            return yf_p, False
-        consenso_br = bool(
-            yf_p and fund_p and 0.90 <= (i10_p / fund_p) <= 1.10 and not (0.65 <= (yf_p / i10_p) <= 1.50)
-        )
-        return i10_p, consenso_br
-    return (yf_p or fund_p), False
+_escolher_cotacao = _escolher_cotacao_mod
 
 
 def montar_item_completo(a: dict) -> dict:

@@ -2462,6 +2462,8 @@ def _familia_unidade_macro(col_k: str) -> str:
         return "bps"
     if col_k == "rating":
         return "rating"
+    if col_k == "div_int_ext":
+        return "pct_split"
     if col_k in ("reservas_imp", "reservas_cp", "prazo_venc"):
         return "ratio"
     return "pct"
@@ -2504,7 +2506,7 @@ def _fmt_tick_eixo_macro(v: float, fam: str, em_brl: bool = False) -> str:
         if abs(v) >= 1000:
             return f"{pref}{v / 1000:.0f}k"
         return f"{pref}{v:.0f}"
-    if fam == "pct":
+    if fam in ("pct", "pct_split"):
         s = f"{v:.0f}" if abs(v - round(v)) < 0.05 else f"{v:.1f}"
         return f"{s.replace('.', ',')}%"
     if fam == "bps":
@@ -2562,7 +2564,7 @@ def _agrupar_indicadores_por_escala(
 ) -> list[list[str]]:
     if len(inds) <= 1 or modo_escala in ("Normalizado (0–100%)", "Eixo único (Original)"):
         return [list(inds)]
-    if modo_escala == "1 Painel por indicador":
+    if modo_escala in ("1 Painel por indicador", "Grade 2 colunas (1 por indicador)"):
         return [[k] for k in inds]
 
     grupos: list[list[str]] = []
@@ -2582,8 +2584,8 @@ def _agrupar_indicadores_por_escala(
             r_max = max(st_k["ref"], st_ref["ref"])
             r_min = max(1e-9, min(st_k["ref"], st_ref["ref"]))
             ratio = r_max / r_min
-            # Evita juntar indicador estritamente positivo com indicador com muitos negativos quando as magnitudes diferem
-            lim_ratio = 3.0 if (st_k["has_neg"] != st_ref["has_neg"]) else 4.5
+            # Limiar mais firme para evitar que séries de 100-200% achatem séries de 5-20%
+            lim_ratio = 2.6 if (st_k["has_neg"] != st_ref["has_neg"]) else 3.2
             if ratio <= lim_ratio:
                 g.append(k)
                 colocado = True
@@ -2769,7 +2771,9 @@ def criar_fig_personalizado(
                 y=[mapa_lbl[k] for k in inds],
                 text=txt_mat,
                 texttemplate="%{text}" if mostrar_valores else None,
-                textfont=dict(size=10.5, color="#f8fafc"),
+                textfont=dict(size=12 if len(itens_val) <= 14 else 10.5, color="#f8fafc"),
+                xgap=2,
+                ygap=2,
                 colorscale=[[0.0, "#1e3a8a"], [0.5, "#0284c7"], [1.0, "#ef4444"]],
                 showscale=False,
                 hovertemplate="<b>%{x}</b><br>%{y}: <b>%{text}</b><extra></extra>",
@@ -2777,13 +2781,13 @@ def criar_fig_personalizado(
         )
         fig.update_layout(
             title=dict(text="<b>Mapa de Calor Comparativo (Países × Indicadores)</b>" + (" · Escala Log" if usar_log else ""), x=0.01, y=0.96, font=dict(size=14, color="#f8fafc")),
-            margin=dict(l=165, r=24, t=58, b=64),
+            margin=dict(l=175, r=24, t=60, b=68),
             paper_bgcolor="rgba(5,12,28,0.88)",
             plot_bgcolor="rgba(8,16,36,0.85)",
-            height=max(320, len(inds) * 44 + 120),
+            height=max(360, len(inds) * 52 + 130),
             separators=",.",
-            xaxis=dict(tickfont=dict(size=11, color="#e2e8f0"), tickangle=-25),
-            yaxis=dict(tickfont=dict(size=11, color="#e2e8f0"), autorange="reversed"),
+            xaxis=dict(tickfont=dict(size=11.5, color="#e2e8f0"), tickangle=-20),
+            yaxis=dict(tickfont=dict(size=11.5, color="#e2e8f0"), autorange="reversed"),
         )
         return fig
 
@@ -2819,6 +2823,9 @@ def criar_fig_personalizado(
     eh_normalizado = (modo_escala == "Normalizado (0–100%)")
     grupos = _agrupar_indicadores_por_escala(inds, series_ind, modo_escala)
     n_paineis = len(grupos)
+    eh_grade = (modo_escala == "Grade 2 colunas (1 por indicador)" and n_paineis >= 2)
+    n_cols = 2 if eh_grade else 1
+    n_rows = math.ceil(n_paineis / 2) if eh_grade else n_paineis
 
     titulos_paineis: list[str] = []
     if n_paineis > 1:
@@ -2831,32 +2838,24 @@ def criar_fig_personalizado(
             titulos_paineis.append(lbl_g)
 
     if n_paineis > 1:
-        if eh_horiz:
-            h_sp = 0.055 if n_paineis <= 3 else 0.04
-            fig = make_subplots(
-                rows=1,
-                cols=n_paineis,
-                shared_yaxes=True,
-                horizontal_spacing=h_sp,
-                subplot_titles=titulos_paineis,
-            )
-        else:
-            v_sp = min(0.11, 0.25 / max(1, n_paineis - 1))
-            fig = make_subplots(
-                rows=n_paineis,
-                cols=1,
-                shared_xaxes=True,
-                vertical_spacing=v_sp,
-                subplot_titles=titulos_paineis,
-            )
+        v_sp = min(0.11 if not eh_grade else 0.14, 0.28 / max(1, n_rows - 1))
+        fig = make_subplots(
+            rows=n_rows,
+            cols=n_cols,
+            shared_xaxes=(not eh_horiz and not eh_grade),
+            shared_yaxes=False,
+            horizontal_spacing=0.11 if eh_horiz else 0.075,
+            vertical_spacing=v_sp,
+            subplot_titles=titulos_paineis,
+        )
     else:
         fig = make_subplots(rows=1, cols=1)
 
     cor_por_k = {k: paleta[idx_i % len(paleta)] for idx_i, k in enumerate(inds)}
 
     for p_idx, g in enumerate(grupos):
-        r_pos = 1 if eh_horiz else (p_idx + 1)
-        c_pos = (p_idx + 1) if eh_horiz else 1
+        r_pos = ((p_idx // 2) + 1) if eh_grade else (p_idx + 1)
+        c_pos = ((p_idx % 2) + 1) if eh_grade else 1
 
         vals_g_all = [v for k in g for v in series_ind[k]["vals_validos"]]
         panel_log = bool((not eh_normalizado) and usar_log and vals_g_all and min(vals_g_all) > 0)
@@ -2905,7 +2904,7 @@ def criar_fig_personalizado(
                 vals_plot = vals_orig
                 hv_extra = txts_full
 
-            if len(inds) == 1 and k in ("primario", "nominal", "pib_2026", "cambio_ytd", "conta_corrente", "juro_real"):
+            if (len(inds) == 1 or len(g) == 1) and k in ("primario", "nominal", "pib_2026", "cambio_ytd", "conta_corrente", "juro_real") and len(inds) == 1:
                 cor_bar = [("#ef4444" if (v is not None and v < 0) else "#22c55e") for v in vals_orig]
             else:
                 cor_bar = cor_i
@@ -2922,7 +2921,7 @@ def criar_fig_personalizado(
                         marker=dict(size=7.5, color=cor_i, line=dict(color="#e0f2fe", width=1)),
                         text=txts_curto if mostrar_valores else None,
                         textposition="top center",
-                        textfont=dict(size=9.5, color="#e2e8f0"),
+                        textfont=dict(size=10.5, color="#e2e8f0"),
                         customdata=hv_extra,
                         hovertemplate=f"<b>%{{x}}</b><br>{mapa_lbl[k]}: <b>%{{customdata}}</b><extra></extra>",
                     ),
@@ -2949,7 +2948,7 @@ def criar_fig_personalizado(
                         text=txts_curto if pos_txt_bar != "none" else None,
                         textposition=pos_txt_bar,
                         cliponaxis=False,
-                        textfont=dict(size=9.5 if len(nomes_p) > 8 else 10.5, color="#e2e8f0"),
+                        textfont=dict(size=10.5 if len(nomes_p) > 8 else 11.5, color="#e2e8f0"),
                         customdata=hv_extra,
                         hovertemplate=f"<b>%{{{'y' if eh_horiz else 'x'}}}</b><br>{mapa_lbl[k]}: <b>%{{customdata}}</b><extra></extra>",
                     ),
@@ -2957,7 +2956,7 @@ def criar_fig_personalizado(
                     col=c_pos,
                 )
 
-        # Configura eixo de valores do painel atual
+        # Configura eixo de valores do painel atual (com autorange=False explícito)
         fam_g = series_ind[g[0]]["fam"]
         axis_kw: dict = dict(
             showgrid=True,
@@ -2966,10 +2965,11 @@ def criar_fig_personalizado(
             showline=True,
             linecolor="rgba(148,163,184,0.32)",
             color="#cbd5e1",
-            tickfont=dict(size=10.5, color="#cbd5e1"),
+            tickfont=dict(size=11, color="#cbd5e1"),
         )
         if eh_normalizado:
             axis_kw.update(
+                autorange=False,
                 range=[0, 116],
                 zeroline=True,
                 zerolinecolor="rgba(255,255,255,0.35)",
@@ -2984,6 +2984,7 @@ def criar_fig_personalizado(
             tks_log = _nice_ticks_log(mn_p, mx_p)
             axis_kw.update(
                 type="log",
+                autorange=False,
                 range=[math.log10(lo_log), math.log10(hi_log)],
                 zeroline=False,
             )
@@ -2993,14 +2994,15 @@ def criar_fig_personalizado(
         elif vals_g_all:
             mn_p, mx_p = min(vals_g_all), max(vals_g_all)
             span_p = max(mx_p - mn_p, abs(mx_p) * 0.2, 1.0)
-            pad_hi = span_p * (0.22 if pos_txt_bar == "outside" else 0.12)
-            pad_lo = span_p * (0.20 if (mn_p < 0 and pos_txt_bar == "outside") else 0.10)
+            pad_hi = span_p * (0.24 if pos_txt_bar == "outside" else 0.12)
+            pad_lo = span_p * (0.22 if (mn_p < 0 and pos_txt_bar == "outside") else 0.10)
             lo_lin = 0.0 if mn_p >= 0 else (mn_p - pad_lo)
             hi_lin = 0.0 if mx_p <= 0 else (mx_p + pad_hi)
             if hi_lin <= lo_lin:
                 hi_lin = lo_lin + 1.0
             tks_lin = _nice_ticks_linear(lo_lin, hi_lin, alvo_n=5)
             axis_kw.update(
+                autorange=False,
                 range=[lo_lin, hi_lin],
                 zeroline=True,
                 zerolinecolor="rgba(255,255,255,0.4)",
@@ -3016,7 +3018,7 @@ def criar_fig_personalizado(
                 showline=True,
                 linecolor="rgba(148,163,184,0.32)",
                 color="#e2e8f0",
-                tickfont=dict(size=11, color="#e2e8f0"),
+                tickfont=dict(size=11.5, color="#e2e8f0"),
                 automargin=True,
                 row=r_pos,
                 col=c_pos,
@@ -3030,36 +3032,42 @@ def criar_fig_personalizado(
                 showline=True,
                 linecolor="rgba(148,163,184,0.32)",
                 color="#cbd5e1",
-                tickfont=dict(size=11, color="#e2e8f0"),
-                tickangle=-25 if len(nomes_p) > 8 else 0,
+                tickfont=dict(size=11 if not eh_grade else 10.5, color="#e2e8f0"),
+                tickangle=-25 if (len(nomes_p) > 8 or eh_grade) else 0,
                 row=r_pos,
                 col=c_pos,
             )
 
     if eh_horiz:
-        max_g = max(len(g) for g in grupos)
-        alt_calc = max(390, len(nomes_p) * (24 + 8 * max_g) + 120)
-    else:
-        if n_paineis == 1:
-            alt_calc = 440
-        elif n_paineis == 2:
-            alt_calc = 560
+        if eh_grade:
+            alt_calc = min(1950, n_rows * max(255, len(nomes_p) * 30 + 60) + 125)
         else:
-            alt_calc = min(1150, n_paineis * 225 + 95)
+            alt_paineis = sum(max(245, len(nomes_p) * (20 + 7 * len(g)) + 65) for g in grupos)
+            alt_calc = min(2100, alt_paineis + 125)
+    else:
+        if n_rows == 1:
+            alt_calc = 470
+        elif n_rows == 2:
+            alt_calc = 640
+        else:
+            alt_calc = min(1750, n_rows * 295 + 125)
 
     tit_inds = " · ".join(mapa_lbl[k] for k in inds[:3]) + ("..." if len(inds) > 3 else "")
     tags_tit = []
     if eh_normalizado:
         tags_tit.append("Normalizado 0–100%")
+    elif eh_grade:
+        tags_tit.append(f"Grade 2 colunas · {n_paineis} painéis")
     elif n_paineis > 1:
         tags_tit.append(f"{n_paineis} painéis por escala")
     if usar_log and not eh_normalizado:
         tags_tit.append("Log")
     suf_tit = f"  <span style='font-size:11px;color:#94a3b8;font-weight:400;'>({', '.join(tags_tit)})</span>" if tags_tit else ""
 
+    top_m = 122 if (n_paineis > 1 and len(inds) > 3) else (106 if n_paineis > 1 else 74)
     fig.update_layout(
-        title=dict(text=f"<b>Gráfico Personalizado: {tit_inds}</b>{suf_tit}", x=0.01, y=0.985 if n_paineis > 1 else 0.97, font=dict(size=14, color="#f8fafc")),
-        margin=dict(l=145 if eh_horiz else 62, r=28, t=88 if n_paineis > 1 else 72, b=66 if not eh_horiz else 44),
+        title=dict(text=f"<b>Gráfico Personalizado: {tit_inds}</b>{suf_tit}", x=0.01, y=0.988 if n_paineis > 1 else 0.97, font=dict(size=14, color="#f8fafc")),
+        margin=dict(l=145 if eh_horiz else 62, r=28, t=top_m, b=66 if not eh_horiz else 44),
         paper_bgcolor="rgba(5,12,28,0.88)",
         plot_bgcolor="rgba(8,16,36,0.85)",
         height=alt_calc,
@@ -3070,7 +3078,7 @@ def criar_fig_personalizado(
         legend=dict(
             orientation="h",
             yanchor="bottom",
-            y=1.02 if n_paineis == 1 else 1.03,
+            y=1.02 if n_paineis == 1 else 1.055,
             xanchor="right",
             x=1,
             font=dict(size=11, color="#e2e8f0"),
@@ -3080,6 +3088,6 @@ def criar_fig_personalizado(
 
     # Estiliza títulos dos painéis (subplot_titles) sem colidir com legenda ou eixos
     for ann in (fig.layout.annotations or []):
-        ann.update(font=dict(size=12, color="#f1f5f9"), yshift=4)
+        ann.update(font=dict(size=12, color="#f1f5f9"), yshift=2)
 
     return fig

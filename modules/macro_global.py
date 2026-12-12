@@ -518,6 +518,8 @@ def _fetch_imf_indicador(codigo: str) -> dict[str, tuple[float, int]]:
                 if hist_cd:
                     with _HIST_IMF_LOCK:
                         _HIST_SERIES_IMF[codigo] = hist_cd
+                        if codigo == "GGXONLB_NGDP" and "_CACHE_MEM" in globals() and isinstance(_CACHE_MEM.get("dados"), dict):
+                            _CACHE_MEM["dados"]["imf_hist_prim"] = hist_cd
                 if out:
                     return out
         except Exception:
@@ -1956,11 +1958,68 @@ _HIST_JUROS_REF: dict[str, dict[int, float]] = {
 }
 
 
+def buscar_historico_pais_online(iso3: str) -> dict[int, float]:
+    """Busca diretamente na API aberta do FMI/World Bank a série histórica de resultado primário para o país."""
+    iso_up = str(iso3 or "").strip().upper()
+    anos = list(range(1995, ANO_ALVO_MACRO + 1))
+    sess = _get_http_session()
+
+    # 1) FMI DataMapper para o país específico
+    try:
+        url_imf = f"https://www.imf.org/external/datamapper/api/v1/GGXONLB_NGDP/{iso_up}"
+        r = sess.get(url_imf, headers=_WEB_HEADERS, timeout=12)
+        if r.status_code == 200:
+            vals = ((r.json() or {}).get("values") or {}).get("GGXONLB_NGDP", {}).get(iso_up) or {}
+            out_imf = {}
+            for k_y, v_y in vals.items():
+                try:
+                    ay = int(str(k_y)[:4])
+                    fv = _parse_num_m(v_y)
+                    if fv is not None and 1990 <= ay <= ANO_ALVO_MACRO:
+                        out_imf[ay] = fv
+                except Exception:
+                    pass
+            if out_imf:
+                with _HIST_IMF_LOCK:
+                    _HIST_SERIES_IMF.setdefault("GGXONLB_NGDP", {})[iso_up] = out_imf
+                    if "_CACHE_MEM" in globals() and isinstance(_CACHE_MEM.get("dados"), dict):
+                        _CACHE_MEM["dados"].setdefault("imf_hist_prim", {})[iso_up] = out_imf
+                return out_imf
+    except Exception:
+        pass
+
+    # 2) Fallback Banco Mundial (GC.BAL.CASH.GD.ZS)
+    try:
+        url_wb = f"https://api.worldbank.org/v2/country/{iso_up}/indicator/GC.BAL.CASH.GD.ZS?format=json&per_page=60"
+        r_wb = sess.get(url_wb, timeout=12)
+        if r_wb.status_code == 200:
+            js = r_wb.json()
+            if isinstance(js, list) and len(js) > 1 and isinstance(js[1], list):
+                out_wb = {}
+                for row in js[1]:
+                    try:
+                        ay = int(str(row.get("date") or "0")[:4])
+                        fv = _parse_num_m(row.get("value"))
+                        if fv is not None and 1990 <= ay <= ANO_ALVO_MACRO:
+                            out_wb[ay] = fv
+                    except Exception:
+                        pass
+                if out_wb:
+                    return out_wb
+    except Exception:
+        pass
+    return {}
+
+
 def obter_serie_historica_pais(iso3: str) -> tuple[list[int], list[float | None], list[float | None]]:
     """Retorna (anos, primario_pib, juros_bc) de 1995 até o ano atual para o país."""
     iso_up = str(iso3 or "").strip().upper()
     anos = list(range(1995, ANO_ALVO_MACRO + 1))
+
+    # Tenta cache em memória do FMI, depois dados salvos no pacote, depois ref estática
     prim_fmi = _HIST_SERIES_IMF.get("GGXONLB_NGDP", {}).get(iso_up, {})
+    if not prim_fmi and "_CACHE_MEM" in globals() and isinstance(_CACHE_MEM.get("dados"), dict):
+        prim_fmi = (_CACHE_MEM["dados"].get("imf_hist_prim") or {}).get(iso_up) or {}
     prim_ref = _HIST_PRIMARIO_REF.get(iso_up, {})
     jur_ref = _HIST_JUROS_REF.get(iso_up, {})
 
@@ -2143,15 +2202,16 @@ def criar_fig_ranking_deficits(
     )
 
     sub_escopo = f" · {escopo_lbl}" if escopo_lbl else ""
-    alt_calc = max(380, len(dados_corte_inv) * 24 + 85)
+    alt_calc = max(420, len(dados_corte_inv) * 25 + 130)
     fig.update_layout(
         title=dict(
             text=f"<b>Ranking Global de Resultado Fiscal ({criterio}{sub_escopo})</b><br><span style='font-size:11.5px;color:#94a3b8;'>Vermelho = Déficit fiscal | Verde = Superávit primário - Valores em % do PIB ({len(dados_corte)} países)</span>",
             x=0.01,
-            y=0.985,
+            y=0.99,
+            yanchor="top",
             font=dict(size=14, color="#f8fafc"),
         ),
-        margin=dict(l=155, r=28, t=64, b=36),
+        margin=dict(l=165, r=32, t=110, b=40),
         paper_bgcolor="rgba(5,12,28,0.88)",
         plot_bgcolor="rgba(8,16,36,0.85)",
         height=alt_calc,

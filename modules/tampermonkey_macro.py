@@ -539,3 +539,304 @@ _TM_PART_2 = r"""
     });
     GM_addValueChangeListener("tm_pausado", () => renderizarHUD(getProgresso()));
 """
+
+_TM_PART_3 = r"""
+    if (IS_AI_STUDIO) {
+        if (EH_RELOAD) {
+            pararAutomacao(true);
+        }
+
+        let emExecucao = false;
+
+        if (estaVisivel()) {
+            renderizarHUD(getProgresso());
+        }
+
+        function modeloAtualEhBloqueado() {
+            const url = window.location.href.toLowerCase();
+            if (url.includes("image") || url.includes("banana") || url.includes("transcribe") || url.includes("veo")) {
+                return true;
+            }
+            const txt = (document.body?.innerText || "").toLowerCase();
+            return (
+                txt.includes("go further with ai studio") ||
+                txt.includes("unlock nano banana") ||
+                txt.includes("set up api billing") ||
+                txt.includes("only available with a google ai")
+            );
+        }
+
+        function encontrarInputPrompt() {
+            const sels = [
+                'ms-prompt-input textarea',
+                'ms-autosize-textarea textarea',
+                'textarea[placeholder*="Start typing" i]',
+                'textarea[aria-label*="prompt" i]',
+                'textarea[placeholder*="prompt" i]',
+                'div[contenteditable="true"][role="textbox"]',
+                'textarea'
+            ];
+            for (const s of sels) {
+                const el = document.querySelector(s);
+                if (el && el.offsetParent !== null) return el;
+            }
+            return null;
+        }
+
+        async function esperarInput(timeoutMs = 25000) {
+            const t0 = Date.now();
+            while (Date.now() - t0 < timeoutMs) {
+                if (!(await aguardarSePausado())) return null;
+                if (modeloAtualEhBloqueado()) return "BLOQUEADO";
+                const el = encontrarInputPrompt();
+                if (el) return el;
+                await new Promise(r => setTimeout(r, 350));
+            }
+            return encontrarInputPrompt();
+        }
+
+        function encontrarBotaoRun() {
+            const direto = document.querySelector('ms-run-button button, button[aria-label="Run"], button[aria-label="Executar"]');
+            if (direto) return direto;
+            const btns = Array.from(document.querySelectorAll('button'));
+            return btns.find(b => {
+                if (b.offsetParent === null) return false;
+                const txt = (b.innerText || "").replace(/\s+/g, " ").trim().toLowerCase();
+                const aria = (b.getAttribute("aria-label") || "").trim().toLowerCase();
+                if (txt.includes("run settings") || aria.includes("run settings")) return false;
+                return /^run(\s|$|ctrl)/.test(txt) || aria === "run" || /^executar(\s|$)/.test(txt);
+            }) || null;
+        }
+
+        function estaGerando() {
+            const stopBtn = document.querySelector(
+                'button[aria-label*="Stop" i], ms-run-button button[aria-label*="Stop" i], button.stop-button'
+            );
+            if (stopBtn && stopBtn.offsetParent !== null) return true;
+
+            const runWrap = document.querySelector('ms-run-button');
+            if (runWrap) {
+                const txtRun = (runWrap.innerText || "").toLowerCase();
+                const iconTxt = (runWrap.querySelector('mat-icon')?.textContent || "").toLowerCase().trim();
+                if (txtRun.includes("stop") || txtRun.includes("cancel") || iconTxt === "stop" || iconTxt === "stop_circle") {
+                    return true;
+                }
+            }
+
+            const turnos = Array.from(document.querySelectorAll('ms-chat-turn'));
+            if (turnos.length > 0) {
+                const ult = turnos[turnos.length - 1];
+                if (ult.querySelector('mat-progress-spinner, [role="progressbar"], .loading-indicator')) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        async function definirGoogleSearch(ativar) {
+            const rodape = document.querySelector('ms-prompt-input, .prompt-input-container, footer, form') || document.body;
+
+            if (!ativar) {
+                const candidatosChip = Array.from(rodape.querySelectorAll('button, [role="button"], mat-icon'));
+                for (const b of candidatosChip) {
+                    const chip = b.closest('[class*="chip" i], [class*="tool" i], span, div');
+                    const txtChip = (chip?.innerText || b.getAttribute("aria-label") || "").toLowerCase();
+                    const bTxt = (b.innerText || b.getAttribute("aria-label") || "").toLowerCase().trim();
+                    if (
+                        txtChip.includes("grounding with google search") &&
+                        (bTxt === "close" || bTxt === "×" || bTxt === "x" || bTxt.includes("remove") || bTxt.includes("remover") || b.tagName === "MAT-ICON" || !!b.querySelector("mat-icon, svg"))
+                    ) {
+                        try {
+                            (b.closest("button") || b).click();
+                            await new Promise(r => setTimeout(r, 350));
+                        } catch (e) {}
+                    }
+                }
+            } else {
+                const textoRodape = (rodape.innerText || "").toLowerCase();
+                if (textoRodape.includes("grounding with google search")) return true;
+            }
+
+            const switches = Array.from(document.querySelectorAll(
+                'mat-slide-toggle, button[role="switch"], input[type="checkbox"]'
+            ));
+            for (const sw of switches) {
+                let container = sw.parentElement;
+                let achouSearch = false;
+                for (let nivel = 0; nivel < 3 && container; nivel++) {
+                    const txtC = (container.innerText || "").toLowerCase();
+                    if (txtC.includes("google search") && !txtC.includes("maps") && txtC.length < 150) {
+                        achouSearch = true;
+                        break;
+                    }
+                    container = container.parentElement;
+                }
+                const ariaSw = (sw.getAttribute("aria-label") || "").toLowerCase();
+                if (achouSearch || (ariaSw.includes("google search") && !ariaSw.includes("maps"))) {
+                    const ligado =
+                        sw.checked === true ||
+                        sw.getAttribute("aria-checked") === "true" ||
+                        sw.classList.contains("mat-checked") ||
+                        sw.classList.contains("mdc-switch--selected") ||
+                        !!sw.querySelector('[aria-checked="true"], .mdc-switch--selected');
+
+                    if ((ativar && !ligado) || (!ativar && ligado)) {
+                        try {
+                            const btnClick = sw.querySelector('button[role="switch"], input') || sw;
+                            btnClick.click();
+                            await new Promise(r => setTimeout(r, 450));
+                        } catch (e) {}
+                    }
+                    return true;
+                }
+            }
+            return !ativar;
+        }
+
+        function textoModeloEhValidoGratuito(txtLower, cand) {
+            const proibidos = ["paid", "image", "banana", "transcribe", "audio", "tts", "music", "video", "veo"];
+            if (proibidos.some(p => txtLower.includes(p))) return false;
+            const candSp = cand.replace(/-/g, " ");
+            return txtLower.includes(candSp) || txtLower.includes(cand);
+        }
+
+        async function selecionarModeloDaLista(listaModelos, indiceInicio = 0) {
+            if (indiceInicio >= listaModelos.length) return false;
+            const painelSettings = document.querySelector('ms-run-settings, aside, [aria-label*="Run settings" i]') || document.body;
+            const candidatos = Array.from(painelSettings.querySelectorAll('button, mat-select, [role="combobox"], ms-model-selector button'));
+            const btnModelo = candidatos.find(b => {
+                if (b.offsetParent === null) return false;
+                const t = (b.innerText || b.getAttribute("aria-label") || "").toLowerCase();
+                return (t.includes("gemini") || t.includes("hydrogen") || t.includes("flash") || t.includes("banana")) && !t.includes("start building") && !t.includes("build with");
+            });
+
+            if (!btnModelo) return false;
+
+            const textoAtual = (btnModelo.innerText || "").toLowerCase();
+            const alvo = listaModelos[indiceInicio];
+            if (textoModeloEhValidoGratuito(textoAtual, alvo)) {
+                return true;
+            }
+
+            setProgresso({
+                fracaoLote: 0.20,
+                etapa: "Etapa 3/6 · Selecionando modelo gratuito...",
+                detalhe: `Tentando: ${alvo}`
+            });
+
+            btnModelo.click();
+            await new Promise(r => setTimeout(r, 800));
+
+            const overlays = Array.from(document.querySelectorAll('.cdk-overlay-container, mat-dialog-container, [role="dialog"], [role="listbox"]'));
+            const escopoOpc = overlays.length > 0 ? overlays : [document];
+            const opcoes = [];
+            for (const esc of escopoOpc) {
+                opcoes.push(...Array.from(esc.querySelectorAll(
+                    'mat-option, [role="option"], [role="menuitem"], .mat-mdc-option, ms-model-option, button, [class*="model-card" i], [class*="model-item" i]'
+                )).filter(el => el.offsetParent !== null));
+            }
+
+            for (let i = indiceInicio; i < listaModelos.length; i++) {
+                const cand = listaModelos[i];
+                const opAlvo = opcoes.find(o => textoModeloEhValidoGratuito((o.innerText || "").toLowerCase(), cand));
+                if (opAlvo) {
+                    opAlvo.click();
+                    if (listaModelos === HIERARQUIA_MODELOS_GRATIS) {
+                        GM_setValue("tm_modelo_idx", i);
+                    }
+                    await new Promise(r => setTimeout(r, 600));
+                    return true;
+                }
+            }
+
+            document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+            await new Promise(r => setTimeout(r, 300));
+            return false;
+        }
+
+        function detectarErroNaPagina() {
+            const turnos = Array.from(document.querySelectorAll('ms-chat-turn'));
+            const ultimoTurnoTxt = turnos.length > 0 ? (turnos[turnos.length - 1].innerText || "").toLowerCase() : "";
+            const toasts = Array.from(document.querySelectorAll('.mat-mdc-snack-bar-container, [role="alert"], .toast, .error-message, ms-toast'));
+            const toastTxt = toasts.map(t => (t.innerText || "").toLowerCase()).join(" ");
+            const bodyTxt = (document.body?.innerText || "").toLowerCase();
+            const combinado = `${ultimoTurnoTxt} ${toastTxt}`;
+
+            if (
+                combinado.includes("permission denied") ||
+                combinado.includes("permissão negada") ||
+                combinado.includes("permissao negada") ||
+                bodyTxt.includes("go further with ai studio") ||
+                bodyTxt.includes("unlock nano banana")
+            ) {
+                return "permission_denied";
+            }
+            if (
+                combinado.includes("resource has been exhausted") ||
+                combinado.includes("quota exceeded") ||
+                combinado.includes("rate limit") ||
+                combinado.includes("too many requests")
+            ) {
+                return "quota";
+            }
+            return null;
+        }
+
+        function prepararPromptParaEnvio(promptOriginal, usarSearch) {
+            if (usarSearch) return promptOriginal;
+            return promptOriginal.replace(
+                /^Ative a pesquisa na web \(Google Search\) e busque[^\n]*\n/i,
+                "Com base nos dados macroeconômicos e fiscais OFICIAIS mais recentes que você possuir (não utilize ferramenta de busca web, pois está desativada neste ambiente; NÃO recuse a resposta por falta de busca web — retorne o array JSON diretamente preenchendo todos os valores confiáveis e omitindo apenas campos incertos):\n"
+            );
+        }
+
+        function extrairJsonRespostaAtual() {
+            const turnosModelo = Array.from(document.querySelectorAll(
+                'ms-chat-turn[data-turn-role="model"], ms-chat-turn.model, [data-turn-role="model"]'
+            ));
+            const escopos = turnosModelo.length > 0
+                ? [turnosModelo[turnosModelo.length - 1]]
+                : [document.body];
+
+            let melhorTexto = "";
+            let qtdPaisesDetectados = 0;
+
+            for (const esc of escopos) {
+                const blocos = Array.from(esc.querySelectorAll('ms-code-block pre, pre code, pre, ms-cmark-node, ms-text-chunk'));
+                for (let i = blocos.length - 1; i >= 0; i--) {
+                    const codeChild = blocos[i].querySelector ? blocos[i].querySelector('code') : null;
+                    const raw = ((codeChild ? codeChild.textContent : blocos[i].textContent) || blocos[i].innerText || "").trim();
+                    if (!raw || raw.includes("Chaves aceitas:") || raw.includes("REGRAS DE FORMATO")) continue;
+
+                    const mFence = raw.match(/```(?:json)?\s*([\s\S]*?)(?:```|$)/i);
+                    const trecho = (mFence ? mFence[1] : raw).trim();
+                    const idxIni = trecho.indexOf("[");
+                    if (idxIni === -1) continue;
+
+                    const cand = trecho.slice(idxIni);
+                    const matchesIso = cand.match(/"iso3"\s*:/g);
+                    const nIso = matchesIso ? matchesIso.length : 0;
+                    if (nIso > qtdPaisesDetectados) qtdPaisesDetectados = nIso;
+
+                    if (nIso >= 1) {
+                        const idxFim = cand.lastIndexOf("]");
+                        const possivelJson = idxFim > 0 ? cand.slice(0, idxFim + 1) : cand;
+                        if (possivelJson.length > melhorTexto.length) {
+                            melhorTexto = possivelJson;
+                        }
+                        try {
+                            const parsed = JSON.parse(possivelJson);
+                            if (Array.isArray(parsed) && parsed.length >= 1) {
+                                return {
+                                    completo: true,
+                                    json: possivelJson,
+                                    paisesDetectados: parsed.length
+                                };
+                            }
+                        } catch (_) {}
+                    }
+                }
+            }
+            return { completo: false, json: melhorTexto, paisesDetectados: qtdPaisesDetectados };
+        }
+"""

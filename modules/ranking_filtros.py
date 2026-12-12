@@ -2116,7 +2116,7 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
     i10_info = i10_raw_info if usar_i10_no_score else {}
 
     cot, consenso_br_cot = _escolher_cotacao(
-        yf_info.get("cotacao_yf"), i10_info.get("cotacao_i10"), a.get("cotacao")
+        yf_info.get("cotacao_yf"), i10_raw_info.get("cotacao_i10"), a.get("cotacao")
     )
     cot = cot or 0.0
     nome_yf = yf_info.get("nome")
@@ -2767,8 +2767,8 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
         "yield_exigido_bazin": yield_bazin_eff * 100.0,
         "logo_i10": i10_raw_info.get("logo_i10", ""),
         "var_dia_pct": (
-            _var_i10_valida(i10_info.get("var_dia_i10"), yf_info.get("var_dia_pct"))
-            if _var_i10_valida(i10_info.get("var_dia_i10"), yf_info.get("var_dia_pct")) is not None
+            _var_i10_valida(i10_raw_info.get("var_dia_i10"), yf_info.get("var_dia_pct"))
+            if _var_i10_valida(i10_raw_info.get("var_dia_i10"), yf_info.get("var_dia_pct")) is not None
             else yf_info.get("var_dia_pct")
         ),
         "var_dia_i10": _var_i10_valida(i10_raw_info.get("var_dia_i10"), yf_info.get("var_dia_pct")),

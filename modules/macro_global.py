@@ -1667,10 +1667,12 @@ def _chamar_gemini_macro(
         modelos_candidatos = [modelo_alvo.strip()]
     else:
         modelos_candidatos = [
+            "gemini-4-hydrogen",
+            "gemini-3.8-flash",
+            "gemini-3.7-flash",
+            "gemini-3.5-flash-lite",
             "gemini-2.5-flash",
             "gemini-2.5-flash-lite",
-            "gemini-3.8-flash",
-            "gemini-4-hydrogen",
             "gemini-2.0-flash",
             "gemini-flash-latest",
         ]
@@ -1683,16 +1685,28 @@ def _chamar_gemini_macro(
                     for m in mods
                     if ("hydrogen" in str(m.get("name") or "").lower() or "flash" in str(m.get("name") or "").lower())
                     and "tts" not in str(m.get("name") or "").lower()
+                    and "embedding" not in str(m.get("name") or "").lower()
                     and "generateContent" in (m.get("supportedGenerationMethods") or [])
                 ]
                 if mods_compat:
-                    modelos_candidatos = sorted(
-                        list(dict.fromkeys(mods_compat + modelos_candidatos)),
-                        key=lambda x: (
-                            0 if "hydrogen" in x.lower()
-                            else (1 if "3.8" in x else (2 if "2.5-flash" in x else (3 if "2.5" in x else (4 if "2.0" in x else 5))))
-                        ),
-                    )
+                    def _rank_free(x: str) -> int:
+                        xl = x.lower()
+                        if "4-hydrogen" in xl or "hydrogen" in xl:
+                            return 0
+                        if "3.8" in xl:
+                            return 1
+                        if "3.7" in xl:
+                            return 2
+                        if "3.5" in xl or "3.6" in xl:
+                            return 3
+                        if "2.5-flash" in xl and "lite" not in xl:
+                            return 4
+                        if "2.5" in xl:
+                            return 5
+                        if "2.0" in xl:
+                            return 6
+                        return 7
+                    modelos_candidatos = sorted(list(dict.fromkeys(mods_compat + modelos_candidatos)), key=_rank_free)
         except Exception:
             pass
 

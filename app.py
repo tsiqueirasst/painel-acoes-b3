@@ -30436,6 +30436,7 @@ with tab4:
                                 "⚖️ Escala / Discrepância:",
                                 [
                                     "Auto (Painéis por escala)",
+                                    "Grade 2 colunas (1 por indicador)",
                                     "1 Painel por indicador",
                                     "Normalizado (0–100%)",
                                     "Eixo único (Original)",
@@ -30443,7 +30444,7 @@ with tab4:
                                 index=0,
                                 key="mg_cust_escala",
                                 disabled=(_tipo_graf_c in ("Dispersão (X vs Y)", "Mapa de Calor")),
-                                help="Auto separa indicadores de escalas muito diferentes em painéis alinhados. Normalizado coloca todos de 0 a 100 mantendo os valores reais nos rótulos.",
+                                help="Auto separa escalas discrepantes em painéis alinhados. Grade 2 colunas mostra cada indicador em um card maior lado a lado (ideal p/ 4+ indicadores). Normalizado coloca tudo de 0 a 100 mantendo valores reais.",
                             )
                         with _cc7:
                             _show_val_c = st.checkbox("Mostrar valores", value=True, key="mg_cust_vals")
@@ -30551,7 +30552,10 @@ with tab4:
                             modo_escala=_escala_c,
                             usar_log=_usar_log_c,
                         )
-                        st.plotly_chart(_fig_cust, use_container_width=True)
+                        if len(_inds_sel_c) >= 4 and _tipo_graf_c not in ("Dispersão (X vs Y)", "Mapa de Calor") and _escala_c not in ("Grade 2 colunas (1 por indicador)", "Normalizado (0–100%)"):
+                            st.caption("💡 **Dica p/ muitos indicadores:** experimente **Escala → Grade 2 colunas (1 por indicador)**, **Normalizado (0–100%)** ou **Tipo → Mapa de Calor** para ver todos os números maiores e sem poluição.")
+                        _chart_key_c = f"mg_cust_plt_{_tipo_graf_c}_{_escala_c}_{int(_usar_log_c)}_{int(_show_val_c)}_{'_'.join(_inds_sel_c)}"
+                        st.plotly_chart(_fig_cust, use_container_width=True, key=_chart_key_c)
 
                         # --- BARRA DE SALVAR / CARREGAR / EXCLUIR GRÁFICOS PERSONALIZADOS ---
                         if "mg_graficos_salvos" not in st.session_state:

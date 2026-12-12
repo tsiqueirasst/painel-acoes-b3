@@ -193,6 +193,7 @@ from modules.macro_global import (
     carregar_macro_global,
     _HIST_SERIES_IMF,
     buscar_historico_pais_online,
+    obter_serie_historica_pais,
     criar_fig_dispersao_juros_primario,
     criar_fig_historico_primario_juros,
     criar_fig_personalizado,

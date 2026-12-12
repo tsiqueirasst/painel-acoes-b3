@@ -3235,9 +3235,9 @@ def _fetch_investidor10(ticker: str) -> tuple[str, dict]:
             if tent == 0:
                 time.sleep(0.4)
     dados_fb = _fetch_statusinvest_fallback(ticker)
-    cot_api_i10, var_api_i10 = _fetch_cotacao_api_i10(ticker)
-    if cot_api_i10:
-        if not dados_fb.get("cotacao_i10") or 0.5 <= (cot_api_i10 / float(dados_fb["cotacao_i10"])) <= 2.0:
+    if not dados_fb.get("cotacao_i10"):
+        cot_api_i10, var_api_i10 = _fetch_cotacao_api_i10(ticker)
+        if cot_api_i10:
             dados_fb["cotacao_i10"] = cot_api_i10
             if dados_fb.get("var_dia_i10") is None and var_api_i10 is not None:
                 dados_fb["var_dia_i10"] = var_api_i10
@@ -10177,10 +10177,16 @@ def render_grafico_e_tabela_ativo(
             sub_per_desc, span_kpi_lbl = mapa_sub_per.get(periodo, (f"Período {periodo}", "no período"))
 
         i10_cache_rx = _CACHE_I10.get(ticker)
-        if i10_cache_rx is _CACHE_MISS:
+        if i10_cache_rx is _CACHE_MISS and (st.session_state[k_candles] or periodo == "1 D"):
             i10_cache_rx = buscar_investidor10_lote((ticker,)).get(ticker, {})
         cot_i10_rx = (i10_cache_rx if i10_cache_rx is not _CACHE_MISS and isinstance(i10_cache_rx, dict) else {}).get("cotacao_i10") or ((base_ativo or {}).get("cotacao_i10"))
-        cot_ref_live = float(cot_i10_rx) if (cot_i10_rx and float(cot_i10_rx) > 0) else (float(base_ativo.get("cotacao") or 0.0) if base_ativo else None)
+        cot_base_rx = float(base_ativo.get("cotacao") or 0.0) if base_ativo else None
+        agora_rx_b = datetime.now(BRT)
+        fora_preg_rx = (agora_rx_b.weekday() >= 5) or (agora_rx_b.hour < 10) or (agora_rx_b.hour >= 18)
+        if fora_preg_rx and cot_base_rx and cot_base_rx > 0:
+            cot_ref_live = cot_base_rx
+        else:
+            cot_ref_live = float(cot_i10_rx) if (cot_i10_rx and float(cot_i10_rx) > 0) else cot_base_rx
         chart_box = st.container(border=True)
         with chart_box:
             st.markdown("<span class='cot-chart-box-host' style='display:none;'></span>", unsafe_allow_html=True)
@@ -21168,12 +21174,11 @@ with tab1:
         )
 
         exibir_tks_bg = list(dict.fromkeys(r["ticker"] for r in _exibir_pre))
-        # Sem Rankear: carga leve + Investidor10 (cotação oficial B3). Com Rankear: completa + notícias + Investidor10.
+        # Sem Rankear: só a carga leve (1 requisição por ativo). Com Rankear: completa + notícias.
         _sem_nw_bg = st.session_state.get("rankear_sem_news_tickers", set())
         tks_rk_bg = [t for t in exibir_tks_bg if t in rankear_tickers]
         tks_nw_bg = [t for t in tks_rk_bg if t not in _sem_nw_bg]
         tks_leve_bg = [t for t in exibir_tks_bg if t not in rankear_tickers]
-        tks_i10_bg = list(exibir_tks_bg[:40])
 
         n_miss_leve = sum(
             1 for t in tks_leve_bg
@@ -21181,10 +21186,10 @@ with tab1:
         )
         n_miss_yf = sum(1 for t in tks_rk_bg if _CACHE_YF.get(t) is _CACHE_MISS)
         n_miss_nw = sum(1 for t in tks_nw_bg if _CACHE_NEWS.get(t) is _CACHE_MISS)
-        n_miss_i10 = sum(1 for t in tks_i10_bg if _CACHE_I10.get(t) is _CACHE_MISS)
+        n_miss_i10 = 0  # Investidor10 fora do lote da tabela (evita bloqueio/lentidão; buscado sob demanda no Raio-X/Carteira)
         n_miss_total = n_miss_leve + n_miss_yf + n_miss_nw + n_miss_i10
 
-        req_sig_bg = (tuple(tks_leve_bg), tuple(tks_rk_bg), tuple(tks_nw_bg), tuple(tks_i10_bg))
+        req_sig_bg = (tuple(tks_leve_bg), tuple(tks_rk_bg), tuple(tks_nw_bg))
         bg_estado = st.session_state.get("bg_estado", "idle")
         bg_paused_sig = st.session_state.get("bg_paused_sig")
         cur_job_bg = st.session_state.get("_bg_job")
@@ -21204,7 +21209,7 @@ with tab1:
             if cur_job_bg is not None and not cur_job_bg.done:
                 cur_job_bg.stop()
             if bg_estado == "pausado":
-                total_etp_p = len(tks_leve_bg) + len(tks_rk_bg) + len(tks_nw_bg) + len(tks_i10_bg)
+                total_etp_p = len(tks_leve_bg) + len(tks_rk_bg) + len(tks_nw_bg)
                 feitos_etp_p = total_etp_p - n_miss_total
                 with st.container(border=True):
                     c_ps1, c_ps2, c_ps3 = st.columns([3.0, 1.0, 1.0], vertical_alignment="center")
@@ -21263,7 +21268,7 @@ with tab1:
             if precisa_novo:
                 if cur_job_bg is not None:
                     cur_job_bg.stop()
-                cur_job_bg = _BackgroundLoader(req_sig_bg, tks_rk_bg, tks_nw_bg, tks_i10_bg, tks_leve_bg)
+                cur_job_bg = _BackgroundLoader(req_sig_bg, tks_rk_bg, tks_nw_bg, [], tks_leve_bg)
                 cur_job_bg.start()
                 st.session_state["_bg_job"] = cur_job_bg
                 st.session_state["_bg_rendered_itens"] = 0

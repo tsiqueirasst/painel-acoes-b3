@@ -232,9 +232,11 @@ def _reconciliar_roe(roe_i10, roe_fund, roe_yf, lpa, vpa):
     return cands[0]
 
 
-def _escolher_cotacao(yf_p, i10_p, fund_p) -> tuple[float | None, bool]:
-    """Consenso por maioria e prioridade B3: Investidor10 (fonte oficial BR e do gráfico) vence Yahoo quando válido.
+def _escolher_cotacao(yf_p, i10_p, fund_p, gf_p=None) -> tuple[float | None, bool]:
+    """Prioridade B3 oficial: Google Finance > Investidor10 (ou Fundamentus fora do pregão) > Yahoo.
     Retorna (cotação, consenso_br_substituiu_yahoo)."""
+    from datetime import datetime as _dt_cls, timezone as _tz_cls, timedelta as _td_cls
+
     def _v(x):
         try:
             x = float(x)
@@ -242,7 +244,14 @@ def _escolher_cotacao(yf_p, i10_p, fund_p) -> tuple[float | None, bool]:
         except (TypeError, ValueError):
             return None
 
-    yf_p, i10_p, fund_p = _v(yf_p), _v(i10_p), _v(fund_p)
+    yf_p, i10_p, fund_p, gf_p = _v(yf_p), _v(i10_p), _v(fund_p), _v(gf_p)
+    if gf_p:
+        ref_chk = fund_p or yf_p
+        if not ref_chk or 0.65 <= (gf_p / ref_chk) <= 1.50:
+            consenso_gf = bool(yf_p and not (0.65 <= (yf_p / gf_p) <= 1.50))
+            return gf_p, consenso_gf
+    agora_brt = _dt_cls.now(_tz_cls(_td_cls(hours=-3)))
+    fora_pregao = (agora_brt.weekday() >= 5) or (agora_brt.hour < 10) or (agora_brt.hour >= 18)
     if i10_p:
         if yf_p and fund_p and 0.90 <= (yf_p / fund_p) <= 1.10 and not (0.65 <= (i10_p / yf_p) <= 1.50):
             return yf_p, False
@@ -250,6 +259,9 @@ def _escolher_cotacao(yf_p, i10_p, fund_p) -> tuple[float | None, bool]:
             yf_p and fund_p and 0.90 <= (i10_p / fund_p) <= 1.10 and not (0.65 <= (yf_p / i10_p) <= 1.50)
         )
         return i10_p, consenso_br
+    if fora_pregao and fund_p:
+        if not yf_p or 0.65 <= (fund_p / yf_p) <= 1.50:
+            return fund_p, False
     return (yf_p or fund_p), False
 
 
@@ -2119,7 +2131,7 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
     i10_info = i10_raw_info if usar_i10_no_score else {}
 
     cot, consenso_br_cot = _escolher_cotacao(
-        yf_info.get("cotacao_yf"), i10_raw_info.get("cotacao_i10"), a.get("cotacao")
+        yf_info.get("cotacao_yf"), i10_raw_info.get("cotacao_i10"), a.get("cotacao"), gf_p=yf_info.get("cotacao_gf")
     )
     cot = cot or 0.0
     nome_yf = yf_info.get("nome")

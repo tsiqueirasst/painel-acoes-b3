@@ -288,6 +288,7 @@ def render_estudio_livre_tab(
             "paises_lote": int(_qtd_est),
             "total_paises": int(_qtd_est),
             "tema": (_tema_est or "Estúdio Livre")[:60],
+            "load_seq": int(st.session_state.get("_mg_est_load_seq", 0) or 0),
             "concluido": bool(st.session_state.pop("_mg_est_tm_concluido", False)),
             "sig": f"est:{len(_prompt_est)}:{hash(_prompt_est) & 0xFFFFFFFF}",
         })
@@ -359,6 +360,7 @@ def render_estudio_livre_tab(
                     _aplicar_dataset_no_estado(_ds_parsed, mesclar=_mesclar_est, prefs={"tipo": _pref_tipo, "ordenacao": _pref_ord, "escala": _pref_esc})
                     st.session_state["_mg_est_clear_paste"] = True
                     st.session_state["_mg_est_tm_concluido"] = True
+                    st.session_state["_mg_est_load_seq"] = int(st.session_state.get("_mg_est_load_seq", 0) or 0) + 1
                     st.session_state["_mg_est_fb"] = f"✅ Dados carregados no Estúdio! ({len(_ds_parsed['dados'])} itens · {len(_ds_parsed['indicadores'])} indicadores)"
                     st.rerun(scope="fragment")
         with _ca3:

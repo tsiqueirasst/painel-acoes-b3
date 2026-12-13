@@ -169,6 +169,7 @@ _TM_PART_1 = r"""// ==UserScript==
         GM_deleteValue("tm_detalhe_antes_pausa");
         GM_deleteValue("tm_nova_aba_ts");
         GM_deleteValue("tm_modo_sync");
+        GM_deleteValue("tm_est_load_seq");
         GM_setValue("tm_pausado", false);
         GM_setValue("sync_status", "idle");
 
@@ -1253,6 +1254,7 @@ _TM_PART_4 = r"""
 
         GM_setValue("tm_lote_enviado", loteAtual);
         GM_setValue("tm_sig_enviada", dados.sig || "");
+        GM_setValue("tm_est_load_seq", Number(dados.load_seq || 0));
         GM_setValue("sync_prompt_atual", dados.prompt);
         GM_setValue("sync_status", "enviar_prompt");
 
@@ -1395,8 +1397,9 @@ _TM_PART_4 = r"""
         const res = lerBridgeDoPainel(bridgeId);
         const dados = res?.dados;
 
+        const estSeqEnv = Number(GM_getValue("tm_est_load_seq", 0) || 0);
         const concluiuEstudio = Boolean(
-            modo === "estudio_livre" && (txtBody.includes("Dados carregados no Estúdio") || (dados && dados.concluido))
+            modo === "estudio_livre" && dados && (dados.concluido || Number(dados.load_seq || 0) > estSeqEnv)
         );
         const concluiuMulti = txtBody.includes("Todos os") && txtBody.includes("lotes foram aplicados");
         const concluiuBridge = Boolean(dados && dados.concluido);
@@ -1425,6 +1428,7 @@ _TM_PART_4 = r"""
             GM_deleteValue("tm_lote_enviado");
             GM_deleteValue("tm_sig_enviada");
             GM_deleteValue("tm_modo_sync");
+            GM_deleteValue("tm_est_load_seq");
             GM_setValue("tm_pausado", false);
             GM_setValue("sync_status", "idle");
 

@@ -3,8 +3,8 @@
 _TM_PART_1 = r"""// ==UserScript==
 // @name         Painel B3 ➔ Google AI Studio Macro Auto-Sync
 // @namespace    https://github.com/tsiqueirasst/painel-acoes-b3
-// @version      4.9
-// @description  Automação contínua em lotes com HUD arrastável, posições independentes por site, captura completa sem corte no streaming e clique garantido em Aplicar na Tabela
+// @version      5.0
+// @description  Automação contínua em lotes (Macro Global & Estúdio Livre de Gráficos) com HUD arrastável, captura completa sem corte e clique automático no painel
 // @author       Painel B3
 // @match        https://*.streamlit.app/*
 // @match        http://localhost:*/*
@@ -168,6 +168,7 @@ _TM_PART_1 = r"""// ==UserScript==
         GM_deleteValue("tm_etapa_antes_pausa");
         GM_deleteValue("tm_detalhe_antes_pausa");
         GM_deleteValue("tm_nova_aba_ts");
+        GM_deleteValue("tm_modo_sync");
         GM_setValue("tm_pausado", false);
         GM_setValue("sync_status", "idle");
 
@@ -785,12 +786,13 @@ _TM_PART_3 = r"""
         function prepararPromptParaEnvio(promptOriginal, usarSearch) {
             if (usarSearch) return promptOriginal;
             return promptOriginal.replace(
-                /^Ative a pesquisa na web \(Google Search\) e busque[^\n]*\n/i,
-                "Com base nos dados macroeconômicos e fiscais OFICIAIS mais recentes que você possuir (não utilize ferramenta de busca web, pois está desativada neste ambiente; NÃO recuse a resposta por falta de busca web — retorne o array JSON diretamente preenchendo todos os valores confiáveis e omitindo apenas campos incertos):\n"
+                /^Ative a pesquisa na web \(Google Search\) e (?:busque|colete)[^\n]*\n/i,
+                "Com base nos dados OFICIAIS mais recentes que você possuir (não utilize ferramenta de busca web, pois está desativada neste ambiente; NÃO recuse a resposta por falta de busca web — retorne o JSON diretamente preenchendo todos os valores confiáveis e usando null apenas onde não houver dado seguro):\n"
             );
         }
 
         function extrairJsonRespostaAtual() {
+            const modoSync = GM_getValue("tm_modo_sync", "macro");
             const turnosModelo = Array.from(document.querySelectorAll(
                 'ms-chat-turn[data-turn-role="model"], ms-chat-turn.model, [data-turn-role="model"]'
             ));
@@ -799,24 +801,69 @@ _TM_PART_3 = r"""
                 : [document.body];
 
             let melhorTexto = "";
-            let qtdPaisesDetectados = 0;
+            let qtdItensDetectados = 0;
 
             for (const esc of escopos) {
                 const blocos = Array.from(esc.querySelectorAll('ms-code-block pre, pre code, pre, ms-cmark-node, ms-text-chunk'));
                 for (let i = blocos.length - 1; i >= 0; i--) {
                     const codeChild = blocos[i].querySelector ? blocos[i].querySelector('code') : null;
                     const raw = ((codeChild ? codeChild.textContent : blocos[i].textContent) || blocos[i].innerText || "").trim();
-                    if (!raw || raw.includes("Chaves aceitas:") || raw.includes("REGRAS DE FORMATO")) continue;
+                    if (!raw || raw.includes("Chaves aceitas:") || raw.includes("REGRAS DE FORMATO") || raw.includes("TEMA / OBJETIVO DO GRÁFICO:")) continue;
 
                     const mFence = raw.match(/```(?:json)?\s*([\s\S]*?)(?:```|$)/i);
                     const trecho = (mFence ? mFence[1] : raw).trim();
+
+                    if (modoSync === "estudio_livre") {
+                        const iObj = trecho.indexOf("{");
+                        const iArr = trecho.indexOf("[");
+                        let idxIni = -1;
+                        let fechaChar = "}";
+                        if (iObj !== -1 && (iArr === -1 || iObj < iArr)) {
+                            idxIni = iObj;
+                            fechaChar = "}";
+                        } else if (iArr !== -1) {
+                            idxIni = iArr;
+                            fechaChar = "]";
+                        }
+                        if (idxIni === -1) continue;
+
+                        const cand = trecho.slice(idxIni);
+                        const matchesItem = cand.match(/"item"\s*:/g) || cand.match(/"valores"\s*:/g) || cand.match(/"nome"\s*:/g);
+                        const nItens = matchesItem ? matchesItem.length : 0;
+                        if (nItens > qtdItensDetectados) qtdItensDetectados = nItens;
+
+                        const idxFim = cand.lastIndexOf(fechaChar);
+                        const possivelJson = idxFim > 0 ? cand.slice(0, idxFim + 1) : cand;
+                        if (possivelJson.length > melhorTexto.length) {
+                            melhorTexto = possivelJson;
+                        }
+                        try {
+                            const parsed = JSON.parse(possivelJson);
+                            if (parsed && typeof parsed === "object" && Array.isArray(parsed.dados) && parsed.dados.length >= 1) {
+                                return {
+                                    completo: true,
+                                    json: possivelJson,
+                                    paisesDetectados: parsed.dados.length
+                                };
+                            }
+                            if (Array.isArray(parsed) && parsed.length >= 1) {
+                                return {
+                                    completo: true,
+                                    json: possivelJson,
+                                    paisesDetectados: parsed.length
+                                };
+                            }
+                        } catch (_) {}
+                        continue;
+                    }
+
                     const idxIni = trecho.indexOf("[");
                     if (idxIni === -1) continue;
 
                     const cand = trecho.slice(idxIni);
                     const matchesIso = cand.match(/"iso3"\s*:/g);
                     const nIso = matchesIso ? matchesIso.length : 0;
-                    if (nIso > qtdPaisesDetectados) qtdPaisesDetectados = nIso;
+                    if (nIso > qtdItensDetectados) qtdItensDetectados = nIso;
 
                     if (nIso >= 1) {
                         const idxFim = cand.lastIndexOf("]");
@@ -837,7 +884,7 @@ _TM_PART_3 = r"""
                     }
                 }
             }
-            return { completo: false, json: melhorTexto, paisesDetectados: qtdPaisesDetectados };
+            return { completo: false, json: melhorTexto, paisesDetectados: qtdItensDetectados };
         }
 """
 
@@ -880,13 +927,15 @@ _TM_PART_4 = r"""
                     return;
                 }
 
+                const modoSyncAtual = GM_getValue("tm_modo_sync", "macro");
+                const unidadeLbl = modoSyncAtual === "estudio_livre" ? "itens" : "países";
                 const prog = getProgresso();
-                const paisesNoLote = Math.max(1, Number(prog.paisesLote || 40));
+                const paisesNoLote = Math.max(1, Number(prog.paisesLote || (modoSyncAtual === "estudio_livre" ? 12 : 40)));
 
                 setProgresso({
                     estado: "running",
                     fracaoLote: 0.12,
-                    titulo: `Lote ${prog.loteAtual}/${prog.totalLotes}`,
+                    titulo: modoSyncAtual === "estudio_livre" ? "Estúdio Livre IA" : `Lote ${prog.loteAtual}/${prog.totalLotes}`,
                     etapa: "Etapa 2/6 · Conectado ao Google AI Studio",
                     detalhe: "Localizando caixa de prompt..."
                 });
@@ -919,12 +968,16 @@ _TM_PART_4 = r"""
 
                 if (!(await aguardarSePausado())) return;
 
+                const detLoteStr = modoSyncAtual === "estudio_livre"
+                    ? `${paisesNoLote} ${unidadeLbl} estimados`
+                    : `Lote ${prog.loteAtual}/${prog.totalLotes} · ${paisesNoLote} ${unidadeLbl}`;
+
                 setProgresso({
                     fracaoLote: 0.25,
                     etapa: usarSearch
                         ? "Etapa 3/6 · Garantindo Google Search..."
                         : "Etapa 3/6 · Rodando Gemini 4 Hydrogen (sem Search)...",
-                    detalhe: `Lote ${prog.loteAtual}/${prog.totalLotes} · ${paisesNoLote} países`
+                    detalhe: detLoteStr
                 });
                 await definirGoogleSearch(usarSearch);
 
@@ -934,7 +987,7 @@ _TM_PART_4 = r"""
                 setProgresso({
                     fracaoLote: 0.30,
                     etapa: "Etapa 4/6 · Inserindo e enviando prompt...",
-                    detalhe: `Lote ${prog.loteAtual}/${prog.totalLotes} · ${paisesNoLote} países`
+                    detalhe: detLoteStr
                 });
 
                 const promptEnvio = prepararPromptParaEnvio(promptFila, usarSearch);
@@ -976,7 +1029,7 @@ _TM_PART_4 = r"""
                     etapa: usarSearch
                         ? "Etapa 5/6 · Pesquisando na Web & gerando JSON..."
                         : "Etapa 5/6 · Gerando JSON (Gemini 4 Hydrogen)...",
-                    detalhe: `Lote ${prog.loteAtual}/${prog.totalLotes} · 0/${paisesNoLote} países`
+                    detalhe: modoSyncAtual === "estudio_livre" ? "Aguardando resposta JSON do tema..." : `Lote ${prog.loteAtual}/${prog.totalLotes} · 0/${paisesNoLote} países`
                 });
 
                 const tEnvio = Date.now();
@@ -1049,8 +1102,10 @@ _TM_PART_4 = r"""
                         const frStream = 0.35 + 0.50 * Math.min(1, ext.paisesDetectados / paisesNoLote);
                         setProgresso({
                             fracaoLote: frStream,
-                            etapa: "Etapa 5/6 · Gerando JSON dos países...",
-                            detalhe: `Lote ${prog.loteAtual}/${prog.totalLotes} · ${Math.min(ext.paisesDetectados, paisesNoLote)}/${paisesNoLote} países capturados`
+                            etapa: modoSyncAtual === "estudio_livre" ? "Etapa 5/6 · Gerando JSON do Estúdio Livre..." : "Etapa 5/6 · Gerando JSON dos países...",
+                            detalhe: modoSyncAtual === "estudio_livre"
+                                ? `${ext.paisesDetectados} registros capturados`
+                                : `Lote ${prog.loteAtual}/${prog.totalLotes} · ${Math.min(ext.paisesDetectados, paisesNoLote)}/${paisesNoLote} países capturados`
                         });
                     }
 
@@ -1067,7 +1122,9 @@ _TM_PART_4 = r"""
                         setProgresso({
                             fracaoLote: 0.88,
                             etapa: "Etapa 6/6 · JSON capturado! Enviando ao Painel...",
-                            detalhe: `Lote ${prog.loteAtual}/${prog.totalLotes} · ${ext.paisesDetectados} países prontos`
+                            detalhe: modoSyncAtual === "estudio_livre"
+                                ? `${ext.paisesDetectados} registros prontos`
+                                : `Lote ${prog.loteAtual}/${prog.totalLotes} · ${ext.paisesDetectados} países prontos`
                         });
                         GM_setValue("sync_resposta_json", ext.json);
                         GM_setValue("sync_status", "resposta_pronta");
@@ -1119,10 +1176,10 @@ _TM_PART_4 = r"""
         return out;
     }
 
-    function lerBridgeDoPainel() {
+    function lerBridgeDoPainel(bridgeId = "mg-pr-data") {
         for (const doc of encontrarDocsPainel()) {
             try {
-                const scriptData = doc.getElementById("mg-pr-data");
+                const scriptData = doc.getElementById(bridgeId);
                 if (scriptData && scriptData.textContent) {
                     const dados = JSON.parse(scriptData.textContent);
                     return { doc, dados };
@@ -1142,31 +1199,39 @@ _TM_PART_4 = r"""
         return partes.join("\n");
     }
 
-    function encontrarTextareaJsonPainel() {
+    function encontrarTextareaJsonPainel(modo = "macro") {
         for (const doc of encontrarDocsPainel()) {
             try {
-                const ta = doc.querySelector('textarea[aria-label*="Cole aqui a resposta JSON"]')
-                    || doc.querySelector('textarea[placeholder*="json"]');
-                if (ta) return { doc, ta };
+                if (modo === "estudio_livre") {
+                    const taEst = doc.querySelector('textarea[aria-label*="Cole aqui os dados para o Estúdio"]')
+                        || doc.querySelector('textarea[placeholder*="Estúdio Livre"]');
+                    if (taEst) return { doc, ta: taEst };
+                } else {
+                    const ta = doc.querySelector('textarea[aria-label*="Cole aqui a resposta JSON"]')
+                        || doc.querySelector('textarea[placeholder*="json"]');
+                    if (ta) return { doc, ta };
+                }
             } catch (e) {}
         }
         return null;
     }
 
-    function encontrarBotaoAplicarPainel() {
+    function encontrarBotaoAplicarPainel(modo = "macro") {
+        const txtAlvo = modo === "estudio_livre" ? "Carregar Dados no Estúdio" : "Aplicar na Tabela";
         for (const doc of encontrarDocsPainel()) {
             try {
                 const btns = Array.from(doc.querySelectorAll('button'));
-                const btn = btns.find(b => (b.innerText || "").includes("Aplicar na Tabela"));
+                const btn = btns.find(b => (b.innerText || "").includes(txtAlvo));
                 if (btn) return btn;
             } catch (e) {}
         }
         return null;
     }
 
-    function dispararLoteParaAiStudio(dados, origemMsg, abrindoNovaAba = false) {
+    function dispararLoteParaAiStudio(dados, origemMsg, abrindoNovaAba = false, modo = "macro") {
         if (!dados || !dados.prompt) return false;
 
+        GM_setValue("tm_modo_sync", modo);
         GM_setValue("tm_hud_visivel", true);
         GM_setValue("tm_pausado", false);
         GM_deleteValue("tm_tempo_acumulado_ms");
@@ -1181,21 +1246,28 @@ _TM_PART_4 = r"""
             GM_setValue("tm_nova_aba_ts", 0);
         }
 
-        GM_setValue("tm_lote_enviado", dados.lote_atual);
-        GM_setValue("tm_sig_enviada", dados.sig);
+        const loteAtual = Number(dados.lote_atual || 1);
+        const totalLotes = Number(dados.total_lotes || 1);
+        const qtdItens = Number(dados.paises_lote || 12);
+        const totalItens = Number(dados.total_paises || qtdItens);
+
+        GM_setValue("tm_lote_enviado", loteAtual);
+        GM_setValue("tm_sig_enviada", dados.sig || "");
         GM_setValue("sync_prompt_atual", dados.prompt);
         GM_setValue("sync_status", "enviar_prompt");
 
         setProgresso({
             estado: "running",
-            pct: Math.round(((dados.lote_atual - 1) / Math.max(1, dados.total_lotes)) * 100),
-            titulo: `Lote ${dados.lote_atual}/${dados.total_lotes}`,
+            pct: Math.round(((loteAtual - 1) / Math.max(1, totalLotes)) * 100),
+            titulo: modo === "estudio_livre" ? "Estúdio Livre IA" : `Lote ${loteAtual}/${totalLotes}`,
             etapa: origemMsg || "Etapa 1/6 · Prompt enviado para a fila!",
-            detalhe: `${dados.paises_lote} países neste lote (${dados.total_paises} no total)`,
-            loteAtual: dados.lote_atual,
-            totalLotes: dados.total_lotes,
-            paisesLote: dados.paises_lote,
-            totalPaises: dados.total_paises,
+            detalhe: modo === "estudio_livre"
+                ? (dados.tema || "Coletando dados personalizados para o gráfico...")
+                : `${qtdItens} países neste lote (${totalItens} no total)`,
+            loteAtual,
+            totalLotes,
+            paisesLote: qtdItens,
+            totalPaises: totalItens,
             fracaoLote: 0.05
         });
         return true;
@@ -1207,6 +1279,9 @@ _TM_PART_4 = r"""
         const jsonResp = GM_getValue("sync_resposta_json", "");
         if (!jsonResp) return;
 
+        const modo = GM_getValue("tm_modo_sync", "macro");
+        const rotuloBtn = modo === "estudio_livre" ? "Carregar Dados no Estúdio" : "Aplicar na Tabela";
+
         aplicandoNoPainel = true;
         try {
             if (!(await aguardarSePausado())) return;
@@ -1214,11 +1289,11 @@ _TM_PART_4 = r"""
             const prog = getProgresso();
             setProgresso({
                 fracaoLote: 0.92,
-                etapa: "Etapa 6/6 · Aplicando JSON na tabela...",
-                detalhe: `Lote ${prog.loteAtual}/${prog.totalLotes}`
+                etapa: modo === "estudio_livre" ? "Etapa 6/6 · Carregando dados no Estúdio Livre..." : "Etapa 6/6 · Aplicando JSON na tabela...",
+                detalhe: modo === "estudio_livre" ? "Montando tabela editável e gráfico" : `Lote ${prog.loteAtual}/${prog.totalLotes}`
             });
 
-            const achadoTa = encontrarTextareaJsonPainel();
+            const achadoTa = encontrarTextareaJsonPainel(modo);
             if (!achadoTa) return;
             const { doc: docTa, ta: txtArea } = achadoTa;
             const winTa = docTa.defaultView || window;
@@ -1235,7 +1310,7 @@ _TM_PART_4 = r"""
             for (let i = 0; i < 120; i++) {
                 if (!(await aguardarSePausado())) return;
                 await new Promise(r => setTimeout(r, 250));
-                btnAplicar = encontrarBotaoAplicarPainel();
+                btnAplicar = encontrarBotaoAplicarPainel(modo);
                 if (btnAplicar && !btnAplicar.disabled && btnAplicar.getAttribute("aria-disabled") !== "true") {
                     break;
                 }
@@ -1253,13 +1328,13 @@ _TM_PART_4 = r"""
                 GM_deleteValue("sync_resposta_json");
                 setProgresso({
                     fracaoLote: 0.97,
-                    etapa: "Etapa 6/6 · Salvando dados e verificando próximo lote...",
-                    detalhe: `Lote ${prog.loteAtual}/${prog.totalLotes}`
+                    etapa: modo === "estudio_livre" ? "Etapa 6/6 · Finalizando gráfico no Estúdio..." : "Etapa 6/6 · Salvando dados e verificando próximo lote...",
+                    detalhe: modo === "estudio_livre" ? "Pronto para manipular!" : `Lote ${prog.loteAtual}/${prog.totalLotes}`
                 });
-                aguardarProximoLoteOuFim();
+                aguardarProximoLoteOuFim(0, modo);
             } else {
                 setProgresso({
-                    etapa: "⚠️ Clique manualmente em 'Aplicar na Tabela'",
+                    etapa: `⚠️ Clique manualmente em '${rotuloBtn}'`,
                     detalhe: "O JSON já foi colado na caixa."
                 });
             }
@@ -1269,16 +1344,30 @@ _TM_PART_4 = r"""
     }
 
     function inicializarNoPainel() {
-        const res = lerBridgeDoPainel();
-        if (res) {
-            const { doc, dados } = res;
+        const resMacro = lerBridgeDoPainel("mg-pr-data");
+        if (resMacro) {
+            const { doc, dados } = resMacro;
             const linkAi = doc.getElementById("lnk-ai-mg-pr") || doc.querySelector('a[href*="aistudio.google.com"]');
 
             if (linkAi && linkAi.dataset.tmBound !== dados.sig) {
                 linkAi.dataset.tmBound = dados.sig;
                 linkAi.addEventListener("click", function () {
-                    const atual = lerBridgeDoPainel()?.dados || dados;
-                    dispararLoteParaAiStudio(atual, "Etapa 1/6 · Abrindo Google AI Studio...", true);
+                    const atual = lerBridgeDoPainel("mg-pr-data")?.dados || dados;
+                    dispararLoteParaAiStudio(atual, "Etapa 1/6 · Abrindo Google AI Studio...", true, "macro");
+                });
+            }
+        }
+
+        const resEst = lerBridgeDoPainel("mg-estudio-pr-data");
+        if (resEst) {
+            const { doc, dados } = resEst;
+            const linkEst = doc.getElementById("lnk-ai-mg-estudio");
+
+            if (linkEst && linkEst.dataset.tmBound !== dados.sig) {
+                linkEst.dataset.tmBound = dados.sig;
+                linkEst.addEventListener("click", function () {
+                    const atual = lerBridgeDoPainel("mg-estudio-pr-data")?.dados || dados;
+                    dispararLoteParaAiStudio(atual, "Etapa 1/6 · Abrindo Google AI Studio...", true, "estudio_livre");
                 });
             }
         }
@@ -1294,27 +1383,32 @@ _TM_PART_4 = r"""
         }
     });
 
-    async function aguardarProximoLoteOuFim(tentativas = 0) {
+    async function aguardarProximoLoteOuFim(tentativas = 0, modoForcado = null) {
         if (!estaVisivel() || GM_getValue("sync_status", "idle") === "idle") return;
         if (!(await aguardarSePausado())) return;
 
+        const modo = modoForcado || GM_getValue("tm_modo_sync", "macro");
         const txtBody = textoCompletoPainel();
         const loteEnv = Number(GM_getValue("tm_lote_enviado", 1) || 1);
         const sigEnv = GM_getValue("tm_sig_enviada", "");
-        const res = lerBridgeDoPainel();
+        const bridgeId = modo === "estudio_livre" ? "mg-estudio-pr-data" : "mg-pr-data";
+        const res = lerBridgeDoPainel(bridgeId);
         const dados = res?.dados;
 
+        const concluiuEstudio = Boolean(
+            modo === "estudio_livre" && (txtBody.includes("Dados carregados no Estúdio") || (dados && dados.concluido))
+        );
         const concluiuMulti = txtBody.includes("Todos os") && txtBody.includes("lotes foram aplicados");
         const concluiuBridge = Boolean(dados && dados.concluido);
         const concluiuUnico = Boolean(
-            dados && dados.total_lotes === 1 &&
+            modo === "macro" && dados && dados.total_lotes === 1 &&
             (txtBody.includes("IA concluída") || txtBody.includes("células atualizadas"))
         );
         const voltouAoLote1 = Boolean(
-            dados && dados.total_lotes > 1 && loteEnv >= dados.total_lotes && dados.lote_atual === 1 && dados.sig !== sigEnv
+            modo === "macro" && dados && dados.total_lotes > 1 && loteEnv >= dados.total_lotes && dados.lote_atual === 1 && dados.sig !== sigEnv
         );
 
-        if (concluiuMulti || concluiuBridge || concluiuUnico || voltouAoLote1) {
+        if (concluiuEstudio || concluiuMulti || concluiuBridge || concluiuUnico || voltouAoLote1) {
             const t0 = GM_getValue("tm_t0", null);
             let tempoTotalTxt = "";
             if (t0) {
@@ -1330,6 +1424,7 @@ _TM_PART_4 = r"""
             GM_deleteValue("tm_active_ai_tab");
             GM_deleteValue("tm_lote_enviado");
             GM_deleteValue("tm_sig_enviada");
+            GM_deleteValue("tm_modo_sync");
             GM_setValue("tm_pausado", false);
             GM_setValue("sync_status", "idle");
 
@@ -1337,21 +1432,25 @@ _TM_PART_4 = r"""
                 estado: "done",
                 pct: 100,
                 titulo: "🎉 Concluído!",
-                etapa: "100% finalizado e salvo!",
-                detalhe: tempoTotalTxt ? `Tempo total: ${tempoTotalTxt}` : "Tabela atualizada."
+                etapa: modo === "estudio_livre" ? "Dados prontos no Estúdio Livre!" : "100% finalizado e salvo!",
+                detalhe: tempoTotalTxt ? `Tempo total: ${tempoTotalTxt}` : "Pronto para analisar."
             });
-            alert(`🎉 Atualização Macro Global Concluída!\n\nTempo total: ${tempoTotalTxt || "concluído"}\nTodos os dados foram salvos permanentemente.`);
+            if (modo === "estudio_livre") {
+                alert(`🎉 Estúdio Livre Atualizado!\n\nTempo total: ${tempoTotalTxt || "concluído"}\nOs dados já estão na tabela editável e no gráfico.`);
+            } else {
+                alert(`🎉 Atualização Macro Global Concluída!\n\nTempo total: ${tempoTotalTxt || "concluído"}\nTodos os dados foram salvos permanentemente.`);
+            }
             return;
         }
 
-        if (dados && dados.sig !== sigEnv && dados.lote_atual > loteEnv) {
+        if (modo === "macro" && dados && dados.sig !== sigEnv && dados.lote_atual > loteEnv) {
             inicializarNoPainel();
-            dispararLoteParaAiStudio(dados, `Etapa 1/6 · Lote ${dados.lote_atual}/${dados.total_lotes} pronto! Enviando...`, false);
+            dispararLoteParaAiStudio(dados, `Etapa 1/6 · Lote ${dados.lote_atual}/${dados.total_lotes} pronto! Enviando...`, false, "macro");
             return;
         }
 
         if (tentativas < 125) {
-            setTimeout(() => aguardarProximoLoteOuFim(tentativas + 1), 600);
+            setTimeout(() => aguardarProximoLoteOuFim(tentativas + 1, modo), 600);
         }
     }
 

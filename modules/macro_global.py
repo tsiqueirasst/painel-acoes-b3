@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
+import ast
+import csv
+import io
 import json
 import math
 import os
@@ -3353,4 +3356,1075 @@ def criar_fig_personalizado(
     for ann in (fig.layout.annotations or []):
         ann.update(font=dict(size=12, color="#f1f5f9"), yshift=2)
 
+    return fig
+
+
+# ----------------------------------------------------------------------
+# ESTÚDIO LIVRE DE GRÁFICOS (QUALQUER TEMA, INDICADORES E MANIPULAÇÃO)
+# ----------------------------------------------------------------------
+
+_PALETA_ESTUDIO = [
+    "#38bdf8", "#22c55e", "#f59e0b", "#ef4444", "#a855f7",
+    "#ec4899", "#14b8a6", "#f97316", "#84cc16", "#60a5fa",
+]
+
+
+def _slug_chave_estudio(nome: str, usadas: set[str]) -> str:
+    base = _norm_m(nome).replace(" ", "_")
+    base = re.sub(r"[^a-z0-9_]", "", base).strip("_") or "ind"
+    if base[0].isdigit():
+        base = f"i_{base}"
+    cand = base
+    n = 2
+    while cand in usadas:
+        cand = f"{base}_{n}"
+        n += 1
+    usadas.add(cand)
+    return cand
+
+
+def _detectar_fmt_unidade(nome: str, raw_vals: list) -> tuple[str, str, int]:
+    """Infere formato ('num', 'pct', 'usd', 'brl'), unidade e casas decimais."""
+    n_low = _norm_m(nome)
+    amostras = [str(v) for v in raw_vals if v is not None and str(v).strip()]
+    joined = " ".join(amostras[:12]).lower()
+    if "%" in nome or "%" in joined or any(k in n_low for k in ("taxa", "percent", "pib_cresc", "inflac", "juro", "desemp", "margem", "yield", "cresc", "carga")):
+        return "pct", "%", 1
+    if "r$" in nome.lower() or "r$" in joined or "brl" in n_low:
+        return "brl", "R$", 2
+    if "us$" in nome.lower() or "$" in nome or "usd" in joined or "dolar" in n_low or "pib" in n_low:
+        return "usd", "US$", 2
+    return "num", "", 2
+
+
+def _fmt_valor_estudio(v: float | None, formato: str = "num", unidade: str = "", casas: int = 2) -> str:
+    if v is None or not math.isfinite(v):
+        return "—"
+    c = max(0, min(4, int(casas)))
+    if formato == "pct":
+        return f"{v:.{c}f}%".replace(".", ",")
+    if formato in ("usd", "brl"):
+        pref = "R$ " if formato == "brl" else "US$ "
+        av = abs(v)
+        sinal = "-" if v < 0 else ""
+        if av >= 1e12:
+            return f"{sinal}{pref}{av / 1e12:.2f} Tri".replace(".", ",")
+        if av >= 1e9:
+            return f"{sinal}{pref}{av / 1e9:.2f} Bi".replace(".", ",")
+        if av >= 1e6:
+            return f"{sinal}{pref}{av / 1e6:.1f} Mi".replace(".", ",")
+        return f"{sinal}{pref}{av:,.{c}f}".replace(",", "X").replace(".", ",").replace("X", ".")
+    av = abs(v)
+    if av >= 1e9:
+        sinal = "-" if v < 0 else ""
+        if av >= 1e12:
+            txt = f"{sinal}{av / 1e12:.2f} Tri".replace(".", ",")
+        else:
+            txt = f"{sinal}{av / 1e9:.2f} Bi".replace(".", ",")
+    elif abs(v - round(v)) < 1e-6 and c == 0:
+        txt = f"{v:,.0f}".replace(",", ".")
+    else:
+        txt = f"{v:,.{c}f}".replace(",", "X").replace(".", ",").replace("X", ".")
+    if unidade and unidade not in ("%", "R$", "US$"):
+        return f"{txt} {unidade}".strip()
+    return txt
+
+
+def _fmt_curto_estudio(v: float | None, formato: str = "num", unidade: str = "", casas: int = 1) -> str:
+    if v is None or not math.isfinite(v):
+        return ""
+    av = abs(v)
+    sinal = "-" if v < 0 else ""
+    pref = "R$" if formato == "brl" else ("$" if formato == "usd" else "")
+    if av >= 1e12:
+        return f"{sinal}{pref}{av / 1e12:.1f}T".replace(".", ",")
+    if av >= 1e9:
+        return f"{sinal}{pref}{av / 1e9:.1f}B".replace(".", ",")
+    if av >= 1e6:
+        return f"{sinal}{pref}{av / 1e6:.1f}M".replace(".", ",")
+    if av >= 1e4 and formato in ("usd", "brl"):
+        return f"{sinal}{pref}{av / 1e3:.1f}k".replace(".", ",")
+    return _fmt_valor_estudio(v, formato=formato, unidade=unidade, casas=casas)
+
+
+def gerar_prompt_estudio_livre(
+    tema: str,
+    o_que_analisar: str = "",
+    indicadores_txt: str = "",
+    tipo_grafico: str = "Barras Verticais",
+    qtd_itens: int = 12,
+    periodo_ref: str = "",
+) -> tuple[str, dict]:
+    """Gera um prompt universal pronto para o Google AI Studio (com Web Search) para qualquer assunto/tema."""
+    tema_limpo = (tema or "").strip() or "Comparação de indicadores econômicos e estruturais"
+    alvo_limpo = (o_que_analisar or "").strip()
+    inds_limpo = (indicadores_txt or "").strip()
+    per_limpo = (periodo_ref or "").strip() or f"dados mais recentes disponíveis ({ANO_ALVO_MACRO} ou último oficial)"
+
+    if alvo_limpo:
+        bloco_itens = f"Itens / entidades / períodos a analisar (eixo principal): {alvo_limpo}"
+    else:
+        bloco_itens = (
+            f"Itens / entidades / períodos a analisar: selecione os {max(3, int(qtd_itens))} principais/mais relevantes "
+            "itens para esse tema."
+        )
+
+    if inds_limpo:
+        bloco_inds = (
+            f"Indicadores / métricas obrigatórios a coletar para cada item: {inds_limpo}\n"
+            "(Crie chaves snake_case curtas em ASCII sem acentos para cada indicador, e preencha também o campo 'nome', 'unidade' e 'formato' na lista 'indicadores'.)"
+        )
+    else:
+        bloco_inds = (
+            "Indicadores / métricas: escolha de 3 a 6 indicadores numéricos altamente relevantes para o tema "
+            "(ex.: valores absolutos, percentuais, taxas, índices ou variações comparáveis)."
+        )
+
+    prompt = (
+        "Ative a pesquisa na web (Google Search) e colete dados REAIS, OFICIAIS e CONFIÁVEIS sobre o tema abaixo.\n\n"
+        f"TEMA / OBJETIVO DO GRÁFICO: {tema_limpo}\n"
+        f"TIPO DE VISUALIZAÇÃO DESEJADO: {tipo_grafico}\n"
+        f"PERÍODO DE REFERÊNCIA: {per_limpo}\n"
+        f"{bloco_itens}\n"
+        f"{bloco_inds}\n\n"
+        "REGRAS DE FORMATO (OBRIGATÓRIO):\n"
+        "1. Responda SOMENTE com um único bloco ```json contendo um objeto JSON válido (sem texto antes/depois e sem tabela Markdown).\n"
+        "2. Use EXATAMENTE esta estrutura JSON:\n"
+        "```json\n"
+        "{\n"
+        '  "titulo": "Título claro e informativo do gráfico",\n'
+        '  "subtitulo": "Fonte resumida e período de referência",\n'
+        '  "eixo_label": "Nome da categoria do eixo principal (ex: País, Empresa, Ano, Estado)",\n'
+        '  "indicadores": [\n'
+        '    {"chave": "indicador_1", "nome": "Nome legível do indicador", "unidade": "%", "formato": "pct", "casas": 1},\n'
+        '    {"chave": "indicador_2", "nome": "Outro indicador", "unidade": "US$", "formato": "usd", "casas": 2}\n'
+        "  ],\n"
+        '  "dados": [\n'
+        '    {"item": "Nome do Item 1", "grupo": "Grupo/Setor/Região (opcional)", "valores": {"indicador_1": 12.5, "indicador_2": 1500000000}},\n'
+        '    {"item": "Nome do Item 2", "grupo": "Grupo/Setor/Região (opcional)", "valores": {"indicador_1": 8.2, "indicador_2": 980000000}}\n'
+        "  ]\n"
+        "}\n"
+        "```\n"
+        "3. Em 'formato', use apenas: 'num', 'pct', 'usd' ou 'brl'.\n"
+        "4. Todos os valores em 'valores' devem ser NÚMEROS puros com ponto decimal (sem '%', 'R$', 'Bi', 'Tri'; se for em bilhões, converta para o valor numérico absoluto em unidades ou deixe explícito na unidade, ex: 'US$ Bi' com número em bilhões — mantendo a MESMA unidade para todos os itens). Se não houver dado confiável, use null.\n"
+        "5. Garanta consistência de unidades entre todos os itens para que o gráfico fique comparável."
+    )
+    return prompt, {"chars": len(prompt)}
+
+
+def _parse_tabela_textual_estudio(texto_raw: str) -> dict | None:
+    """Converte tabela Markdown (| a | b |) ou CSV/TSV colado em dataset do Estúdio Livre."""
+    linhas = [ln.strip() for ln in (texto_raw or "").splitlines() if ln.strip()]
+    if len(linhas) < 2:
+        return None
+
+    rows: list[list[str]] = []
+    if all("|" in ln for ln in linhas[:min(4, len(linhas))]):
+        for ln in linhas:
+            if re.match(r"^\|?[\s:\-|]+\|?$", ln):
+                continue
+            partes = [p.strip() for p in ln.strip("|").split("|")]
+            if any(partes):
+                rows.append(partes)
+    else:
+        amostra = "\n".join(linhas[:8])
+        delim = "\t" if "\t" in amostra else (";" if amostra.count(";") >= amostra.count(",") else ",")
+        try:
+            reader = csv.reader(io.StringIO("\n".join(linhas)), delimiter=delim)
+            rows = [[c.strip() for c in r] for r in reader if any(c.strip() for c in r)]
+        except Exception:
+            rows = []
+
+    if len(rows) < 2 or len(rows[0]) < 2:
+        return None
+
+    headers = rows[0]
+    n_cols = len(headers)
+    body = [r + [""] * max(0, n_cols - len(r)) for r in rows[1:]]
+
+    # Identifica colunas numéricas vs coluna de item/grupo
+    col_nums: list[int] = []
+    col_strs: list[int] = []
+    for c_i in range(n_cols):
+        vals_c = [r[c_i] for r in body]
+        parsed_c = [_parse_num_m(v) for v in vals_c if str(v).strip() not in ("", "-", "—")]
+        ok_cnt = sum(1 for v in parsed_c if v is not None)
+        if parsed_c and ok_cnt >= max(1, int(len(parsed_c) * 0.6)):
+            col_nums.append(c_i)
+        else:
+            col_strs.append(c_i)
+
+    if not col_nums:
+        return None
+
+    idx_item = col_strs[0] if col_strs else 0
+    idx_grp = col_strs[1] if len(col_strs) > 1 else None
+    usadas: set[str] = set()
+    indicadores = []
+    mapa_ci_key: dict[int, str] = {}
+    for c_i in col_nums:
+        if c_i == idx_item:
+            continue
+        nome_c = headers[c_i] or f"Indicador {c_i}"
+        ch = _slug_chave_estudio(nome_c, usadas)
+        fmt_c, un_c, cas_c = _detectar_fmt_unidade(nome_c, [r[c_i] for r in body])
+        mapa_ci_key[c_i] = ch
+        indicadores.append({
+            "chave": ch,
+            "nome": nome_c,
+            "unidade": un_c,
+            "formato": fmt_c,
+            "casas": cas_c,
+            "cor": _PALETA_ESTUDIO[len(indicadores) % len(_PALETA_ESTUDIO)],
+            "visivel": True,
+            "formato_misto": "Barra",
+            "eixo_y2": False,
+        })
+
+    if not indicadores:
+        return None
+
+    dados = []
+    for r in body:
+        it_nome = str(r[idx_item] or "").strip()
+        if not it_nome:
+            continue
+        grp_nome = str(r[idx_grp] or "").strip() if idx_grp is not None else ""
+        vals_d = {ch: _parse_num_m(r[c_i]) for c_i, ch in mapa_ci_key.items()}
+        dados.append({"item": it_nome, "grupo": grp_nome, "valores": vals_d})
+
+    if not dados:
+        return None
+
+    return {
+        "titulo": "Gráfico Personalizado (Dados Importados)",
+        "subtitulo": f"{len(dados)} itens · {len(indicadores)} indicadores",
+        "eixo_label": headers[idx_item] or "Item",
+        "indicadores": indicadores,
+        "dados": dados,
+    }
+
+
+def parsear_dados_estudio_livre(texto_raw: str) -> tuple[dict | None, str]:
+    """Aceita JSON estruturado, JSON em array plano, ou tabela CSV/TSV/Markdown."""
+    if not texto_raw or not str(texto_raw).strip():
+        return None, "Cole um JSON, CSV ou tabela Markdown antes de carregar."
+
+    parsed = _extrair_json_ia(texto_raw)
+    if parsed is None:
+        tab = _parse_tabela_textual_estudio(texto_raw)
+        if tab is not None:
+            return tab, ""
+        return None, "Não foi possível reconhecer JSON, CSV ou tabela Markdown válidos no texto colado."
+
+    titulo = "Estúdio Livre de Gráficos"
+    subtitulo = ""
+    eixo_label = "Item"
+    inds_raw: list[dict] = []
+    rows_raw: list[dict] = []
+
+    if isinstance(parsed, dict):
+        titulo = str(parsed.get("titulo") or parsed.get("title") or titulo).strip()
+        subtitulo = str(parsed.get("subtitulo") or parsed.get("subtitle") or parsed.get("fonte") or "").strip()
+        eixo_label = str(parsed.get("eixo_label") or parsed.get("eixo") or parsed.get("categoria") or "Item").strip()
+        if isinstance(parsed.get("indicadores"), list):
+            inds_raw = [x for x in parsed["indicadores"] if isinstance(x, dict)]
+        elif isinstance(parsed.get("indicators"), list):
+            inds_raw = [x for x in parsed["indicators"] if isinstance(x, dict)]
+        for k_d in ("dados", "data", "itens", "items", "rows"):
+            if isinstance(parsed.get(k_d), list):
+                rows_raw = [x for x in parsed[k_d] if isinstance(x, dict)]
+                break
+        if not rows_raw:
+            rows_raw = _normalizar_lista_registros_ia(parsed)
+    elif isinstance(parsed, list):
+        rows_raw = [x for x in parsed if isinstance(x, dict)]
+
+    if not rows_raw:
+        return None, "O JSON foi lido, mas não contém registros em 'dados' (ou array de objetos)."
+
+    usadas: set[str] = set()
+    indicadores: list[dict] = []
+    mapa_ind_ch: dict[str, dict] = {}
+
+    for ind in inds_raw:
+        nome_i = str(ind.get("nome") or ind.get("name") or ind.get("label") or ind.get("chave") or "").strip()
+        ch_raw = str(ind.get("chave") or ind.get("key") or nome_i).strip()
+        if not ch_raw:
+            continue
+        ch = _slug_chave_estudio(ch_raw, usadas) if ch_raw in usadas else ch_raw
+        usadas.add(ch)
+        fmt_i = str(ind.get("formato") or "num").strip().lower()
+        if fmt_i not in ("num", "pct", "usd", "brl"):
+            fmt_i = "num"
+        un_i = str(ind.get("unidade") or ("%" if fmt_i == "pct" else ("US$" if fmt_i == "usd" else ("R$" if fmt_i == "brl" else "")))).strip()
+        try:
+            casas_i = int(ind.get("casas")) if ind.get("casas") is not None else (1 if fmt_i == "pct" else 2)
+        except Exception:
+            casas_i = 2
+        meta_i = {
+            "chave": ch,
+            "nome": nome_i or ch,
+            "unidade": un_i,
+            "formato": fmt_i,
+            "casas": casas_i,
+            "cor": str(ind.get("cor") or _PALETA_ESTUDIO[len(indicadores) % len(_PALETA_ESTUDIO)]),
+            "visivel": bool(ind.get("visivel", True)),
+            "formato_misto": str(ind.get("formato_misto") or "Barra"),
+            "eixo_y2": bool(ind.get("eixo_y2", False)),
+            "_alias": ch_raw,
+        }
+        indicadores.append(meta_i)
+        mapa_ind_ch[ch_raw] = meta_i
+        mapa_ind_ch[ch] = meta_i
+
+    dados: list[dict] = []
+    chaves_item_cand = ("item", "nome", "name", "pais", "country", "ativo", "ticker", "categoria", "label", "titulo", "ano", "periodo")
+    chaves_grp_cand = ("grupo", "group", "setor", "regiao", "region", "bloco", "classe", "tipo")
+
+    # Caso não tenha metadados explícitos de indicadores, descobre a partir das chaves dos registros
+    if not indicadores:
+        todas_chaves: list[str] = []
+        for r in rows_raw:
+            src_v = r.get("valores") if isinstance(r.get("valores"), dict) else r
+            for k in src_v.keys():
+                if k not in todas_chaves:
+                    todas_chaves.append(k)
+        for k in todas_chaves:
+            kl = k.lower().strip()
+            if kl in chaves_item_cand or kl in chaves_grp_cand or kl in ("iso3", "iso", "ano_ref", "fonte"):
+                continue
+            vals_k = [
+                (r.get("valores") if isinstance(r.get("valores"), dict) else r).get(k)
+                for r in rows_raw
+            ]
+            if any(_parse_num_m(v) is not None for v in vals_k):
+                ch = _slug_chave_estudio(k, usadas)
+                fmt_i, un_i, cas_i = _detectar_fmt_unidade(k, vals_k)
+                meta_i = {
+                    "chave": ch,
+                    "nome": k.replace("_", " ").strip().title() if "_" in k else k,
+                    "unidade": un_i,
+                    "formato": fmt_i,
+                    "casas": cas_i,
+                    "cor": _PALETA_ESTUDIO[len(indicadores) % len(_PALETA_ESTUDIO)],
+                    "visivel": True,
+                    "formato_misto": "Barra",
+                    "eixo_y2": False,
+                    "_alias": k,
+                }
+                indicadores.append(meta_i)
+                mapa_ind_ch[k] = meta_i
+                mapa_ind_ch[ch] = meta_i
+
+    if not indicadores:
+        return None, "Nenhum indicador numérico foi encontrado nos registros fornecidos."
+
+    for idx_r, r in enumerate(rows_raw):
+        item_val = None
+        for kc in chaves_item_cand:
+            for rk, rv in r.items():
+                if rk.lower().strip() == kc and rv is not None and str(rv).strip():
+                    item_val = str(rv).strip()
+                    break
+            if item_val:
+                break
+        if not item_val:
+            for rk, rv in r.items():
+                if isinstance(rv, str) and rv.strip() and rk not in ("grupo", "group", "fonte"):
+                    item_val = rv.strip()
+                    break
+        if not item_val:
+            item_val = f"Item {idx_r + 1}"
+
+        grp_val = ""
+        for kg in chaves_grp_cand:
+            for rk, rv in r.items():
+                if rk.lower().strip() == kg and rv is not None and str(rv).strip():
+                    grp_val = str(rv).strip()
+                    break
+            if grp_val:
+                break
+
+        src_vals = r.get("valores") if isinstance(r.get("valores"), dict) else r
+        vals_row: dict[str, float | None] = {}
+        for ind in indicadores:
+            ch = ind["chave"]
+            al = ind.get("_alias", ch)
+            raw_v = src_vals.get(ch) if ch in src_vals else src_vals.get(al)
+            vals_row[ch] = _parse_num_m(raw_v)
+        dados.append({"item": item_val, "grupo": grp_val, "valores": vals_row})
+
+    for ind in indicadores:
+        ind.pop("_alias", None)
+
+    return {
+        "titulo": titulo,
+        "subtitulo": subtitulo or f"{len(dados)} itens · {len(indicadores)} indicadores",
+        "eixo_label": eixo_label,
+        "indicadores": indicadores,
+        "dados": dados,
+    }, ""
+
+
+def extrair_dataset_macro_para_estudio(
+    itens_mg: list[dict],
+    cols_k: list[str],
+    em_brl: bool = False,
+    usd_brl: float = 5.75,
+    brl_ytd: float = 0.0,
+) -> dict:
+    """Converte países e colunas selecionadas do Macro Global em um dataset editável do Estúdio Livre."""
+    mapa_meta = {c["k"]: c for c in COLUNAS_MACRO}
+    inds: list[dict] = []
+    for idx_k, k in enumerate(cols_k):
+        if k not in mapa_meta or k in ("pais", "regime"):
+            continue
+        lbl = mapa_meta[k]["lbl"].replace("<br>", " ")
+        if em_brl and k == "pib_total":
+            lbl = "PIB Total (R$)"
+        elif em_brl and k == "pib_pc":
+            lbl = "PIB per Capita (R$)"
+        elif em_brl and k == "cambio_ytd":
+            lbl = "Câmbio YTD vs BRL"
+        fam = _familia_unidade_macro(k)
+        if fam in ("usd_total", "usd_pc"):
+            fmt_k = "brl" if em_brl else "usd"
+            un_k = "R$" if em_brl else "US$"
+            cas_k = 0 if fam == "usd_pc" else 2
+        elif fam == "bps":
+            fmt_k, un_k, cas_k = "num", "bps", 0
+        elif fam == "ratio":
+            fmt_k, un_k, cas_k = "num", "x", 2
+        elif fam == "rating":
+            fmt_k, un_k, cas_k = "num", "pts", 1
+        else:
+            fmt_k, un_k, cas_k = "pct", "%", 1
+        inds.append({
+            "chave": k,
+            "nome": lbl,
+            "unidade": un_k,
+            "formato": fmt_k,
+            "casas": cas_k,
+            "cor": _PALETA_ESTUDIO[idx_k % len(_PALETA_ESTUDIO)],
+            "visivel": True,
+            "formato_misto": "Linha" if k in ("juros", "juro_real", "inflacao", "desemprego", "dif_rg", "cds_5y", "rating") else "Barra",
+            "eixo_y2": False,
+        })
+
+    dados: list[dict] = []
+    for it in itens_mg:
+        vals_row: dict[str, float | None] = {}
+        for ind in inds:
+            v, _ = _valor_indicador_macro(it, ind["chave"], em_brl, usd_brl, brl_ytd)
+            vals_row[ind["chave"]] = v
+        dados.append({
+            "item": it["nome_pt"],
+            "grupo": _continente_grafico(it),
+            "valores": vals_row,
+        })
+
+    return {
+        "titulo": "Análise Macro Global (Estúdio Livre)",
+        "subtitulo": f"{len(dados)} países importados do Macro Global",
+        "eixo_label": "País",
+        "indicadores": inds,
+        "dados": dados,
+    }
+
+
+def avaliar_formula_estudio(dataset: dict, expressao: str) -> tuple[list[float | None], str]:
+    """Avalia de forma segura (via AST) uma fórmula matemática usando chaves dos indicadores."""
+    expr = (expressao or "").strip()
+    if not expr:
+        return [], "Digite uma fórmula matemática."
+    try:
+        tree = ast.parse(expr, mode="eval")
+    except SyntaxError as exc:
+        return [], f"Erro de sintaxe na fórmula: {exc.msg}"
+
+    funcs = {"abs": abs, "min": min, "max": max, "round": round, "sqrt": math.sqrt}
+    ops_bin = {
+        ast.Add: lambda a, b: a + b,
+        ast.Sub: lambda a, b: a - b,
+        ast.Mult: lambda a, b: a * b,
+        ast.Div: lambda a, b: (a / b) if abs(b) > 1e-12 else None,
+        ast.Pow: lambda a, b: (a ** b) if abs(b) <= 12 else None,
+        ast.Mod: lambda a, b: (a % b) if abs(b) > 1e-12 else None,
+    }
+
+    def _eval_node(node, env: dict[str, float | None]) -> float | None:
+        if isinstance(node, ast.Expression):
+            return _eval_node(node.body, env)
+        if isinstance(node, ast.Constant):
+            if isinstance(node.value, (int, float)):
+                return float(node.value)
+            raise ValueError("Apenas números são permitidos.")
+        if isinstance(node, ast.Name):
+            if node.id not in env:
+                raise ValueError(f"Indicador desconhecido: '{node.id}'")
+            return env[node.id]
+        if isinstance(node, ast.UnaryOp):
+            v = _eval_node(node.operand, env)
+            if v is None:
+                return None
+            if isinstance(node.op, ast.USub):
+                return -v
+            if isinstance(node.op, ast.UAdd):
+                return +v
+            raise ValueError("Operador unário não suportado.")
+        if isinstance(node, ast.BinOp):
+            if type(node.op) not in ops_bin:
+                raise ValueError("Operação não suportada.")
+            a = _eval_node(node.left, env)
+            b = _eval_node(node.right, env)
+            if a is None or b is None:
+                return None
+            res = ops_bin[type(node.op)](a, b)
+            return res if (res is not None and math.isfinite(res)) else None
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in funcs:
+            args = [_eval_node(a, env) for a in node.args]
+            if any(a is None for a in args):
+                return None
+            res = float(funcs[node.func.id](*args))
+            return res if math.isfinite(res) else None
+        raise ValueError("Expressão não permitida. Use +, -, *, /, **, parênteses e nomes dos indicadores.")
+
+    chaves = [ind["chave"] for ind in (dataset.get("indicadores") or [])]
+    resultados: list[float | None] = []
+    for row in (dataset.get("dados") or []):
+        vals = row.get("valores") or {}
+        env = {k: (_parse_num_m(vals.get(k))) for k in chaves}
+        try:
+            resultados.append(_eval_node(tree, env))
+        except ValueError as exc:
+            return [], str(exc)
+        except Exception:
+            resultados.append(None)
+    return resultados, ""
+
+
+def criar_fig_estudio_livre(dataset: dict, cfg: dict) -> go.Figure:
+    """Construtor universal de gráficos para o Estúdio Livre (10 tipos, transformações, filtros e eixos)."""
+    inds_all = [ind for ind in (dataset.get("indicadores") or []) if ind.get("visivel", True)]
+    rows_all = list(dataset.get("dados") or [])
+
+    def _fig_msg(msg: str) -> go.Figure:
+        f = go.Figure()
+        f.update_layout(
+            paper_bgcolor="rgba(5,12,28,0.88)",
+            plot_bgcolor="rgba(8,16,36,0.85)",
+            height=260,
+            annotations=[dict(text=msg, showarrow=False, font=dict(color="#94a3b8", size=13))],
+        )
+        return f
+
+    if not rows_all or not inds_all:
+        return _fig_msg("Carregue ou adicione dados e marque pelo menos 1 indicador visível para montar o gráfico.")
+
+    grupos_sel = set(cfg.get("grupos_sel") or [])
+    itens_sel = set(cfg.get("itens_sel") or [])
+    rows_f = [
+        r for r in rows_all
+        if (not grupos_sel or (r.get("grupo") or "Sem grupo") in grupos_sel)
+        and (not itens_sel or r.get("item") in itens_sel)
+    ]
+    if not rows_f:
+        return _fig_msg("Nenhum item corresponde aos filtros atuais.")
+
+    tipo = str(cfg.get("tipo") or "Barras Verticais")
+    escala_modo = str(cfg.get("escala") or "Auto (Painéis por escala)")
+    ord_modo = str(cfg.get("ordenacao") or "Maior primeiro")
+    ord_ind = str(cfg.get("ord_ind") or inds_all[0]["chave"])
+    if ord_ind not in {i["chave"] for i in inds_all}:
+        ord_ind = inds_all[0]["chave"]
+    transf = str(cfg.get("transformacao") or "Original")
+    ref_item_nome = str(cfg.get("ref_item") or "")
+    usar_log = bool(cfg.get("usar_log", False))
+    mostrar_valores = bool(cfg.get("mostrar_valores", True))
+    mostrar_legenda = bool(cfg.get("mostrar_legenda", True))
+    altura_custom = int(cfg.get("altura") or 0)
+    top_n = cfg.get("top_n")
+    linha_ref_modo = str(cfg.get("linha_ref_modo") or "Nenhuma")
+    linha_ref_val = cfg.get("linha_ref_val")
+
+    titulo = str(cfg.get("titulo") or dataset.get("titulo") or "Estúdio Livre de Gráficos")
+    subtitulo = str(cfg.get("subtitulo") or dataset.get("subtitulo") or "")
+
+    # Calcula valores após transformação matemática
+    mapa_ind = {i["chave"]: i for i in inds_all}
+    val_trans: dict[str, list[float | None]] = {}
+    fmt_eff: dict[str, tuple[str, str, int]] = {}
+    for ind in inds_all:
+        ch = ind["chave"]
+        orig = [_parse_num_m((r.get("valores") or {}).get(ch)) for r in rows_f]
+        validos = [v for v in orig if v is not None and math.isfinite(v)]
+        if transf == "% do Total (Participação)":
+            soma_abs = sum(abs(v) for v in validos)
+            val_trans[ch] = [((v / soma_abs) * 100.0 if (v is not None and soma_abs > 0) else None) for v in orig]
+            fmt_eff[ch] = ("pct", "%", 1)
+        elif transf == "Índice Base 100 (vs 1º item)":
+            base_v = next((v for v in orig if v is not None and abs(v) > 1e-12), None)
+            val_trans[ch] = [((v / base_v) * 100.0 if (v is not None and base_v is not None) else None) for v in orig]
+            fmt_eff[ch] = ("num", "pts", 1)
+        elif transf == "Diferença vs Média":
+            med_v = (sum(validos) / len(validos)) if validos else None
+            val_trans[ch] = [((v - med_v) if (v is not None and med_v is not None) else None) for v in orig]
+            fmt_eff[ch] = (ind.get("formato", "num"), ind.get("unidade", ""), ind.get("casas", 2))
+        elif transf == "Diferença vs Referência":
+            idx_rf = next((idx for idx, r in enumerate(rows_f) if r.get("item") == ref_item_nome), 0)
+            v_rf = orig[idx_rf] if idx_rf < len(orig) else None
+            val_trans[ch] = [((v - v_rf) if (v is not None and v_rf is not None) else None) for v in orig]
+            fmt_eff[ch] = (ind.get("formato", "num"), ind.get("unidade", ""), ind.get("casas", 2))
+        else:
+            val_trans[ch] = orig
+            fmt_eff[ch] = (ind.get("formato", "num"), ind.get("unidade", ""), ind.get("casas", 2))
+
+    # Ordenação dos índices de rows_f
+    indices = list(range(len(rows_f)))
+    if ord_modo == "Alfabética":
+        indices.sort(key=lambda idx: str(rows_f[idx].get("item") or "").lower())
+    elif ord_modo in ("Maior primeiro", "Menor primeiro"):
+        rev = (ord_modo == "Maior primeiro")
+        vals_ord = val_trans.get(ord_ind, [None] * len(rows_f))
+        indices.sort(key=lambda idx: (vals_ord[idx] is None, -(vals_ord[idx] or 0.0) if rev else (vals_ord[idx] or 0.0)))
+
+    if isinstance(top_n, int) and top_n > 0:
+        indices = indices[:top_n]
+
+    rows_p = [rows_f[i] for i in indices]
+    val_p = {ch: [vals[i] for i in indices] for ch, vals in val_trans.items()}
+    itens_nomes = [str(r.get("item") or "") for r in rows_p]
+    grupos_nomes = [str(r.get("grupo") or "Geral") for r in rows_p]
+
+    suf_transf = f" · {transf}" if transf != "Original" else ""
+    tit_html = f"<b>{titulo}</b>" + (f"<br><span style='font-size:11.5px;color:#94a3b8;'>{subtitulo}{suf_transf}</span>" if (subtitulo or suf_transf) else "")
+
+    # 1) DISPERSÃO / BOLHAS
+    if tipo in ("Dispersão (X vs Y)", "Bolhas (X, Y, Tamanho)"):
+        kx = str(cfg.get("ind_x") or inds_all[0]["chave"])
+        ky = str(cfg.get("ind_y") or (inds_all[1]["chave"] if len(inds_all) > 1 else inds_all[0]["chave"]))
+        kt = str(cfg.get("ind_tam") or "") if tipo == "Bolhas (X, Y, Tamanho)" else ""
+        if kx not in val_p:
+            kx = inds_all[0]["chave"]
+        if ky not in val_p:
+            ky = inds_all[min(1, len(inds_all) - 1)]["chave"]
+        if kt and kt not in val_p:
+            kt = ""
+
+        pts = []
+        for idx_r, r in enumerate(rows_p):
+            vx = val_p[kx][idx_r]
+            vy = val_p[ky][idx_r]
+            if vx is None or vy is None:
+                continue
+            vt = val_p[kt][idx_r] if kt else None
+            tx = _fmt_valor_estudio(vx, *fmt_eff[kx])
+            ty = _fmt_valor_estudio(vy, *fmt_eff[ky])
+            tt = _fmt_valor_estudio(vt, *fmt_eff[kt]) if (kt and vt is not None) else ""
+            pts.append({
+                "item": r["item"],
+                "grupo": r.get("grupo") or "Itens",
+                "x": vx, "y": vy, "vt": vt, "sz": 13.0,
+                "hover": f"<b>{r['item']}</b>" + (f" ({r['grupo']})" if r.get("grupo") else "")
+                         + f"<br>{mapa_ind[kx]['nome']}: <b>{tx}</b><br>{mapa_ind[ky]['nome']}: <b>{ty}</b>"
+                         + (f"<br>{mapa_ind[kt]['nome']}: <b>{tt}</b>" if (kt and vt is not None) else ""),
+            })
+        if not pts:
+            return _fig_msg("Sem pontos válidos para os eixos X e Y selecionados.")
+
+        if kt:
+            vts = [abs(p["vt"]) for p in pts if p["vt"] is not None]
+            if vts and max(vts) > min(vts):
+                use_log_s = (min(vts) > 0 and (max(vts) / min(vts)) > 20.0)
+                t_vals = [math.log10(v) if use_log_s else v for v in vts]
+                mn_t, mx_t = min(t_vals), max(t_vals)
+                for p in pts:
+                    if p["vt"] is not None:
+                        tv = math.log10(abs(p["vt"])) if use_log_s else abs(p["vt"])
+                        p["sz"] = 10.0 + 26.0 * ((tv - mn_t) / max(1e-9, mx_t - mn_t))
+
+        log_x = bool(usar_log and all(p["x"] > 0 for p in pts))
+        log_y = bool(usar_log and all(p["y"] > 0 for p in pts))
+        fig = go.Figure()
+        grupos_ord = list(dict.fromkeys(p["grupo"] for p in pts))
+        for g_idx, grp in enumerate(grupos_ord):
+            sub = [p for p in pts if p["grupo"] == grp]
+            cor_g = _PALETA_ESTUDIO[g_idx % len(_PALETA_ESTUDIO)]
+            fig.add_trace(
+                go.Scatter(
+                    x=[p["x"] for p in sub],
+                    y=[p["y"] for p in sub],
+                    mode="markers+text" if (mostrar_valores and len(pts) <= 45) else "markers",
+                    name=grp,
+                    marker=dict(size=[p["sz"] for p in sub], color=cor_g, opacity=0.88, line=dict(color="rgba(255,255,255,0.75)", width=1)),
+                    text=[p["item"] for p in sub],
+                    textposition="top center",
+                    textfont=dict(size=10.5, color="#f1f5f9"),
+                    customdata=[p["hover"] for p in sub],
+                    hovertemplate="%{customdata}<extra></extra>",
+                )
+            )
+        fig.update_layout(
+            title=dict(text=tit_html, x=0.01, y=0.96, font=dict(size=14, color="#f8fafc")),
+            margin=dict(l=58, r=24, t=72, b=52),
+            paper_bgcolor="rgba(5,12,28,0.88)",
+            plot_bgcolor="rgba(8,16,36,0.85)",
+            height=altura_custom or 470,
+            showlegend=mostrar_legenda and len(grupos_ord) > 1,
+            separators=",.",
+            xaxis=dict(title=mapa_ind[kx]["nome"] + (" (log)" if log_x else ""), type="log" if log_x else "linear", showgrid=True, gridcolor="rgba(148,163,184,0.16)", griddash="dot", zeroline=not log_x, zerolinecolor="rgba(255,255,255,0.28)", color="#cbd5e1"),
+            yaxis=dict(title=mapa_ind[ky]["nome"] + (" (log)" if log_y else ""), type="log" if log_y else "linear", showgrid=True, gridcolor="rgba(148,163,184,0.16)", griddash="dot", zeroline=not log_y, zerolinecolor="rgba(255,255,255,0.28)", color="#cbd5e1"),
+            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1, font=dict(size=11, color="#e2e8f0")),
+        )
+        return fig
+
+    # 2) PIZZA / ROSCA
+    if tipo == "Pizza / Rosca":
+        ind_p = mapa_ind.get(ord_ind, inds_all[0])
+        ch_p = ind_p["chave"]
+        pares = [(it, abs(v), v) for it, v in zip(itens_nomes, val_p[ch_p]) if v is not None and abs(v) > 0]
+        if not pares:
+            return _fig_msg(f"Sem valores positivos/não-nulos para '{ind_p['nome']}' no gráfico de Pizza / Rosca.")
+        fig = go.Figure(
+            go.Pie(
+                labels=[p[0] for p in pares],
+                values=[p[1] for p in pares],
+                hole=0.42,
+                textinfo="label+percent" if mostrar_valores else "none",
+                textfont=dict(size=11.5, color="#f8fafc"),
+                marker=dict(colors=[_PALETA_ESTUDIO[i % len(_PALETA_ESTUDIO)] for i in range(len(pares))], line=dict(color="#0b1326", width=1.5)),
+                customdata=[_fmt_valor_estudio(p[2], *fmt_eff[ch_p]) for p in pares],
+                hovertemplate=f"<b>%{{label}}</b><br>{ind_p['nome']}: <b>%{{customdata}}</b> (%{{percent}})<extra></extra>",
+            )
+        )
+        fig.update_layout(
+            title=dict(text=tit_html, x=0.01, y=0.96, font=dict(size=14, color="#f8fafc")),
+            margin=dict(l=24, r=24, t=74, b=28),
+            paper_bgcolor="rgba(5,12,28,0.88)",
+            height=altura_custom or 450,
+            showlegend=mostrar_legenda,
+            legend=dict(font=dict(size=11, color="#e2e8f0")),
+        )
+        return fig
+
+    # 3) RADAR / TEIA
+    if tipo == "Radar / Teia":
+        if len(inds_all) < 2:
+            return _fig_msg("Selecione pelo menos 2 indicadores para montar o gráfico Radar / Teia.")
+        theta = [ind["nome"] for ind in inds_all]
+        # Normaliza cada eixo (0..100) se estiverem em escalas muito diferentes ou se Normalizado estiver ativo
+        norm_eixos: dict[str, list[float]] = {}
+        for ind in inds_all:
+            ch = ind["chave"]
+            vs = [v for v in val_p[ch] if v is not None]
+            mn_v, mx_v = (min(vs), max(vs)) if vs else (0.0, 1.0)
+            if mx_v > mn_v:
+                norm_eixos[ch] = [((v - mn_v) / (mx_v - mn_v) * 100.0) if v is not None else 0.0 for v in val_p[ch]]
+            else:
+                norm_eixos[ch] = [50.0 if v is not None else 0.0 for v in val_p[ch]]
+
+        fig = go.Figure()
+        for idx_r, it_nome in enumerate(itens_nomes[:12]):
+            r_vals = [norm_eixos[ind["chave"]][idx_r] for ind in inds_all]
+            orig_txts = [_fmt_valor_estudio(val_p[ind["chave"]][idx_r], *fmt_eff[ind["chave"]]) for ind in inds_all]
+            cor_r = _PALETA_ESTUDIO[idx_r % len(_PALETA_ESTUDIO)]
+            fig.add_trace(
+                go.Scatterpolar(
+                    r=r_vals + [r_vals[0]],
+                    theta=theta + [theta[0]],
+                    fill="toself",
+                    opacity=0.45,
+                    name=it_nome,
+                    line=dict(color=cor_r, width=2.2),
+                    customdata=orig_txts + [orig_txts[0]],
+                    hovertemplate=f"<b>{it_nome}</b><br>%{{theta}}: <b>%{{customdata}}</b> (índice %{{r:.0f}}/100)<extra></extra>",
+                )
+            )
+        fig.update_layout(
+            title=dict(text=tit_html, x=0.01, y=0.96, font=dict(size=14, color="#f8fafc")),
+            margin=dict(l=48, r=48, t=84, b=36),
+            paper_bgcolor="rgba(5,12,28,0.88)",
+            height=altura_custom or 460,
+            showlegend=mostrar_legenda,
+            polar=dict(
+                bgcolor="rgba(8,16,36,0.85)",
+                radialaxis=dict(visible=True, range=[0, 105], gridcolor="rgba(148,163,184,0.22)", tickfont=dict(size=9.5, color="#94a3b8")),
+                angularaxis=dict(gridcolor="rgba(148,163,184,0.22)", tickfont=dict(size=11, color="#e2e8f0")),
+            ),
+            legend=dict(orientation="h", yanchor="bottom", y=1.06, xanchor="right", x=1, font=dict(size=11, color="#e2e8f0")),
+        )
+        return fig
+
+    # 4) MAPA DE CALOR
+    if tipo == "Mapa de Calor":
+        z_mat, txt_mat = [], []
+        for ind in inds_all:
+            ch = ind["chave"]
+            vs = val_p[ch]
+            validos = [v for v in vs if v is not None]
+            txt_mat.append([_fmt_valor_estudio(v, *fmt_eff[ch]) for v in vs])
+            if validos and max(validos) > min(validos):
+                mn, mx = min(validos), max(validos)
+                if usar_log and mn > 0:
+                    l_mn, l_mx = math.log10(mn), math.log10(mx)
+                    z_mat.append([((math.log10(v) - l_mn) / (l_mx - l_mn)) if v is not None else None for v in vs])
+                else:
+                    z_mat.append([((v - mn) / (mx - mn)) if v is not None else None for v in vs])
+            else:
+                z_mat.append([0.5 if v is not None else None for v in vs])
+        fig = go.Figure(
+            go.Heatmap(
+                z=z_mat,
+                x=itens_nomes,
+                y=[ind["nome"] for ind in inds_all],
+                text=txt_mat,
+                texttemplate="%{text}" if mostrar_valores else None,
+                textfont=dict(size=11.5 if len(itens_nomes) <= 14 else 10, color="#f8fafc"),
+                xgap=2,
+                ygap=2,
+                colorscale=[[0.0, "#1e3a8a"], [0.5, "#0284c7"], [1.0, "#ef4444"]],
+                showscale=False,
+                hovertemplate="<b>%{x}</b><br>%{y}: <b>%{text}</b><extra></extra>",
+            )
+        )
+        fig.update_layout(
+            title=dict(text=tit_html, x=0.01, y=0.96, font=dict(size=14, color="#f8fafc")),
+            margin=dict(l=175, r=24, t=72, b=72),
+            paper_bgcolor="rgba(5,12,28,0.88)",
+            plot_bgcolor="rgba(8,16,36,0.85)",
+            height=altura_custom or max(360, len(inds_all) * 52 + 140),
+            xaxis=dict(tickfont=dict(size=11.5, color="#e2e8f0"), tickangle=-22),
+            yaxis=dict(tickfont=dict(size=11.5, color="#e2e8f0"), autorange="reversed"),
+        )
+        return fig
+
+    # 5) CASCATA / RANKING (+/-) E GRÁFICOS CARTESIANOS (BARRAS, LINHAS, ÁREA, MISTO)
+    eh_horiz = (tipo in ("Barras Horizontais", "Cascata / Ranking (+/-)"))
+    if eh_horiz:
+        rows_p = list(reversed(rows_p))
+        itens_nomes = list(reversed(itens_nomes))
+        val_p = {ch: list(reversed(vs)) for ch, vs in val_p.items()}
+
+    inds_keys = [i["chave"] for i in inds_all]
+    series_info: dict[str, dict] = {}
+    for ind in inds_all:
+        ch = ind["chave"]
+        vs = val_p[ch]
+        v_val = [v for v in vs if v is not None and math.isfinite(v)]
+        mn = min(v_val) if v_val else 0.0
+        mx = max(v_val) if v_val else 0.0
+        fmt_i, un_i, cas_i = fmt_eff[ch]
+        series_info[ch] = {
+            "vals": vs,
+            "vals_validos": v_val,
+            "txts_full": [_fmt_valor_estudio(v, fmt_i, un_i, cas_i) for v in vs],
+            "txts_curto": [_fmt_curto_estudio(v, fmt_i, un_i, min(cas_i, 1)) for v in vs],
+            "ref": max(abs(mn), abs(mx), mx - mn, 1e-9),
+            "has_neg": (mn < 0),
+            "fam": f"{fmt_i}:{un_i}",
+        }
+
+    def _fmt_traco(ind: dict) -> str:
+        if tipo == "Linhas":
+            return "Linha"
+        if tipo == "Área":
+            return "Área"
+        if eh_horiz or tipo == "Barras Verticais":
+            return "Barra"
+        return str(ind.get("formato_misto") or "Barra")
+
+    fmt_por_k = {i["chave"]: _fmt_traco(i) for i in inds_all}
+    eh_normalizado = (escala_modo == "Normalizado (0–100%)")
+    eh_duplo = (escala_modo == "Eixo duplo (Y1 + Y2)" and len(inds_keys) >= 2 and not eh_horiz)
+
+    if eh_duplo:
+        y2_keys = [i["chave"] for i in inds_all if i.get("eixo_y2")]
+        if not y2_keys:
+            y2_keys = [i["chave"] for i in inds_all if fmt_por_k[i["chave"]] != "Barra"]
+        if not y2_keys or len(y2_keys) == len(inds_keys):
+            y2_keys = [inds_keys[-1]]
+        y2_set = set(y2_keys)
+        grupos = [inds_keys]
+    else:
+        y2_set = set()
+        grupos = _agrupar_indicadores_por_escala(inds_keys, series_info, escala_modo)
+
+    n_paineis = len(grupos)
+    eh_grade = (escala_modo == "Grade 2 colunas (1 por indicador)" and n_paineis >= 2 and not eh_duplo)
+    n_cols = 2 if eh_grade else 1
+    n_rows = math.ceil(n_paineis / 2) if eh_grade else n_paineis
+
+    titulos_paineis = [
+        " · ".join(mapa_ind[k]["nome"] for k in g)
+        for g in grupos
+    ] if n_paineis > 1 else None
+
+    if eh_duplo:
+        fig = make_subplots(rows=1, cols=1, specs=[[{"secondary_y": True}]])
+    elif n_paineis > 1:
+        v_sp = min(0.11 if not eh_grade else 0.14, 0.28 / max(1, n_rows - 1))
+        fig = make_subplots(
+            rows=n_rows, cols=n_cols,
+            shared_xaxes=(not eh_horiz and not eh_grade),
+            horizontal_spacing=0.11 if eh_horiz else 0.08,
+            vertical_spacing=v_sp,
+            subplot_titles=titulos_paineis,
+        )
+    else:
+        fig = make_subplots(rows=1, cols=1)
+
+    for p_idx, g in enumerate(grupos):
+        r_pos = ((p_idx // 2) + 1) if eh_grade else (p_idx + 1)
+        c_pos = ((p_idx % 2) + 1) if eh_grade else 1
+        n_bars = len(itens_nomes) * max(1, sum(1 for k in g if fmt_por_k[k] == "Barra"))
+        pos_txt = "none" if not mostrar_valores else ("outside" if n_bars <= 36 else ("auto" if n_bars <= 64 else "none"))
+
+        for k in g:
+            ind = mapa_ind[k]
+            st_k = series_info[k]
+            vals_orig = st_k["vals"]
+            fmt_k = fmt_por_k[k]
+            is_sec = (k in y2_set)
+            cor_i = str(ind.get("cor") or _PALETA_ESTUDIO[inds_keys.index(k) % len(_PALETA_ESTUDIO)])
+
+            if eh_normalizado and not eh_duplo:
+                vv = st_k["vals_validos"]
+                mn_k, mx_k = (min(vv), max(vv)) if vv else (0.0, 1.0)
+                if vv and mx_k > mn_k:
+                    vals_plot = [(8.0 + 92.0 * (v - mn_k) / (mx_k - mn_k)) if v is not None else None for v in vals_orig]
+                else:
+                    vals_plot = [(50.0 if v is not None else None) for v in vals_orig]
+                hv_extra = [f"{tf} (índice {vp:.0f}/100)" if (v is not None and vp is not None) else "—" for v, vp, tf in zip(vals_orig, vals_plot, st_k["txts_full"])]
+            else:
+                vals_plot = vals_orig
+                hv_extra = st_k["txts_full"]
+
+            if tipo == "Cascata / Ranking (+/-)" or (len(inds_keys) == 1 and any((v is not None and v < 0) for v in vals_orig)):
+                cor_bar = [("#ef4444" if (v is not None and v < 0) else "#22c55e") for v in vals_orig]
+            else:
+                cor_bar = cor_i
+
+            add_kw = {"row": r_pos, "col": c_pos}
+            if eh_duplo:
+                add_kw["secondary_y"] = is_sec
+
+            if fmt_k in ("Linha", "Área"):
+                eh_area = (fmt_k == "Área")
+                fig.add_trace(
+                    go.Scatter(
+                        x=itens_nomes,
+                        y=vals_plot,
+                        mode="lines+markers+text" if (mostrar_valores and len(itens_nomes) <= 20) else "lines+markers",
+                        name=ind["nome"] + (" (Y2)" if (eh_duplo and is_sec) else ""),
+                        line=dict(color=cor_i, width=2.6),
+                        marker=dict(size=7.5, color=cor_i, line=dict(color="#e0f2fe", width=1)),
+                        fill="tozeroy" if eh_area else None,
+                        fillcolor=_hex_to_rgba_macro(cor_i, 0.22) if eh_area else None,
+                        text=st_k["txts_curto"] if mostrar_valores else None,
+                        textposition="top center",
+                        textfont=dict(size=10.5, color="#e2e8f0"),
+                        customdata=hv_extra,
+                        hovertemplate=f"<b>%{{x}}</b><br>{ind['nome']}: <b>%{{customdata}}</b><extra></extra>",
+                    ),
+                    **add_kw,
+                )
+            else:
+                fig.add_trace(
+                    go.Bar(
+                        x=vals_plot if eh_horiz else itens_nomes,
+                        y=itens_nomes if eh_horiz else vals_plot,
+                        orientation="h" if eh_horiz else "v",
+                        name=ind["nome"] + (" (Y2)" if (eh_duplo and is_sec) else ""),
+                        marker=dict(color=cor_bar, opacity=0.93),
+                        text=st_k["txts_curto"] if pos_txt != "none" else None,
+                        textposition=pos_txt,
+                        cliponaxis=False,
+                        textfont=dict(size=10.5 if len(itens_nomes) > 8 else 11.5, color="#e2e8f0"),
+                        customdata=hv_extra,
+                        hovertemplate=f"<b>%{{{'y' if eh_horiz else 'x'}}}</b><br>{ind['nome']}: <b>%{{customdata}}</b><extra></extra>",
+                    ),
+                    **add_kw,
+                )
+
+        # Configura eixos do painel
+        y1_keys = [k for k in g if k not in y2_set] or g
+        vals_y1 = [v for k in y1_keys for v in series_info[k]["vals_validos"]]
+        y1_log = bool((not eh_normalizado) and usar_log and vals_y1 and min(vals_y1) > 0)
+        y1_kw = dict(
+            type="log" if y1_log else "linear",
+            showgrid=True, gridcolor="rgba(148,163,184,0.16)", griddash="dot",
+            showline=True, linecolor="rgba(148,163,184,0.32)",
+            zeroline=(not y1_log), zerolinecolor="rgba(255,255,255,0.38)",
+            color="#cbd5e1", tickfont=dict(size=11, color="#cbd5e1"),
+        )
+        if eh_normalizado and not eh_duplo:
+            y1_kw["range"] = [0, 115]
+            y1_kw["title"] = dict(text="Escala 0–100%", font=dict(size=11, color="#94a3b8"))
+
+        if eh_duplo:
+            vals_y2 = [v for k in y2_set for v in series_info[k]["vals_validos"]]
+            y2_log = bool(usar_log and vals_y2 and min(vals_y2) > 0)
+            y1_kw["title"] = dict(text=" · ".join(mapa_ind[k]["nome"] for k in y1_keys[:2]), font=dict(size=11, color="#cbd5e1"))
+            y2_kw = dict(
+                type="log" if y2_log else "linear",
+                showgrid=False, showline=True, linecolor="rgba(148,163,184,0.32)",
+                color="#93c5fd", tickfont=dict(size=11, color="#93c5fd"),
+                title=dict(text=" · ".join(mapa_ind[k]["nome"] for k in y2_set), font=dict(size=11, color="#93c5fd")),
+            )
+            fig.update_yaxes(**y1_kw, automargin=True, row=1, col=1, secondary_y=False)
+            fig.update_yaxes(**y2_kw, automargin=True, row=1, col=1, secondary_y=True)
+            fig.update_xaxes(showgrid=True, gridcolor="rgba(148,163,184,0.14)", griddash="dot", color="#e2e8f0", tickangle=-24 if len(itens_nomes) > 8 else 0, row=1, col=1)
+        elif eh_horiz:
+            fig.update_xaxes(**y1_kw, row=r_pos, col=c_pos)
+            fig.update_yaxes(showgrid=False, color="#e2e8f0", tickfont=dict(size=11.5, color="#e2e8f0"), automargin=True, row=r_pos, col=c_pos)
+        else:
+            fig.update_yaxes(**y1_kw, automargin=True, row=r_pos, col=c_pos)
+            fig.update_xaxes(showgrid=True, gridcolor="rgba(148,163,184,0.14)", griddash="dot", color="#e2e8f0", tickangle=-24 if (len(itens_nomes) > 8 or eh_grade) else 0, row=r_pos, col=c_pos)
+
+    # Linha de referência opcional (em painel único cartesiano)
+    if n_paineis == 1 and not eh_normalizado and linha_ref_modo != "Nenhuma":
+        ref_v_plot = None
+        ref_lbl_txt = ""
+        k_ref_l = ord_ind if ord_ind in series_info else inds_keys[0]
+        vs_ref = sorted(series_info[k_ref_l]["vals_validos"])
+        if linha_ref_modo == "Média" and vs_ref:
+            ref_v_plot = sum(vs_ref) / len(vs_ref)
+            ref_lbl_txt = f"Média ({_fmt_valor_estudio(ref_v_plot, *fmt_eff[k_ref_l])})"
+        elif linha_ref_modo == "Mediana" and vs_ref:
+            m_i = len(vs_ref) // 2
+            ref_v_plot = vs_ref[m_i] if len(vs_ref) % 2 == 1 else (vs_ref[m_i - 1] + vs_ref[m_i]) / 2.0
+            ref_lbl_txt = f"Mediana ({_fmt_valor_estudio(ref_v_plot, *fmt_eff[k_ref_l])})"
+        elif linha_ref_modo == "Valor manual" and linha_ref_val is not None:
+            ref_v_plot = float(linha_ref_val)
+            ref_lbl_txt = f"Alvo ({_fmt_valor_estudio(ref_v_plot, *fmt_eff[k_ref_l])})"
+        if ref_v_plot is not None and math.isfinite(ref_v_plot):
+            if eh_horiz:
+                fig.add_vline(x=ref_v_plot, line_dash="dash", line_color="#fbbf24", line_width=1.6, annotation_text=ref_lbl_txt, annotation_font_color="#fbbf24")
+            else:
+                fig.add_hline(y=ref_v_plot, line_dash="dash", line_color="#fbbf24", line_width=1.6, annotation_text=ref_lbl_txt, annotation_font_color="#fbbf24")
+
+    if altura_custom > 0:
+        alt_calc = altura_custom
+    elif eh_horiz:
+        alt_calc = min(1900, max(380, len(itens_nomes) * 28 + 140)) if n_paineis == 1 else min(2000, n_rows * max(250, len(itens_nomes) * 26 + 70) + 120)
+    else:
+        alt_calc = 470 if n_rows == 1 else (660 if n_rows == 2 else min(1750, n_rows * 295 + 125))
+
+    fig.update_layout(
+        title=dict(text=tit_html, x=0.01, y=0.985 if n_paineis > 1 else 0.97, font=dict(size=14, color="#f8fafc")),
+        margin=dict(l=145 if eh_horiz else 64, r=64 if eh_duplo else 28, t=108 if n_paineis > 1 else 80, b=66 if not eh_horiz else 44),
+        paper_bgcolor="rgba(5,12,28,0.88)",
+        plot_bgcolor="rgba(8,16,36,0.85)",
+        height=alt_calc,
+        barmode="group",
+        bargap=0.22,
+        bargroupgap=0.08,
+        showlegend=mostrar_legenda and (len(inds_keys) > 1 or n_paineis > 1),
+        separators=",.",
+        legend=dict(orientation="h", yanchor="bottom", y=1.02 if n_paineis == 1 else 1.055, xanchor="right", x=1, font=dict(size=11, color="#e2e8f0")),
+    )
+    for ann in (fig.layout.annotations or []):
+        if ann.text in (titulos_paineis or []):
+            ann.update(font=dict(size=12, color="#f1f5f9"), yshift=2)
     return fig

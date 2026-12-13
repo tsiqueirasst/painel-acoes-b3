@@ -205,6 +205,7 @@ from modules.macro_global import (
     obter_macro_global_cache,
 )
 from modules.tampermonkey_macro import TAMPERMONKEY_SCRIPT_MACRO
+from modules.estudio_livre_ui import render_estudio_livre_tab
 
 
 # --- CAMADA RESPONSIVA (centralizada em modules/responsividade.py) ---
@@ -1016,7 +1017,7 @@ def ler_db_gist() -> tuple[dict, str]:
     filename = (
         "dados_painel.json"
         if "dados_painel.json" in files
-        else next((f for f in files.keys() if f != "macro_global_ia.json"), "dados_painel.json")
+        else next((f for f in files.keys() if f not in ("macro_global_ia.json", "estudios_livres.json")), "dados_painel.json")
     )
     conteudo = files[filename].get("content", "{}").strip() or "{}"
     try:
@@ -1126,6 +1127,76 @@ def limpar_macro_ia_persistido():
             requests.patch(url, headers=_gist_headers(), json=payload, timeout=15)
         except Exception:
             pass
+
+
+_ARQ_ESTUDIOS_LIVRES_LOCAL = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".painel_estudios_livres.json")
+
+
+@st.cache_resource(show_spinner=False)
+def _cache_estudios_livres_mem() -> dict:
+    return {"loaded": False, "dados": {}}
+
+
+def ler_estudios_livres_persistidos() -> dict:
+    """Lê os Estúdios Livres salvos (Gist privado com fallback em arquivo local)."""
+    mem = _cache_estudios_livres_mem()
+    if mem.get("loaded") and isinstance(mem.get("dados"), dict):
+        return mem["dados"]
+    dados: dict = {}
+    if gist_configurado():
+        try:
+            gist_id = get_secret("GIST_ID")
+            resp = requests.get(f"https://api.github.com/gists/{gist_id}", headers=_gist_headers(), timeout=15)
+            if resp.status_code == 200:
+                f_est = ((resp.json() or {}).get("files") or {}).get("estudios_livres.json")
+                if isinstance(f_est, dict):
+                    conteudo = f_est.get("content") or ""
+                    if f_est.get("truncated") and f_est.get("raw_url"):
+                        r_raw = requests.get(f_est["raw_url"], headers=_gist_headers(), timeout=15)
+                        if r_raw.status_code == 200:
+                            conteudo = r_raw.text or ""
+                    if conteudo.strip():
+                        parsed = json.loads(conteudo)
+                        if isinstance(parsed, dict):
+                            dados = parsed
+        except Exception:
+            pass
+    if not dados:
+        try:
+            if os.path.exists(_ARQ_ESTUDIOS_LIVRES_LOCAL):
+                with open(_ARQ_ESTUDIOS_LIVRES_LOCAL, encoding="utf-8") as f_loc:
+                    parsed_loc = json.load(f_loc)
+                if isinstance(parsed_loc, dict):
+                    dados = parsed_loc
+        except Exception:
+            pass
+    mem["loaded"] = True
+    mem["dados"] = dados
+    return dados
+
+
+def salvar_estudios_livres_persistidos(estudios: dict) -> str:
+    """Salva os Estúdios Livres localmente e no Gist privado."""
+    mem = _cache_estudios_livres_mem()
+    mem["loaded"] = True
+    mem["dados"] = estudios
+    try:
+        tmp = _ARQ_ESTUDIOS_LIVRES_LOCAL + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f_loc:
+            json.dump(estudios, f_loc, ensure_ascii=False)
+        os.replace(tmp, _ARQ_ESTUDIOS_LIVRES_LOCAL)
+    except Exception:
+        pass
+    if gist_configurado():
+        try:
+            gist_id = get_secret("GIST_ID")
+            payload = {"files": {"estudios_livres.json": {"content": json.dumps(estudios, ensure_ascii=False)}}}
+            resp = requests.patch(f"https://api.github.com/gists/{gist_id}", headers=_gist_headers(), json=payload, timeout=15)
+            resp.raise_for_status()
+            return "nuvem"
+        except Exception:
+            pass
+    return "local"
 
 
 def hash_senha(senha: str, salt_hex: str | None = None) -> tuple[str, str]:
@@ -14971,6 +15042,25 @@ def modal_confirmar_excluir_grafico_salvo(nome_grafico: str):
                 del salvos[nome_grafico]
                 st.session_state["mg_graficos_salvos"] = salvos
             st.session_state["_mg_grafico_carregado"] = "Nenhum (Criar novo)"
+            st.rerun(scope="fragment")
+
+
+@st.dialog("🗑️ Excluir Estúdio Livre Salvo")
+def modal_confirmar_excluir_estudio_livre(nome_estudio: str):
+    st.markdown(f"Deseja realmente excluir o Estúdio Livre **'{nome_estudio}'**?")
+    st.caption("Esta ação remove os dados e o layout salvos deste gráfico.")
+    c_e1, c_e2 = st.columns(2)
+    with c_e1:
+        if st.button("Cancelar", use_container_width=True, key="btn_del_est_cancel"):
+            st.rerun(scope="fragment")
+    with c_e2:
+        if st.button("🗑️ Sim, excluir", type="primary", use_container_width=True, key="btn_del_est_confirm"):
+            salvos = dict(st.session_state.get("mg_estudios_salvos") or {})
+            if nome_estudio in salvos:
+                del salvos[nome_estudio]
+                st.session_state["mg_estudios_salvos"] = salvos
+                salvar_estudios_livres_persistidos(salvos)
+            st.session_state["_mg_est_carregado"] = "Nenhum"
             st.rerun(scope="fragment")
 
 
@@ -30272,12 +30362,13 @@ with tab4:
                     "</style>",
                     unsafe_allow_html=True,
                 )
-                with st.expander("📊 Gráficos Interativos: Ranking de Déficit / Superávit, Juros, Histórico & Personalizado", expanded=False):
-                    _tab_g1, _tab_g2, _tab_g3, _tab_g4 = st.tabs([
+                with st.expander("📊 Gráficos Interativos: Ranking de Déficit / Superávit, Juros, Histórico, Personalizado & Estúdio Livre", expanded=False):
+                    _tab_g1, _tab_g2, _tab_g3, _tab_g4, _tab_g5 = st.tabs([
                         "📉 Ranking Fiscal (Déficit / Superávit & Juros)",
                         "📈 Histórico Temporal: Déficit vs Juros (1995–Atual)",
                         "🎯 Dispersão: Déficit Primário x Taxa de Juros",
                         "🛠️ Criar Gráfico Personalizado",
+                        "✨ Estúdio Livre (Qualquer Tema & IA)",
                     ])
 
                     with _tab_g1:
@@ -30675,6 +30766,19 @@ with tab4:
                         with _cs4:
                             if st.button("🗑️ Deletar", key="mg_btn_del_graf_cust", use_container_width=True, disabled=(_carregado_sel == "Nenhum (Criar novo)"), help="Deletar este gráfico salvo com confirmação"):
                                 modal_confirmar_excluir_grafico_salvo(_carregado_sel)
+
+                    with _tab_g5:
+                        render_estudio_livre_tab(
+                            linhas_todas=linhas_todas,
+                            filtradas=filtradas,
+                            em_brl=em_brl,
+                            usd_brl=usd_brl,
+                            brl_ytd=brl_ytd,
+                            ler_estudios_fn=ler_estudios_livres_persistidos,
+                            salvar_estudios_fn=salvar_estudios_livres_persistidos,
+                            on_excluir_estudio_fn=modal_confirmar_excluir_estudio_livre,
+                            gist_ativo=gist_configurado(),
+                        )
 
             c_inf, c_csv = st.columns([3.7, 1.0], vertical_alignment="center")
             with c_inf:

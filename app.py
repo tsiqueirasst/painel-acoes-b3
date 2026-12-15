@@ -6673,6 +6673,7 @@ def consolidar_lotes_rf(lancamentos: list[dict], dt_limite: pd.Timestamp | None 
                 "isento_ir": bool(l.get("isento_ir", "lci" in str(l.get("tipo_ativo", "")).lower() or "lca" in str(l.get("tipo_ativo", "")).lower())),
                 "data": dt_l,
                 "valor": val_tot,
+                "valor_orig": val_tot,
                 "valor_atual_ref": float(l.get("valor_atual_ref") or 0.0),
                 "origem": str(l.get("origem") or "").strip(),
                 "pluggy_inv_id": pid,
@@ -6864,9 +6865,17 @@ def _valorizar_lote_rf(
 
     val_ref_ext = float(lote.get("valor_atual_ref") or 0.0)
     eh_hoje_rf = dt_fim >= pd.Timestamp.now().tz_localize(None).normalize()
-    if val_ref_ext > 0.0 and eh_hoje_rf:
-        # Quando a posição vem direto do banco (Pluggy/Nubank) ou extrato da B3, o saldo bruto do banco é a verdade absoluta
-        valor_bruto = val_ref_ext
+    v_orig = float(lote.get("valor_orig") or val_ap)
+    if val_ref_ext > 0.0 and eh_hoje_rf and v_orig > 0.0:
+        # Se houve resgate parcial no lote, o saldo bruto do banco é escalado proporcionalmente ao principal restante
+        proporcao = min(1.0, max(0.0, val_ap / v_orig))
+        val_ref_aj = round(val_ref_ext * proporcao, 2)
+        # Proteção: só adota o valor_atual_ref se for coerente com o rendimento teórico do indexador (CDI/Prefixado/IPCA)
+        v_teo = val_ap * fator
+        if 0.88 <= (val_ref_aj / v_teo) <= 1.15 or (fator <= 1.0001 and val_ref_aj >= val_ap):
+            valor_bruto = val_ref_aj
+        else:
+            valor_bruto = v_teo
     else:
         valor_bruto = val_ap * fator
 
@@ -16185,7 +16194,11 @@ def _conciliar_rf_pluggy(
                     orig_l["pluggy_item_id"] = it_id_nv
                 if not orig_l.get("origem"):
                     orig_l["origem"] = "pluggy"
-                orig_l["valor_atual_ref"] = float(it_nv.get("valor_atual_ref") or 0.0)
+                # O saldo de referência (valor_atual_ref) é associado apenas ao lote principal para não duplicar entre múltiplos lotes casados
+                if lt == cands[0]:
+                    orig_l["valor_atual_ref"] = float(it_nv.get("valor_atual_ref") or 0.0)
+                else:
+                    orig_l["valor_atual_ref"] = 0.0
                 if it_nv.get("instituicao") and (not orig_l.get("instituicao") or _norm_txt(orig_l["instituicao"]).replace(" ", "") == "meupluggy"):
                     orig_l["instituicao"] = it_nv["instituicao"]
 

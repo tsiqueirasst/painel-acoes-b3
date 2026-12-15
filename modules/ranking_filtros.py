@@ -233,13 +233,12 @@ def _reconciliar_roe(roe_i10, roe_fund, roe_yf, lpa, vpa):
 
 
 def _escolher_cotacao(yf_p, i10_p, fund_p, gf_p=None) -> tuple[float | None, bool]:
-    """Prioridade B3 oficial:
-    1. Investidor10 (tempo real oficial durante pregão)
-    2. Fundamentus (fechamento oficial da B3 sem distorções de feed americano)
-    3. Yahoo Finance apenas como fallback se não houver fonte brasileira
+    """Prioridade oficial (mesma referência do widget Ibovespa):
+    1. Google Finance (tempo real oficial B3 e fechamento imediato pós-pregão)
+    2. Investidor10 (tempo real / fechamento oficial B3)
+    3. Yahoo Finance
+    4. Fundamentus (último fallback, pois frequentemente atrasa no fechamento pós-18h)
     Retorna (cotação, consenso_br_substituiu_yahoo)."""
-    from datetime import datetime as _dt_cls, timezone as _tz_cls, timedelta as _td_cls
-
     def _v(x):
         try:
             x = float(x)
@@ -247,24 +246,32 @@ def _escolher_cotacao(yf_p, i10_p, fund_p, gf_p=None) -> tuple[float | None, boo
         except (TypeError, ValueError):
             return None
 
-    yf_p, i10_p, fund_p = _v(yf_p), _v(i10_p), _v(fund_p)
-    agora_brt = _dt_cls.now(_tz_cls(_td_cls(hours=-3)))
-    fora_pregao = (agora_brt.weekday() >= 5) or (agora_brt.hour < 10) or (agora_brt.hour >= 18)
+    yf_p, i10_p, fund_p, gf_p = _v(yf_p), _v(i10_p), _v(fund_p), _v(gf_p)
 
-    # Fora do pregão: o fechamento oficial do Fundamentus / B3 é a referência primária
-    if fora_pregao and fund_p:
-        consenso_br = bool(yf_p and abs(fund_p - yf_p) > 0.005)
-        return fund_p, consenso_br
+    # Proteção contra split/grupamento recém-ocorrido quando Google Finance e I10 divergem muito (>35%)
+    if gf_p and i10_p and not (0.65 <= (gf_p / i10_p) <= 1.35):
+        outros = [x for x in (yf_p, fund_p) if x]
+        votos_gf = sum(1 for x in outros if 0.75 <= (gf_p / x) <= 1.25)
+        votos_i10 = sum(1 for x in outros if 0.75 <= (i10_p / x) <= 1.25)
+        if votos_i10 > votos_gf:
+            consenso_br = bool(yf_p and not (0.85 <= (i10_p / yf_p) <= 1.15))
+            return i10_p, consenso_br
+
+    if gf_p:
+        consenso_br = bool(yf_p and not (0.85 <= (gf_p / yf_p) <= 1.15))
+        return gf_p, consenso_br
 
     if i10_p:
         consenso_br = bool(yf_p and not (0.85 <= (i10_p / yf_p) <= 1.15))
         return i10_p, consenso_br
 
-    if fund_p:
-        consenso_br = bool(yf_p and abs(fund_p - yf_p) > 0.005)
-        return fund_p, consenso_br
+    if yf_p:
+        return yf_p, False
 
-    return yf_p, False
+    if fund_p:
+        return fund_p, False
+
+    return None, False
 
 
 def montar_indice_melhor_div_empresa(
@@ -2100,6 +2107,7 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
     dados_yf_leve = ctx["dados_yf_leve"]
     dados_news = ctx["dados_news"]
     dados_i10 = ctx["dados_i10"]
+    dados_gf = ctx.get("dados_gf") or {}
     nomes_cvm_mapa = ctx["nomes_cvm_mapa"]
     mapa_nomes_fund_extra = ctx["mapa_nomes_fund_extra"]
     mapa_setores_ativos = ctx["mapa_setores_ativos"]
@@ -2120,6 +2128,7 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
     yf_info = dados_yf.get(t) or dados_yf_leve.get(t, {})
     news_info = dados_news.get(t, {})
     i10_raw_info = dados_i10.get(t, {})
+    gf_info = dados_gf.get(t, {})
     # Homogeneidade no ranking: só usa I10 no cálculo do score se cobertura no lote >= 90% (ou lista pequena <= 10)
     usar_i10_no_score = bool(ctx.get("usar_i10_no_score", False))
     if (not ctx.get("usar_i10_no_score")) and rankear_tickers:
@@ -2133,7 +2142,10 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
     i10_info = i10_raw_info if usar_i10_no_score else {}
 
     cot, consenso_br_cot = _escolher_cotacao(
-        yf_info.get("cotacao_yf"), i10_raw_info.get("cotacao_i10"), a.get("cotacao"), gf_p=yf_info.get("cotacao_gf")
+        yf_info.get("cotacao_yf"),
+        i10_raw_info.get("cotacao_i10"),
+        a.get("cotacao"),
+        gf_p=gf_info.get("cotacao_gf") or yf_info.get("cotacao_gf"),
     )
     cot = cot or 0.0
     nome_yf = yf_info.get("nome")
@@ -2784,12 +2796,17 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
         "yield_exigido_bazin": yield_bazin_eff * 100.0,
         "logo_i10": i10_raw_info.get("logo_i10", ""),
         "var_dia_pct": (
-            _var_i10_valida(i10_raw_info.get("var_dia_i10"), yf_info.get("var_dia_pct"))
-            if _var_i10_valida(i10_raw_info.get("var_dia_i10"), yf_info.get("var_dia_pct")) is not None
-            else yf_info.get("var_dia_pct")
+            gf_info.get("var_dia_gf")
+            if (gf_info.get("var_dia_gf") is not None and gf_info.get("cotacao_gf") and abs(float(gf_info["cotacao_gf"]) - cot) <= 0.02)
+            else (
+                _var_i10_valida(i10_raw_info.get("var_dia_i10"), yf_info.get("var_dia_pct"))
+                if _var_i10_valida(i10_raw_info.get("var_dia_i10"), yf_info.get("var_dia_pct")) is not None
+                else yf_info.get("var_dia_pct")
+            )
         ),
         "var_dia_i10": _var_i10_valida(i10_raw_info.get("var_dia_i10"), yf_info.get("var_dia_pct")),
         "cotacao_i10": i10_raw_info.get("cotacao_i10"),
+        "cotacao_gf": gf_info.get("cotacao_gf"),
         "ret_5d_pct": None if _hist_corrompido_yf else yf_info.get("ret_5d_pct"),
         "ret_30d_pct": None if _hist_corrompido_yf else ret_30d_a,
         "forca_rel_ibov_30d": None if _hist_corrompido_yf else forca_rel_ibov_30d,

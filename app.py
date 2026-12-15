@@ -3226,6 +3226,94 @@ def _fetch_cotacao_api_i10(ticker: str) -> tuple[float | None, float | None]:
     return None, None
 
 
+def _fetch_cotacao_rapida_i10(ticker: str) -> tuple[float | None, float | None]:
+    """Busca cotação atualizada diretamente do card oficial do Investidor10 (fallback para API JSON e StatusInvest)."""
+    i10_headers = {
+        **HEADERS,
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+        "Accept-Language": "pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7",
+        "Cache-Control": "no-cache",
+        "Pragma": "no-cache",
+        "Referer": "https://investidor10.com.br/",
+        "Sec-Ch-Ua": '"Chromium";v="124", "Google Chrome";v="124", "Not-A.Brand";v="99"',
+        "Sec-Ch-Ua-Mobile": "?0",
+        "Sec-Ch-Ua-Platform": '"Windows"',
+        "Sec-Fetch-Dest": "document",
+        "Sec-Fetch-Mode": "navigate",
+        "Sec-Fetch-Site": "same-origin",
+        "Upgrade-Insecure-Requests": "1",
+    }
+    cookie_i10 = str(get_secret("INVESTIDOR10_COOKIE", "") or "").strip()
+    if cookie_i10:
+        i10_headers["Cookie"] = cookie_i10
+    url = f"https://investidor10.com.br/acoes/{ticker.lower()}/"
+    soup = None
+    try:
+        with _get_http_session().get(url, headers=i10_headers, timeout=(3, 6)) as resp:
+            if resp.status_code == 200 and f"/{ticker.lower()}" in resp.url.lower():
+                html_txt = resp.text
+                if "cf-browser-verification" not in html_txt and "Just a moment" not in html_txt[:1500]:
+                    # Caminho rápido: extrai apenas os cards do topo antes de #table-indicators
+                    pos_ind = html_txt.find("table-indicators")
+                    trecho = html_txt[:pos_ind] if pos_ind > 0 else html_txt[:90000]
+                    trecho = _I10_LIXO_RE.sub("", trecho)
+                    soup = BeautifulSoup(trecho, "lxml")
+                    cot_v = None
+                    var_v = None
+                    for card in soup.find_all("div", class_=re.compile(r"\b_card\b")):
+                        hdr = card.find("div", class_=re.compile(r"_card-header"))
+                        body = card.find("div", class_=re.compile(r"_card-body"))
+                        if not hdr or not body:
+                            continue
+                        lbl = _norm_txt(" ".join(hdr.get_text(" ", strip=True).split()).rstrip("?").strip())
+                        if lbl == "cotacao":
+                            sp_cot = body.find("span", class_=re.compile(r"\bvalue\b")) or body.find("span")
+                            txt_cot = sp_cot.get_text(" ", strip=True) if sp_cot else ""
+                            if not txt_cot or "R$" not in txt_cot:
+                                m_rs = re.search(r"R\$\s*[-+]?[\d.,]+", body.get_text(" ", strip=True))
+                                txt_cot = m_rs.group(0) if m_rs else txt_cot
+                            vc = _parse_i10_num(txt_cot)
+                            if vc is not None and vc > 0:
+                                cot_v = vc
+                            for el_v in body.find_all(["span", "div", "p", "small"]):
+                                if sp_cot and el_v == sp_cot:
+                                    continue
+                                t_el = " ".join(el_v.get_text(" ", strip=True).split())
+                                if "%" not in t_el or len(t_el) > 24:
+                                    continue
+                                m_vd = re.search(r"([-+]?\d{1,3}(?:,\d+)?)\s*%", t_el)
+                                if not m_vd:
+                                    continue
+                                vn = parse_br_num(m_vd.group(1))
+                                if vn is None:
+                                    continue
+                                ctx_cls = " ".join(el_v.get("class", [])).lower()
+                                for ch_ic in el_v.find_all(["i", "svg", "span"]):
+                                    ctx_cls += " " + " ".join(ch_ic.get("class", [])).lower()
+                                if any(k in t_el for k in ("-", "↓", "▼")) or any(k in ctx_cls for k in ("down", "danger", "red", "neg", "desval")):
+                                    var_v = -abs(vn)
+                                    break
+                                if any(k in t_el for k in ("+", "↑", "▲")) or any(k in ctx_cls for k in ("up", "success", "green", "pos", "val")):
+                                    var_v = abs(vn)
+                                    break
+                            break
+                    if cot_v is not None and cot_v > 0:
+                        return cot_v, var_v
+    except Exception:
+        pass
+    finally:
+        if soup is not None:
+            soup.decompose()
+
+    cot_api, var_api = _fetch_cotacao_api_i10(ticker)
+    if cot_api is not None and cot_api > 0:
+        return cot_api, var_api
+    fb = _fetch_statusinvest_fallback(ticker)
+    if fb.get("cotacao_i10"):
+        return float(fb["cotacao_i10"]), fb.get("var_dia_i10")
+    return None, None
+
+
 def _fetch_investidor10(ticker: str) -> tuple[str, dict]:
     i10_headers = {
         **HEADERS,
@@ -5278,15 +5366,21 @@ def _refrescar_cotacoes_cache_lote(
     tickers: tuple[str, ...],
     dados_yf_d: dict,
     dados_i10_d: dict,
-    ttl_fresh: float = 300.0,
+    ttl_fresh: float = 60.0,
 ):
-    """Atualiza apenas cotação/variação em entradas de cache antigas (>5 min) sem invalidar indicadores do ranking."""
+    """Atualiza apenas cotação/variação em entradas de cache antigas (>60s) sem invalidar indicadores do ranking."""
     if not tickers:
         return
     agora = time.time()
     alvos_i10 = [
         tk for tk in dict.fromkeys(tickers)
-        if dados_i10_d.get(tk) and (agora - float(dados_i10_d[tk].get("_cot_ts") or 0.0)) > ttl_fresh
+        if tk in dados_i10_d and (
+            (agora - float((dados_i10_d.get(tk) or {}).get("_cot_ts") or 0.0)) > ttl_fresh
+            or (
+                not (dados_i10_d.get(tk) or {}).get("cotacao_i10")
+                and (agora - float((dados_i10_d.get(tk) or {}).get("_cot_ts") or 0.0)) > 20.0
+            )
+        )
     ]
     alvos_yf = [
         tk for tk in dict.fromkeys(tickers)
@@ -5295,12 +5389,12 @@ def _refrescar_cotacoes_cache_lote(
 
     if alvos_i10:
         def _upd_i10(tk_i: str):
-            cot_api, var_api = _fetch_cotacao_api_i10(tk_i)
+            cot_api, var_api = _fetch_cotacao_rapida_i10(tk_i)
             return tk_i, cot_api, var_api
 
-        with ThreadPoolExecutor(max_workers=6) as ex_ri:
+        with ThreadPoolExecutor(max_workers=min(8, len(alvos_i10))) as ex_ri:
             for tk_i, cot_api, var_api in ex_ri.map(_upd_i10, alvos_i10):
-                novo_i = dict(dados_i10_d[tk_i])
+                novo_i = dict(dados_i10_d.get(tk_i) or {})
                 if cot_api and (not novo_i.get("cotacao_i10") or 0.5 <= (cot_api / float(novo_i["cotacao_i10"])) <= 2.0):
                     novo_i["cotacao_i10"] = cot_api
                     if var_api is not None:
@@ -10156,19 +10250,27 @@ def render_grafico_e_tabela_ativo(
         else:
             sub_per_desc, span_kpi_lbl = mapa_sub_per.get(periodo, (f"Período {periodo}", "no período"))
 
+        i10_cache_rx = _CACHE_I10.get(ticker)
+        if i10_cache_rx is _CACHE_MISS:
+            i10_cache_rx = buscar_investidor10_lote((ticker,)).get(ticker, {})
+        elif isinstance(i10_cache_rx, dict) and (time.time() - float(i10_cache_rx.get("_cot_ts") or 0.0)) > 60.0:
+            _cot_i10_live, _var_i10_live = _fetch_cotacao_rapida_i10(ticker)
+            if _cot_i10_live:
+                i10_cache_rx = {**i10_cache_rx, "cotacao_i10": _cot_i10_live, "_cot_ts": time.time()}
+                if _var_i10_live is not None:
+                    i10_cache_rx["var_dia_i10"] = _var_i10_live
+                _tem_ind_rx = any(k in i10_cache_rx for k in ("pl_i10", "pvp_i10", "lpa_i10", "vpa_i10", "roe_i10", "dy_i10"))
+                _CACHE_I10.set(ticker, i10_cache_rx, ttl=None if _tem_ind_rx else TTL_FALHA_YAHOO)
+        cot_i10_rx = (i10_cache_rx if i10_cache_rx is not _CACHE_MISS and isinstance(i10_cache_rx, dict) else {}).get("cotacao_i10") or ((base_ativo or {}).get("cotacao_i10"))
         gf_cache_rx = _CACHE_GF.get(ticker)
-        if gf_cache_rx is _CACHE_MISS:
+        if gf_cache_rx is _CACHE_MISS and not cot_i10_rx:
             gf_cache_rx = buscar_google_finance_lote((ticker,)).get(ticker, {})
         cot_gf_rx = (gf_cache_rx if gf_cache_rx is not _CACHE_MISS and isinstance(gf_cache_rx, dict) else {}).get("cotacao_gf") or ((base_ativo or {}).get("cotacao_gf"))
-        i10_cache_rx = _CACHE_I10.get(ticker)
-        if i10_cache_rx is _CACHE_MISS and (st.session_state[k_candles] or periodo == "1 D"):
-            i10_cache_rx = buscar_investidor10_lote((ticker,)).get(ticker, {})
-        cot_i10_rx = (i10_cache_rx if i10_cache_rx is not _CACHE_MISS and isinstance(i10_cache_rx, dict) else {}).get("cotacao_i10") or ((base_ativo or {}).get("cotacao_i10"))
         cot_base_rx = float(base_ativo.get("cotacao") or 0.0) if base_ativo else None
-        if cot_gf_rx and float(cot_gf_rx) > 0:
-            cot_ref_live = float(cot_gf_rx)
-        elif cot_i10_rx and float(cot_i10_rx) > 0:
+        if cot_i10_rx and float(cot_i10_rx) > 0:
             cot_ref_live = float(cot_i10_rx)
+        elif cot_gf_rx and float(cot_gf_rx) > 0:
+            cot_ref_live = float(cot_gf_rx)
         else:
             cot_ref_live = cot_base_rx
         chart_box = st.container(border=True)
@@ -10375,10 +10477,10 @@ def render_grafico_e_tabela_ativo(
                     p_ref_var = float(serie_i10_c.iloc[0])
             var_pct = ((p_fim - p_ref_var) / p_ref_var) * 100.0 if p_ref_var > 0 else 0.0
             var_gf_rx = (gf_cache_rx if gf_cache_rx is not _CACHE_MISS and isinstance(gf_cache_rx, dict) else {}).get("var_dia_gf")
-            if (not usar_custom_range) and periodo == "1 D" and moeda_graf == "Real" and var_gf_rx is not None and cot_gf_rx and abs(p_fim - float(cot_gf_rx)) <= max(0.02, p_fim * 0.005):
-                var_pct = float(var_gf_rx)
-            elif var_1d_i10_ok is not None:
+            if var_1d_i10_ok is not None:
                 var_pct = var_1d_i10_ok
+            elif (not usar_custom_range) and periodo == "1 D" and moeda_graf == "Real" and var_gf_rx is not None and cot_gf_rx and abs(p_fim - float(cot_gf_rx)) <= max(0.02, p_fim * 0.005):
+                var_pct = float(var_gf_rx)
             elif (not usou_i10_graf) and (not usar_custom_range) and periodo == "1 D" and moeda_graf == "Real":
                 cot_base_ref2 = (base_ativo or {}).get("cotacao")
                 var_base_ref2 = (base_ativo or {}).get("var_dia_pct")
@@ -17348,10 +17450,24 @@ dados_gf = _ler_cache_lote(_CACHE_GF, tks_cache_ler)
 dados_news = _ler_sentimento_noticias_cache_lote(tuple(tks_cache_ler))
 
 _tks_rx_dir = tuple(tk_r for tk_r in dict.fromkeys((raiox_tk_ativo, ativo_url)) if tk_r)
-_tks_gf_prio = list(dict.fromkeys(
+_tks_cart_acoes_prio = [
+    t_pk for t_pk, p_pk in posicoes_carteira.items()
+    if not _eh_renda_fixa(p_pk.get("tipo_ativo", "")) and "-" not in t_pk
+]
+_tks_i10_prio = list(dict.fromkeys(
     list(_tks_rx_dir)
     + list(st.session_state.get("comp_selecionados", []))
-    + [t_pk for t_pk, p_pk in posicoes_carteira.items() if not _eh_renda_fixa(p_pk.get("tipo_ativo", "")) and "-" not in t_pk]
+    + _tks_cart_acoes_prio
+    + ([a_p["ticker"] for _, a_p in preliminares] if len(preliminares) <= 25 else [])
+))
+_falt_i10_prio = tuple(t for t in _tks_i10_prio if t not in dados_i10)
+if _falt_i10_prio:
+    dados_i10.update(buscar_investidor10_lote(_falt_i10_prio))
+if _tks_i10_prio:
+    _refrescar_cotacoes_cache_lote(tuple(_tks_i10_prio), dados_yf, dados_i10, ttl_fresh=60.0)
+
+_tks_gf_prio = list(dict.fromkeys(
+    _tks_i10_prio
     + [a_p["ticker"] for _, a_p in preliminares[:35]]
 ))
 _falt_gf_prio = tuple(t for t in _tks_gf_prio if t not in dados_gf)
@@ -17364,7 +17480,7 @@ for tk_rx_dir in _tks_rx_dir:
     if tk_rx_dir not in dados_i10:
         dados_i10.update(buscar_investidor10_lote((tk_rx_dir,)))
 if _tks_rx_dir:
-    _refrescar_cotacoes_cache_lote(_tks_rx_dir, dados_yf, dados_i10)
+    _refrescar_cotacoes_cache_lote(_tks_rx_dir, dados_yf, dados_i10, ttl_fresh=60.0)
 ibov_ret_30d_global = buscar_ret_ibov_30d() if dados_yf else None
 dados_yf_leve: dict[str, dict] = _ler_cache_lote(_CACHE_YF_LEVE, tks_cache_ler)
 
@@ -22569,6 +22685,7 @@ with tab2:
         faltantes_gf = tuple(t for t in selecionados if t not in dados_gf)
         if faltantes_gf:
             dados_gf.update(buscar_google_finance_lote(faltantes_gf))
+        _refrescar_cotacoes_cache_lote(tuple(selecionados), dados_yf, dados_i10, ttl_fresh=60.0)
 
         if globals().get("ibov_ret_30d_global") is None and (dados_yf or extra_yf):
             globals()["ibov_ret_30d_global"] = buscar_ret_ibov_30d()
@@ -25351,13 +25468,22 @@ with tab3:
                 )
                 if faltantes_cn_rk:
                     dados_news.update(buscar_sentimento_noticias_lote(faltantes_cn_rk))
-                faltantes_ci = tuple(t for t in tickers_cart_b3 if t not in dados_i10 and t not in _bg_i10_c)
+                faltantes_ci = tuple(
+                    t for t in tickers_cart_b3
+                    if (
+                        t not in dados_i10
+                        or (
+                            not (dados_i10.get(t) or {}).get("cotacao_i10")
+                            and (time.time() - float((dados_i10.get(t) or {}).get("_cot_ts") or 0.0)) > 20.0
+                        )
+                    ) and t not in _bg_i10_c
+                )
                 if faltantes_ci:
                     dados_i10.update(buscar_investidor10_lote(faltantes_ci))
                 faltantes_cgf = tuple(t for t in tickers_cart if t not in dados_gf)
                 if faltantes_cgf:
                     dados_gf.update(buscar_google_finance_lote(faltantes_cgf))
-                _refrescar_cotacoes_cache_lote(tickers_cart_b3, dados_yf, dados_i10)
+                _refrescar_cotacoes_cache_lote(tickers_cart_b3, dados_yf, dados_i10, ttl_fresh=60.0)
                 hist_cart = buscar_divs_e_precos_carteira(tickers_cart)
                 mapa_setores_full = carregar_mapa_todos_setores()
             else:
@@ -28375,6 +28501,7 @@ with tab3:
                                     dados_news.update(buscar_sentimento_noticias_lote(falt_mn))
                                 if falt_mgf:
                                     dados_gf.update(buscar_google_finance_lote(falt_mgf))
+                        _refrescar_cotacoes_cache_lote(tuple(tks_b3_m), dados_yf, dados_i10, ttl_fresh=60.0)
                         for tm in tks_manual_ap:
                             if tm in mapa_todos:
                                 it_m_ap = montar_item_completo(mapa_todos[tm])

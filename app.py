@@ -16929,23 +16929,65 @@ def modal_sincronizar_pluggy(tickers_acoes: list[str]):
             )
         else:
             set_acoes_b3 = set(tickers_acoes)
-            novos_itens_raw, novos_proventos_raw = _converter_investimentos_pluggy(
+            novos_itens_raw, novos_proventos_raw, rf_encerrados_raw = _converter_investimentos_pluggy(
                 raw_invs,
                 set_acoes_b3,
                 apelidos_por_item=apelidos_salvos,
+                incluir_encerrados_rf=True,
             )
             if filtro_of_sel.startswith("🏦"):
                 novos_itens = [x for x in novos_itens_raw if _eh_renda_fixa(x.get("tipo_ativo", ""))]
                 novos_proventos_of = []
+                rf_encerrados_of = rf_encerrados_raw
             elif filtro_of_sel.startswith("📈"):
                 novos_itens = [x for x in novos_itens_raw if x.get("tipo_ativo") == "Ações"]
                 tks_acoes_of = {x["ticker"] for x in novos_itens}
                 novos_proventos_of = [p for p in novos_proventos_raw if p.get("ticker") in tks_acoes_of]
+                rf_encerrados_of = []
             else:
                 novos_itens = novos_itens_raw
                 novos_proventos_of = novos_proventos_raw
+                rf_encerrados_of = rf_encerrados_raw
 
-            if not novos_itens and not novos_proventos_of:
+            item_ids_prev = st.session_state.get("_pluggy_preview_item_ids") or list(item_ids_alvo)
+            bancos_sync_nomes = set()
+            for uid_b in item_ids_prev:
+                ap_b = str(apelidos_salvos.get(uid_b) or "").strip()
+                if ap_b:
+                    bancos_sync_nomes.add(ap_b)
+                it_m_b = next((it for it in items_pluggy if str(it.get("id") or "").lower() == uid_b), None)
+                if it_m_b:
+                    cn_b = str((it_m_b.get("connector") or {}).get("name") or "").strip()
+                    if cn_b:
+                        bancos_sync_nomes.add(cn_b)
+            for inv_b in raw_invs:
+                inst_d_b = inv_b.get("institution") if isinstance(inv_b.get("institution"), dict) else {}
+                nm_inst_b = str(inst_d_b.get("name") or inv_b.get("institutionName") or "").strip()
+                if nm_inst_b:
+                    bancos_sync_nomes.add(nm_inst_b)
+
+            cart_preview = list(st.session_state.get("lancamentos", []))
+            itens_rf_prev = [x for x in novos_itens if _eh_renda_fixa(x.get("tipo_ativo", ""))]
+            baixar_ausentes_rf = False
+            resumo_rf_ops: list[dict] = []
+            if not filtro_of_sel.startswith("📈"):
+                baixar_ausentes_rf = st.checkbox(
+                    "Dar baixa automática em CDBs/RF deste(s) banco(s) que foram resgatados ou não aparecem mais como ativos",
+                    value=(not errs_inv),
+                    disabled=bool(errs_inv),
+                    key="pluggy_baixar_rf_ausentes",
+                    help="Quando você resgata todo o saldo de um CDB no banco, ele deixa de vir como ativo no Open Finance; esta opção gera o resgate total automaticamente.",
+                )
+                _, resumo_rf_ops = _conciliar_rf_pluggy(
+                    [x for x in cart_preview if _eh_renda_fixa(x.get("tipo_ativo", ""))],
+                    itens_rf_prev,
+                    rf_encerrados_of,
+                    item_ids_prev,
+                    bancos_sync_nomes,
+                    baixar_ausentes=baixar_ausentes_rf and (not errs_inv),
+                )
+
+            if not novos_itens and not novos_proventos_of and not resumo_rf_ops:
                 if novos_itens_raw or novos_proventos_raw:
                     st.warning(
                         f"A Pluggy retornou {len(novos_itens_raw)} lançamento(s), mas nenhum corresponde ao filtro **{filtro_of_sel}**. "
@@ -16962,24 +17004,38 @@ def modal_sincronizar_pluggy(tickers_acoes: list[str]):
 
                 banco_prev_lbl = st.session_state.get("_pluggy_preview_banco_lbl") or banco_filtro_lbl
                 st.markdown(f"##### 📋 {len(novos_itens)} Lançamento(s) Encontrado(s) ({banco_prev_lbl} · {filtro_of_sel}) — {n_rv} Renda Variável · {n_rf} Renda Fixa{msg_prov_of}")
-                df_prev = pd.DataFrame([
-                    {
-                        "Data": x["data"],
-                        "Op": "Compra/Aplic." if x.get("tipo", "C") == "C" else "Venda",
-                        "Ativo": x["ticker"],
-                        "Tipo": x["tipo_ativo"],
-                        "Instituição": x.get("instituicao") or "—",
-                        "Valor/Qtd": f"{x['qtd']:,.2f}",
-                        "Preço": f"R$ {x['preco']:,.2f}" if not _eh_renda_fixa(x.get("tipo_ativo", "")) else "—",
-                        "Saldo Ref": f"R$ {x['valor_atual_ref']:,.2f}" if x.get("valor_atual_ref") else "—",
-                    }
-                    for x in novos_itens
-                ])
-                _st_dataframe_fixo(df_prev, use_container_width=True, height=210)
+                if novos_itens:
+                    df_prev = pd.DataFrame([
+                        {
+                            "Data": x["data"],
+                            "Op": "Compra/Aplic." if x.get("tipo", "C") == "C" else "Venda",
+                            "Ativo": x["ticker"],
+                            "Tipo": x["tipo_ativo"],
+                            "Instituição": x.get("instituicao") or "—",
+                            "Valor/Qtd": f"{x['qtd']:,.2f}",
+                            "Preço": f"R$ {x['preco']:,.2f}" if not _eh_renda_fixa(x.get("tipo_ativo", "")) else "—",
+                            "Saldo Ref": f"R$ {x['valor_atual_ref']:,.2f}" if x.get("valor_atual_ref") else "—",
+                        }
+                        for x in novos_itens
+                    ])
+                    _st_dataframe_fixo(df_prev, use_container_width=True, height=210)
+
+                if resumo_rf_ops:
+                    st.markdown("###### 🔄 Conciliação automática de Renda Fixa (aportes e resgates detectados)")
+                    df_rf_ops = pd.DataFrame([
+                        {
+                            "Operação": op["acao"],
+                            "Título": op["ticker"],
+                            "Valor da Op. (Principal)": f"R$ {fmt_num(op['valor_op'])}",
+                            "Saldo Atual no Banco": f"R$ {fmt_num(op['saldo_rest'])}" if op["saldo_rest"] > 0 else "R$ 0,00 (Encerrado)",
+                        }
+                        for op in resumo_rf_ops
+                    ])
+                    _st_dataframe_fixo(df_rf_ops, use_container_width=True, height=min(190, 42 + 35 * len(resumo_rf_ops)))
 
                 if filtro_of_sel.startswith("🏦"):
                     op_mescla_of = [
-                        "Mesclar apenas Renda Fixa (CDBs) com a carteira atual (preserva suas Ações)",
+                        "Mesclar apenas Renda Fixa (CDBs) com a carteira atual (atualiza saldos e resgates)",
                         "Substituir apenas os lançamentos de Renda Fixa (preserva suas Ações)",
                     ]
                 elif filtro_of_sel.startswith("📈"):
@@ -16989,7 +17045,7 @@ def modal_sincronizar_pluggy(tickers_acoes: list[str]):
                     ]
                 else:
                     op_mescla_of = [
-                        "Mesclar tudo com a carteira atual (evitando duplicatas exatas)",
+                        "Mesclar tudo com a carteira atual (atualiza saldos, resgates e evita duplicatas)",
                         "Substituir todos os lançamentos da carteira",
                     ]
                 if len(item_ids_alvo) < len(todos_item_ids):
@@ -17002,19 +17058,27 @@ def modal_sincronizar_pluggy(tickers_acoes: list[str]):
                 )
 
                 if st.button("✅ Confirmar e Salvar na Minha Carteira", type="primary", use_container_width=True, key="pluggy_btn_confirm_save"):
+                    _limpar_tmp = lambda lst: [{k: v for k, v in it.items() if not str(k).startswith("_")} for it in lst]
                     cart_atual = list(st.session_state.get("lancamentos", []))
+                    itens_rf = [x for x in novos_itens if _eh_renda_fixa(x.get("tipo_ativo", ""))]
+                    itens_rv = _limpar_tmp([x for x in novos_itens if not _eh_renda_fixa(x.get("tipo_ativo", ""))])
+                    cart_rv_ant = [x for x in cart_atual if not _eh_renda_fixa(x.get("tipo_ativo", ""))]
+                    cart_rf_ant = [x for x in cart_atual if _eh_renda_fixa(x.get("tipo_ativo", ""))]
+
                     if modo_mescla.startswith("Adicionar / Atualizar apenas Renda Fixa") or modo_mescla.startswith("Mesclar apenas Renda Fixa"):
-                        cart_rv = [x for x in cart_atual if not _eh_renda_fixa(x.get("tipo_ativo", ""))]
-                        itens_rf = [x for x in novos_itens if _eh_renda_fixa(x.get("tipo_ativo", ""))]
-                        cart_rf_ant = [x for x in cart_atual if _eh_renda_fixa(x.get("tipo_ativo", ""))]
-                        rf_mesclado, _, _ = _mesclar_lancamentos(cart_rf_ant, itens_rf)
-                        st.session_state["lancamentos"] = cart_rv + rf_mesclado
+                        rf_conc, _ = _conciliar_rf_pluggy(
+                            cart_rf_ant,
+                            itens_rf,
+                            rf_encerrados_of,
+                            item_ids_prev,
+                            bancos_sync_nomes,
+                            baixar_ausentes=baixar_ausentes_rf and (not errs_inv),
+                        )
+                        st.session_state["lancamentos"] = cart_rv_ant + rf_conc
                     elif modo_mescla.startswith("Substituir apenas os lançamentos de Renda Fixa"):
-                        cart_nao_rf = [x for x in cart_atual if not _eh_renda_fixa(x.get("tipo_ativo", ""))]
-                        itens_rf = [x for x in novos_itens if _eh_renda_fixa(x.get("tipo_ativo", ""))]
-                        st.session_state["lancamentos"] = cart_nao_rf + itens_rf
+                        st.session_state["lancamentos"] = cart_rv_ant + _limpar_tmp(itens_rf)
                     elif modo_mescla.startswith("Mesclar apenas Ações"):
-                        st.session_state["lancamentos"], _, _ = _mesclar_lancamentos(cart_atual, novos_itens)
+                        st.session_state["lancamentos"], _, _ = _mesclar_lancamentos(cart_atual, _limpar_tmp(novos_itens))
                         atuais_p = list(st.session_state.get("proventos_open_finance", []))
                         vistos_p = {(str(p.get("ticker") or ""), str(p.get("data") or ""), round(float(p.get("valor") or 0.0), 2)) for p in atuais_p}
                         for p_nv in novos_proventos_of:
@@ -17025,7 +17089,7 @@ def modal_sincronizar_pluggy(tickers_acoes: list[str]):
                         st.session_state["proventos_open_finance"] = atuais_p
                     elif modo_mescla.startswith("Substituir apenas as Ações"):
                         cart_nao_ac = [x for x in cart_atual if x.get("tipo_ativo", "Ações") != "Ações"]
-                        st.session_state["lancamentos"] = cart_nao_ac + novos_itens
+                        st.session_state["lancamentos"] = cart_nao_ac + _limpar_tmp(novos_itens)
                         atuais_p = list(st.session_state.get("proventos_open_finance", []))
                         vistos_p = {(str(p.get("ticker") or ""), str(p.get("data") or ""), round(float(p.get("valor") or 0.0), 2)) for p in atuais_p}
                         for p_nv in novos_proventos_of:
@@ -17035,7 +17099,16 @@ def modal_sincronizar_pluggy(tickers_acoes: list[str]):
                                 vistos_p.add(ch_p)
                         st.session_state["proventos_open_finance"] = atuais_p
                     elif modo_mescla.startswith("Mesclar tudo"):
-                        st.session_state["lancamentos"], _, _ = _mesclar_lancamentos(cart_atual, novos_itens)
+                        rv_mesclado, _, _ = _mesclar_lancamentos(cart_rv_ant, itens_rv)
+                        rf_conc, _ = _conciliar_rf_pluggy(
+                            cart_rf_ant,
+                            itens_rf,
+                            rf_encerrados_of,
+                            item_ids_prev,
+                            bancos_sync_nomes,
+                            baixar_ausentes=baixar_ausentes_rf and (not errs_inv),
+                        )
+                        st.session_state["lancamentos"] = rv_mesclado + rf_conc
                         atuais_p = list(st.session_state.get("proventos_open_finance", []))
                         vistos_p = {(str(p.get("ticker") or ""), str(p.get("data") or ""), round(float(p.get("valor") or 0.0), 2)) for p in atuais_p}
                         for p_nv in novos_proventos_of:
@@ -17045,7 +17118,7 @@ def modal_sincronizar_pluggy(tickers_acoes: list[str]):
                                 vistos_p.add(ch_p)
                         st.session_state["proventos_open_finance"] = atuais_p
                     else:
-                        st.session_state["lancamentos"] = novos_itens
+                        st.session_state["lancamentos"] = _limpar_tmp(novos_itens)
                         st.session_state["proventos_open_finance"] = novos_proventos_of
 
                     salvar_dados_usuario_nuvem()

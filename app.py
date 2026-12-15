@@ -15687,6 +15687,48 @@ def _pluggy_listar_investimentos(
     return todos, erros
 
 
+def _pluggy_listar_resgates_conta(api_key: str, item_ids: list[str]) -> list[dict]:
+    """Busca transações de resgate de RDB/CDB extratadas da conta corrente/pagamento."""
+    headers = {"X-API-KEY": api_key}
+    resgates: list[dict] = []
+    for it_id in item_ids:
+        it_low = str(it_id or "").strip().lower()
+        if not it_low:
+            continue
+        try:
+            url_acc = f"https://api.pluggy.ai/accounts?itemId={it_low}&type=BANK"
+            r_acc = requests.get(url_acc, headers=headers, timeout=12)
+            if r_acc.status_code != 200:
+                continue
+            for acc in (r_acc.json().get("results") or []):
+                acc_id = str(acc.get("id") or "").strip()
+                if not acc_id:
+                    continue
+                try:
+                    url_tx = f"https://api.pluggy.ai/transactions?accountId={acc_id}&pageSize=100"
+                    r_tx = requests.get(url_tx, headers=headers, timeout=12)
+                    if r_tx.status_code != 200:
+                        continue
+                    for tx in (r_tx.json().get("results") or []):
+                        desc_tx = str(tx.get("description") or tx.get("descriptionRaw") or "").strip()
+                        desc_low = _norm_txt(desc_tx).lower()
+                        if "resgate" in desc_low and any(k in desc_low for k in ("rdb", "cdb", "caixinha", "renda fixa", "invest")):
+                            amt = abs(float(_parse_num_import(tx.get("amount")) or 0.0))
+                            dt_tx = _parse_data_import(tx.get("date")) or datetime.now(BRT).strftime("%Y-%m-%d")
+                            if amt > 0.01:
+                                resgates.append({
+                                    "pluggy_item_id": it_low,
+                                    "descricao": desc_tx,
+                                    "valor": amt,
+                                    "data": dt_tx,
+                                })
+                except Exception:
+                    continue
+        except Exception:
+            continue
+    return resgates
+
+
 def _pluggy_buscar_faturas_cartao(api_key: str, item_ids: list[str]) -> tuple[float, list[str]]:
     """Consulta contas de cartão de crédito e faturas ativas via Pluggy Open Finance."""
     headers = {"X-API-KEY": api_key}
@@ -15839,8 +15881,22 @@ def _converter_investimentos_pluggy(
                 )
                 if d
             )
-            dt_em = _parse_data_import(inv.get("issueDate")) or (dts_buy_rf[0] if dts_buy_rf else None) or _parse_data_import(inv.get("date")) or hoje_iso
-            dt_vc = _parse_data_import(inv.get("dueDate")) or ""
+            # Proteção: issueDate às vezes vem invertido com dueDate (data futura). A data da aplicação NUNCA pode ser futura.
+            dt_raw_issue = _parse_data_import(inv.get("issueDate"))
+            dt_raw_due = _parse_data_import(inv.get("dueDate"))
+            if dt_raw_issue and dt_raw_issue > hoje_iso:
+                if dt_raw_due and dt_raw_due <= hoje_iso:
+                    dt_em = dt_raw_due
+                    dt_vc = dt_raw_issue
+                else:
+                    dt_em = (dts_buy_rf[0] if dts_buy_rf else None) or _parse_data_import(inv.get("date")) or hoje_iso
+                    dt_vc = dt_raw_issue
+            else:
+                dt_em = dt_raw_issue or (dts_buy_rf[0] if dts_buy_rf else None) or _parse_data_import(inv.get("date")) or hoje_iso
+                dt_vc = dt_raw_due or ""
+
+            if dt_em > hoje_iso:
+                dt_em = hoje_iso
             isento = bool(inv.get("taxExempt")) or any(k in txt_all for k in ("lci", "lca", "cri", "cra"))
             eh_tes = "TREASURY" in type_s or "tesouro" in txt_all
             tipo_at = "Renda Fixa (Tesouro)" if eh_tes else ("Renda Fixa (LCI/LCA)" if isento else "Renda Fixa (CDB)")
@@ -16034,6 +16090,7 @@ def _conciliar_rf_pluggy(
     item_ids_sincronizados: list[str],
     bancos_sincronizados_nomes: set[str],
     baixar_ausentes: bool = True,
+    resgates_conta: list[dict] | None = None,
 ) -> tuple[list[dict], list[dict]]:
     """Concilia Renda Fixa da carteira com a posição atual da Pluggy (novos CDBs, resgates parciais e resgates totais)."""
     hoje_iso = datetime.now(BRT).strftime("%Y-%m-%d")
@@ -16227,8 +16284,56 @@ def _conciliar_rf_pluggy(
             "saldo_rest": 0.0,
         })
 
+    # Resgates identificados pelo extrato da conta do banco (ex: 'Resgate RDB R$ 7.003,95')
+    for rg in (resgates_conta or []):
+        val_rg = float(rg.get("valor") or 0.0)
+        dt_rg = str(rg.get("data") or hoje_iso)
+        it_id_rg = str(rg.get("pluggy_item_id") or "").strip().lower()
+        if val_rg <= 0.01:
+            continue
+        cands_rg = [
+            lt for lt in lotes_ativos
+            if lt["lanc_idx"] not in usados_lanc_idx
+            and str(lt.get("origem") or "") != "manual"
+            and (
+                (it_id_rg and str(lt.get("pluggy_item_id") or "").lower() == it_id_rg)
+                or any(_norm_txt(b).replace(" ", "") in _norm_txt(str(lt.get("instituicao") or "")).replace(" ", "") for b in bancos_sincronizados_nomes if b)
+            )
+        ]
+        if not cands_rg:
+            continue
+        par_exato = next((lt for lt in cands_rg if abs(float(lt["valor"]) - val_rg) <= max(2.0, val_rg * 0.02)), None)
+        lt_alvo = par_exato or cands_rg[0]
+        usados_lanc_idx.add(lt_alvo["lanc_idx"])
+        val_baixa = min(float(lt_alvo["valor"]), val_rg)
+        resultado.append({
+            "ticker": lt_alvo["ticker"],
+            "tipo_ativo": lt_alvo["tipo_ativo"],
+            "qtd": val_baixa,
+            "preco": 1.0,
+            "custos": 0.0,
+            "data": dt_rg,
+            "tipo": "V",
+            "instituicao": lt_alvo["instituicao"],
+            "indexador": lt_alvo["indexador"],
+            "taxa": lt_alvo["taxa"],
+            "vencimento": lt_alvo["vencimento"],
+            "isento_ir": lt_alvo["isento_ir"],
+            "origem": "pluggy",
+            "pluggy_inv_id": str(lt_alvo.get("pluggy_inv_id") or ""),
+            "pluggy_item_id": str(lt_alvo.get("pluggy_item_id") or it_id_rg),
+        })
+        saldo_rem = max(0.0, float(lt_alvo["valor"]) - val_baixa)
+        resumo_ops.append({
+            "acao": "Resgate total" if saldo_rem <= 0.01 else "Resgate parcial",
+            "ticker": lt_alvo["ticker"],
+            "valor_op": val_baixa,
+            "saldo_rest": saldo_rem,
+        })
+
     # Resgates totais quando o banco remove o título encerrado da lista de investimentos ativos
     if baixar_ausentes and item_ids_sincronizados:
+>>>>>>>
         ids_sync_set = {str(i).strip().lower() for i in item_ids_sincronizados if i}
         bancos_sync_norm = {_norm_txt(b).replace(" ", "") for b in bancos_sincronizados_nomes if b and _norm_txt(b).replace(" ", "") != "meupluggy"}
         for lt in lotes_ativos:
@@ -16969,7 +17074,9 @@ def modal_sincronizar_pluggy(tickers_acoes: list[str]):
             itens_rf_prev = [x for x in novos_itens if _eh_renda_fixa(x.get("tipo_ativo", ""))]
             baixar_ausentes_rf = False
             resumo_rf_ops: list[dict] = []
+            resgates_conta_of: list[dict] = []
             if not filtro_of_sel.startswith("📈"):
+                resgates_conta_of = _pluggy_listar_resgates_conta(api_key, item_ids_prev)
                 baixar_ausentes_rf = st.checkbox(
                     "Dar baixa automática em CDBs/RF deste(s) banco(s) que foram resgatados ou não aparecem mais como ativos",
                     value=(not errs_inv),
@@ -16984,6 +17091,7 @@ def modal_sincronizar_pluggy(tickers_acoes: list[str]):
                     item_ids_prev,
                     bancos_sync_nomes,
                     baixar_ausentes=baixar_ausentes_rf and (not errs_inv),
+                    resgates_conta=resgates_conta_of,
                 )
 
             if not novos_itens and not novos_proventos_of and not resumo_rf_ops:
@@ -17072,6 +17180,7 @@ def modal_sincronizar_pluggy(tickers_acoes: list[str]):
                             item_ids_prev,
                             bancos_sync_nomes,
                             baixar_ausentes=baixar_ausentes_rf and (not errs_inv),
+                            resgates_conta=resgates_conta_of,
                         )
                         st.session_state["lancamentos"] = cart_rv_ant + rf_conc
                     elif modo_mescla.startswith("Substituir apenas os lançamentos de Renda Fixa"):
@@ -17106,6 +17215,7 @@ def modal_sincronizar_pluggy(tickers_acoes: list[str]):
                             item_ids_prev,
                             bancos_sync_nomes,
                             baixar_ausentes=baixar_ausentes_rf and (not errs_inv),
+                            resgates_conta=resgates_conta_of,
                         )
                         st.session_state["lancamentos"] = rv_mesclado + rf_conc
                         atuais_p = list(st.session_state.get("proventos_open_finance", []))

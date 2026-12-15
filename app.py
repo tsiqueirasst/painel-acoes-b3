@@ -16022,7 +16022,6 @@ def _converter_investimentos_pluggy(
                     "data": dt_cand,
                     "tipo": "C",
                 })
-    return convertidos, proventos_of
     if incluir_encerrados_rf:
         return convertidos, proventos_of, rf_encerrados
     return convertidos, proventos_of

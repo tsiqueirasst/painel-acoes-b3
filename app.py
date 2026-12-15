@@ -6683,6 +6683,7 @@ def consolidar_lotes_rf(lancamentos: list[dict], dt_limite: pd.Timestamp | None 
                 lotes_por_pid.setdefault(pid, []).append(lote_obj)
         else:
             rest = val_op
+            achou_pid = False
             if pid and pid in lotes_por_pid:
                 for lt in lotes_por_pid[pid]:
                     if rest <= 0.0:
@@ -6692,14 +6693,16 @@ def consolidar_lotes_rf(lancamentos: list[dict], dt_limite: pd.Timestamp | None 
                     abate = min(lt["valor"], rest)
                     lt["valor"] -= abate
                     rest -= abate
-            for lt in lotes_por_tk.get(tk, []):
-                if rest <= 0.0:
-                    break
-                if lt["valor"] <= 0.0:
-                    continue
-                abate = min(lt["valor"], rest)
-                lt["valor"] -= abate
-                rest -= abate
+                    achou_pid = True
+            if not achou_pid:
+                for lt in lotes_por_tk.get(tk, []):
+                    if rest <= 0.0:
+                        break
+                    if lt["valor"] <= 0.0:
+                        continue
+                    abate = min(lt["valor"], rest)
+                    lt["valor"] -= abate
+                    rest -= abate
     ativos: list[dict] = []
     for lista_l in lotes_por_tk.values():
         for lt in lista_l:
@@ -6859,10 +6862,13 @@ def _valorizar_lote_rf(
                     fator_ipca *= (1.0 + (float(val_m) / 100.0)) ** (dias_ov / dias_tot_m)
         fator = fator_ipca * fator_juros
 
-    valor_bruto = val_ap * fator
     val_ref_ext = float(lote.get("valor_atual_ref") or 0.0)
-    if (taxa <= 0.0 or (fator <= 1.0 + 1e-12 and val_ref_ext > val_ap)) and val_ref_ext > 0.0 and dt_fim >= pd.Timestamp.now().tz_localize(None).normalize():
+    eh_hoje_rf = dt_fim >= pd.Timestamp.now().tz_localize(None).normalize()
+    if val_ref_ext > 0.0 and eh_hoje_rf:
+        # Quando a posição vem direto do banco (Pluggy/Nubank) ou extrato da B3, o saldo bruto do banco é a verdade absoluta
         valor_bruto = val_ref_ext
+    else:
+        valor_bruto = val_ap * fator
 
     _inst_key = str(lote.get("instituicao") or "").strip().lower().replace(" ", "")
     _regra_bk = _REGRA_ARRED_RF_BANCO.get(_inst_key, {})

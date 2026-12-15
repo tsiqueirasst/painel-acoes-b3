@@ -233,9 +233,9 @@ def _reconciliar_roe(roe_i10, roe_fund, roe_yf, lpa, vpa):
 
 
 def _escolher_cotacao(yf_p, i10_p, fund_p, gf_p=None) -> tuple[float | None, bool]:
-    """Prioridade oficial (mesma referência do widget Ibovespa):
-    1. Google Finance (tempo real oficial B3 e fechamento imediato pós-pregão)
-    2. Investidor10 (tempo real / fechamento oficial B3)
+    """Prioridade B3 oficial (sempre igual ao fechamento/pregão oficial):
+    1. Investidor10 (cotação oficial B3 sem after-market distorcido e sem atraso)
+    2. Google Finance (tempo real / fechamento BVMF quando Investidor10 não disponível)
     3. Yahoo Finance
     4. Fundamentus (último fallback, pois frequentemente atrasa no fechamento pós-18h)
     Retorna (cotação, consenso_br_substituiu_yahoo)."""
@@ -248,22 +248,22 @@ def _escolher_cotacao(yf_p, i10_p, fund_p, gf_p=None) -> tuple[float | None, boo
 
     yf_p, i10_p, fund_p, gf_p = _v(yf_p), _v(i10_p), _v(fund_p), _v(gf_p)
 
-    # Proteção contra split/grupamento recém-ocorrido quando Google Finance e I10 divergem muito (>35%)
-    if gf_p and i10_p and not (0.65 <= (gf_p / i10_p) <= 1.35):
+    # Proteção contra split/grupamento recém-ocorrido quando Investidor10 e Google Finance divergem muito (>35%)
+    if i10_p and gf_p and not (0.65 <= (i10_p / gf_p) <= 1.35):
         outros = [x for x in (yf_p, fund_p) if x]
-        votos_gf = sum(1 for x in outros if 0.75 <= (gf_p / x) <= 1.25)
         votos_i10 = sum(1 for x in outros if 0.75 <= (i10_p / x) <= 1.25)
-        if votos_i10 > votos_gf:
-            consenso_br = bool(yf_p and not (0.85 <= (i10_p / yf_p) <= 1.15))
-            return i10_p, consenso_br
-
-    if gf_p:
-        consenso_br = bool(yf_p and not (0.85 <= (gf_p / yf_p) <= 1.15))
-        return gf_p, consenso_br
+        votos_gf = sum(1 for x in outros if 0.75 <= (gf_p / x) <= 1.25)
+        if votos_gf > votos_i10:
+            consenso_br = bool(yf_p and not (0.85 <= (gf_p / yf_p) <= 1.15))
+            return gf_p, consenso_br
 
     if i10_p:
         consenso_br = bool(yf_p and not (0.85 <= (i10_p / yf_p) <= 1.15))
         return i10_p, consenso_br
+
+    if gf_p:
+        consenso_br = bool(yf_p and not (0.85 <= (gf_p / yf_p) <= 1.15))
+        return gf_p, consenso_br
 
     if yf_p:
         return yf_p, False
@@ -2796,12 +2796,20 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
         "yield_exigido_bazin": yield_bazin_eff * 100.0,
         "logo_i10": i10_raw_info.get("logo_i10", ""),
         "var_dia_pct": (
-            gf_info.get("var_dia_gf")
-            if (gf_info.get("var_dia_gf") is not None and gf_info.get("cotacao_gf") and abs(float(gf_info["cotacao_gf"]) - cot) <= 0.02)
+            _var_i10_valida(i10_raw_info.get("var_dia_i10"), yf_info.get("var_dia_pct"))
+            if (
+                i10_raw_info.get("cotacao_i10")
+                and abs(float(i10_raw_info["cotacao_i10"]) - cot) <= 0.02
+                and _var_i10_valida(i10_raw_info.get("var_dia_i10"), yf_info.get("var_dia_pct")) is not None
+            )
             else (
-                _var_i10_valida(i10_raw_info.get("var_dia_i10"), yf_info.get("var_dia_pct"))
-                if _var_i10_valida(i10_raw_info.get("var_dia_i10"), yf_info.get("var_dia_pct")) is not None
-                else yf_info.get("var_dia_pct")
+                gf_info.get("var_dia_gf")
+                if (gf_info.get("var_dia_gf") is not None and gf_info.get("cotacao_gf") and abs(float(gf_info["cotacao_gf"]) - cot) <= 0.02)
+                else (
+                    _var_i10_valida(i10_raw_info.get("var_dia_i10"), yf_info.get("var_dia_pct"))
+                    if _var_i10_valida(i10_raw_info.get("var_dia_i10"), yf_info.get("var_dia_pct")) is not None
+                    else yf_info.get("var_dia_pct")
+                )
             )
         ),
         "var_dia_i10": _var_i10_valida(i10_raw_info.get("var_dia_i10"), yf_info.get("var_dia_pct")),

@@ -6639,12 +6639,13 @@ def _contar_dias_uteis_aprox(d_ini: date, d_fim: date, serie_cdi: pd.Series | No
     return max(0, uteis - feriados)
 
 def consolidar_lotes_rf(lancamentos: list[dict], dt_limite: pd.Timestamp | None = None) -> list[dict]:
-    """Consolida lançamentos de Renda Fixa em lotes ativos (FIFO) até dt_limite."""
+    """Consolida lançamentos de Renda Fixa em lotes ativos (FIFO / por pluggy_inv_id) até dt_limite."""
     ordenados = sorted(
         [(orig_idx, l) for orig_idx, l in enumerate(lancamentos) if _eh_renda_fixa(l.get("tipo_ativo", ""))],
-        key=lambda pair: str(pair[1].get("data") or ""),
+        key=lambda pair: (str(pair[1].get("data") or ""), 0 if str(pair[1].get("tipo") or "C").upper() == "C" else 1),
     )
     lotes_por_tk: dict[str, list[dict]] = {}
+    lotes_por_pid: dict[str, list[dict]] = {}
     for orig_idx, l in ordenados:
         dt_l = pd.to_datetime(l.get("data"), errors="coerce")
         if pd.isna(dt_l):
@@ -6654,13 +6655,14 @@ def consolidar_lotes_rf(lancamentos: list[dict], dt_limite: pd.Timestamp | None 
         if dt_limite is not None and dt_l > dt_limite.normalize():
             continue
         tk = str(l.get("ticker") or "CDB").strip()
+        pid = str(l.get("pluggy_inv_id") or "").strip()
         val_op = float(l.get("qtd") or 0.0) * float(l.get("preco") or 0.0)
         custos = float(l.get("custos") or 0.0)
-        if l.get("tipo", "C") == "C":
+        if str(l.get("tipo") or "C").upper() == "C":
             val_tot = val_op + custos
             if val_tot <= 0.0:
                 continue
-            lotes_por_tk.setdefault(tk, []).append({
+            lote_obj = {
                 "lanc_idx": orig_idx,
                 "ticker": tk,
                 "tipo_ativo": l.get("tipo_ativo", "Renda Fixa (CDB)"),
@@ -6672,9 +6674,24 @@ def consolidar_lotes_rf(lancamentos: list[dict], dt_limite: pd.Timestamp | None 
                 "data": dt_l,
                 "valor": val_tot,
                 "valor_atual_ref": float(l.get("valor_atual_ref") or 0.0),
-            })
+                "origem": str(l.get("origem") or "").strip(),
+                "pluggy_inv_id": pid,
+                "pluggy_item_id": str(l.get("pluggy_item_id") or "").strip().lower(),
+            }
+            lotes_por_tk.setdefault(tk, []).append(lote_obj)
+            if pid:
+                lotes_por_pid.setdefault(pid, []).append(lote_obj)
         else:
             rest = val_op
+            if pid and pid in lotes_por_pid:
+                for lt in lotes_por_pid[pid]:
+                    if rest <= 0.0:
+                        break
+                    if lt["valor"] <= 0.0:
+                        continue
+                    abate = min(lt["valor"], rest)
+                    lt["valor"] -= abate
+                    rest -= abate
             for lt in lotes_por_tk.get(tk, []):
                 if rest <= 0.0:
                     break
@@ -14854,6 +14871,7 @@ def modal_adicionar_lancamento(tickers_acoes: list[str]):
                         "taxa": float(taxa_rf),
                         "vencimento": dt_venc_rf.strftime("%Y-%m-%d") if dt_venc_rf else "",
                         "isento_ir": isento_ir_rf,
+                        "origem": "manual",
                     })
                     st.session_state["lancamentos"] = nova_lista
                     salvar_dados_usuario_nuvem()
@@ -15698,11 +15716,36 @@ def _converter_investimentos_pluggy(
     investimentos: list[dict],
     set_acoes: set[str],
     apelidos_por_item: dict[str, str] | None = None,
-) -> tuple[list[dict], list[dict]]:
-    hoje_iso = datetime.now(BRT).strftime("%Y-%m-%d")
+    incluir_encerrados_rf: bool = False,
+):
+    hoje_ts = pd.Timestamp.now(tz=BRT).tz_localize(None).normalize()
+    hoje_iso = hoje_ts.strftime("%Y-%m-%d")
     convertidos: list[dict] = []
     proventos_of: list[dict] = []
+    rf_encerrados: list[dict] = []
     proventos_vistos: set[tuple[str, str, float]] = set()
+
+    serie_cdi_p, cdi_aa_p = pd.Series(dtype=float), None
+    serie_ipca_p = pd.Series(dtype=float)
+    tem_rf_ativos = any(
+        (
+            str(inv.get("type") or "").upper() in ("FIXED_INCOME", "TREASURY")
+            or any(k in str(inv.get("subtype") or "").upper() for k in ("CDB", "LCI", "LCA", "RDB", "CRI", "CRA", "DEBENTURE", "TREASURY"))
+            or any(k in str(inv.get("name") or "").lower() for k in ("cdb", "lci", "lca", "rdb", "caixinha", "cofrinho", "tesouro"))
+        )
+        and str(inv.get("status") or "").upper() != "TOTAL_WITHDRAWAL"
+        for inv in investimentos
+    )
+    if tem_rf_ativos:
+        try:
+            serie_cdi_p, cdi_aa_p = buscar_historico_cdi_bcb()
+        except Exception:
+            serie_cdi_p, cdi_aa_p = pd.Series(dtype=float), None
+        if any("ipca" in f"{inv.get('name', '')} {inv.get('code', '')} {inv.get('subtype', '')}".lower() or str(inv.get("rateType") or "").upper() == "IPCA" for inv in investimentos):
+            try:
+                serie_ipca_p = buscar_historico_ipca_bcb()
+            except Exception:
+                serie_ipca_p = pd.Series(dtype=float)
 
     for inv in investimentos:
         status_s = str(inv.get("status") or "").upper()
@@ -15713,6 +15756,7 @@ def _converter_investimentos_pluggy(
         balance = float(inv.get("balance") if inv.get("balance") is not None else (inv.get("amount") or 0.0))
         amount_v = float(inv.get("amount") or 0.0)
         txs_raw = inv.get("_transactions") or inv.get("transactions") or []
+        inv_id_s = str(inv.get("id") or "").strip()
 
         eh_rf_pluggy = (
             type_s in ("FIXED_INCOME", "TREASURY")
@@ -15733,9 +15777,6 @@ def _converter_investimentos_pluggy(
                             if ch_p not in proventos_vistos:
                                 proventos_vistos.add(ch_p)
                                 proventos_of.append({"ticker": cand_tk_chk, "data": dt_tx, "valor": float(amt_tx)})
-
-        if status_s == "TOTAL_WITHDRAWAL" or (balance <= 0.0 and amount_v <= 0.0):
-            continue
 
         it_id_inv = str(inv.get("_item_id") or "").strip().lower()
         apelido_usr = str((apelidos_por_item or {}).get(it_id_inv) or "").strip()
@@ -15782,19 +15823,23 @@ def _converter_investimentos_pluggy(
             elif idx_code == "CDI" and 0.0 < taxa_val <= 3.0:
                 taxa_val *= 100.0
 
-            val_ap = float(inv.get("amountOriginal") or inv.get("amount") or balance)
-            if val_ap <= 0.0:
-                val_ap = balance
-            if val_ap <= 0.0:
-                continue
-
-            dts_buy_rf = [
-                _parse_data_import(tx.get("tradeDate") or tx.get("date"))
-                for tx in txs_raw
-                if str(tx.get("type") or "").upper() == "BUY"
-            ]
-            dts_buy_rf = [d for d in dts_buy_rf if d]
-            dt_em = _parse_data_import(inv.get("issueDate")) or (min(dts_buy_rf) if dts_buy_rf else None) or _parse_data_import(inv.get("date")) or hoje_iso
+            dts_buy_rf = sorted(
+                d for d in (
+                    _parse_data_import(tx.get("tradeDate") or tx.get("date"))
+                    for tx in txs_raw
+                    if str(tx.get("type") or "").upper() == "BUY"
+                )
+                if d
+            )
+            dts_sell_rf = sorted(
+                d for d in (
+                    _parse_data_import(tx.get("tradeDate") or tx.get("date"))
+                    for tx in txs_raw
+                    if str(tx.get("type") or "").upper() in ("SELL", "WITHDRAWAL", "REDEMPTION")
+                )
+                if d
+            )
+            dt_em = _parse_data_import(inv.get("issueDate")) or (dts_buy_rf[0] if dts_buy_rf else None) or _parse_data_import(inv.get("date")) or hoje_iso
             dt_vc = _parse_data_import(inv.get("dueDate")) or ""
             isento = bool(inv.get("taxExempt")) or any(k in txt_all for k in ("lci", "lca", "cri", "cra"))
             eh_tes = "TREASURY" in type_s or "tesouro" in txt_all
@@ -15808,10 +15853,63 @@ def _converter_investimentos_pluggy(
             prefix_sub = "LCI/LCA" if isento else ("Tesouro" if eh_tes else "CDB")
             rotulo_rf = name_raw if eh_tes else " ".join(p for p in (prefix_sub, inst_curta, taxa_lbl) if p)
 
+            if status_s == "TOTAL_WITHDRAWAL" or (balance <= 0.01 and amount_v <= 0.01):
+                if incluir_encerrados_rf:
+                    rf_encerrados.append({
+                        "pluggy_inv_id": inv_id_s,
+                        "pluggy_item_id": it_id_inv,
+                        "instituicao": inst_nome,
+                        "ticker": rotulo_rf,
+                        "tipo_ativo": tipo_at,
+                        "indexador": idx_code,
+                        "taxa": float(taxa_val),
+                        "data": dt_em,
+                        "vencimento": dt_vc,
+                        "isento_ir": isento,
+                        "data_resgate": (dts_sell_rf[-1] if dts_sell_rf else None) or _parse_data_import(inv.get("date")) or hoje_iso,
+                    })
+                continue
+
+            saldo_cur = balance if balance > 0.01 else amount_v
+            if saldo_cur <= 0.01:
+                continue
+
+            dt_em_ts = pd.to_datetime(dt_em, errors="coerce")
+            if pd.isna(dt_em_ts):
+                dt_em_ts = hoje_ts
+            sim_rf = _valorizar_lote_rf(
+                {
+                    "valor": 1000.0,
+                    "data": dt_em_ts,
+                    "indexador": idx_code,
+                    "taxa": float(taxa_val),
+                    "isento_ir": isento,
+                    "instituicao": inst_nome,
+                },
+                hoje_ts,
+                serie_cdi_p,
+                cdi_aa_p,
+                serie_ipca_p,
+            )
+            fator_teo = float(sim_rf["valor_bruto"]) / 1000.0 if sim_rf["valor_bruto"] > 0 else 1.0
+            principal_por_saldo = round(saldo_cur / fator_teo, 2) if fator_teo > 1.0 else round(saldo_cur, 2)
+            amt_orig = float(inv.get("amountOriginal") or 0.0)
+            tem_sell_rf = bool(dts_sell_rf)
+
+            if amt_orig > 0.0 and (not tem_sell_rf) and abs((amt_orig * fator_teo) - saldo_cur) <= max(2.0, saldo_cur * 0.015):
+                val_ap = amt_orig
+            elif amt_orig > 0.0 and (tem_sell_rf or saldo_cur < amt_orig * 0.995 or abs((amt_orig * fator_teo) - saldo_cur) > max(2.0, saldo_cur * 0.02)):
+                val_ap = principal_por_saldo
+            else:
+                val_ap = amt_orig if amt_orig > 0.0 else principal_por_saldo
+
+            if val_ap <= 0.0:
+                val_ap = saldo_cur
+
             convertidos.append({
                 "ticker": rotulo_rf,
                 "tipo_ativo": tipo_at,
-                "qtd": val_ap,
+                "qtd": float(val_ap),
                 "preco": 1.0,
                 "custos": 0.0,
                 "data": dt_em,
@@ -15821,9 +15919,16 @@ def _converter_investimentos_pluggy(
                 "taxa": float(taxa_val),
                 "vencimento": dt_vc,
                 "isento_ir": isento,
-                "valor_atual_ref": balance,
+                "valor_atual_ref": float(saldo_cur),
+                "origem": "pluggy",
+                "pluggy_inv_id": inv_id_s,
+                "pluggy_item_id": it_id_inv,
+                "_dt_ult_sell": dts_sell_rf[-1] if dts_sell_rf else "",
+                "_dt_ult_buy": dts_buy_rf[-1] if dts_buy_rf else "",
             })
         else:
+            if status_s == "TOTAL_WITHDRAWAL" or (balance <= 0.0 and amount_v <= 0.0):
+                continue
             cand_tk = _extrair_ticker_b3(code_raw) or _extrair_ticker_b3(name_raw)
             if not cand_tk:
                 continue
@@ -15918,6 +16023,262 @@ def _converter_investimentos_pluggy(
                     "tipo": "C",
                 })
     return convertidos, proventos_of
+    if incluir_encerrados_rf:
+        return convertidos, proventos_of, rf_encerrados
+    return convertidos, proventos_of
+
+
+def _conciliar_rf_pluggy(
+    cart_atual: list[dict],
+    itens_rf_ativos: list[dict],
+    rf_encerrados: list[dict],
+    item_ids_sincronizados: list[str],
+    bancos_sincronizados_nomes: set[str],
+    baixar_ausentes: bool = True,
+) -> tuple[list[dict], list[dict]]:
+    """Concilia Renda Fixa da carteira com a posição atual da Pluggy (novos CDBs, resgates parciais e resgates totais)."""
+    hoje_iso = datetime.now(BRT).strftime("%Y-%m-%d")
+    resultado = [dict(x) for x in cart_atual]
+    lotes_ativos = consolidar_lotes_rf(resultado)
+
+    def _inst_compat(a: str, b: str) -> bool:
+        na = _norm_txt(a).replace(" ", "")
+        nb = _norm_txt(b).replace(" ", "")
+        if not na or not nb or na == "meupluggy" or nb == "meupluggy":
+            return True
+        return na == nb or (na in nb) or (nb in na)
+
+    def _limpar_temp(item: dict) -> dict:
+        return {k: v for k, v in item.items() if not str(k).startswith("_")}
+
+    def _grupos_lotes_ativos():
+        por_pid: dict[str, list[dict]] = {}
+        sem_pid: list[dict] = []
+        for lt in lotes_ativos:
+            pid = str(lt.get("pluggy_inv_id") or "").strip()
+            if pid:
+                por_pid.setdefault(pid, []).append(lt)
+            else:
+                sem_pid.append(lt)
+        return por_pid, sem_pid
+
+    def _casar_lotes_rf(ref: dict, usados_lanc_idx: set[int]) -> list[dict]:
+        por_pid, sem_pid = _grupos_lotes_ativos()
+        pid_ref = str(ref.get("pluggy_inv_id") or "").strip()
+        if pid_ref and pid_ref in por_pid:
+            cands = [lt for lt in por_pid[pid_ref] if lt["lanc_idx"] not in usados_lanc_idx]
+            if cands:
+                return cands
+        dt_r = str(ref.get("data") or "")
+        vc_r = str(ref.get("vencimento") or "")
+        idx_r = str(ref.get("indexador") or "CDI").strip()
+        tx_r = float(ref.get("taxa") or 0.0)
+        inst_r = str(ref.get("instituicao") or "")
+        tipo_r = str(ref.get("tipo_ativo") or "")
+        cands_leg = []
+        for lt in sem_pid:
+            if lt["lanc_idx"] in usados_lanc_idx:
+                continue
+            if str(lt.get("origem") or "") == "manual":
+                continue
+            if str(lt.get("tipo_ativo") or "") != tipo_r:
+                continue
+            if lt["data"].strftime("%Y-%m-%d") != dt_r:
+                continue
+            if str(lt.get("vencimento") or "") != vc_r:
+                continue
+            if str(lt.get("indexador") or "CDI").strip() != idx_r:
+                continue
+            if abs(float(lt.get("taxa") or 0.0) - tx_r) > 0.15:
+                continue
+            if not _inst_compat(str(lt.get("instituicao") or ""), inst_r):
+                continue
+            cands_leg.append(lt)
+        if len(cands_leg) == 1:
+            return cands_leg
+        if len(cands_leg) > 1 and ref.get("qtd"):
+            exato_q = [lt for lt in cands_leg if abs(float(lt["valor"]) - float(ref["qtd"])) <= 1.0]
+            if exato_q:
+                return [exato_q[0]]
+            return [cands_leg[0]]
+        return []
+
+    usados_lanc_idx: set[int] = set()
+    resumo_ops: list[dict] = []
+
+    for it_nv in itens_rf_ativos:
+        pid_nv = str(it_nv.get("pluggy_inv_id") or "").strip()
+        it_id_nv = str(it_nv.get("pluggy_item_id") or "").strip().lower()
+        dt_sell_nv = str(it_nv.get("_dt_ult_sell") or "")
+        dt_buy_nv = str(it_nv.get("_dt_ult_buy") or "")
+        cands = _casar_lotes_rf(it_nv, usados_lanc_idx)
+
+        if cands:
+            for lt in cands:
+                usados_lanc_idx.add(lt["lanc_idx"])
+                orig_l = resultado[lt["lanc_idx"]]
+                if pid_nv and not orig_l.get("pluggy_inv_id"):
+                    orig_l["pluggy_inv_id"] = pid_nv
+                if it_id_nv and not orig_l.get("pluggy_item_id"):
+                    orig_l["pluggy_item_id"] = it_id_nv
+                if not orig_l.get("origem"):
+                    orig_l["origem"] = "pluggy"
+                orig_l["valor_atual_ref"] = float(it_nv.get("valor_atual_ref") or 0.0)
+                if it_nv.get("instituicao") and (not orig_l.get("instituicao") or _norm_txt(orig_l["instituicao"]).replace(" ", "") == "meupluggy"):
+                    orig_l["instituicao"] = it_nv["instituicao"]
+
+            principal_cart = sum(float(lt["valor"]) for lt in cands)
+            val_ap_novo = float(it_nv["qtd"])
+            diff = round(val_ap_novo - principal_cart, 2)
+            lt_ref = cands[0]
+
+            if diff < -0.50:
+                resgate_val = round(abs(diff), 2)
+                resultado.append({
+                    "ticker": lt_ref["ticker"],
+                    "tipo_ativo": lt_ref["tipo_ativo"],
+                    "qtd": resgate_val,
+                    "preco": 1.0,
+                    "custos": 0.0,
+                    "data": dt_sell_nv or hoje_iso,
+                    "tipo": "V",
+                    "instituicao": it_nv.get("instituicao") or lt_ref["instituicao"],
+                    "indexador": lt_ref["indexador"],
+                    "taxa": lt_ref["taxa"],
+                    "vencimento": lt_ref["vencimento"],
+                    "isento_ir": lt_ref["isento_ir"],
+                    "origem": "pluggy",
+                    "pluggy_inv_id": pid_nv,
+                    "pluggy_item_id": it_id_nv,
+                })
+                resumo_ops.append({
+                    "acao": "Resgate parcial",
+                    "ticker": lt_ref["ticker"],
+                    "valor_op": resgate_val,
+                    "saldo_rest": float(it_nv.get("valor_atual_ref") or 0.0),
+                })
+            elif diff > 0.50:
+                aporte_val = round(diff, 2)
+                resultado.append({
+                    "ticker": lt_ref["ticker"],
+                    "tipo_ativo": lt_ref["tipo_ativo"],
+                    "qtd": aporte_val,
+                    "preco": 1.0,
+                    "custos": 0.0,
+                    "data": dt_buy_nv or hoje_iso,
+                    "tipo": "C",
+                    "instituicao": it_nv.get("instituicao") or lt_ref["instituicao"],
+                    "indexador": lt_ref["indexador"],
+                    "taxa": lt_ref["taxa"],
+                    "vencimento": lt_ref["vencimento"],
+                    "isento_ir": lt_ref["isento_ir"],
+                    "origem": "pluggy",
+                    "pluggy_inv_id": pid_nv,
+                    "pluggy_item_id": it_id_nv,
+                    "valor_atual_ref": float(it_nv.get("valor_atual_ref") or 0.0),
+                })
+                resumo_ops.append({
+                    "acao": "Novo aporte",
+                    "ticker": lt_ref["ticker"],
+                    "valor_op": aporte_val,
+                    "saldo_rest": float(it_nv.get("valor_atual_ref") or 0.0),
+                })
+        else:
+            item_limpo = _limpar_temp(it_nv)
+            resultado.append(item_limpo)
+            resumo_ops.append({
+                "acao": "Nova aplicação",
+                "ticker": item_limpo["ticker"],
+                "valor_op": float(item_limpo["qtd"]),
+                "saldo_rest": float(item_limpo.get("valor_atual_ref") or 0.0),
+            })
+
+    # Resgates totais retornados explicitamente como TOTAL_WITHDRAWAL
+    for enc in rf_encerrados:
+        cands_enc = _casar_lotes_rf(enc, usados_lanc_idx)
+        if not cands_enc:
+            continue
+        for lt in cands_enc:
+            usados_lanc_idx.add(lt["lanc_idx"])
+        principal_enc = round(sum(float(lt["valor"]) for lt in cands_enc), 2)
+        if principal_enc <= 0.01:
+            continue
+        lt_ref = cands_enc[0]
+        resultado.append({
+            "ticker": lt_ref["ticker"],
+            "tipo_ativo": lt_ref["tipo_ativo"],
+            "qtd": principal_enc,
+            "preco": 1.0,
+            "custos": 0.0,
+            "data": str(enc.get("data_resgate") or hoje_iso),
+            "tipo": "V",
+            "instituicao": enc.get("instituicao") or lt_ref["instituicao"],
+            "indexador": lt_ref["indexador"],
+            "taxa": lt_ref["taxa"],
+            "vencimento": lt_ref["vencimento"],
+            "isento_ir": lt_ref["isento_ir"],
+            "origem": "pluggy",
+            "pluggy_inv_id": str(enc.get("pluggy_inv_id") or lt_ref.get("pluggy_inv_id") or ""),
+            "pluggy_item_id": str(enc.get("pluggy_item_id") or lt_ref.get("pluggy_item_id") or ""),
+        })
+        resumo_ops.append({
+            "acao": "Resgate total",
+            "ticker": lt_ref["ticker"],
+            "valor_op": principal_enc,
+            "saldo_rest": 0.0,
+        })
+
+    # Resgates totais quando o banco remove o título encerrado da lista de investimentos ativos
+    if baixar_ausentes and item_ids_sincronizados:
+        ids_sync_set = {str(i).strip().lower() for i in item_ids_sincronizados if i}
+        bancos_sync_norm = {_norm_txt(b).replace(" ", "") for b in bancos_sincronizados_nomes if b and _norm_txt(b).replace(" ", "") != "meupluggy"}
+        for lt in lotes_ativos:
+            if lt["lanc_idx"] in usados_lanc_idx:
+                continue
+            orig_lt = str(lt.get("origem") or "")
+            if orig_lt in ("excel", "manual"):
+                continue
+            it_id_lt = str(lt.get("pluggy_item_id") or "").strip().lower()
+            inst_lt_norm = _norm_txt(str(lt.get("instituicao") or "")).replace(" ", "")
+            pertence_ao_banco = bool(
+                (it_id_lt and it_id_lt in ids_sync_set)
+                or (
+                    (orig_lt == "pluggy" or not orig_lt)
+                    and inst_lt_norm
+                    and any(b_s == inst_lt_norm or b_s in inst_lt_norm or inst_lt_norm in b_s for b_s in bancos_sync_norm)
+                )
+            )
+            if not pertence_ao_banco:
+                continue
+            principal_aus = round(float(lt["valor"]), 2)
+            if principal_aus <= 0.01:
+                continue
+            usados_lanc_idx.add(lt["lanc_idx"])
+            resultado.append({
+                "ticker": lt["ticker"],
+                "tipo_ativo": lt["tipo_ativo"],
+                "qtd": principal_aus,
+                "preco": 1.0,
+                "custos": 0.0,
+                "data": hoje_iso,
+                "tipo": "V",
+                "instituicao": lt["instituicao"],
+                "indexador": lt["indexador"],
+                "taxa": lt["taxa"],
+                "vencimento": lt["vencimento"],
+                "isento_ir": lt["isento_ir"],
+                "origem": "pluggy",
+                "pluggy_inv_id": str(lt.get("pluggy_inv_id") or ""),
+                "pluggy_item_id": it_id_lt,
+            })
+            resumo_ops.append({
+                "acao": "Resgate total",
+                "ticker": lt["ticker"],
+                "valor_op": principal_aus,
+                "saldo_rest": 0.0,
+            })
+
+    return resultado, resumo_ops
 
 
 @st.dialog("🔄 Sincronizar via Open Finance (Pluggy)", width="large")

@@ -16333,7 +16333,6 @@ def _conciliar_rf_pluggy(
 
     # Resgates totais quando o banco remove o título encerrado da lista de investimentos ativos
     if baixar_ausentes and item_ids_sincronizados:
->>>>>>>
         ids_sync_set = {str(i).strip().lower() for i in item_ids_sincronizados if i}
         bancos_sync_norm = {_norm_txt(b).replace(" ", "") for b in bancos_sincronizados_nomes if b and _norm_txt(b).replace(" ", "") != "meupluggy"}
         for lt in lotes_ativos:

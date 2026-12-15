@@ -1,6 +1,7 @@
 """Camada de busca de dados, sessões HTTP, caches e scrapers B3 (Fundamentus, CVM, Yahoo, BCB)."""
 
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 import csv
 from datetime import datetime, timedelta, timezone
 import gc
@@ -31,6 +32,8 @@ HEADERS = {
 }
 
 TTL_FALHA_YAHOO = 300
+TTL_GF_COTACAO = 60
+TTL_FALHA_GF = 30
 TTL_NOTICIAS = 3 * 3600
 TTL_RANKEAR_PERSIST = 86400
 
@@ -115,11 +118,12 @@ class _BoundedTTLCache:
 
 
 @st.cache_resource(show_spinner=False)
-def _criar_estado_persistente(_v: int = 10) -> dict:
+def _criar_estado_persistente(_v: int = 11) -> dict:
     """Criado uma única vez por processo para sobreviver entre reruns e threads."""
     miss = object()
     limites = {
         "yf": (600, TTL_RANKEAR_PERSIST), "yf_leve": (600, 300), "i10": (600, TTL_RANKEAR_PERSIST), "news": (800, TTL_RANKEAR_PERSIST),
+        "gf": (800, TTL_GF_COTACAO),
         "fund_det": (60, 3600), "divs_cart": (40, 1800), "divs_at": (50, 1800),
         "cambio": (6, 86400), "setores_id": (50, 86400), "i10_chart": (25, 300),
         "ohlcv": (15, 180), "hist_fund": (12, 900), "selic": (8, 43200),
@@ -165,6 +169,7 @@ _CACHE_YF = _ESTADO["caches"]["yf"]
 _CACHE_YF_LEVE = _ESTADO["caches"]["yf_leve"]
 _CACHE_I10 = _ESTADO["caches"]["i10"]
 _CACHE_NEWS = _ESTADO["caches"]["news"]
+_CACHE_GF = _ESTADO["caches"]["gf"]
 _CACHE_FUND_DET = _ESTADO["caches"]["fund_det"]
 _CACHE_DIVS_CART = _ESTADO["caches"]["divs_cart"]
 _CACHE_DIVS_AT = _ESTADO["caches"]["divs_at"]
@@ -181,6 +186,7 @@ _TODAS_CACHES_MEMORIA = (
     _CACHE_YF_LEVE,
     _CACHE_I10,
     _CACHE_NEWS,
+    _CACHE_GF,
     _CACHE_FUND_DET,
     _CACHE_DIVS_CART,
     _CACHE_DIVS_AT,
@@ -1038,3 +1044,163 @@ def buscar_selic_meta_efetiva_bcb() -> dict:
         except Exception:
             continue
     return out
+
+
+def _parse_gf_num_ativo(s_val: str, min_val: float = 0.01) -> float | None:
+    s_c = (s_val or "").strip().replace("\u2212", "-").replace("\u2013", "-")
+    s_c = re.sub(r"[^\d.,-]", "", s_c)
+    if not s_c or s_c in ("-", ".", ","):
+        return None
+    if "," in s_c and "." in s_c:
+        if s_c.rfind(",") > s_c.rfind("."):
+            s_c = s_c.replace(".", "").replace(",", ".")
+        else:
+            s_c = s_c.replace(",", "")
+    elif "," in s_c:
+        s_c = s_c.replace(",", ".")
+    try:
+        v = float(s_c)
+        return v if abs(v) >= min_val else None
+    except ValueError:
+        return None
+
+
+def _fetch_google_finance_ativo(ticker: str) -> tuple[str, dict]:
+    """Lê cotação oficial (tempo real / fechamento B3) diretamente do Google Finance."""
+    tk_up = str(ticker or "").strip().upper().replace(".SA", "")
+    if not tk_up:
+        return ticker, {}
+    eh_cripto = "-" in tk_up
+    if eh_cripto:
+        url_gf = f"https://www.google.com/finance/quote/{tk_up}?hl=pt"
+        sym_af, exch_af = tk_up.split("-", 1)
+        cands_source = {tk_up, sym_af}
+    else:
+        url_gf = f"https://www.google.com/finance/quote/{tk_up}:BVMF?hl=pt"
+        sym_af, exch_af = tk_up, "BVMF"
+        cands_source = {tk_up, f"{tk_up}:BVMF"}
+
+    hdrs_gf = {
+        **HEADERS,
+        "Accept-Language": "pt-BR,pt;q=0.9,en-US;q=0.8",
+    }
+    soup = None
+    try:
+        with _get_http_session().get(url_gf, headers=hdrs_gf, timeout=(3, 5)) as resp:
+            if resp.status_code != 200:
+                return ticker, {}
+            html_gf = resp.text
+
+        last_price = None
+        prev_close = None
+        var_dia_gf = None
+
+        m_af = re.search(
+            rf'\["{re.escape(sym_af)}"\s*,\s*"{re.escape(exch_af)}"\].{{0,260}}?\[(\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)',
+            html_gf,
+        )
+        if m_af:
+            try:
+                lp_af = float(m_af.group(1))
+                chg_af = float(m_af.group(2))
+                pct_af = float(m_af.group(3))
+                if lp_af > 0.01 and abs(chg_af) < lp_af * 0.50 and abs(pct_af) < 60.0:
+                    pc_af = lp_af - chg_af
+                    if pc_af > 0.01:
+                        pct_calc = ((lp_af / pc_af) - 1.0) * 100.0
+                        if abs(pct_calc - pct_af) <= 1.5:
+                            last_price = lp_af
+                            prev_close = pc_af
+                            var_dia_gf = pct_af
+            except (TypeError, ValueError, ZeroDivisionError):
+                pass
+
+        if last_price is None or prev_close is None:
+            soup = BeautifulSoup(html_gf, "lxml")
+            el_px = None
+            for cand_el in soup.find_all(attrs={"data-last-price": True}):
+                src_attr = str(cand_el.get("data-source") or "").strip().upper()
+                ex_attr = str(cand_el.get("data-exchange") or "").strip().upper()
+                if src_attr in cands_source and (eh_cripto or not ex_attr or ex_attr == "BVMF"):
+                    el_px = cand_el
+                    break
+            if el_px is None:
+                main_el = soup.find("main")
+                if main_el is not None:
+                    el_px = main_el.find(attrs={"data-last-price": True})
+            if el_px is not None:
+                if last_price is None:
+                    try:
+                        lp_dom = float(el_px["data-last-price"])
+                        if lp_dom > 0.01:
+                            last_price = lp_dom
+                    except (TypeError, ValueError):
+                        pass
+                if prev_close is None and el_px.get("data-previous-close"):
+                    try:
+                        pc_dom = float(el_px["data-previous-close"])
+                        if pc_dom > 0.01:
+                            prev_close = pc_dom
+                    except (TypeError, ValueError):
+                        pass
+
+            if last_price is None:
+                el_main_px = soup.select_one("main div.YMlKec.fxKbKc")
+                if el_main_px is not None:
+                    lp_txt = _parse_gf_num_ativo(el_main_px.get_text(" ", strip=True), min_val=0.01)
+                    if lp_txt:
+                        last_price = lp_txt
+
+            if last_price is not None and prev_close is None:
+                for row_gf in soup.select("main div.gyFHrc"):
+                    lbl_el = row_gf.select_one("div.mfs7Fc")
+                    val_el = row_gf.select_one("div.P6K39c")
+                    if not lbl_el or not val_el:
+                        continue
+                    tn = _norm_txt(lbl_el.get_text(" ", strip=True))
+                    if any(k in tn for k in ("fechamento anterior", "fech. ant", "previous close", "prev close")):
+                        pc_v = _parse_gf_num_ativo(val_el.get_text(" ", strip=True), min_val=0.01)
+                        if pc_v:
+                            prev_close = pc_v
+                            break
+
+            if last_price is not None and prev_close and prev_close > 0.01 and var_dia_gf is None:
+                var_dia_gf = ((last_price / prev_close) - 1.0) * 100.0
+
+        if last_price is not None and last_price > 0.01:
+            return ticker, {
+                "cotacao_gf": float(last_price),
+                "prev_close_gf": float(prev_close) if (prev_close and prev_close > 0.01) else None,
+                "var_dia_gf": float(var_dia_gf) if var_dia_gf is not None else None,
+                "_cot_ts": time.time(),
+            }
+    except Exception:
+        pass
+    finally:
+        if soup is not None:
+            soup.decompose()
+    return ticker, {}
+
+
+def buscar_google_finance_lote(tickers_tuple: tuple[str, ...]) -> dict[str, dict]:
+    if not tickers_tuple:
+        return {}
+    resultados: dict[str, dict] = {}
+    faltantes: list[str] = []
+    vistos: set[str] = set()
+    for tk in tickers_tuple:
+        if not tk or tk in vistos:
+            continue
+        vistos.add(tk)
+        cached = _CACHE_GF.get(tk)
+        if cached is not _CACHE_MISS:
+            resultados[tk] = cached
+        else:
+            faltantes.append(tk)
+
+    if faltantes:
+        with ThreadPoolExecutor(max_workers=min(10, len(faltantes))) as ex:
+            for tk_r, dados_r in ex.map(_fetch_google_finance_ativo, faltantes):
+                _CACHE_GF.set(tk_r, dados_r, ttl=None if dados_r else TTL_FALHA_GF)
+                resultados[tk_r] = dados_r
+    return resultados

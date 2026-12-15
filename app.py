@@ -139,6 +139,7 @@ from modules.data_fetcher import (
     _CACHE_YF_LEVE,
     _CACHE_I10,
     _CACHE_NEWS,
+    _CACHE_GF,
     _CACHE_FUND_DET,
     _CACHE_DIVS_CART,
     _CACHE_DIVS_AT,
@@ -152,6 +153,7 @@ from modules.data_fetcher import (
     _TODAS_CACHES_MEMORIA,
     _get_http_session,
     _limpar_caches_memoria,
+    buscar_google_finance_lote,
     carregar_rankear_persistido,
     salvar_rankear_persistido,
     atualizar_caches_rankear_disco,
@@ -612,12 +614,23 @@ class _BackgroundLoader:
 
                 _executar_lote_cancelavel_bg(self.falt_nw, _w_nw, 14, _on_nw, self.cancel_ev)
 
+            def _run_gf_bg():
+                if self.cancel_ev.is_set():
+                    return
+                tks_gf_bg = tuple(
+                    t for t in dict.fromkeys(self.tks_leve + self.tks_yf)
+                    if _CACHE_GF.get(t) is _CACHE_MISS
+                )
+                if tks_gf_bg:
+                    buscar_google_finance_lote(tks_gf_bg)
+
             etapas_fns = [
                 fn for cond, fn in (
                     (self.falt_leve, _run_leve),
                     (self.falt_yf, _run_yf),
                     (self.falt_i10, _run_i10),
                     (self.falt_nw, _run_nw),
+                    (bool(self.tks_leve or self.tks_yf), _run_gf_bg),
                 )
                 if cond
             ]
@@ -10143,17 +10156,21 @@ def render_grafico_e_tabela_ativo(
         else:
             sub_per_desc, span_kpi_lbl = mapa_sub_per.get(periodo, (f"Período {periodo}", "no período"))
 
+        gf_cache_rx = _CACHE_GF.get(ticker)
+        if gf_cache_rx is _CACHE_MISS:
+            gf_cache_rx = buscar_google_finance_lote((ticker,)).get(ticker, {})
+        cot_gf_rx = (gf_cache_rx if gf_cache_rx is not _CACHE_MISS and isinstance(gf_cache_rx, dict) else {}).get("cotacao_gf") or ((base_ativo or {}).get("cotacao_gf"))
         i10_cache_rx = _CACHE_I10.get(ticker)
         if i10_cache_rx is _CACHE_MISS and (st.session_state[k_candles] or periodo == "1 D"):
             i10_cache_rx = buscar_investidor10_lote((ticker,)).get(ticker, {})
         cot_i10_rx = (i10_cache_rx if i10_cache_rx is not _CACHE_MISS and isinstance(i10_cache_rx, dict) else {}).get("cotacao_i10") or ((base_ativo or {}).get("cotacao_i10"))
         cot_base_rx = float(base_ativo.get("cotacao") or 0.0) if base_ativo else None
-        agora_rx_b = datetime.now(BRT)
-        fora_preg_rx = (agora_rx_b.weekday() >= 5) or (agora_rx_b.hour < 10) or (agora_rx_b.hour >= 18)
-        if fora_preg_rx and cot_base_rx and cot_base_rx > 0:
-            cot_ref_live = cot_base_rx
+        if cot_gf_rx and float(cot_gf_rx) > 0:
+            cot_ref_live = float(cot_gf_rx)
+        elif cot_i10_rx and float(cot_i10_rx) > 0:
+            cot_ref_live = float(cot_i10_rx)
         else:
-            cot_ref_live = float(cot_i10_rx) if (cot_i10_rx and float(cot_i10_rx) > 0) else cot_base_rx
+            cot_ref_live = cot_base_rx
         chart_box = st.container(border=True)
         with chart_box:
             st.markdown("<span class='cot-chart-box-host' style='display:none;'></span>", unsafe_allow_html=True)
@@ -10357,7 +10374,10 @@ def render_grafico_e_tabela_ativo(
                 elif i10_eh_diaria_7d and not serie_i10_c.empty:
                     p_ref_var = float(serie_i10_c.iloc[0])
             var_pct = ((p_fim - p_ref_var) / p_ref_var) * 100.0 if p_ref_var > 0 else 0.0
-            if var_1d_i10_ok is not None:
+            var_gf_rx = (gf_cache_rx if gf_cache_rx is not _CACHE_MISS and isinstance(gf_cache_rx, dict) else {}).get("var_dia_gf")
+            if (not usar_custom_range) and periodo == "1 D" and moeda_graf == "Real" and var_gf_rx is not None and cot_gf_rx and abs(p_fim - float(cot_gf_rx)) <= max(0.02, p_fim * 0.005):
+                var_pct = float(var_gf_rx)
+            elif var_1d_i10_ok is not None:
                 var_pct = var_1d_i10_ok
             elif (not usou_i10_graf) and (not usar_custom_range) and periodo == "1 D" and moeda_graf == "Real":
                 cot_base_ref2 = (base_ativo or {}).get("cotacao")
@@ -17324,9 +17344,20 @@ def _reconciliar_roe(roe_i10, roe_fund, roe_yf, lpa, vpa):
 
 dados_yf = _ler_cache_lote(_CACHE_YF, tks_cache_ler)
 dados_i10 = _ler_cache_lote(_CACHE_I10, tks_cache_ler)
+dados_gf = _ler_cache_lote(_CACHE_GF, tks_cache_ler)
 dados_news = _ler_sentimento_noticias_cache_lote(tuple(tks_cache_ler))
 
 _tks_rx_dir = tuple(tk_r for tk_r in dict.fromkeys((raiox_tk_ativo, ativo_url)) if tk_r)
+_tks_gf_prio = list(dict.fromkeys(
+    list(_tks_rx_dir)
+    + list(st.session_state.get("comp_selecionados", []))
+    + [t_pk for t_pk, p_pk in posicoes_carteira.items() if not _eh_renda_fixa(p_pk.get("tipo_ativo", "")) and "-" not in t_pk]
+    + [a_p["ticker"] for _, a_p in preliminares[:35]]
+))
+_falt_gf_prio = tuple(t for t in _tks_gf_prio if t not in dados_gf)
+if _falt_gf_prio:
+    dados_gf.update(buscar_google_finance_lote(_falt_gf_prio))
+
 for tk_rx_dir in _tks_rx_dir:
     if tk_rx_dir not in dados_yf:
         dados_yf.update(buscar_yahoo_lote((tk_rx_dir,)))
@@ -17398,6 +17429,7 @@ def montar_item_completo(a: dict) -> dict:
         "dados_yf_leve": dados_yf_leve,
         "dados_news": dados_news,
         "dados_i10": dados_i10,
+        "dados_gf": dados_gf,
         "nomes_cvm_mapa": nomes_cvm_mapa,
         "mapa_nomes_fund_extra": mapa_nomes_fund_extra,
         "mapa_setores_ativos": mapa_setores_ativos,
@@ -17423,8 +17455,9 @@ def _montar_item_completo_legado(a: dict) -> dict:
     yf_info = dados_yf.get(t) or dados_yf_leve.get(t, {})
     news_info = dados_news.get(t, {})
     i10_info = dados_i10.get(t, {})
+    gf_info = dados_gf.get(t, {})
     cot, _consenso_br_cot = _escolher_cotacao(
-        yf_info.get("cotacao_yf"), i10_info.get("cotacao_i10"), a.get("cotacao")
+        yf_info.get("cotacao_yf"), i10_info.get("cotacao_i10"), a.get("cotacao"), gf_p=gf_info.get("cotacao_gf")
     )
     cot = cot or 0.0
     nome_yf = yf_info.get("nome")
@@ -18266,7 +18299,7 @@ def _executar_rankear(atualizar_noticias: bool, exibir_tks: list[str] | None = N
         prev_job_rk = st.session_state.pop("_bg_job", None)
         if prev_job_rk is not None:
             prev_job_rk.stop()
-        for c_mem in (_CACHE_YF, _CACHE_I10):
+        for c_mem in (_CACHE_YF, _CACHE_I10, _CACHE_GF):
             c_mem.delete_keys(exibir_tks)
         try:
             _carregar_todos_ativos_b3_cached.clear()
@@ -22533,13 +22566,16 @@ with tab2:
         faltantes_i10 = tuple(t for t in selecionados if t not in dados_i10)
         if faltantes_i10:
             dados_i10.update(buscar_investidor10_lote(faltantes_i10))
+        faltantes_gf = tuple(t for t in selecionados if t not in dados_gf)
+        if faltantes_gf:
+            dados_gf.update(buscar_google_finance_lote(faltantes_gf))
 
         if globals().get("ibov_ret_30d_global") is None and (dados_yf or extra_yf):
             globals()["ibov_ret_30d_global"] = buscar_ret_ibov_30d()
 
         itens_comp = []
         for t in selecionados:
-            if t in mapa_res and t not in extra_yf and t not in faltantes_nw and t not in faltantes_i10:
+            if t in mapa_res and t not in extra_yf and t not in faltantes_nw and t not in faltantes_i10 and t not in faltantes_gf:
                 itens_comp.append(mapa_res[t])
             elif t in mapa_todos:
                 dados_yf[t] = dados_yf.get(t) or extra_yf.get(t, {})
@@ -25318,6 +25354,9 @@ with tab3:
                 faltantes_ci = tuple(t for t in tickers_cart_b3 if t not in dados_i10 and t not in _bg_i10_c)
                 if faltantes_ci:
                     dados_i10.update(buscar_investidor10_lote(faltantes_ci))
+                faltantes_cgf = tuple(t for t in tickers_cart if t not in dados_gf)
+                if faltantes_cgf:
+                    dados_gf.update(buscar_google_finance_lote(faltantes_cgf))
                 _refrescar_cotacoes_cache_lote(tickers_cart_b3, dados_yf, dados_i10)
                 hist_cart = buscar_divs_e_precos_carteira(tickers_cart)
                 mapa_setores_full = carregar_mapa_todos_setores()
@@ -25400,9 +25439,13 @@ with tab3:
                 if "cripto" in classe_pos.lower() or t.endswith("-BRL"):
                     classe_pos = "Criptomoedas"
                 if classe_pos in ("FIIs", "ETFs", "BDRs", "Criptomoedas"):
-                    # Sem Fundamentus/ranking: preço (Yahoo), proventos e retorno
+                    # Sem Fundamentus/ranking: prioriza Google Finance (BVMF/Cripto) e usa Yahoo como fallback
                     px_s_e = hist_cart.get(t, {}).get("px", pd.Series(dtype=float))
-                    cot_e = (dados_yf.get(t) or {}).get("cotacao_yf") or (float(px_s_e.iloc[-1]) if not px_s_e.empty else pos["pm"])
+                    cot_e = (
+                        (dados_gf.get(t) or {}).get("cotacao_gf")
+                        or (dados_yf.get(t) or {}).get("cotacao_yf")
+                        or (float(px_s_e.iloc[-1]) if not px_s_e.empty else pos["pm"])
+                    )
                     cot_e = float(cot_e or 0.0)
                     qtd_e, pm_e, inv_e = pos["qtd"], pos["pm"], pos["custo"]
                     saldo_e = qtd_e * cot_e
@@ -25428,7 +25471,11 @@ with tab3:
                 base = mapa_todos.get(t)
                 if not base:
                     yf_b = dados_yf.get(t, {})
-                    cot_fb = yf_b.get("cotacao_yf")
+                    cot_fb = (
+                        (dados_gf.get(t) or {}).get("cotacao_gf")
+                        or (dados_i10.get(t) or {}).get("cotacao_i10")
+                        or yf_b.get("cotacao_yf")
+                    )
                     if not cot_fb:
                         px_s = hist_cart.get(t, {}).get("px", pd.Series(dtype=float))
                         cot_fb = float(px_s.iloc[-1]) if not px_s.empty else pos["pm"]
@@ -28315,7 +28362,8 @@ with tab3:
                         falt_my = tuple(t for t in tks_b3_m if t not in dados_yf)
                         falt_mi = tuple(t for t in tks_b3_m if t not in dados_i10)
                         falt_mn = tuple(t for t in tks_b3_m if _CACHE_NEWS.get(t) is _CACHE_MISS)
-                        if falt_my or falt_mi or falt_mn:
+                        falt_mgf = tuple(t for t in tks_b3_m if t not in dados_gf)
+                        if falt_my or falt_mi or falt_mn or falt_mgf:
                             with st.spinner("Analisando fundamentos, indicadores técnicos e notícias das ações selecionadas..."):
                                 if globals().get("ibov_ret_30d_global") is None:
                                     globals()["ibov_ret_30d_global"] = buscar_ret_ibov_30d()
@@ -28325,6 +28373,8 @@ with tab3:
                                     dados_i10.update(buscar_investidor10_lote(falt_mi))
                                 if falt_mn:
                                     dados_news.update(buscar_sentimento_noticias_lote(falt_mn))
+                                if falt_mgf:
+                                    dados_gf.update(buscar_google_finance_lote(falt_mgf))
                         for tm in tks_manual_ap:
                             if tm in mapa_todos:
                                 it_m_ap = montar_item_completo(mapa_todos[tm])

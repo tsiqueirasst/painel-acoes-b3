@@ -17895,59 +17895,64 @@ def modal_atualizar_tudo_carteira(
     dados_i10_d: dict | None = None,
     dados_gf_d: dict | None = None,
 ):
+    def _mostrar_resultado_upd(alvo_ph, d_res: dict):
+        with alvo_ph.container():
+            st.markdown(
+                _render_card_upd_tudo(
+                    pct=100.0 if not d_res.get("erro") else float(d_res.get("pct") or 0.0),
+                    elapsed=float(d_res.get("elapsed") or 0.0),
+                    etapa=str(d_res.get("etapa") or "Atualização finalizada"),
+                    detalhe=str(d_res.get("detalhe") or ""),
+                    concluido=not bool(d_res.get("erro")),
+                    erro=bool(d_res.get("erro")),
+                ),
+                unsafe_allow_html=True,
+            )
+            for av_e in (d_res.get("erros") or []):
+                st.warning(av_e)
+            res_rf = d_res.get("resumo_rf") or []
+            res_rv = d_res.get("resumo_rv") or []
+            if res_rf:
+                st.markdown("###### 🔄 Alterações em Renda Fixa")
+                _st_dataframe_fixo(
+                    pd.DataFrame([
+                        {
+                            "Operação": op["acao"],
+                            "Título": op["ticker"],
+                            "Valor da Op.": f"R$ {fmt_num(op['valor_op'])}",
+                            "Saldo Atual": f"R$ {fmt_num(op['saldo_rest'])}" if op["saldo_rest"] > 0 else "R$ 0,00 (Encerrado)",
+                        }
+                        for op in res_rf
+                    ]),
+                    use_container_width=True,
+                    height=min(180, 42 + 35 * len(res_rf)),
+                )
+            if res_rv:
+                st.markdown("###### 🔄 Alterações em Renda Variável (Ações / FIIs / ETFs / BDRs)")
+                _st_dataframe_fixo(
+                    pd.DataFrame([
+                        {
+                            "Operação": op["acao"],
+                            "Ativo": op["ticker"],
+                            "Qtd. Op.": fmt_num(op["qtd_op"], 4 if op["qtd_op"] % 1 else 0),
+                            "Preço Ref.": f"R$ {fmt_num(op['preco_op'])}",
+                            "Posição Atual": f"{fmt_num(op['qtd_rest'], 4 if op['qtd_rest'] % 1 else 0)} un." if op["qtd_rest"] > 0 else "0 (Encerrada)",
+                        }
+                        for op in res_rv
+                    ]),
+                    use_container_width=True,
+                    height=min(180, 42 + 35 * len(res_rv)),
+                )
+            if not res_rf and not res_rv and not d_res.get("erro"):
+                st.success("Todos os ativos, datas e cotações já estavam 100% em dia — nenhuma divergência encontrada.")
+            if st.button("✅ Concluir e Ver Carteira Atualizada", type="primary", use_container_width=True, key="upd_all_btn_close_ok"):
+                st.session_state.pop("_upd_all_done", None)
+                st.session_state.pop("_upd_all_started", None)
+                st.rerun()
+
     done_state = st.session_state.get("_upd_all_done")
     if done_state:
-        st.markdown(
-            _render_card_upd_tudo(
-                pct=100.0 if not done_state.get("erro") else float(done_state.get("pct") or 0.0),
-                elapsed=float(done_state.get("elapsed") or 0.0),
-                etapa=str(done_state.get("etapa") or "Atualização finalizada"),
-                detalhe=str(done_state.get("detalhe") or ""),
-                concluido=not bool(done_state.get("erro")),
-                erro=bool(done_state.get("erro")),
-            ),
-            unsafe_allow_html=True,
-        )
-        for av_e in (done_state.get("erros") or []):
-            st.warning(av_e)
-        res_rf = done_state.get("resumo_rf") or []
-        res_rv = done_state.get("resumo_rv") or []
-        if res_rf:
-            st.markdown("###### 🔄 Alterações em Renda Fixa")
-            _st_dataframe_fixo(
-                pd.DataFrame([
-                    {
-                        "Operação": op["acao"],
-                        "Título": op["ticker"],
-                        "Valor da Op.": f"R$ {fmt_num(op['valor_op'])}",
-                        "Saldo Atual": f"R$ {fmt_num(op['saldo_rest'])}" if op["saldo_rest"] > 0 else "R$ 0,00 (Encerrado)",
-                    }
-                    for op in res_rf
-                ]),
-                use_container_width=True,
-                height=min(180, 42 + 35 * len(res_rf)),
-            )
-        if res_rv:
-            st.markdown("###### 🔄 Alterações em Renda Variável (Ações / FIIs / ETFs / BDRs)")
-            _st_dataframe_fixo(
-                pd.DataFrame([
-                    {
-                        "Operação": op["acao"],
-                        "Ativo": op["ticker"],
-                        "Qtd. Op.": fmt_num(op["qtd_op"], 4 if op["qtd_op"] % 1 else 0),
-                        "Preço Ref.": f"R$ {fmt_num(op['preco_op'])}",
-                        "Posição Atual": f"{fmt_num(op['qtd_rest'], 4 if op['qtd_rest'] % 1 else 0)} un." if op["qtd_rest"] > 0 else "0 (Encerrada)",
-                    }
-                    for op in res_rv
-                ]),
-                use_container_width=True,
-                height=min(180, 42 + 35 * len(res_rv)),
-            )
-        if not res_rf and not res_rv and not done_state.get("erro"):
-            st.success("Todos os ativos, datas e cotações já estavam 100% em dia — nenhuma divergência encontrada.")
-        if st.button("✅ Concluir e Ver Carteira Atualizada", type="primary", use_container_width=True, key="upd_all_btn_close_ok"):
-            st.session_state.pop("_upd_all_done", None)
-            st.rerun()
+        _mostrar_resultado_upd(st.empty(), done_state)
         return
 
     client_id, client_secret = _obter_credenciais_pluggy()
@@ -17959,6 +17964,45 @@ def modal_atualizar_tudo_carteira(
         if st.button("✖️ Fechar", use_container_width=True, key="upd_all_btn_no_creds"):
             st.rerun()
         return
+
+    ph_confirm = st.empty()
+    if not st.session_state.get("_upd_all_started"):
+        confirmar_upd = False
+        cancelar_upd = False
+        with ph_confirm.container():
+            n_bancos_vinc = len(item_ids_salvos)
+            bancos_desc = (
+                f"**{n_bancos_vinc}** conexão(ões) vinculada(s) no Open Finance"
+                if n_bancos_vinc > 0
+                else "conexões ativas da sua conta Pluggy"
+            )
+            st.markdown(
+                "<div style='background:linear-gradient(145deg,rgba(11,22,42,0.96) 0%,rgba(7,12,24,0.98) 100%);"
+                "border:1.5px solid rgba(56,189,248,0.45);border-radius:14px;padding:16px 18px;margin-bottom:14px;"
+                "box-shadow:0 0 22px rgba(37,99,235,0.16);'>"
+                "<div style='font-size:17px;font-weight:800;color:#f8fafc;margin-bottom:8px;'>"
+                "Deseja atualizar toda a sua carteira agora?</div>"
+                "<div style='font-size:13.5px;color:#cbd5e1;line-height:1.55;'>"
+                f"• <strong>Escopo:</strong> consulta {bancos_desc}.<br>"
+                "• <strong>Renda Fixa (CDB/RDB/LCI/LCA/Tesouro):</strong> sincroniza novos títulos, aportes, resgates parciais/totais e saldos brutos.<br>"
+                "• <strong>Renda Variável (Ações/FIIs/ETFs/BDRs):</strong> sincroniza novas compras, compras adicionais, vendas parciais/totais, proventos e cotações atuais.<br>"
+                "• <strong>Segurança:</strong> preserva datas reais de compra/venda, lançamentos manuais e não dá baixa se algum banco falhar."
+                "</div></div>",
+                unsafe_allow_html=True,
+            )
+            c_cf_1, c_cf_2 = st.columns(2, gap="medium")
+            with c_cf_1:
+                confirmar_upd = st.button("⚡ Sim, Atualizar Tudo Agora", type="primary", use_container_width=True, key="upd_all_btn_confirm_go")
+            with c_cf_2:
+                cancelar_upd = st.button("✖️ Cancelar", use_container_width=True, key="upd_all_btn_cancel")
+        if cancelar_upd:
+            st.session_state.pop("_upd_all_started", None)
+            st.session_state.pop("_upd_all_done", None)
+            st.rerun()
+        if not confirmar_upd:
+            return
+        st.session_state["_upd_all_started"] = True
+        ph_confirm.empty()
 
     ph_prog = st.empty()
     t_ini = time.monotonic()
@@ -18071,7 +18115,7 @@ def modal_atualizar_tudo_carteira(
 
     if snap.get("erro"):
         elapsed_err = time.monotonic() - t_ini
-        st.session_state["_upd_all_done"] = {
+        res_err = {
             "erro": True,
             "pct": snap["pct"],
             "elapsed": elapsed_err,
@@ -18079,7 +18123,9 @@ def modal_atualizar_tudo_carteira(
             "detalhe": snap["erro"],
             "erros": [snap["erro"]],
         }
-        st.rerun()
+        st.session_state["_upd_all_done"] = res_err
+        _mostrar_resultado_upd(ph_prog, res_err)
+        return
 
     raw_invs = snap.get("raw_invs") or []
     errs_inv = snap.get("errs_inv") or []
@@ -18095,7 +18141,7 @@ def modal_atualizar_tudo_carteira(
 
     if not raw_invs:
         elapsed_vazio = time.monotonic() - t_ini
-        st.session_state["_upd_all_done"] = {
+        res_vazio = {
             "erro": True,
             "pct": 75.0,
             "elapsed": elapsed_vazio,
@@ -18103,7 +18149,9 @@ def modal_atualizar_tudo_carteira(
             "detalhe": "Sua carteira foi preservada sem alterações. Verifique no Meu Pluggy se o consentimento está UPDATED.",
             "erros": errs_items + errs_inv,
         }
-        st.rerun()
+        st.session_state["_upd_all_done"] = res_vazio
+        _mostrar_resultado_upd(ph_prog, res_vazio)
+        return
 
     ph_prog.markdown(
         _render_card_upd_tudo(80.0, time.monotonic() - t_ini, "Conciliando Renda Fixa e Ações...", "Preservando datas reais de compra/venda, saldos brutos e proventos."),
@@ -18206,7 +18254,7 @@ def modal_atualizar_tudo_carteira(
     elapsed_tot = time.monotonic() - t_ini
     n_rf_conc = len(consolidar_lotes_rf(novos_lancs))
     n_rv_conc = len(pos_rv_novas)
-    st.session_state["_upd_all_done"] = {
+    res_ok = {
         "erro": False,
         "pct": 100.0,
         "elapsed": elapsed_tot,
@@ -18219,7 +18267,8 @@ def modal_atualizar_tudo_carteira(
         "resumo_rf": resumo_rf_ops,
         "resumo_rv": resumo_rv_ops,
     }
-    st.rerun()
+    st.session_state["_upd_all_done"] = res_ok
+    _mostrar_resultado_upd(ph_prog, res_ok)
 
 
 # --- ESTADO INICIAL & SESSÃO ---
@@ -26940,6 +26989,7 @@ with tab3:
             st.markdown("<span class='cart-act-btns-host' style='display:none;'></span>", unsafe_allow_html=True)
             if st.button("⚡ Atualizar Tudo (RF + Ações)", use_container_width=True, key="btn_upd_all_top", help="Atualiza em 1 clique Renda Fixa, Ações/FIIs, datas de compra/venda, proventos e cotações com barra de progresso e cronômetro."):
                 st.session_state.pop("_upd_all_done", None)
+                st.session_state.pop("_upd_all_started", None)
                 modal_atualizar_tudo_carteira(tickers_b3, dados_yf, dados_i10, dados_gf)
         with c_btn_sync:
             if st.button("🔄 Sincronizar (Open Finance)", use_container_width=True, key="btn_sync_top", help="Configurar bancos conectados ou sincronizar seletivamente via Open Finance (Pluggy)."):

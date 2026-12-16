@@ -15759,12 +15759,15 @@ def _converter_investimentos_pluggy(
     set_acoes: set[str],
     apelidos_por_item: dict[str, str] | None = None,
     incluir_encerrados_rf: bool = False,
+    incluir_meta_rv: bool = False,
 ):
     hoje_ts = pd.Timestamp.now(tz=BRT).tz_localize(None).normalize()
     hoje_iso = hoje_ts.strftime("%Y-%m-%d")
     convertidos: list[dict] = []
     proventos_of: list[dict] = []
     rf_encerrados: list[dict] = []
+    rv_posicoes: list[dict] = []
+    rv_encerrados: list[dict] = []
     proventos_vistos: set[tuple[str, str, float]] = set()
 
     serie_cdi_p, cdi_aa_p = pd.Series(dtype=float), None
@@ -16067,20 +16070,9 @@ def _converter_investimentos_pluggy(
                 "_taxes_tot": float(taxes_tot_v),
             })
         else:
-            if status_s == "TOTAL_WITHDRAWAL" or (balance <= 0.0 and amount_v <= 0.0):
-                continue
             cand_tk = _extrair_ticker_b3(code_raw) or _extrair_ticker_b3(name_raw)
             if not cand_tk:
                 continue
-            qtd_v = _parse_num_import(inv.get("quantity")) or _parse_num_import(inv.get("amount"))
-            px_v = _parse_num_import(inv.get("value"))
-            if (px_v is None or px_v <= 0) and qtd_v and qtd_v > 0 and balance > 0:
-                px_v = balance / qtd_v
-            if (qtd_v is None or qtd_v <= 0) and px_v and px_v > 0 and balance > 0:
-                qtd_v = balance / px_v
-            if not qtd_v or qtd_v <= 0 or not px_v or px_v <= 0:
-                continue
-
             tipo_rv = _inferir_tipo_ativo_b3(cand_tk, subtype_s.lower(), name_raw.lower(), set_acoes)
             txs_rv: list[dict] = []
             for tx in txs_raw:
@@ -16107,10 +16099,54 @@ def _converter_investimentos_pluggy(
                     "custos": float(custos_tx),
                     "data": dt_tx,
                     "tipo": "C" if tx_tp == "BUY" else "V",
+                    "instituicao": inst_nome,
+                    "origem": "pluggy",
+                    "pluggy_inv_id": inv_id_s,
+                    "pluggy_item_id": it_id_inv,
                 })
+            txs_rv.sort(key=lambda x: (x["data"], 0 if x["tipo"] == "C" else 1))
+
+            if status_s == "TOTAL_WITHDRAWAL" or (balance <= 0.0 and amount_v <= 0.0):
+                if incluir_meta_rv:
+                    sells_enc = [x for x in txs_rv if x["tipo"] == "V"]
+                    dt_venda_enc = (sells_enc[-1]["data"] if sells_enc else None) or _parse_data_import(inv.get("date")) or hoje_iso
+                    rv_encerrados.append({
+                        "ticker": cand_tk,
+                        "tipo_ativo": tipo_rv,
+                        "instituicao": inst_nome,
+                        "pluggy_inv_id": inv_id_s,
+                        "pluggy_item_id": it_id_inv,
+                        "data_venda": dt_venda_enc,
+                        "txs": txs_rv,
+                    })
+                continue
+
+            qtd_v = _parse_num_import(inv.get("quantity")) or _parse_num_import(inv.get("amount"))
+            px_v = _parse_num_import(inv.get("value"))
+            val_rv_tot = amount_v if amount_v > 0.0 else balance
+            if (px_v is None or px_v <= 0) and qtd_v and qtd_v > 0 and val_rv_tot > 0:
+                px_v = val_rv_tot / qtd_v
+            if (qtd_v is None or qtd_v <= 0) and px_v and px_v > 0 and val_rv_tot > 0:
+                qtd_v = val_rv_tot / px_v
+            if not qtd_v or qtd_v <= 0 or not px_v or px_v <= 0:
+                continue
+
+            amt_orig_rv = float(_parse_num_import(inv.get("amountOriginal")) or 0.0)
+            rv_posicoes.append({
+                "ticker": cand_tk,
+                "tipo_ativo": tipo_rv,
+                "qtd_atual": float(qtd_v),
+                "preco_atual": float(px_v),
+                "valor_atual": float(val_rv_tot if val_rv_tot > 0 else float(qtd_v) * float(px_v)),
+                "custo_orig": amt_orig_rv,
+                "instituicao": inst_nome,
+                "pluggy_inv_id": inv_id_s,
+                "pluggy_item_id": it_id_inv,
+                "data_ref": _parse_data_import(inv.get("date")) or hoje_iso,
+                "txs": [dict(x) for x in txs_rv],
+            })
 
             if txs_rv:
-                txs_rv.sort(key=lambda x: x["data"])
                 saldo_tx = sum(x["qtd"] if x["tipo"] == "C" else -x["qtd"] for x in txs_rv)
                 qtd_rest = float(qtd_v) - max(0.0, saldo_tx)
                 if qtd_rest > 0.001:
@@ -16126,13 +16162,12 @@ def _converter_investimentos_pluggy(
                     # Preço do saldo anterior à janela: usa o CUSTO real (amountOriginal - custo das transações),
                     # e não a cotação atual (inv.value), que inflava o "Investido" (ex.: PETR4 1 ação a 41,83 vs ~32,61 real).
                     px_rest = float(px_v)
-                    amt_orig = _parse_num_import(inv.get("amountOriginal"))
-                    if amt_orig and amt_orig > 0:
+                    if amt_orig_rv > 0:
                         custo_tx_liq = sum(
                             (x["qtd"] * x["preco"]) if x["tipo"] == "C" else -(x["qtd"] * x["preco"])
                             for x in txs_rv
                         )
-                        px_cand = (float(amt_orig) - custo_tx_liq) / float(qtd_rest)
+                        px_cand = (amt_orig_rv - custo_tx_liq) / float(qtd_rest)
                         if px_cand > 0:
                             px_rest = px_cand
                     else:
@@ -16149,6 +16184,10 @@ def _converter_investimentos_pluggy(
                         "custos": 0.0,
                         "data": dt_ini_rest,
                         "tipo": "C",
+                        "instituicao": inst_nome,
+                        "origem": "pluggy",
+                        "pluggy_inv_id": inv_id_s,
+                        "pluggy_item_id": it_id_inv,
                     })
                 convertidos.extend(txs_rv)
             else:
@@ -16161,7 +16200,13 @@ def _converter_investimentos_pluggy(
                     "custos": 0.0,
                     "data": dt_cand,
                     "tipo": "C",
+                    "instituicao": inst_nome,
+                    "origem": "pluggy",
+                    "pluggy_inv_id": inv_id_s,
+                    "pluggy_item_id": it_id_inv,
                 })
+    if incluir_meta_rv:
+        return convertidos, proventos_of, rf_encerrados, rv_posicoes, rv_encerrados
     if incluir_encerrados_rf:
         return convertidos, proventos_of, rf_encerrados
     return convertidos, proventos_of
@@ -16499,6 +16544,335 @@ def _conciliar_rf_pluggy(
                 "ticker": lt["ticker"],
                 "valor_op": principal_aus,
                 "saldo_rest": 0.0,
+            })
+
+    return resultado, resumo_ops
+
+
+def _conciliar_rv_pluggy(
+    cart_rv_atual: list[dict],
+    itens_rv_novos: list[dict],
+    rv_posicoes: list[dict],
+    rv_encerrados: list[dict],
+    item_ids_sincronizados: list[str],
+    bancos_sincronizados_nomes: set[str],
+    baixar_ausentes: bool = True,
+    somente_acoes: bool = False,
+    escopo_parcial: bool = False,
+) -> tuple[list[dict], list[dict]]:
+    """Concilia Ações/FIIs/ETFs/BDRs com a posição atual da Pluggy (compras novas, compras adicionais, vendas parciais e totais)."""
+    hoje_iso = datetime.now(BRT).strftime("%Y-%m-%d")
+    resultado = [dict(x) for x in cart_rv_atual]
+    resumo_ops: list[dict] = []
+
+    ids_sync_set = {str(i).strip().lower() for i in (item_ids_sincronizados or []) if i}
+    bancos_sync_norm = {
+        _norm_txt(b).replace(" ", "")
+        for b in (bancos_sincronizados_nomes or set())
+        if b and _norm_txt(b).replace(" ", "") != "meupluggy"
+    }
+
+    def _limpar_tmp_rv(item: dict) -> dict:
+        return {k: v for k, v in item.items() if not str(k).startswith("_")}
+
+    def _chave_tx_rv(l: dict) -> tuple:
+        return (
+            str(l.get("ticker") or "").strip().upper(),
+            str(l.get("data") or ""),
+            str(l.get("tipo") or "C").upper(),
+            round(float(l.get("qtd") or 0.0), 4),
+            round(float(l.get("preco") or 0.0), 4),
+        )
+
+    def _pertence_banco_sync(lanc: dict, permitir_sem_vinculo: bool = False) -> bool:
+        orig = str(lanc.get("origem") or "")
+        if orig == "manual":
+            return False
+        it_id_l = str(lanc.get("pluggy_item_id") or "").strip().lower()
+        if it_id_l:
+            return it_id_l in ids_sync_set
+        inst_l = _norm_txt(str(lanc.get("instituicao") or "")).replace(" ", "")
+        if inst_l and inst_l != "meupluggy":
+            return any(b_s == inst_l or b_s in inst_l or inst_l in b_s for b_s in bancos_sync_norm)
+        if permitir_sem_vinculo:
+            return (not escopo_parcial) or orig == "pluggy"
+        return (orig == "pluggy") and (not escopo_parcial)
+
+    # Agrupa posições ativas da Pluggy por ticker (soma caso o mesmo ativo esteja em mais de uma corretora sincronizada)
+    pos_por_tk: dict[str, dict] = {}
+    for pv in (rv_posicoes or []):
+        if somente_acoes and pv.get("tipo_ativo") != "Ações":
+            continue
+        tk = str(pv.get("ticker") or "").strip().upper()
+        if not tk:
+            continue
+        agg = pos_por_tk.setdefault(tk, {
+            "ticker": tk,
+            "tipo_ativo": pv.get("tipo_ativo", "Ações"),
+            "qtd_atual": 0.0,
+            "preco_atual": float(pv.get("preco_atual") or 0.0),
+            "valor_atual": 0.0,
+            "custo_orig": 0.0,
+            "instituicao": str(pv.get("instituicao") or ""),
+            "pluggy_inv_id": str(pv.get("pluggy_inv_id") or ""),
+            "pluggy_item_id": str(pv.get("pluggy_item_id") or ""),
+            "data_ref": str(pv.get("data_ref") or hoje_iso),
+            "txs": [],
+        })
+        agg["qtd_atual"] += float(pv.get("qtd_atual") or 0.0)
+        agg["valor_atual"] += float(pv.get("valor_atual") or 0.0)
+        agg["custo_orig"] += float(pv.get("custo_orig") or 0.0)
+        if float(pv.get("preco_atual") or 0.0) > 0:
+            agg["preco_atual"] = float(pv["preco_atual"])
+        if pv.get("data_ref") and str(pv["data_ref"]) > agg["data_ref"]:
+            agg["data_ref"] = str(pv["data_ref"])
+        agg["txs"].extend(pv.get("txs") or [])
+
+    enc_por_tk: dict[str, dict] = {}
+    for ev in (rv_encerrados or []):
+        if somente_acoes and ev.get("tipo_ativo") != "Ações":
+            continue
+        tk = str(ev.get("ticker") or "").strip().upper()
+        if not tk or tk in pos_por_tk:
+            continue
+        agg_e = enc_por_tk.setdefault(tk, {
+            "ticker": tk,
+            "tipo_ativo": ev.get("tipo_ativo", "Ações"),
+            "instituicao": str(ev.get("instituicao") or ""),
+            "pluggy_inv_id": str(ev.get("pluggy_inv_id") or ""),
+            "pluggy_item_id": str(ev.get("pluggy_item_id") or ""),
+            "data_venda": str(ev.get("data_venda") or hoje_iso),
+            "txs": [],
+        })
+        if ev.get("data_venda") and str(ev["data_venda"]) > agg_e["data_venda"]:
+            agg_e["data_venda"] = str(ev["data_venda"])
+        agg_e["txs"].extend(ev.get("txs") or [])
+
+    itens_novos_por_tk: dict[str, list[dict]] = {}
+    for it_rv in (itens_rv_novos or []):
+        tk_n = str(it_rv.get("ticker") or "").strip().upper()
+        if tk_n:
+            itens_novos_por_tk.setdefault(tk_n, []).append(_limpar_tmp_rv(it_rv))
+
+    tickers_tratados: set[str] = set()
+
+    # 1) Concilia posições ativas retornadas pela Pluggy
+    for tk, pos_nv in pos_por_tk.items():
+        tickers_tratados.add(tk)
+        lancs_tk_esc = [
+            l for l in resultado
+            if str(l.get("ticker") or "").strip().upper() == tk
+            and _pertence_banco_sync(l, permitir_sem_vinculo=(not escopo_parcial))
+        ]
+        pos_cart = consolidar_carteira_por_ativo(lancs_tk_esc).get(tk, {"qtd": 0.0, "custo": 0.0, "pm": 0.0})
+        qtd_cart = float(pos_cart.get("qtd") or 0.0)
+        qtd_alvo = float(pos_nv["qtd_atual"])
+
+        if qtd_cart <= 0.0001:
+            novos_tk = itens_novos_por_tk.get(tk) or [{
+                "ticker": tk,
+                "tipo_ativo": pos_nv["tipo_ativo"],
+                "qtd": qtd_alvo,
+                "preco": (pos_nv["custo_orig"] / qtd_alvo if pos_nv["custo_orig"] > 0 and qtd_alvo > 0 else pos_nv["preco_atual"]),
+                "custos": 0.0,
+                "data": pos_nv["data_ref"] or hoje_iso,
+                "tipo": "C",
+                "instituicao": pos_nv["instituicao"],
+                "origem": "pluggy",
+                "pluggy_inv_id": pos_nv["pluggy_inv_id"],
+                "pluggy_item_id": pos_nv["pluggy_item_id"],
+            }]
+            resultado.extend(novos_tk)
+            pos_nv_c = consolidar_carteira_por_ativo(novos_tk).get(tk, {"pm": pos_nv["preco_atual"], "qtd": qtd_alvo})
+            resumo_ops.append({
+                "acao": "Nova compra",
+                "ticker": tk,
+                "qtd_op": qtd_alvo,
+                "preco_op": float(pos_nv_c.get("pm") or pos_nv["preco_atual"]),
+                "qtd_rest": qtd_alvo,
+            })
+            continue
+
+        # Vincula metadados da Pluggy nos lançamentos casados sem vínculo (permite detectar venda total futura)
+        for l_ex in lancs_tk_esc:
+            if not l_ex.get("pluggy_item_id") and pos_nv["pluggy_item_id"]:
+                l_ex["pluggy_item_id"] = pos_nv["pluggy_item_id"]
+            if not l_ex.get("pluggy_inv_id") and pos_nv["pluggy_inv_id"]:
+                l_ex["pluggy_inv_id"] = pos_nv["pluggy_inv_id"]
+            if not l_ex.get("instituicao") and pos_nv["instituicao"]:
+                l_ex["instituicao"] = pos_nv["instituicao"]
+
+        txs_reais = sorted(
+            [_limpar_tmp_rv(tx) for tx in (pos_nv.get("txs") or [])],
+            key=lambda x: (str(x.get("data") or ""), 0 if str(x.get("tipo") or "C") == "C" else 1),
+        )
+        dt_max_esc = max((str(l.get("data") or "") for l in lancs_tk_esc), default="")
+        exist_keys = Counter(_chave_tx_rv(l) for l in lancs_tk_esc)
+
+        for tx in txs_reais:
+            ch_tx = _chave_tx_rv(tx)
+            if exist_keys[ch_tx] > 0:
+                exist_keys[ch_tx] -= 1
+                continue
+            if dt_max_esc and str(tx.get("data") or "") < dt_max_esc:
+                continue
+            resultado.append(tx)
+            lancs_tk_esc.append(tx)
+            pos_tmp = consolidar_carteira_por_ativo(lancs_tk_esc).get(tk, {"qtd": 0.0})
+            resumo_ops.append({
+                "acao": "Compra adicional" if tx.get("tipo") == "C" else "Venda parcial",
+                "ticker": tk,
+                "qtd_op": float(tx["qtd"]),
+                "preco_op": float(tx["preco"]),
+                "qtd_rest": float(pos_tmp.get("qtd") or 0.0),
+            })
+
+        pos_depois = consolidar_carteira_por_ativo(lancs_tk_esc).get(tk, {"qtd": 0.0, "custo": 0.0, "pm": 0.0})
+        qtd_depois = float(pos_depois.get("qtd") or 0.0)
+        diff_q = round(qtd_alvo - qtd_depois, 6)
+
+        if diff_q > 0.001:
+            px_est = float(pos_nv["preco_atual"])
+            if pos_nv["custo_orig"] > float(pos_depois.get("custo") or 0.0):
+                px_cand = (pos_nv["custo_orig"] - float(pos_depois.get("custo") or 0.0)) / diff_q
+                if 0.1 * px_est <= px_cand <= 5.0 * px_est:
+                    px_est = px_cand
+            else:
+                ult_c = next((float(x["preco"]) for x in reversed(txs_reais) if x.get("tipo") == "C"), None)
+                if ult_c and ult_c > 0:
+                    px_est = ult_c
+            dt_c = max((str(x.get("data") or "") for x in txs_reais if x.get("tipo") == "C"), default="") or pos_nv["data_ref"] or hoje_iso
+            novo_l_c = {
+                "ticker": tk,
+                "tipo_ativo": pos_nv["tipo_ativo"],
+                "qtd": float(round(diff_q, 6)),
+                "preco": float(round(px_est, 4)),
+                "custos": 0.0,
+                "data": dt_c,
+                "tipo": "C",
+                "instituicao": pos_nv["instituicao"],
+                "origem": "pluggy",
+                "pluggy_inv_id": pos_nv["pluggy_inv_id"],
+                "pluggy_item_id": pos_nv["pluggy_item_id"],
+            }
+            resultado.append(novo_l_c)
+            resumo_ops.append({
+                "acao": "Compra adicional",
+                "ticker": tk,
+                "qtd_op": float(round(diff_q, 6)),
+                "preco_op": float(round(px_est, 4)),
+                "qtd_rest": qtd_alvo,
+            })
+        elif diff_q < -0.001:
+            qtd_vender = abs(diff_q)
+            px_v_est = next((float(x["preco"]) for x in reversed(txs_reais) if x.get("tipo") == "V"), float(pos_nv["preco_atual"]))
+            dt_v = max((str(x.get("data") or "") for x in txs_reais if x.get("tipo") == "V"), default="") or pos_nv["data_ref"] or hoje_iso
+            novo_l_v = {
+                "ticker": tk,
+                "tipo_ativo": pos_nv["tipo_ativo"],
+                "qtd": float(round(qtd_vender, 6)),
+                "preco": float(round(px_v_est, 4)),
+                "custos": 0.0,
+                "data": dt_v,
+                "tipo": "V",
+                "instituicao": pos_nv["instituicao"],
+                "origem": "pluggy",
+                "pluggy_inv_id": pos_nv["pluggy_inv_id"],
+                "pluggy_item_id": pos_nv["pluggy_item_id"],
+            }
+            resultado.append(novo_l_v)
+            resumo_ops.append({
+                "acao": "Venda parcial" if qtd_alvo > 0.001 else "Venda total",
+                "ticker": tk,
+                "qtd_op": float(round(qtd_vender, 6)),
+                "preco_op": float(round(px_v_est, 4)),
+                "qtd_rest": qtd_alvo,
+            })
+
+    # 2) Vendas totais retornadas explicitamente como TOTAL_WITHDRAWAL
+    for tk, enc in enc_por_tk.items():
+        tickers_tratados.add(tk)
+        lancs_tk_esc = [
+            l for l in resultado
+            if str(l.get("ticker") or "").strip().upper() == tk
+            and _pertence_banco_sync(l, permitir_sem_vinculo=False)
+        ]
+        if not lancs_tk_esc:
+            continue
+        dt_max_esc = max((str(l.get("data") or "") for l in lancs_tk_esc), default="")
+        exist_keys = Counter(_chave_tx_rv(l) for l in lancs_tk_esc)
+        for tx in sorted((_limpar_tmp_rv(t) for t in enc["txs"] if t.get("tipo") == "V"), key=lambda x: str(x.get("data") or "")):
+            ch_tx = _chave_tx_rv(tx)
+            if exist_keys[ch_tx] > 0:
+                exist_keys[ch_tx] -= 1
+                continue
+            if dt_max_esc and str(tx.get("data") or "") < dt_max_esc:
+                continue
+            pos_cur = consolidar_carteira_por_ativo(lancs_tk_esc).get(tk, {"qtd": 0.0})
+            if float(pos_cur.get("qtd") or 0.0) <= 0.001:
+                break
+            resultado.append(tx)
+            lancs_tk_esc.append(tx)
+        pos_rem = consolidar_carteira_por_ativo(lancs_tk_esc).get(tk, {"qtd": 0.0, "pm": 0.0})
+        qtd_rem = float(pos_rem.get("qtd") or 0.0)
+        if qtd_rem > 0.001:
+            px_ult_v = next((float(x["preco"]) for x in reversed(enc["txs"]) if x.get("tipo") == "V"), float(pos_rem.get("pm") or 0.0))
+            resultado.append({
+                "ticker": tk,
+                "tipo_ativo": enc["tipo_ativo"],
+                "qtd": float(round(qtd_rem, 6)),
+                "preco": float(round(px_ult_v, 4)),
+                "custos": 0.0,
+                "data": enc["data_venda"] or hoje_iso,
+                "tipo": "V",
+                "instituicao": enc["instituicao"],
+                "origem": "pluggy",
+                "pluggy_inv_id": enc["pluggy_inv_id"],
+                "pluggy_item_id": enc["pluggy_item_id"],
+            })
+            resumo_ops.append({
+                "acao": "Venda total",
+                "ticker": tk,
+                "qtd_op": float(round(qtd_rem, 6)),
+                "preco_op": float(round(px_ult_v, 4)),
+                "qtd_rest": 0.0,
+            })
+
+    # 3) Vendas totais quando o banco remove o ativo zerado da lista de investimentos
+    if baixar_ausentes and item_ids_sincronizados:
+        lancs_vinc_sync = [
+            l for l in resultado
+            if _pertence_banco_sync(l, permitir_sem_vinculo=False)
+            and (not somente_acoes or l.get("tipo_ativo", "Ações") == "Ações")
+        ]
+        pos_vinc = consolidar_carteira_por_ativo(lancs_vinc_sync)
+        for tk, p_aus in pos_vinc.items():
+            if tk in tickers_tratados:
+                continue
+            qtd_aus = float(p_aus.get("qtd") or 0.0)
+            if qtd_aus <= 0.001:
+                continue
+            ref_l = next((l for l in reversed(lancs_vinc_sync) if str(l.get("ticker") or "").upper() == tk), {})
+            px_aus = float(p_aus.get("pm") or 0.0)
+            resultado.append({
+                "ticker": tk,
+                "tipo_ativo": p_aus.get("tipo_ativo", "Ações"),
+                "qtd": float(round(qtd_aus, 6)),
+                "preco": float(round(px_aus, 4)),
+                "custos": 0.0,
+                "data": hoje_iso,
+                "tipo": "V",
+                "instituicao": str(ref_l.get("instituicao") or ""),
+                "origem": "pluggy",
+                "pluggy_inv_id": str(ref_l.get("pluggy_inv_id") or ""),
+                "pluggy_item_id": str(ref_l.get("pluggy_item_id") or ""),
+            })
+            resumo_ops.append({
+                "acao": "Venda total",
+                "ticker": tk,
+                "qtd_op": float(round(qtd_aus, 6)),
+                "preco_op": float(round(px_aus, 4)),
+                "qtd_rest": 0.0,
             })
 
     return resultado, resumo_ops

@@ -29261,7 +29261,7 @@ with tab3:
                         "gap:14px!important;row-gap:14px!important;}"
                         ".prov-panel-card{"
                         "background:linear-gradient(155deg, rgba(16,32,68,0.44) 0%, rgba(8,13,26,0.98) 100%);"
-                        "border:1px solid rgba(59,130,246,0.38);border-radius:14px;padding:16px 18px;"
+                        "border:1px solid rgba(59,130,246,0.38);border-radius:14px;padding:16px 18px;margin-bottom:16px;"
                         "box-shadow:0 6px 24px rgba(0,0,0,0.34), inset 0 1px 0 rgba(147,197,253,0.08);"
                         "box-sizing:border-box;width:100%;}"
                         "div[data-testid='stVerticalBlockBorderWrapper']:has(.prov-card-mensal-anchor){"

@@ -15643,16 +15643,16 @@ def _pluggy_listar_investimentos(
     api_key: str,
     item_ids: list[str],
     nomes_por_item: dict[str, str] | None = None,
+    on_progress=None,
 ) -> tuple[list[dict], list[str]]:
     headers = {"X-API-KEY": api_key}
     todos: list[dict] = []
     erros: list[str] = []
     nomes_map = nomes_por_item or {}
 
-    for it_id in item_ids:
-        it_low = str(it_id or "").strip().lower()
-        if not it_low:
-            continue
+    itens_validos = [str(it_id or "").strip().lower() for it_id in item_ids if str(it_id or "").strip()]
+    tot_it = len(itens_validos)
+    for idx_it, it_low in enumerate(itens_validos, start=1):
         page = 1
         while page <= 10:
             try:
@@ -15676,13 +15676,32 @@ def _pluggy_listar_investimentos(
             except Exception as exc:
                 erros.append(f"Item {it_low[:8]}…: {exc}")
                 break
+        if on_progress:
+            try:
+                on_progress("bancos", idx_it, tot_it, nomes_map.get(it_low) or f"{it_low[:8]}…")
+            except Exception:
+                pass
 
     # Busca histórico de movimentações (BUY/SELL/INTEREST) de cada investimento em paralelo
     alvos_tx = [inv for inv in todos if isinstance(inv, dict) and inv.get("id")]
     if alvos_tx:
+        tot_tx = len(alvos_tx)
+        done_tx = 0
         with ThreadPoolExecutor(max_workers=4) as ex_tx:
-            for inv_obj, txs in zip(alvos_tx, ex_tx.map(lambda x: _pluggy_listar_transacoes_investimento(api_key, x), alvos_tx)):
-                inv_obj["_transactions"] = txs
+            futs = {ex_tx.submit(_pluggy_listar_transacoes_investimento, api_key, inv_obj): inv_obj for inv_obj in alvos_tx}
+            for fut in as_completed(futs):
+                inv_obj = futs[fut]
+                try:
+                    inv_obj["_transactions"] = fut.result()
+                except Exception:
+                    inv_obj["_transactions"] = []
+                done_tx += 1
+                if on_progress:
+                    try:
+                        lbl_tx = str(inv_obj.get("code") or inv_obj.get("name") or "")[:24]
+                        on_progress("transacoes", done_tx, tot_tx, lbl_tx)
+                    except Exception:
+                        pass
 
     return todos, erros
 
@@ -17809,6 +17828,398 @@ def modal_sincronizar_pluggy(tickers_acoes: list[str]):
             st.session_state.pop("_pluggy_preview_investimentos", None)
             st.session_state.pop("_pluggy_preview_erros", None)
             st.rerun()
+
+
+def _fmt_cronometro_upd(segs: float) -> str:
+    s = max(0.0, float(segs))
+    if s < 60.0:
+        return f"{s:04.1f}s"
+    m, r = divmod(s, 60.0)
+    return f"{int(m):02d}m {r:04.1f}s"
+
+
+def _render_card_upd_tudo(
+    pct: float,
+    elapsed: float,
+    etapa: str,
+    detalhe: str,
+    concluido: bool = False,
+    erro: bool = False,
+) -> str:
+    pct_v = min(100.0, max(0.0, float(pct)))
+    cor_borda = "rgba(239,68,68,0.55)" if erro else ("rgba(34,197,94,0.55)" if concluido else "rgba(56,189,248,0.48)")
+    cor_bar = "linear-gradient(90deg,#dc2626 0%,#f87171 100%)" if erro else (
+        "linear-gradient(90deg,#16a34a 0%,#4ade80 100%)" if concluido else "linear-gradient(90deg,#0284c7 0%,#38bdf8 100%)"
+    )
+    badge_bg = "rgba(239,68,68,0.18)" if erro else ("rgba(34,197,94,0.18)" if concluido else "rgba(37,99,235,0.20)")
+    badge_cor = "#fca5a5" if erro else ("#86efac" if concluido else "#93c5fd")
+    badge_dot = "#ef4444" if erro else ("#22c55e" if concluido else "#38bdf8")
+    badge_txt = "Erro na captura" if erro else ("Concluído!" if concluido else "Capturando em tempo real...")
+    lbl_tempo = "Tempo total" if (concluido or erro) else "Cronômetro"
+
+    return (
+        "<div style='background:linear-gradient(145deg,rgba(11,22,42,0.96) 0%,rgba(7,12,24,0.98) 100%);"
+        f"border:1.5px solid {cor_borda};border-radius:14px;padding:16px 18px;margin-bottom:12px;"
+        "box-shadow:0 0 24px rgba(37,99,235,0.18),inset 0 1px 0 rgba(255,255,255,0.06);display:flex;flex-direction:column;gap:12px;'>"
+        "<div style='display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;'>"
+        "<div style='font-size:18px;font-weight:800;color:#f8fafc;line-height:1.2;'>⚡ Atualização Completa (Renda Fixa + Ações)</div>"
+        f"<span style='display:inline-flex;align-items:center;gap:7px;padding:5px 13px;border-radius:999px;background:{badge_bg};"
+        f"border:1px solid {cor_borda};color:{badge_cor};font-size:12.5px;font-weight:700;white-space:nowrap;'>"
+        f"<span style='width:8px;height:8px;border-radius:50%;background:{badge_dot};box-shadow:0 0 8px {badge_dot};display:inline-block;'></span>"
+        f"{badge_txt}</span>"
+        "</div>"
+        "<div style='display:flex;align-items:center;gap:14px;flex-wrap:wrap;font-size:14px;color:rgba(226,232,240,0.90);'>"
+        f"<span>🎯 Progresso: <strong style='color:#f8fafc;font-size:16px;'>{fmt_num(pct_v, 1)}%</strong></span>"
+        "<span style='color:rgba(148,163,184,0.32);'>|</span>"
+        f"<span>⏱️ {lbl_tempo}: <strong style='color:#38bdf8;font-size:16px;font-variant-numeric:tabular-nums;'>{_fmt_cronometro_upd(elapsed)}</strong></span>"
+        "<span style='color:rgba(148,163,184,0.32);'>|</span>"
+        f"<span>🧩 <strong style='color:#e2e8f0;'>{html.escape(etapa)}</strong></span>"
+        "</div>"
+        "<div style='width:100%;height:12px;border-radius:999px;background:rgba(148,163,184,0.16);overflow:hidden;'>"
+        f"<div style='width:{pct_v:.2f}%;height:100%;border-radius:999px;background:{cor_bar};"
+        "box-shadow:0 0 12px rgba(56,189,248,0.45);transition:width 0.18s ease;'></div>"
+        "</div>"
+        + (
+            f"<div style='font-size:12.5px;color:#94a3b8;padding:7px 12px;border-radius:8px;background:rgba(255,255,255,0.035);border:1px solid rgba(148,163,184,0.14);'>{html.escape(detalhe)}</div>"
+            if detalhe
+            else ""
+        )
+        + "</div>"
+    )
+
+
+@st.dialog("⚡ Atualização Completa da Carteira", width="large")
+def modal_atualizar_tudo_carteira(
+    tickers_acoes: list[str],
+    dados_yf_d: dict | None = None,
+    dados_i10_d: dict | None = None,
+    dados_gf_d: dict | None = None,
+):
+    done_state = st.session_state.get("_upd_all_done")
+    if done_state:
+        st.markdown(
+            _render_card_upd_tudo(
+                pct=100.0 if not done_state.get("erro") else float(done_state.get("pct") or 0.0),
+                elapsed=float(done_state.get("elapsed") or 0.0),
+                etapa=str(done_state.get("etapa") or "Atualização finalizada"),
+                detalhe=str(done_state.get("detalhe") or ""),
+                concluido=not bool(done_state.get("erro")),
+                erro=bool(done_state.get("erro")),
+            ),
+            unsafe_allow_html=True,
+        )
+        for av_e in (done_state.get("erros") or []):
+            st.warning(av_e)
+        res_rf = done_state.get("resumo_rf") or []
+        res_rv = done_state.get("resumo_rv") or []
+        if res_rf:
+            st.markdown("###### 🔄 Alterações em Renda Fixa")
+            _st_dataframe_fixo(
+                pd.DataFrame([
+                    {
+                        "Operação": op["acao"],
+                        "Título": op["ticker"],
+                        "Valor da Op.": f"R$ {fmt_num(op['valor_op'])}",
+                        "Saldo Atual": f"R$ {fmt_num(op['saldo_rest'])}" if op["saldo_rest"] > 0 else "R$ 0,00 (Encerrado)",
+                    }
+                    for op in res_rf
+                ]),
+                use_container_width=True,
+                height=min(180, 42 + 35 * len(res_rf)),
+            )
+        if res_rv:
+            st.markdown("###### 🔄 Alterações em Renda Variável (Ações / FIIs / ETFs / BDRs)")
+            _st_dataframe_fixo(
+                pd.DataFrame([
+                    {
+                        "Operação": op["acao"],
+                        "Ativo": op["ticker"],
+                        "Qtd. Op.": fmt_num(op["qtd_op"], 4 if op["qtd_op"] % 1 else 0),
+                        "Preço Ref.": f"R$ {fmt_num(op['preco_op'])}",
+                        "Posição Atual": f"{fmt_num(op['qtd_rest'], 4 if op['qtd_rest'] % 1 else 0)} un." if op["qtd_rest"] > 0 else "0 (Encerrada)",
+                    }
+                    for op in res_rv
+                ]),
+                use_container_width=True,
+                height=min(180, 42 + 35 * len(res_rv)),
+            )
+        if not res_rf and not res_rv and not done_state.get("erro"):
+            st.success("Todos os ativos, datas e cotações já estavam 100% em dia — nenhuma divergência encontrada.")
+        if st.button("✅ Concluir e Ver Carteira Atualizada", type="primary", use_container_width=True, key="upd_all_btn_close_ok"):
+            st.session_state.pop("_upd_all_done", None)
+            st.rerun()
+        return
+
+    client_id, client_secret = _obter_credenciais_pluggy()
+    item_ids_salvos = _obter_item_ids_pluggy()
+    apelidos_salvos = _obter_apelidos_items_pluggy()
+
+    if not client_id or not client_secret:
+        st.warning("As credenciais do Open Finance (Pluggy) ainda não estão configuradas. Abra **🔄 Sincronizar (Open Finance)** para conectar seus bancos primeiro.")
+        if st.button("✖️ Fechar", use_container_width=True, key="upd_all_btn_no_creds"):
+            st.rerun()
+        return
+
+    ph_prog = st.empty()
+    t_ini = time.monotonic()
+    ph_prog.markdown(
+        _render_card_upd_tudo(1.0, 0.0, "Iniciando conexão segura...", "Preparando Open Finance, séries do BCB e cotações."),
+        unsafe_allow_html=True,
+    )
+
+    # Pré-carrega séries BCB na thread principal (evita acesso a cache/session do Streamlit em thread secundária)
+    try:
+        buscar_historico_cdi_bcb()
+        buscar_historico_ipca_bcb()
+    except Exception:
+        pass
+
+    estado_job: dict = {
+        "pct": 3.0,
+        "etapa": "Autenticando na Pluggy...",
+        "detalhe": "Validando chaves e identificando conexões ativas.",
+        "erro": None,
+        "raw_invs": [],
+        "items_pluggy": [],
+        "errs_items": [],
+        "errs_inv": [],
+        "resgates_conta": [],
+        "todos_item_ids": list(item_ids_salvos),
+    }
+    lock_job = threading.Lock()
+
+    def _set_job(pct: float, etapa: str, detalhe: str = ""):
+        with lock_job:
+            estado_job["pct"] = max(float(estado_job["pct"]), float(pct))
+            estado_job["etapa"] = etapa
+            estado_job["detalhe"] = detalhe
+
+    def _worker_pluggy():
+        try:
+            api_key, err_auth = _pluggy_autenticar(client_id, client_secret)
+            if not api_key:
+                with lock_job:
+                    estado_job["erro"] = f"Erro ao autenticar na Pluggy: {err_auth}"
+                return
+
+            _set_job(10.0, "Listando bancos conectados...", "Consultando Item IDs vinculados no Open Finance.")
+            items_p, errs_it = _pluggy_listar_items(api_key, item_ids_salvos)
+            ids_enc = [str(it.get("id") or "").lower() for it in items_p if it.get("id")]
+            todos_ids = list(dict.fromkeys(item_ids_salvos + ids_enc))
+            if not todos_ids:
+                with lock_job:
+                    estado_job["erro"] = "Nenhuma conta/banco conectado no Open Finance. Use '🔄 Sincronizar (Open Finance)' para vincular seus bancos."
+                return
+
+            nomes_por_item = {
+                str(it.get("id") or "").lower(): str((it.get("connector") or {}).get("name") or "")
+                for it in items_p
+                if it.get("id")
+            }
+            for uid_ap, lbl_ap in apelidos_salvos.items():
+                if lbl_ap:
+                    nomes_por_item[uid_ap] = lbl_ap
+
+            def _on_prog(fase: str, feitos: int, total: int, nome: str):
+                frac_f = (feitos / max(1, total))
+                if fase == "bancos":
+                    _set_job(
+                        14.0 + frac_f * 28.0,
+                        f"Capturando investimentos ({feitos}/{total} bancos)...",
+                        f"Banco atual: {nome}",
+                    )
+                elif fase == "transacoes":
+                    _set_job(
+                        42.0 + frac_f * 30.0,
+                        f"Capturando datas de compra/venda ({feitos}/{total} ativos)...",
+                        f"Histórico de transações: {nome}",
+                    )
+
+            _set_job(14.0, f"Capturando investimentos de {len(todos_ids)} conexão(ões)...", "Buscando posições de Renda Fixa e Renda Variável.")
+            raw_invs, errs_inv = _pluggy_listar_investimentos(api_key, todos_ids, nomes_por_item, on_progress=_on_prog)
+
+            _set_job(74.0, "Conferindo resgates em conta corrente...", "Verificando movimentações recentes de RDB/CDB.")
+            resgates_of = _pluggy_listar_resgates_conta(api_key, todos_ids) if raw_invs else []
+
+            with lock_job:
+                estado_job["items_pluggy"] = items_p
+                estado_job["errs_items"] = errs_it
+                estado_job["todos_item_ids"] = todos_ids
+                estado_job["raw_invs"] = raw_invs
+                estado_job["errs_inv"] = errs_inv
+                estado_job["resgates_conta"] = resgates_of
+        except Exception as exc_w:
+            with lock_job:
+                estado_job["erro"] = f"Falha durante a captura: {exc_w}"
+
+    th = threading.Thread(target=_worker_pluggy, daemon=True)
+    th.start()
+    while th.is_alive():
+        with lock_job:
+            p_cur = estado_job["pct"]
+            et_cur = estado_job["etapa"]
+            dt_cur = estado_job["detalhe"]
+        ph_prog.markdown(
+            _render_card_upd_tudo(p_cur, time.monotonic() - t_ini, et_cur, dt_cur),
+            unsafe_allow_html=True,
+        )
+        time.sleep(0.20)
+    th.join()
+
+    with lock_job:
+        snap = dict(estado_job)
+
+    if snap.get("erro"):
+        elapsed_err = time.monotonic() - t_ini
+        st.session_state["_upd_all_done"] = {
+            "erro": True,
+            "pct": snap["pct"],
+            "elapsed": elapsed_err,
+            "etapa": "Não foi possível concluir",
+            "detalhe": snap["erro"],
+            "erros": [snap["erro"]],
+        }
+        st.rerun()
+
+    raw_invs = snap.get("raw_invs") or []
+    errs_inv = snap.get("errs_inv") or []
+    errs_items = snap.get("errs_items") or []
+    items_pluggy = snap.get("items_pluggy") or []
+    todos_ids = snap.get("todos_item_ids") or item_ids_salvos
+    resgates_of = snap.get("resgates_conta") or []
+
+    if ids_encontrados_sync := [str(it.get("id") or "").lower() for it in items_pluggy if it.get("id")]:
+        combinados_ids = list(dict.fromkeys(item_ids_salvos + ids_encontrados_sync))
+        if combinados_ids != item_ids_salvos:
+            _salvar_item_ids_pluggy(combinados_ids)
+
+    if not raw_invs:
+        elapsed_vazio = time.monotonic() - t_ini
+        st.session_state["_upd_all_done"] = {
+            "erro": True,
+            "pct": 75.0,
+            "elapsed": elapsed_vazio,
+            "etapa": "Nenhum dado retornado pela Pluggy",
+            "detalhe": "Sua carteira foi preservada sem alterações. Verifique no Meu Pluggy se o consentimento está UPDATED.",
+            "erros": errs_items + errs_inv,
+        }
+        st.rerun()
+
+    ph_prog.markdown(
+        _render_card_upd_tudo(80.0, time.monotonic() - t_ini, "Conciliando Renda Fixa e Ações...", "Preservando datas reais de compra/venda, saldos brutos e proventos."),
+        unsafe_allow_html=True,
+    )
+
+    set_acoes_b3 = set(tickers_acoes)
+    novos_itens_raw, novos_proventos_raw, rf_encerrados_raw, rv_posicoes_raw, rv_encerrados_raw = _converter_investimentos_pluggy(
+        raw_invs,
+        set_acoes_b3,
+        apelidos_por_item=apelidos_salvos,
+        incluir_encerrados_rf=True,
+        incluir_meta_rv=True,
+    )
+
+    bancos_sync_nomes: set[str] = set()
+    for uid_b in todos_ids:
+        ap_b = str(apelidos_salvos.get(uid_b) or "").strip()
+        if ap_b:
+            bancos_sync_nomes.add(ap_b)
+        it_m_b = next((it for it in items_pluggy if str(it.get("id") or "").lower() == uid_b), None)
+        if it_m_b:
+            cn_b = str((it_m_b.get("connector") or {}).get("name") or "").strip()
+            if cn_b:
+                bancos_sync_nomes.add(cn_b)
+    for inv_b in raw_invs:
+        inst_d_b = inv_b.get("institution") if isinstance(inv_b.get("institution"), dict) else {}
+        nm_inst_b = str(inst_d_b.get("name") or inv_b.get("institutionName") or "").strip()
+        if nm_inst_b:
+            bancos_sync_nomes.add(nm_inst_b)
+
+    cart_atual = list(st.session_state.get("lancamentos", []))
+    cart_rf_ant = [x for x in cart_atual if _eh_renda_fixa(x.get("tipo_ativo", ""))]
+    cart_rv_ant = [x for x in cart_atual if not _eh_renda_fixa(x.get("tipo_ativo", ""))]
+    itens_rf = [x for x in novos_itens_raw if _eh_renda_fixa(x.get("tipo_ativo", ""))]
+    itens_rv = [{k: v for k, v in x.items() if not str(k).startswith("_")} for x in novos_itens_raw if not _eh_renda_fixa(x.get("tipo_ativo", ""))]
+
+    baixar_seguro = (not errs_inv) and (not errs_items)
+    rf_conc, resumo_rf_ops = _conciliar_rf_pluggy(
+        cart_rf_ant,
+        itens_rf,
+        rf_encerrados_raw,
+        todos_ids,
+        bancos_sync_nomes,
+        baixar_ausentes=baixar_seguro,
+        resgates_conta=resgates_of,
+    )
+    rv_conc, resumo_rv_ops = _conciliar_rv_pluggy(
+        cart_rv_ant,
+        itens_rv,
+        rv_posicoes_raw,
+        rv_encerrados_raw,
+        todos_ids,
+        bancos_sync_nomes,
+        baixar_ausentes=baixar_seguro,
+        somente_acoes=False,
+        escopo_parcial=False,
+    )
+
+    ph_prog.markdown(
+        _render_card_upd_tudo(90.0, time.monotonic() - t_ini, "Atualizando cotações de Ações/FIIs...", "Buscando preços atualizados na B3 / Yahoo / Google Finance."),
+        unsafe_allow_html=True,
+    )
+    novos_lancs = rv_conc + rf_conc
+    pos_rv_novas = {t: p for t, p in consolidar_carteira_por_ativo(novos_lancs).items() if not _eh_renda_fixa(p.get("tipo_ativo", ""))}
+    tks_rv_upd = tuple(pos_rv_novas.keys())
+    tks_b3_upd = tuple(t for t in tks_rv_upd if "-" not in t)
+    if tks_rv_upd:
+        try:
+            if dados_yf_d is not None and tks_b3_upd:
+                falt_yf = tuple(t for t in tks_b3_upd if t not in dados_yf_d)
+                if falt_yf:
+                    dados_yf_d.update(buscar_yahoo_lote(falt_yf))
+            if dados_i10_d is not None and tks_b3_upd:
+                falt_i10 = tuple(t for t in tks_b3_upd if t not in dados_i10_d)
+                if falt_i10:
+                    dados_i10_d.update(buscar_investidor10_lote(falt_i10))
+            if dados_gf_d is not None:
+                dados_gf_d.update(buscar_google_finance_lote(tks_rv_upd))
+            if dados_yf_d is not None and dados_i10_d is not None and tks_b3_upd:
+                _refrescar_cotacoes_cache_lote(tks_b3_upd, dados_yf_d, dados_i10_d, ttl_fresh=0.0)
+        except Exception:
+            pass
+
+    ph_prog.markdown(
+        _render_card_upd_tudo(97.0, time.monotonic() - t_ini, "Salvando carteira na nuvem...", "Gravando lançamentos e proventos atualizados com segurança."),
+        unsafe_allow_html=True,
+    )
+    st.session_state["lancamentos"] = novos_lancs
+    atuais_p = list(st.session_state.get("proventos_open_finance", []))
+    vistos_p = {(str(p.get("ticker") or ""), str(p.get("data") or ""), round(float(p.get("valor") or 0.0), 2)) for p in atuais_p}
+    for p_nv in novos_proventos_raw:
+        ch_p = (p_nv["ticker"], p_nv["data"], round(p_nv["valor"], 2))
+        if ch_p not in vistos_p:
+            atuais_p.append(p_nv)
+            vistos_p.add(ch_p)
+    st.session_state["proventos_open_finance"] = atuais_p
+    salvar_dados_usuario_nuvem()
+
+    elapsed_tot = time.monotonic() - t_ini
+    n_rf_conc = len(consolidar_lotes_rf(novos_lancs))
+    n_rv_conc = len(pos_rv_novas)
+    st.session_state["_upd_all_done"] = {
+        "erro": False,
+        "pct": 100.0,
+        "elapsed": elapsed_tot,
+        "etapa": "Carteira 100% atualizada e salva!",
+        "detalhe": (
+            f"{len(todos_ids)} banco(s) sincronizado(s) · {n_rf_conc} título(s) de Renda Fixa · "
+            f"{n_rv_conc} ativo(s) de Renda Variável · {len(resumo_rf_ops) + len(resumo_rv_ops)} ajuste(s) detectado(s)."
+        ),
+        "erros": errs_items + errs_inv,
+        "resumo_rf": resumo_rf_ops,
+        "resumo_rv": resumo_rv_ops,
+    }
+    st.rerun()
 
 
 # --- ESTADO INICIAL & SESSÃO ---
@@ -26524,10 +26935,14 @@ with tab3:
                     for av_m in fb_imp[1]:
                         st.info(av_m)
 
-        c_btn_sync, c_btn_top = st.columns(2, gap="medium")
-        with c_btn_sync:
+        c_btn_upd_all, c_btn_sync, c_btn_top = st.columns(3, gap="medium")
+        with c_btn_upd_all:
             st.markdown("<span class='cart-act-btns-host' style='display:none;'></span>", unsafe_allow_html=True)
-            if st.button("🔄 Sincronizar (Open Finance)", use_container_width=True, key="btn_sync_top", help="Sincronizar investimentos via Open Finance (Pluggy / Nubank, PicPay, Banco BV...)"):
+            if st.button("⚡ Atualizar Tudo (RF + Ações)", use_container_width=True, key="btn_upd_all_top", help="Atualiza em 1 clique Renda Fixa, Ações/FIIs, datas de compra/venda, proventos e cotações com barra de progresso e cronômetro."):
+                st.session_state.pop("_upd_all_done", None)
+                modal_atualizar_tudo_carteira(tickers_b3, dados_yf, dados_i10, dados_gf)
+        with c_btn_sync:
+            if st.button("🔄 Sincronizar (Open Finance)", use_container_width=True, key="btn_sync_top", help="Configurar bancos conectados ou sincronizar seletivamente via Open Finance (Pluggy)."):
                 modal_sincronizar_pluggy(tickers_b3)
         with c_btn_top:
             if st.button("➕ Adicionar Lançamento", type="primary", use_container_width=True, key="btn_add_top"):

@@ -151,6 +151,7 @@ from modules.data_fetcher import (
     _CACHE_SELIC,
     _CACHE_CVM_DOC,
     _TODAS_CACHES_MEMORIA,
+    _cotacao_stale_por_horario,
     _get_http_session,
     _limpar_caches_memoria,
     buscar_google_finance_lote,
@@ -3196,20 +3197,29 @@ def _fetch_statusinvest_fallback(ticker: str) -> dict:
 
 
 def _fetch_cotacao_api_i10(ticker: str) -> tuple[float | None, float | None]:
-    """Obtém cotação e variação diretamente da API JSON do Investidor10 (mesma fonte do gráfico)."""
+    """Obtém cotação e variação diretamente da API JSON do Investidor10 (sem usar cache antigo de gráfico)."""
     try:
         agora_b = datetime.now(BRT)
         hoje_b = agora_b.date()
-        em_dia_util = hoje_b.weekday() < 5 and agora_b.hour >= 10
-        s_30, _ = _buscar_serie_investidor10_chart_base(ticker, "30 D", False)
+        em_pregao_vivo = hoje_b.weekday() < 5 and (10 <= agora_b.hour < 18 or (agora_b.hour == 18 and agora_b.minute < 5))
+        s_30, _ = _buscar_serie_investidor10_chart_base(ticker, "30 D", False, ignorar_cache=True)
         s_1d = pd.Series(dtype=float)
-        if em_dia_util or s_30.empty:
-            s_1d, _ = _buscar_serie_investidor10_chart_base(ticker, "1 D", False)
+        if em_pregao_vivo or s_30.empty:
+            s_1d, _ = _buscar_serie_investidor10_chart_base(ticker, "1 D", False, ignorar_cache=True)
         dt_30 = s_30.index[-1].date() if not s_30.empty else None
         dt_1d = s_1d.index[-1].date() if not s_1d.empty else None
         cot_api = None
         var_api = None
-        if not s_1d.empty and (dt_30 is None or dt_1d >= dt_30):
+        # Durante o pregão ao vivo usa 1 D; após 18:05 BRT prefere fechamento oficial diário (30 D) se na mesma data ou mais recente
+        usar_1d = (
+            not s_1d.empty
+            and (
+                dt_30 is None
+                or (em_pregao_vivo and dt_1d >= dt_30)
+                or (not em_pregao_vivo and dt_1d > dt_30)
+            )
+        )
+        if usar_1d:
             cot_api = float(s_1d.iloc[-1])
             if not s_30.empty:
                 s_ant = s_30[s_30.index.date < dt_1d]
@@ -3788,12 +3798,14 @@ def _buscar_serie_investidor10_chart_base(
     periodo_label: str,
     ajustada: bool,
     _v: int = 19,
+    ignorar_cache: bool = False,
 ) -> tuple[pd.Series, str]:
     """Busca e cacheia a série do gráfico do Investidor10 sem depender de cot_live."""
     cache_key = (ticker.upper(), periodo_label, bool(ajustada), _v)
-    cached = _CACHE_I10_CHART.get(cache_key)
-    if cached is not _CACHE_MISS:
-        return cached
+    if not ignorar_cache:
+        cached = _CACHE_I10_CHART.get(cache_key)
+        if cached is not _CACHE_MISS:
+            return cached
 
     # --- CAMINHO RÁPIDO: rotas oficiais descobertas via DevTools (sem descoberta de rotas/JS) ---
     tk_up_fp = ticker.upper()
@@ -5366,26 +5378,45 @@ def _refrescar_cotacoes_cache_lote(
     tickers: tuple[str, ...],
     dados_yf_d: dict,
     dados_i10_d: dict,
-    ttl_fresh: float = 60.0,
+    ttl_fresh: float | None = None,
+    dados_gf_d: dict | None = None,
 ):
-    """Atualiza apenas cotação/variação em entradas de cache antigas (>60s) sem invalidar indicadores do ranking."""
+    """Atualiza apenas cotação/variação em entradas antigas ou pós-fechamento sem invalidar indicadores do ranking."""
     if not tickers:
         return
     agora = time.time()
+    agora_b = datetime.now(BRT)
+    em_janela_pregao = agora_b.weekday() < 5 and (9 <= agora_b.hour < 18 or (agora_b.hour == 18 and agora_b.minute <= 35))
+    ttl_eff = float(ttl_fresh) if ttl_fresh is not None else (30.0 if em_janela_pregao else 120.0)
+    tks_unicos = list(dict.fromkeys(tickers))
+
+    def _precisa_refresh(ent: dict | None, campo_cot: str, ttl_cur: float) -> bool:
+        if not ent:
+            return False
+        ts_e = float(ent.get("_cot_ts") or 0.0)
+        if _cotacao_stale_por_horario(ts_e):
+            return True
+        if (agora - ts_e) > ttl_cur:
+            return True
+        if not ent.get(campo_cot) and (agora - ts_e) > min(15.0, ttl_cur):
+            return True
+        return False
+
     alvos_i10 = [
-        tk for tk in dict.fromkeys(tickers)
-        if tk in dados_i10_d and (
-            (agora - float((dados_i10_d.get(tk) or {}).get("_cot_ts") or 0.0)) > ttl_fresh
-            or (
-                not (dados_i10_d.get(tk) or {}).get("cotacao_i10")
-                and (agora - float((dados_i10_d.get(tk) or {}).get("_cot_ts") or 0.0)) > 20.0
-            )
-        )
+        tk for tk in tks_unicos
+        if tk in dados_i10_d and _precisa_refresh(dados_i10_d.get(tk), "cotacao_i10", ttl_eff)
     ]
     alvos_yf = [
-        tk for tk in dict.fromkeys(tickers)
-        if dados_yf_d.get(tk) and (agora - float(dados_yf_d[tk].get("_cot_ts") or 0.0)) > ttl_fresh
+        tk for tk in tks_unicos
+        if dados_yf_d.get(tk) and _precisa_refresh(dados_yf_d.get(tk), "cotacao_yf", ttl_eff)
     ]
+    alvos_gf = []
+    if dados_gf_d is not None:
+        ttl_gf_eff = min(ttl_eff, 30.0) if ttl_eff > 0 else 0.0
+        for tk in tks_unicos:
+            ent_gf = dados_gf_d.get(tk)
+            if not ent_gf or _precisa_refresh(ent_gf, "cotacao_gf", ttl_gf_eff):
+                alvos_gf.append(tk)
 
     if alvos_i10:
         def _upd_i10(tk_i: str):
@@ -5399,10 +5430,31 @@ def _refrescar_cotacoes_cache_lote(
                     novo_i["cotacao_i10"] = cot_api
                     if var_api is not None:
                         novo_i["var_dia_i10"] = var_api
-                novo_i["_cot_ts"] = agora
-                tem_ind_i10 = any(k in novo_i for k in ("pl_i10", "pvp_i10", "lpa_i10", "vpa_i10", "roe_i10", "dy_i10"))
-                _CACHE_I10.set(tk_i, novo_i, ttl=None if tem_ind_i10 else TTL_FALHA_YAHOO)
-                dados_i10_d[tk_i] = novo_i
+                    novo_i["_cot_ts"] = agora
+                    tem_ind_i10 = any(k in novo_i for k in ("pl_i10", "pvp_i10", "lpa_i10", "vpa_i10", "roe_i10", "dy_i10"))
+                    _CACHE_I10.set(tk_i, novo_i, ttl=None if tem_ind_i10 else TTL_FALHA_YAHOO)
+                    dados_i10_d[tk_i] = novo_i
+                else:
+                    # Nunca marca cotação velha como fresca se a busca falhou; remove preço stale para não bloquear Google Finance
+                    ts_ant = float(novo_i.get("_cot_ts") or 0.0)
+                    if _cotacao_stale_por_horario(ts_ant) or (em_janela_pregao and (agora - ts_ant) > 300.0):
+                        novo_i.pop("cotacao_i10", None)
+                        novo_i.pop("var_dia_i10", None)
+                        novo_i.pop("_cot_ts", None)
+                        tem_ind_i10 = any(k in novo_i for k in ("pl_i10", "pvp_i10", "lpa_i10", "vpa_i10", "roe_i10", "dy_i10"))
+                        _CACHE_I10.set(tk_i, novo_i, ttl=None if tem_ind_i10 else TTL_FALHA_YAHOO)
+                        dados_i10_d[tk_i] = novo_i
+
+    if alvos_gf and dados_gf_d is not None:
+        _CACHE_GF.delete_keys(alvos_gf)
+        gf_novos = buscar_google_finance_lote(tuple(alvos_gf))
+        for tk_g, ent_g in gf_novos.items():
+            if ent_g and ent_g.get("cotacao_gf"):
+                dados_gf_d[tk_g] = ent_g
+            else:
+                ent_ant_g = dados_gf_d.get(tk_g)
+                if ent_ant_g and _cotacao_stale_por_horario(ent_ant_g.get("_cot_ts")):
+                    dados_gf_d.pop(tk_g, None)
 
     if alvos_yf:
         def _upd_yf(tk_y: str):
@@ -5429,9 +5481,14 @@ def _refrescar_cotacoes_cache_lote(
                     novo_y["cotacao_yf"] = cot_v8
                     if var_v8 is not None:
                         novo_y["var_dia_pct"] = var_v8
-                novo_y["_cot_ts"] = agora
-                _CACHE_YF.set(tk_y, novo_y)
-                dados_yf_d[tk_y] = novo_y
+                    novo_y["_cot_ts"] = agora
+                    _CACHE_YF.set(tk_y, novo_y)
+                    dados_yf_d[tk_y] = novo_y
+                elif _cotacao_stale_por_horario(novo_y.get("_cot_ts")):
+                    novo_y.pop("cotacao_yf", None)
+                    novo_y.pop("_cot_ts", None)
+                    _CACHE_YF.set(tk_y, novo_y)
+                    dados_yf_d[tk_y] = novo_y
 
 
 
@@ -18261,9 +18318,10 @@ def modal_atualizar_tudo_carteira(
                 if falt_i10:
                     dados_i10_d.update(buscar_investidor10_lote(falt_i10))
             if dados_gf_d is not None:
+                _CACHE_GF.delete_keys(tks_rv_upd)
                 dados_gf_d.update(buscar_google_finance_lote(tks_rv_upd))
             if dados_yf_d is not None and dados_i10_d is not None and tks_b3_upd:
-                _refrescar_cotacoes_cache_lote(tks_b3_upd, dados_yf_d, dados_i10_d, ttl_fresh=0.0)
+                _refrescar_cotacoes_cache_lote(tks_b3_upd, dados_yf_d, dados_i10_d, ttl_fresh=0.0, dados_gf_d=dados_gf_d)
         except Exception:
             pass
 
@@ -18772,12 +18830,12 @@ with st.sidebar:
                 *([st.query_params.get("ativo", "").strip().upper()] if st.query_params.get("ativo", "").strip() else []),
             ]
             _tks_atu_limpar = list(dict.fromkeys([*tks_atu_filt, *(t for t in _tks_atu_extra if t)]))
-            for c_mem in (_CACHE_YF, _CACHE_YF_LEVE, _CACHE_I10, _CACHE_FUND_DET, _CACHE_DIVS_AT, _CACHE_DIVS_CART):
+            for c_mem in (_CACHE_YF, _CACHE_YF_LEVE, _CACHE_I10, _CACHE_GF, _CACHE_FUND_DET, _CACHE_DIVS_AT, _CACHE_DIVS_CART):
                 c_mem.delete_keys(_tks_atu_limpar)
             for c_p in (_CACHE_OHLCV, _CACHE_I10_CHART, _CACHE_SELIC):
                 c_p.clear()
         else:
-            for c_mem in (_CACHE_YF, _CACHE_YF_LEVE, _CACHE_I10, _CACHE_FUND_DET, _CACHE_OHLCV, _CACHE_I10_CHART, _CACHE_DIVS_AT, _CACHE_DIVS_CART, _CACHE_SELIC):
+            for c_mem in (_CACHE_YF, _CACHE_YF_LEVE, _CACHE_I10, _CACHE_GF, _CACHE_FUND_DET, _CACHE_OHLCV, _CACHE_I10_CHART, _CACHE_DIVS_AT, _CACHE_DIVS_CART, _CACHE_SELIC):
                 c_mem.clear()
         if st.session_state.get("_cob_setor_baixa"):
             _ESTADO["setores"]["proxima_tentativa"] = 0.0
@@ -19055,8 +19113,6 @@ _tks_i10_prio = list(dict.fromkeys(
 _falt_i10_prio = tuple(t for t in _tks_i10_prio if t not in dados_i10)
 if _falt_i10_prio:
     dados_i10.update(buscar_investidor10_lote(_falt_i10_prio))
-if _tks_i10_prio:
-    _refrescar_cotacoes_cache_lote(tuple(_tks_i10_prio), dados_yf, dados_i10, ttl_fresh=60.0)
 
 _tks_gf_prio = list(dict.fromkeys(
     _tks_i10_prio
@@ -19066,13 +19122,16 @@ _falt_gf_prio = tuple(t for t in _tks_gf_prio if t not in dados_gf)
 if _falt_gf_prio:
     dados_gf.update(buscar_google_finance_lote(_falt_gf_prio))
 
+if _tks_i10_prio:
+    _refrescar_cotacoes_cache_lote(tuple(_tks_i10_prio), dados_yf, dados_i10, ttl_fresh=None, dados_gf_d=dados_gf)
+
 for tk_rx_dir in _tks_rx_dir:
     if tk_rx_dir not in dados_yf:
         dados_yf.update(buscar_yahoo_lote((tk_rx_dir,)))
     if tk_rx_dir not in dados_i10:
         dados_i10.update(buscar_investidor10_lote((tk_rx_dir,)))
 if _tks_rx_dir:
-    _refrescar_cotacoes_cache_lote(_tks_rx_dir, dados_yf, dados_i10, ttl_fresh=60.0)
+    _refrescar_cotacoes_cache_lote(_tks_rx_dir, dados_yf, dados_i10, ttl_fresh=None, dados_gf_d=dados_gf)
 ibov_ret_30d_global = buscar_ret_ibov_30d() if dados_yf else None
 dados_yf_leve: dict[str, dict] = _ler_cache_lote(_CACHE_YF_LEVE, tks_cache_ler)
 
@@ -27080,7 +27139,7 @@ with tab3:
                 faltantes_cgf = tuple(t for t in tickers_cart if t not in dados_gf)
                 if faltantes_cgf:
                     dados_gf.update(buscar_google_finance_lote(faltantes_cgf))
-                _refrescar_cotacoes_cache_lote(tickers_cart_b3, dados_yf, dados_i10, ttl_fresh=60.0)
+                _refrescar_cotacoes_cache_lote(tickers_cart, dados_yf, dados_i10, ttl_fresh=None, dados_gf_d=dados_gf)
                 hist_cart = buscar_divs_e_precos_carteira(tickers_cart)
                 mapa_setores_full = carregar_mapa_todos_setores()
             else:

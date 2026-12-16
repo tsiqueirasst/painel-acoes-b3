@@ -6760,6 +6760,12 @@ def consolidar_lotes_rf(lancamentos: list[dict], dt_limite: pd.Timestamp | None 
                 "data": dt_l,
                 "valor": val_tot,
                 "valor_atual_ref": float(l.get("valor_atual_ref") or 0.0),
+                "valor_liq_ref": float(l.get("valor_liq_ref") or 0.0),
+                "ir_ref": float(l.get("ir_ref") or 0.0),
+                "iof_ref": float(l.get("iof_ref") or 0.0),
+                "imposto_ref": float(l.get("imposto_ref") or 0.0),
+                "dt_sync_rf": str(l.get("dt_sync_rf") or "").strip(),
+                "valor_orig_ref": float(l.get("valor_orig_ref") or 0.0),
                 "origem": str(l.get("origem") or "").strip(),
                 "pluggy_inv_id": pid,
                 "pluggy_item_id": str(l.get("pluggy_item_id") or "").strip().lower(),
@@ -6768,6 +6774,20 @@ def consolidar_lotes_rf(lancamentos: list[dict], dt_limite: pd.Timestamp | None 
             if pid:
                 lotes_por_pid.setdefault(pid, []).append(lote_obj)
         else:
+            def _abater_lote(lt_a: dict, q_rest: float) -> float:
+                abate = min(lt_a["valor"], q_rest)
+                if abate > 0.0:
+                    lt_a["valor"] -= abate
+                    dt_s_lt = pd.to_datetime(lt_a.get("dt_sync_rf"), errors="coerce")
+                    if pd.isna(dt_s_lt) or dt_l > dt_s_lt.normalize():
+                        lt_a["valor_atual_ref"] = 0.0
+                        lt_a["valor_liq_ref"] = 0.0
+                        lt_a["ir_ref"] = 0.0
+                        lt_a["iof_ref"] = 0.0
+                        lt_a["imposto_ref"] = 0.0
+                        lt_a["dt_sync_rf"] = ""
+                return q_rest - abate
+
             rest = val_op
             if pid and pid in lotes_por_pid:
                 for lt in lotes_por_pid[pid]:
@@ -6775,17 +6795,13 @@ def consolidar_lotes_rf(lancamentos: list[dict], dt_limite: pd.Timestamp | None 
                         break
                     if lt["valor"] <= 0.0:
                         continue
-                    abate = min(lt["valor"], rest)
-                    lt["valor"] -= abate
-                    rest -= abate
+                    rest = _abater_lote(lt, rest)
             for lt in lotes_por_tk.get(tk, []):
                 if rest <= 0.0:
                     break
                 if lt["valor"] <= 0.0:
                     continue
-                abate = min(lt["valor"], rest)
-                lt["valor"] -= abate
-                rest -= abate
+                rest = _abater_lote(lt, rest)
     ativos: list[dict] = []
     for lista_l in lotes_por_tk.values():
         for lt in lista_l:
@@ -6866,6 +6882,75 @@ def _arred_cent(x: float, modo: str = "round") -> float:
     return float(d.quantize(Decimal("0.01"), rounding=ROUND_FLOOR if modo == "floor" else ROUND_HALF_UP))
 
 
+def _fator_curva_rf(
+    idx_code: str,
+    taxa: float,
+    dt_a: pd.Timestamp,
+    dt_b: pd.Timestamp,
+    serie_cdi: pd.Series,
+    cdi_aa: float | None,
+    serie_ipca: pd.Series | None = None,
+) -> float:
+    """Calcula o fator composto bruto de Renda Fixa na janela [dt_a, dt_b)."""
+    if dt_b <= dt_a:
+        return 1.0
+    fator = 1.0
+    if idx_code == "CDI":
+        pct_cdi = max(0.0, taxa) / 100.0
+        sub = serie_cdi[(serie_cdi.index >= dt_a) & (serie_cdi.index < dt_b)] if (serie_cdi is not None and not serie_cdi.empty) else pd.Series(dtype=float)
+        if not sub.empty:
+            fator = float((1.0 + (sub / 100.0) * pct_cdi).prod())
+            dt_max_cdi = serie_cdi.index.max().normalize()
+            if cdi_aa and cdi_aa > 0 and dt_b > dt_max_cdi and (dt_b - dt_max_cdi).days > 5:
+                du_rest = _contar_dias_uteis_aprox((dt_max_cdi + timedelta(days=1)).date(), dt_b.date())
+                if du_rest > 0:
+                    fator *= (1.0 + (cdi_aa / 100.0) * pct_cdi) ** (du_rest / 252.0)
+        elif (serie_cdi is None or serie_cdi.empty) and cdi_aa and cdi_aa > 0:
+            du = _contar_dias_uteis_aprox(dt_a.date(), dt_b.date())
+            fator = (1.0 + (cdi_aa / 100.0) * pct_cdi) ** (du / 252.0)
+        elif cdi_aa and cdi_aa > 0 and dt_b > serie_cdi.index.max().normalize() and (dt_b - serie_cdi.index.max().normalize()).days > 5:
+            du = _contar_dias_uteis_aprox(dt_a.date(), dt_b.date())
+            fator = (1.0 + (cdi_aa / 100.0) * pct_cdi) ** (du / 252.0)
+    elif idx_code == "CDI+":
+        spread_aa = max(0.0, taxa) / 100.0
+        fator_dia_sp = (1.0 + spread_aa) ** (1.0 / 252.0)
+        sub = serie_cdi[(serie_cdi.index >= dt_a) & (serie_cdi.index < dt_b)] if (serie_cdi is not None and not serie_cdi.empty) else pd.Series(dtype=float)
+        if not sub.empty:
+            fator = float(((1.0 + (sub / 100.0)) * fator_dia_sp).prod())
+            dt_max_cdi = serie_cdi.index.max().normalize()
+            if cdi_aa and cdi_aa > 0 and dt_b > dt_max_cdi and (dt_b - dt_max_cdi).days > 5:
+                du_rest = _contar_dias_uteis_aprox((dt_max_cdi + timedelta(days=1)).date(), dt_b.date())
+                if du_rest > 0:
+                    fator *= ((1.0 + cdi_aa / 100.0) * (1.0 + spread_aa)) ** (du_rest / 252.0)
+        elif (serie_cdi is None or serie_cdi.empty) and cdi_aa and cdi_aa > 0:
+            du = _contar_dias_uteis_aprox(dt_a.date(), dt_b.date())
+            fator = ((1.0 + cdi_aa / 100.0) * (1.0 + spread_aa)) ** (du / 252.0)
+        elif cdi_aa and cdi_aa > 0 and dt_b > serie_cdi.index.max().normalize() and (dt_b - serie_cdi.index.max().normalize()).days > 5:
+            du = _contar_dias_uteis_aprox(dt_a.date(), dt_b.date())
+            fator = ((1.0 + cdi_aa / 100.0) * (1.0 + spread_aa)) ** (du / 252.0)
+    elif idx_code == "Prefixado":
+        du = _contar_dias_uteis_aprox(dt_a.date(), dt_b.date(), serie_cdi)
+        fator = (1.0 + max(0.0, taxa) / 100.0) ** (du / 252.0)
+    elif idx_code == "IPCA+":
+        du = _contar_dias_uteis_aprox(dt_a.date(), dt_b.date(), serie_cdi)
+        fator_juros = (1.0 + max(0.0, taxa) / 100.0) ** (du / 252.0)
+        fator_ipca = 1.0
+        if serie_ipca is not None and not serie_ipca.empty:
+            ini_jan = pd.Timestamp(year=dt_a.year, month=dt_a.month, day=1)
+            sub_ipca = serie_ipca[(serie_ipca.index >= ini_jan) & (serie_ipca.index <= dt_b)]
+            for dt_m, val_m in sub_ipca.items():
+                ini_m = pd.Timestamp(year=dt_m.year, month=dt_m.month, day=1)
+                fim_m = ini_m + pd.offsets.MonthEnd(1) + pd.Timedelta(days=1)
+                ov_ini = max(dt_a, ini_m)
+                ov_fim = min(dt_b, fim_m)
+                if ov_fim > ov_ini:
+                    dias_tot_m = max(1, int((fim_m - ini_m).days))
+                    dias_ov = int((ov_fim - ov_ini).days)
+                    fator_ipca *= (1.0 + (float(val_m) / 100.0)) ** (dias_ov / dias_tot_m)
+        fator = fator_ipca * fator_juros
+    return fator
+
+
 def _valorizar_lote_rf(
     lote: dict,
     dt_ref: pd.Timestamp,
@@ -6895,85 +6980,77 @@ def _valorizar_lote_rf(
     dias_corridos = int((dt_fim - dt_ini).days)
     idx_code = str(lote.get("indexador") or "CDI").strip()
     taxa = float(lote.get("taxa") if lote.get("taxa") is not None else 100.0)
-    fator = 1.0
-
-    if idx_code == "CDI":
-        pct_cdi = max(0.0, taxa) / 100.0
-        sub = serie_cdi[(serie_cdi.index >= dt_ini) & (serie_cdi.index < dt_fim)] if not serie_cdi.empty else pd.Series(dtype=float)
-        if not sub.empty:
-            fator = float((1.0 + (sub / 100.0) * pct_cdi).prod())
-            dt_max_cdi = serie_cdi.index.max().normalize()
-            if cdi_aa and cdi_aa > 0 and dt_fim > dt_max_cdi and (dt_fim - dt_max_cdi).days > 5:
-                du_rest = _contar_dias_uteis_aprox((dt_max_cdi + timedelta(days=1)).date(), dt_fim.date())
-                if du_rest > 0:
-                    fator *= (1.0 + (cdi_aa / 100.0) * pct_cdi) ** (du_rest / 252.0)
-        elif cdi_aa and cdi_aa > 0:
-            du = _contar_dias_uteis_aprox(dt_ini.date(), dt_fim.date())
-            fator = (1.0 + (cdi_aa / 100.0) * pct_cdi) ** (du / 252.0)
-    elif idx_code == "CDI+":
-        spread_aa = max(0.0, taxa) / 100.0
-        fator_dia_sp = (1.0 + spread_aa) ** (1.0 / 252.0)
-        sub = serie_cdi[(serie_cdi.index >= dt_ini) & (serie_cdi.index < dt_fim)] if not serie_cdi.empty else pd.Series(dtype=float)
-        if not sub.empty:
-            fator = float(((1.0 + (sub / 100.0)) * fator_dia_sp).prod())
-            dt_max_cdi = serie_cdi.index.max().normalize()
-            if cdi_aa and cdi_aa > 0 and dt_fim > dt_max_cdi and (dt_fim - dt_max_cdi).days > 5:
-                du_rest = _contar_dias_uteis_aprox((dt_max_cdi + timedelta(days=1)).date(), dt_fim.date())
-                if du_rest > 0:
-                    fator *= ((1.0 + cdi_aa / 100.0) * (1.0 + spread_aa)) ** (du_rest / 252.0)
-        elif cdi_aa and cdi_aa > 0:
-            du = _contar_dias_uteis_aprox(dt_ini.date(), dt_fim.date())
-            fator = ((1.0 + cdi_aa / 100.0) * (1.0 + spread_aa)) ** (du / 252.0)
-    elif idx_code == "Prefixado":
-        du = _contar_dias_uteis_aprox(dt_ini.date(), dt_fim.date(), serie_cdi)
-        fator = (1.0 + max(0.0, taxa) / 100.0) ** (du / 252.0)
-    elif idx_code == "IPCA+":
-        du = _contar_dias_uteis_aprox(dt_ini.date(), dt_fim.date(), serie_cdi)
-        fator_juros = (1.0 + max(0.0, taxa) / 100.0) ** (du / 252.0)
-        fator_ipca = 1.0
-        if serie_ipca is not None and not serie_ipca.empty:
-            ini_jan = pd.Timestamp(year=dt_ini.year, month=dt_ini.month, day=1)
-            sub_ipca = serie_ipca[(serie_ipca.index >= ini_jan) & (serie_ipca.index <= dt_fim)]
-            for dt_m, val_m in sub_ipca.items():
-                ini_m = pd.Timestamp(year=dt_m.year, month=dt_m.month, day=1)
-                fim_m = ini_m + pd.offsets.MonthEnd(1) + pd.Timedelta(days=1)
-                ov_ini = max(dt_ini, ini_m)
-                ov_fim = min(dt_fim, fim_m)
-                if ov_fim > ov_ini:
-                    dias_tot_m = max(1, int((fim_m - ini_m).days))
-                    dias_ov = int((ov_fim - ov_ini).days)
-                    fator_ipca *= (1.0 + (float(val_m) / 100.0)) ** (dias_ov / dias_tot_m)
-        fator = fator_ipca * fator_juros
+    fator = _fator_curva_rf(idx_code, taxa, dt_ini, dt_fim, serie_cdi, cdi_aa, serie_ipca)
 
     valor_bruto = val_ap * fator
     val_ref_ext = float(lote.get("valor_atual_ref") or 0.0)
-    if (taxa <= 0.0 or (fator <= 1.0 + 1e-12 and val_ref_ext > val_ap)) and val_ref_ext > 0.0 and dt_fim >= pd.Timestamp.now().tz_localize(None).normalize():
-        valor_bruto = val_ref_ext
+    val_liq_ext = float(lote.get("valor_liq_ref") or 0.0)
+    ir_ext = float(lote.get("ir_ref") or 0.0)
+    iof_ext = float(lote.get("iof_ref") or 0.0)
+    dt_sync_raw = str(lote.get("dt_sync_rf") or "").strip()
+    dt_sync_ts = pd.to_datetime(dt_sync_raw, errors="coerce") if dt_sync_raw else pd.NaT
 
     _inst_key = str(lote.get("instituicao") or "").strip().lower().replace(" ", "")
     _regra_bk = _REGRA_ARRED_RF_BANCO.get(_inst_key, {})
-    if _regra_bk.get("bruto", "round") != "round":
-        valor_bruto = _arred_cent(valor_bruto, _regra_bk["bruto"])
-    ganho_bruto = max(0.0, valor_bruto - val_ap)
-    if isento:
-        iof_v, ir_v, al_iof, al_ir, imp_tot = 0.0, 0.0, 0.0, 0.0, 0.0
-    else:
-        iof_v, ir_v, al_iof, al_ir, imp_tot = _calc_impostos_renda_fixa(ganho_bruto, dias_corridos)
-    # Arredonda por lote em centavos (como a corretora mostra cada título), para que a soma dos
-    # títulos bata com o total do card, sem acumular frações de centavo.
+
+    # Ancoragem oficial do Open Finance (garante exatidão de bruto/líquido/IR/IOF do banco no sync e evolução contínua depois)
+    ancora_ativa = False
+    fator_pos_sync = 1.0
+    if val_ref_ext > 0.0 and pd.notna(dt_sync_ts) and dt_fim >= dt_sync_ts.normalize():
+        dt_sync_n = dt_sync_ts.normalize()
+        fator_pos_sync = _fator_curva_rf(idx_code, taxa, dt_sync_n, dt_fim, serie_cdi, cdi_aa, serie_ipca)
+        ancora_ativa = True
+        valor_bruto = val_ref_ext * fator_pos_sync
+    elif (taxa <= 0.0 or (fator <= 1.0 + 1e-12 and val_ref_ext > val_ap)) and val_ref_ext > 0.0 and dt_fim >= pd.Timestamp.now().tz_localize(None).normalize():
+        valor_bruto = val_ref_ext
+
     if _regra_bk:
         valor_bruto = _arred_cent(valor_bruto, _regra_bk.get("bruto", "round"))
-        ganho_bruto = max(0.0, valor_bruto - val_ap)
-        _m_imp = _regra_bk.get("impostos", "round")
-        iof_v, ir_v = _arred_cent(iof_v, _m_imp), _arred_cent(ir_v, _m_imp)
-        imp_tot = iof_v + ir_v
-        valor_liq = _arred_cent(max(0.0, valor_bruto - imp_tot))
     else:
         valor_bruto = round(valor_bruto, 2)
-        ganho_bruto = max(0.0, valor_bruto - val_ap)
-        iof_v, ir_v = round(iof_v, 2), round(ir_v, 2)
-        imp_tot = iof_v + ir_v
-        valor_liq = round(max(0.0, valor_bruto - imp_tot), 2)
+    ganho_bruto = max(0.0, valor_bruto - val_ap)
+
+    if isento:
+        iof_v, ir_v, al_iof, al_ir, imp_tot = 0.0, 0.0, 0.0, 0.0, 0.0
+        valor_liq = valor_bruto
+    elif ancora_ativa and val_liq_ext > 0.0:
+        _, _, al_iof, al_ir, imp_calc_tot = _calc_impostos_renda_fixa(ganho_bruto, dias_corridos)
+        if fator_pos_sync <= 1.0 + 1e-12:
+            valor_liq = _arred_cent(min(valor_bruto, val_liq_ext))
+            imp_tot = round(max(0.0, valor_bruto - valor_liq), 2)
+            if (ir_ext + iof_ext) > 0.01 and abs((ir_ext + iof_ext) - imp_tot) <= 0.05:
+                iof_v = round(min(imp_tot, iof_ext), 2)
+                ir_v = round(max(0.0, imp_tot - iof_v), 2)
+            elif iof_ext > 0.0:
+                iof_v = round(min(imp_tot, iof_ext), 2)
+                ir_v = round(max(0.0, imp_tot - iof_v), 2)
+            else:
+                iof_v = 0.0
+                ir_v = imp_tot
+        else:
+            iof_c, ir_c, al_iof, al_ir, imp_c = _calc_impostos_renda_fixa(ganho_bruto, dias_corridos)
+            dias_sync = max(0, int((dt_sync_ts.normalize() - dt_ini).days))
+            _, _, _, _, imp_teor_sync = _calc_impostos_renda_fixa(max(0.0, val_ref_ext - val_ap), dias_sync)
+            imp_ref_base = max(0.0, val_ref_ext - val_liq_ext)
+            delta_imp_sync = imp_ref_base - imp_teor_sync
+            if dias_corridos >= 30 and iof_ext > 0.0 and delta_imp_sync > 0.0:
+                delta_imp_sync = max(0.0, delta_imp_sync - iof_ext)
+            imp_tot = round(max(0.0, imp_c + delta_imp_sync), 2)
+            iof_v = round(iof_c, 2)
+            ir_v = round(max(0.0, imp_tot - iof_v), 2)
+            valor_liq = round(max(0.0, valor_bruto - imp_tot), 2)
+    else:
+        iof_v, ir_v, al_iof, al_ir, imp_tot = _calc_impostos_renda_fixa(ganho_bruto, dias_corridos)
+        if _regra_bk:
+            _m_imp = _regra_bk.get("impostos", "round")
+            iof_v, ir_v = _arred_cent(iof_v, _m_imp), _arred_cent(ir_v, _m_imp)
+            imp_tot = iof_v + ir_v
+            valor_liq = _arred_cent(max(0.0, valor_bruto - imp_tot))
+        else:
+            iof_v, ir_v = round(iof_v, 2), round(ir_v, 2)
+            imp_tot = iof_v + ir_v
+            valor_liq = round(max(0.0, valor_bruto - imp_tot), 2)
+
     ganho_liq = valor_liq - val_ap
     if abs(ganho_liq) < 1e-9:
         ganho_liq = 0.0
@@ -7114,7 +7191,10 @@ def _parse_data_import(val) -> str | None:
     except Exception:
         pass
     if isinstance(val, (datetime, date, pd.Timestamp)):
-        return pd.Timestamp(val).strftime("%Y-%m-%d")
+        ts_v = pd.Timestamp(val)
+        if ts_v.tzinfo is not None:
+            ts_v = ts_v.tz_convert(BRT)
+        return ts_v.strftime("%Y-%m-%d")
     s = str(val).strip()
     if not s or s in ("-", "—", "N/D"):
         return None
@@ -7129,6 +7209,8 @@ def _parse_data_import(val) -> str | None:
             return None
     dt = pd.to_datetime(s, dayfirst=False, errors="coerce")
     if pd.notna(dt):
+        if getattr(dt, "tzinfo", None) is not None:
+            dt = dt.tz_convert(BRT)
         return dt.strftime("%Y-%m-%d")
     return None
 
@@ -16060,12 +16142,21 @@ def _converter_investimentos_pluggy(
             if saldo_cur <= 0.01:
                 continue
 
-            # Data de referência do saldo informado pela Pluggy (se estiver atrasada > 2 dias, evita distorcer o fator)
+            if balance > 0.01 and balance < saldo_cur - 0.005:
+                liq_cur = round(balance, 2)
+            elif taxes_tot_v > 0.01 and saldo_cur > taxes_tot_v:
+                liq_cur = round(saldo_cur - taxes_tot_v, 2)
+            else:
+                liq_cur = 0.0
+            imposto_cur = round(max(0.0, saldo_cur - liq_cur), 2) if liq_cur > 0.01 else round(taxes_tot_v, 2)
+            dt_sync_rf = dt_ref_inv_s or hoje_iso
+
+            # Data de referência do saldo informado pela Pluggy (se anterior a hoje, ajusta D+1 para curva)
             dt_ref_calc_ts = hoje_ts
             if dt_ref_inv_s and dt_ref_inv_s < hoje_iso:
                 dt_ref_inv_ts = pd.to_datetime(dt_ref_inv_s, errors="coerce")
-                if pd.notna(dt_ref_inv_ts) and (hoje_ts - dt_ref_inv_ts).days > 2:
-                    dt_ref_calc_ts = dt_ref_inv_ts + timedelta(days=1)
+                if pd.notna(dt_ref_inv_ts):
+                    dt_ref_calc_ts = min(hoje_ts, dt_ref_inv_ts + timedelta(days=1))
 
             def _fator_rf_em(dt_ini_s: str, dt_fim_ref: pd.Timestamp) -> float:
                 dt_i_ts = pd.to_datetime(dt_ini_s, errors="coerce")
@@ -16143,6 +16234,23 @@ def _converter_investimentos_pluggy(
                             melhor_err = err_cand
                             melhor_dt = d_s_cand
                     dt_em = melhor_dt
+            elif amt_orig > 0.0 and (not tem_sell_rf) and amt_orig <= saldo_cur * 1.005:
+                # Preserva amountOriginal informado pelo banco e calibra data efetiva caso haja múltiplos aportes sem histórico completo
+                val_ap = round(amt_orig, 2)
+                usou_amt_orig = True
+                if not serie_cdi_p.empty and dt_em < dt_sync_rf:
+                    fator_alvo = saldo_cur / val_ap if val_ap > 0 else 1.0
+                    dt_min_b = pd.to_datetime(dt_em, errors="coerce")
+                    dt_max_b = dt_ref_calc_ts
+                    if pd.notna(dt_min_b) and dt_min_b < dt_max_b and (dt_max_b - dt_min_b).days <= 1500:
+                        melhor_dt, melhor_err = dt_em, abs(fator_teo - fator_alvo)
+                        for d_cand in pd.date_range(dt_min_b, dt_max_b, freq="D"):
+                            d_s_cand = d_cand.strftime("%Y-%m-%d")
+                            err_cand = abs(_fator_rf_em(d_s_cand, dt_ref_calc_ts) - fator_alvo)
+                            if err_cand < melhor_err:
+                                melhor_err = err_cand
+                                melhor_dt = d_s_cand
+                        dt_em = melhor_dt
             elif amt_orig > 0.0 and (tem_sell_rf or saldo_cur < amt_orig * 0.995 or abs((amt_orig * fator_teo) - saldo_cur) > max(2.0, saldo_cur * 0.02)):
                 val_ap = principal_por_saldo
             else:
@@ -16165,7 +16273,13 @@ def _converter_investimentos_pluggy(
                 "taxa": float(taxa_val),
                 "vencimento": dt_vc,
                 "isento_ir": isento,
-                "valor_atual_ref": float(saldo_cur),
+                "valor_atual_ref": float(round(saldo_cur, 2)),
+                "valor_liq_ref": float(liq_cur),
+                "ir_ref": float(round(taxes_ir_v, 2)),
+                "iof_ref": float(round(taxes_iof_v, 2)),
+                "imposto_ref": float(imposto_cur),
+                "dt_sync_rf": dt_sync_rf,
+                "valor_orig_ref": float(round(amt_orig, 2)) if amt_orig > 0.0 else 0.0,
                 "origem": "pluggy",
                 "pluggy_inv_id": inv_id_s,
                 "pluggy_item_id": it_id_inv,
@@ -16420,7 +16534,26 @@ def _conciliar_rf_pluggy(
                     orig_l["pluggy_item_id"] = it_id_nv
                 if not orig_l.get("origem"):
                     orig_l["origem"] = "pluggy"
-                orig_l["valor_atual_ref"] = val_ref_nv
+                if len(cands) == 1:
+                    orig_l["valor_atual_ref"] = val_ref_nv
+                    orig_l["valor_liq_ref"] = float(it_nv.get("valor_liq_ref") or 0.0)
+                    orig_l["ir_ref"] = float(it_nv.get("ir_ref") or 0.0)
+                    orig_l["iof_ref"] = float(it_nv.get("iof_ref") or 0.0)
+                    orig_l["imposto_ref"] = float(it_nv.get("imposto_ref") or 0.0)
+                    orig_l["dt_sync_rf"] = str(it_nv.get("dt_sync_rf") or hoje_iso)
+                    if float(it_nv.get("valor_orig_ref") or 0.0) > 0.0:
+                        orig_l["valor_orig_ref"] = float(it_nv["valor_orig_ref"])
+                    if it_nv.get("indexador"):
+                        orig_l["indexador"] = it_nv["indexador"]
+                    if it_nv.get("taxa") is not None:
+                        orig_l["taxa"] = float(it_nv["taxa"])
+                    if it_nv.get("vencimento"):
+                        orig_l["vencimento"] = it_nv["vencimento"]
+                    orig_l["isento_ir"] = bool(it_nv.get("isento_ir", orig_l.get("isento_ir", False)))
+                else:
+                    orig_l["valor_atual_ref"] = val_ref_nv
+                    for _k_clr in ("valor_liq_ref", "ir_ref", "iof_ref", "imposto_ref", "dt_sync_rf"):
+                        orig_l.pop(_k_clr, None)
                 if it_nv.get("instituicao") and (not orig_l.get("instituicao") or _norm_txt(orig_l["instituicao"]).replace(" ", "") == "meupluggy"):
                     orig_l["instituicao"] = it_nv["instituicao"]
 
@@ -16440,6 +16573,7 @@ def _conciliar_rf_pluggy(
             )
             sem_mov_recente = (
                 (tem_txs_nv and (not dt_buy_nv or dt_buy_nv <= dt_lote_s) and (not dt_sell_nv or dt_sell_nv <= dt_lote_s))
+                or (usou_amt_nv and not dt_buy_nv and not dt_sell_nv)
                 or (
                     usou_amt_nv
                     and bal_liq_nv > 0.0
@@ -16461,6 +16595,9 @@ def _conciliar_rf_pluggy(
                     "saldo_rest": val_ref_nv,
                 })
             elif diff < -0.50:
+                if len(cands) == 1:
+                    for _k_clr in ("valor_atual_ref", "valor_liq_ref", "ir_ref", "iof_ref", "imposto_ref", "dt_sync_rf"):
+                        resultado[lt_ref["lanc_idx"]].pop(_k_clr, None)
                 resgate_val = round(abs(diff), 2)
                 resultado.append({
                     "ticker": lt_ref["ticker"],
@@ -16486,6 +16623,9 @@ def _conciliar_rf_pluggy(
                     "saldo_rest": val_ref_nv,
                 })
             elif diff > 0.50:
+                if len(cands) == 1:
+                    for _k_clr in ("valor_atual_ref", "valor_liq_ref", "ir_ref", "iof_ref", "imposto_ref", "dt_sync_rf"):
+                        resultado[lt_ref["lanc_idx"]].pop(_k_clr, None)
                 aporte_val = round(diff, 2)
                 resultado.append({
                     "ticker": lt_ref["ticker"],

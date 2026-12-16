@@ -5932,7 +5932,7 @@ def _fetch_google_finance_fx(codigo: str) -> dict | None:
                 },
             ),
             (
-                f"https://www.google.com/finance/quote/{cod}-BRL?hl=pt",
+                f"https://www.google.com/finance/quote/{cod}-BRL?gl=BR&hl=pt-BR",
                 {
                     **HEADERS,
                     "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
@@ -5940,6 +5940,7 @@ def _fetch_google_finance_fx(codigo: str) -> dict | None:
                     "Cache-Control": "no-cache",
                     "Pragma": "no-cache",
                     "Upgrade-Insecure-Requests": "1",
+                    "Cookie": "CONSENT=YES+cb.20210328-17-p0.pt-BR+FX+299; SOCS=CAISHAgBEhJnd3NfMjAyMzA4MTAtMF9SQzIaAmVuIAEaBgiAo_CmBg",
                 },
             ),
         )
@@ -5950,7 +5951,8 @@ def _fetch_google_finance_fx(codigo: str) -> dict | None:
                         if resp.status_code != 200 or "consent.google" in str(resp.url or "").lower():
                             continue
                         cand_html = resp.text or ""
-                if "before you continue" in cand_html[:8000].lower():
+                low_head = cand_html[:8000].lower()
+                if "before you continue" in low_head or "antes de continuar" in low_head:
                     continue
                 if cand_html:
                     html_gf = cand_html
@@ -5967,8 +5969,8 @@ def _fetch_google_finance_fx(codigo: str) -> dict | None:
         pct_direct = None
 
         el_px = (
-            soup.find(attrs={"data-source": cod, "data-target": "BRL", "data-last-price": True})
-            or soup.find(attrs={"data-source": cod, "data-last-price": True})
+            main_el.find(attrs={"data-source": cod, "data-target": "BRL", "data-last-price": True})
+            or soup.find(attrs={"data-source": cod, "data-target": "BRL", "data-last-price": True})
         )
         if el_px:
             try:
@@ -6060,7 +6062,7 @@ def _fetch_google_finance_fx(codigo: str) -> dict | None:
 
         if last_price and last_price > 0.0:
             var_pct = ((last_price / prev_close) - 1.0) * 100.0 if (prev_close and prev_close > 0.0) else pct_direct
-            return {"valor": float(last_price), "var_pct": float(var_pct) if var_pct is not None else None}
+            return {"valor": float(last_price), "var_pct": float(var_pct) if var_pct is not None else None, "fonte": "Google Finance"}
     except Exception:
         pass
     finally:
@@ -6089,9 +6091,15 @@ def _fetch_dolarapi_fx_lote() -> dict[str, dict]:
                 venda = float(it.get("venda") or 0.0)
                 fecho_ant = float(it.get("fechoAnterior") or 0.0)
                 val = (compra + venda) / 2.0 if (compra > 0.0 and venda > 0.0) else (venda if venda > 0.0 else compra)
+                ts_da = 0.0
+                dt_da_s = str(it.get("dataAtualizacao") or "").strip()
+                if dt_da_s:
+                    dt_da_ts = pd.to_datetime(dt_da_s, errors="coerce")
+                    if pd.notna(dt_da_ts):
+                        ts_da = float(dt_da_ts.timestamp())
                 if val > 0.0:
                     var_pct = ((val / fecho_ant) - 1.0) * 100.0 if fecho_ant > 0.0 else None
-                    out[cod] = {"valor": float(val), "var_pct": float(var_pct) if var_pct is not None else None}
+                    out[cod] = {"valor": float(val), "var_pct": float(var_pct) if var_pct is not None else None, "ts": ts_da, "fonte": "DolarAPI"}
     except Exception:
         pass
     return out
@@ -6183,11 +6191,14 @@ def _fetch_awesomeapi_fx_lote(codigos: tuple[str, ...]) -> dict[str, dict]:
             if not isinstance(d, dict):
                 continue
             try:
-                v = float(d.get("bid") or 0.0)
+                bid_v = float(d.get("bid") or 0.0)
+                ask_v = float(d.get("ask") or 0.0)
+                v = (bid_v + ask_v) / 2.0 if (bid_v > 0.0 and ask_v > 0.0) else (bid_v if bid_v > 0.0 else ask_v)
                 pct_raw = d.get("pctChange")
                 pct = float(pct_raw) if pct_raw not in (None, "") else None
+                ts_aw = float(d.get("timestamp") or 0.0)
                 if v > 0.0:
-                    out[c] = {"valor": v, "var_pct": pct}
+                    out[c] = {"valor": v, "var_pct": pct, "ts": ts_aw, "fonte": "AwesomeAPI"}
             except (TypeError, ValueError):
                 continue
     except Exception:
@@ -6200,6 +6211,38 @@ def _fetch_yahoo_fx_fallback(codigo: str) -> dict | None:
     syms = ["USDBRL=X", "BRL=X"] if cod == "USD" else [f"{cod}BRL=X"]
     for sym in syms:
         try:
+            # Caminho rápido via chart API v8 (24h em tempo real para Forex)
+            try:
+                url_v8 = f"https://query1.finance.yahoo.com/v8/finance/chart/{sym}?range=5d&interval=15m"
+                with _get_http_session().get(url_v8, headers=HEADERS, timeout=6) as r_v8:
+                    if r_v8.status_code == 200:
+                        res_l = ((r_v8.json() or {}).get("chart") or {}).get("result") or []
+                        if res_l:
+                            meta8 = res_l[0].get("meta") or {}
+                            reg_px = float(meta8.get("regularMarketPrice") or 0.0)
+                            reg_tm = float(meta8.get("regularMarketTime") or 0.0)
+                            prev_c = float(meta8.get("chartPreviousClose") or meta8.get("previousClose") or 0.0)
+                            if reg_px > 0.0:
+                                url_1d = f"https://query1.finance.yahoo.com/v8/finance/chart/{sym}?range=10d&interval=1d"
+                                with _get_http_session().get(url_1d, headers=HEADERS, timeout=5) as r_1d:
+                                    if r_1d.status_code == 200:
+                                        res1 = ((r_1d.json() or {}).get("chart") or {}).get("result") or []
+                                        if res1:
+                                            ts_1d = res1[0].get("timestamp") or []
+                                            cl_1d = (((res1[0].get("indicators") or {}).get("quote") or [{}])[0]).get("close") or []
+                                            ref_d8 = datetime.fromtimestamp(reg_tm, tz=BRT).date() if reg_tm > 0 else datetime.now(BRT).date()
+                                            for t_s, c_s in reversed(list(zip(ts_1d, cl_1d))):
+                                                if c_s is None or float(c_s) <= 0.0:
+                                                    continue
+                                                dt_bar = datetime.fromtimestamp(float(t_s), tz=BRT).date()
+                                                if dt_bar < ref_d8:
+                                                    prev_c = float(c_s)
+                                                    break
+                                var_8 = ((reg_px / prev_c) - 1.0) * 100.0 if prev_c > 0.0 else None
+                                return {"valor": reg_px, "var_pct": var_8, "ts": reg_tm, "fonte": "Yahoo Finance"}
+            except Exception:
+                pass
+
             tk = yf.Ticker(sym)
             fi_px, fi_pc = None, None
             try:
@@ -6247,57 +6290,45 @@ def _fetch_yahoo_fx_fallback(codigo: str) -> dict | None:
                 pass
 
             valor_yf = (
-                float(fi_px) if (fi_px and float(fi_px) > 0.0)
-                else (intra_px if (intra_px and intra_px > 0.0 and (h1d_dt is None or intra_dt is None or intra_dt >= h1d_dt)) else h1d_px)
+                intra_px if (intra_px and intra_px > 0.0 and (h1d_dt is None or intra_dt is None or intra_dt >= h1d_dt))
+                else (float(fi_px) if (fi_px and float(fi_px) > 0.0) else h1d_px)
             )
-            prev_yf = float(fi_pc) if (fi_pc and float(fi_pc) > 0.0) else h1d_prev
+            prev_yf = h1d_prev if (h1d_prev and h1d_prev > 0.0) else (float(fi_pc) if (fi_pc and float(fi_pc) > 0.0) else None)
             if valor_yf and valor_yf > 0.0:
                 var_yf = ((valor_yf / prev_yf) - 1.0) * 100.0 if (prev_yf and prev_yf > 0.0) else None
-                return {"valor": float(valor_yf), "var_pct": var_yf}
+                return {"valor": float(valor_yf), "var_pct": var_yf, "ts": 0.0, "fonte": "Yahoo Finance"}
         except Exception:
             continue
     return None
 
 
-@st.cache_data(ttl=60, show_spinner=False, max_entries=24)
-def buscar_cotacao_fx_painel(codigo: str, _v: int = 5) -> dict | None:
-    """Cotação MOEDA/BRL com variação do dia (%). Prioriza Google Finance (Morningstar), AwesomeAPI e DolarApi antes do Yahoo."""
+@st.cache_data(ttl=30, show_spinner=False, max_entries=24)
+def buscar_cotacao_fx_painel(codigo: str, _v: int = 6) -> dict | None:
+    """Cotação MOEDA/BRL com variação do dia (%). Prioriza Google Finance (Morningstar) e escolhe a fonte mais recente em fallback."""
     cod = str(codigo or "").strip().upper()
     out = _fetch_google_finance_fx(cod)
     if out is not None and out.get("valor") and out.get("var_pct") is not None:
         return out
 
-    if out is None or out.get("var_pct") is None:
-        aw = _fetch_awesomeapi_fx_lote((cod,)).get(cod)
-        if aw:
-            if out is None:
-                out = dict(aw)
-            elif out.get("var_pct") is None and aw.get("var_pct") is not None:
-                out["var_pct"] = aw["var_pct"]
+    aw = _fetch_awesomeapi_fx_lote((cod,)).get(cod)
+    da = _fetch_dolarapi_fx_lote().get(cod)
+    yf_fb = _fetch_yahoo_fx_fallback(cod)
 
-    if out is None or out.get("var_pct") is None:
-        da = _fetch_dolarapi_fx_lote().get(cod)
-        if da:
-            if out is None:
-                out = dict(da)
-            elif out.get("var_pct") is None and da.get("var_pct") is not None:
-                out["var_pct"] = da["var_pct"]
-
-    if out is None or out.get("var_pct") is None:
-        yf_fb = _fetch_yahoo_fx_fallback(cod)
-        if yf_fb:
-            if out is None:
-                out = yf_fb
-            elif out.get("var_pct") is None and yf_fb.get("var_pct") is not None:
-                out["var_pct"] = yf_fb["var_pct"]
+    cands = [x for x in (yf_fb, aw, da) if x and x.get("valor")]
+    if cands:
+        melhor = max(cands, key=lambda x: float(x.get("ts") or 0.0))
+        if out is None or not out.get("valor"):
+            out = dict(melhor)
+        elif out.get("var_pct") is None and melhor.get("var_pct") is not None:
+            out["var_pct"] = melhor["var_pct"]
 
     if out is None or out.get("var_pct") is None:
         er_v = _fetch_open_er_brl().get(cod)
         fw_d = _fetch_fawaz_brl_com_var().get(cod)
         if out is None and er_v:
-            out = {"valor": float(er_v), "var_pct": fw_d.get("var_pct") if fw_d else None}
+            out = {"valor": float(er_v), "var_pct": fw_d.get("var_pct") if fw_d else None, "fonte": "ExchangeRate"}
         elif out is None and fw_d:
-            out = fw_d
+            out = {**fw_d, "fonte": "CurrencyAPI"}
         elif out is not None and out.get("var_pct") is None and fw_d and fw_d.get("var_pct") is not None:
             out["var_pct"] = fw_d["var_pct"]
     return out
@@ -6409,9 +6440,9 @@ def _fetch_historico_fx_lote(codigos: tuple[str, ...]) -> tuple[dict[str, list[l
     return out_1y, out_5d
 
 
-@st.cache_data(ttl=60, show_spinner=False, max_entries=4)
-def buscar_cotacoes_fx_lote(codigos: tuple, _v: int = 6) -> dict:
-    """Cotações MOEDA/BRL, variação do dia e série histórica (Google Finance / AwesomeAPI / DolarApi, com Yahoo como reserva)."""
+@st.cache_data(ttl=30, show_spinner=False, max_entries=4)
+def buscar_cotacoes_fx_lote(codigos: tuple, _v: int = 7) -> dict:
+    """Cotações MOEDA/BRL, variação do dia e série histórica (prioriza Google Finance; em fallback escolhe a fonte mais atualizada)."""
     out: dict = {c: None for c in codigos}
     if not codigos:
         return out
@@ -6430,33 +6461,31 @@ def buscar_cotacoes_fx_lote(codigos: tuple, _v: int = 6) -> dict:
             falt_br.append(c)
 
     if falt_br:
-        with ThreadPoolExecutor(max_workers=2) as ex_br:
+        with ThreadPoolExecutor(max_workers=min(6, 2 + len(falt_br))) as ex_br:
             fut_aw = ex_br.submit(_fetch_awesomeapi_fx_lote, tuple(falt_br))
             fut_da = ex_br.submit(_fetch_dolarapi_fx_lote)
+            futs_yf = {c_y: ex_br.submit(_fetch_yahoo_fx_fallback, c_y) for c_y in falt_br}
             awesome_map = fut_aw.result()
             dolarapi_map = fut_da.result()
+            yahoo_map = {c_y: f.result() for c_y, f in futs_yf.items()}
 
         for c_b in falt_br:
             cur = out.get(c_b)
-            for fonte_d in (awesome_map.get(c_b), dolarapi_map.get(c_b)):
-                if not fonte_d or not fonte_d.get("valor"):
-                    continue
+            cands_b = [
+                d_f for d_f in (yahoo_map.get(c_b), awesome_map.get(c_b), dolarapi_map.get(c_b))
+                if d_f and d_f.get("valor")
+            ]
+            if cands_b:
+                # Escolhe a fonte com cotação mais recente (evita AwesomeAPI congelada fora do pregão B3)
+                melhor_b = max(cands_b, key=lambda x: float(x.get("ts") or 0.0))
                 if cur is None or not cur.get("valor"):
-                    cur = dict(fonte_d)
+                    cur = dict(melhor_b)
                     out[c_b] = cur
-                elif cur.get("var_pct") is None and fonte_d.get("var_pct") is not None:
-                    cur["var_pct"] = fonte_d["var_pct"]
-
-    falt_yf = [c for c in codigos if out.get(c) is None or not out[c].get("valor") or out[c].get("var_pct") is None]
-    if falt_yf:
-        with ThreadPoolExecutor(max_workers=min(4, len(falt_yf))) as ex_yf:
-            for c_y, d_yf in zip(falt_yf, ex_yf.map(_fetch_yahoo_fx_fallback, falt_yf)):
-                if d_yf and d_yf.get("valor"):
-                    cur = out.get(c_y)
-                    if cur is None or not cur.get("valor"):
-                        out[c_y] = dict(d_yf)
-                    elif cur.get("var_pct") is None and d_yf.get("var_pct") is not None:
-                        cur["var_pct"] = d_yf["var_pct"]
+                elif cur.get("var_pct") is None:
+                    for f_var in (melhor_b, *cands_b):
+                        if f_var.get("var_pct") is not None:
+                            cur["var_pct"] = f_var["var_pct"]
+                            break
 
     falt_fb = [c for c in codigos if out.get(c) is None or not out[c].get("valor") or out[c].get("var_pct") is None]
     if falt_fb:
@@ -6472,9 +6501,9 @@ def buscar_cotacoes_fx_lote(codigos: tuple, _v: int = 6) -> dict:
             fw = fawaz_map.get(cod_f)
             if res is None or not res.get("valor"):
                 if er_v:
-                    res = {"valor": float(er_v), "var_pct": fw.get("var_pct") if fw else None}
+                    res = {"valor": float(er_v), "var_pct": fw.get("var_pct") if fw else None, "fonte": "ExchangeRate"}
                 elif fw and fw.get("valor"):
-                    res = dict(fw)
+                    res = {**fw, "fonte": "CurrencyAPI"}
             if res is not None and res.get("var_pct") is None and fw and fw.get("var_pct") is not None:
                 res["var_pct"] = fw["var_pct"]
             out[cod_f] = res
@@ -14081,11 +14110,13 @@ def partes_faixa_macro_carteira(
             f"<div class='pc-mvar' style='color:{cor_fx};'>{'▲' if v >= 0 else '▼'} {'+' if v >= 0 else '−'}{fmt_num(abs(v))}% no dia</div>"
             if v is not None else "<div class='pc-msub'>Variação indisponível</div>"
         )
+        fx_fonte = str(d.get("fonte") or "Mercado")
+        fx_tip = esc(f"Cotação exata: R$ {fmt_num(d['valor'], 4)} · Fonte: {fx_fonte}")
         fx_corpo = _seguro_md(
             "<div class='pc-cell'><div class='pc-mbody pc-fx-mbody'>"
             "<div class='pc-fx-wrap'>"
             "<div class='pc-fx-left'>"
-            f"<div class='pc-mbig'>R$ {fmt_num(d['valor'], casas_m)}</div>{var_html}"
+            f"<div class='pc-mbig' title='{fx_tip}'>R$ {fmt_num(d['valor'], casas_m)}</div>{var_html}"
             "</div>"
             f"<div class='pc-fx-chart' data-fx-cod='{esc(moeda_sel)}' data-fx-casas='{casas_m}'></div>"
             "</div></div></div>"

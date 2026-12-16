@@ -6765,6 +6765,7 @@ def consolidar_lotes_rf(lancamentos: list[dict], dt_limite: pd.Timestamp | None 
                 "iof_ref": float(l.get("iof_ref") or 0.0),
                 "imposto_ref": float(l.get("imposto_ref") or 0.0),
                 "dt_sync_rf": str(l.get("dt_sync_rf") or "").strip(),
+                "cdi_ult_dt_sync": str(l.get("cdi_ult_dt_sync") or "").strip(),
                 "valor_orig_ref": float(l.get("valor_orig_ref") or 0.0),
                 "origem": str(l.get("origem") or "").strip(),
                 "pluggy_inv_id": pid,
@@ -6786,6 +6787,7 @@ def consolidar_lotes_rf(lancamentos: list[dict], dt_limite: pd.Timestamp | None 
                         lt_a["iof_ref"] = 0.0
                         lt_a["imposto_ref"] = 0.0
                         lt_a["dt_sync_rf"] = ""
+                        lt_a["cdi_ult_dt_sync"] = ""
                 return q_rest - abate
 
             rest = val_op
@@ -6993,13 +6995,25 @@ def _valorizar_lote_rf(
     _inst_key = str(lote.get("instituicao") or "").strip().lower().replace(" ", "")
     _regra_bk = _REGRA_ARRED_RF_BANCO.get(_inst_key, {})
 
-    # Ancoragem oficial do Open Finance (garante exatidão de bruto/líquido/IR/IOF do banco no sync e evolução contínua depois)
+    # Ancoragem oficial do Open Finance: garante exatidão no dia do sync sem duplicar o último CDI já incorporado
     ancora_ativa = False
     fator_pos_sync = 1.0
+    cdi_ult_raw = str(lote.get("cdi_ult_dt_sync") or "").strip()
+    cdi_ult_ts = pd.to_datetime(cdi_ult_raw, errors="coerce") if cdi_ult_raw else pd.NaT
     if val_ref_ext > 0.0 and pd.notna(dt_sync_ts) and dt_fim >= dt_sync_ts.normalize():
         dt_sync_n = dt_sync_ts.normalize()
-        fator_pos_sync = _fator_curva_rf(idx_code, taxa, dt_sync_n, dt_fim, serie_cdi, cdi_aa, serie_ipca)
         ancora_ativa = True
+        if dt_fim <= dt_sync_n:
+            fator_pos_sync = 1.0
+        else:
+            if idx_code in ("CDI", "CDI+"):
+                if pd.notna(cdi_ult_ts):
+                    dt_pos_ini = max(dt_sync_n, cdi_ult_ts.normalize() + timedelta(days=1))
+                else:
+                    dt_pos_ini = dt_sync_n + timedelta(days=1)
+            else:
+                dt_pos_ini = dt_sync_n
+            fator_pos_sync = _fator_curva_rf(idx_code, taxa, dt_pos_ini, dt_fim, serie_cdi, cdi_aa, serie_ipca) if dt_fim > dt_pos_ini else 1.0
         valor_bruto = val_ref_ext * fator_pos_sync
     elif (taxa <= 0.0 or (fator <= 1.0 + 1e-12 and val_ref_ext > val_ap)) and val_ref_ext > 0.0 and dt_fim >= pd.Timestamp.now().tz_localize(None).normalize():
         valor_bruto = val_ref_ext
@@ -16149,14 +16163,26 @@ def _converter_investimentos_pluggy(
             else:
                 liq_cur = 0.0
             imposto_cur = round(max(0.0, saldo_cur - liq_cur), 2) if liq_cur > 0.01 else round(taxes_tot_v, 2)
-            dt_sync_rf = dt_ref_inv_s or hoje_iso
 
-            # Data de referência do saldo informado pela Pluggy (se anterior a hoje, ajusta D+1 para curva)
+            # A posição retornada pela Pluggy na sincronização de hoje já incorpora o rendimento até hoje
+            # (muitos conectores preenchem inv["date"] com D-1 útil ou UTC meia-noite).
+            dt_sync_rf = hoje_iso
+            if dt_ref_inv_s and dt_ref_inv_s < hoje_iso:
+                _dt_inv_chk = pd.to_datetime(dt_ref_inv_s, errors="coerce")
+                if pd.notna(_dt_inv_chk) and (hoje_ts - _dt_inv_chk.normalize()).days > 3:
+                    dt_sync_rf = dt_ref_inv_s
+            cdi_ult_dt_sync = (
+                serie_cdi_p.index.max().strftime("%Y-%m-%d")
+                if (serie_cdi_p is not None and not serie_cdi_p.empty)
+                else ""
+            )
+
+            # Data de referência para reconciliação de amountOriginal com o saldo da Pluggy
             dt_ref_calc_ts = hoje_ts
             if dt_ref_inv_s and dt_ref_inv_s < hoje_iso:
                 dt_ref_inv_ts = pd.to_datetime(dt_ref_inv_s, errors="coerce")
-                if pd.notna(dt_ref_inv_ts):
-                    dt_ref_calc_ts = min(hoje_ts, dt_ref_inv_ts + timedelta(days=1))
+                if pd.notna(dt_ref_inv_ts) and (hoje_ts - dt_ref_inv_ts).days > 2:
+                    dt_ref_calc_ts = dt_ref_inv_ts + timedelta(days=1)
 
             def _fator_rf_em(dt_ini_s: str, dt_fim_ref: pd.Timestamp) -> float:
                 dt_i_ts = pd.to_datetime(dt_ini_s, errors="coerce")
@@ -16279,6 +16305,7 @@ def _converter_investimentos_pluggy(
                 "iof_ref": float(round(taxes_iof_v, 2)),
                 "imposto_ref": float(imposto_cur),
                 "dt_sync_rf": dt_sync_rf,
+                "cdi_ult_dt_sync": cdi_ult_dt_sync,
                 "valor_orig_ref": float(round(amt_orig, 2)) if amt_orig > 0.0 else 0.0,
                 "origem": "pluggy",
                 "pluggy_inv_id": inv_id_s,
@@ -16289,6 +16316,27 @@ def _converter_investimentos_pluggy(
                 "_usou_amt_orig": usou_amt_orig,
                 "_balance_liq": float(balance),
                 "_taxes_tot": float(taxes_tot_v),
+                "_raw_diag_rf": {
+                    "banco": inst_nome,
+                    "nome": name_raw,
+                    "amount": amount_raw,
+                    "balance": balance_raw,
+                    "amountOriginal": inv.get("amountOriginal"),
+                    "amountProfit": inv.get("amountProfit"),
+                    "taxes_ir": inv.get("taxes"),
+                    "taxes2_iof": inv.get("taxes2"),
+                    "issueDate": inv.get("issueDate"),
+                    "purchaseDate": inv.get("purchaseDate"),
+                    "date": inv.get("date"),
+                    "rate": inv.get("rate"),
+                    "rateType": inv.get("rateType"),
+                    "n_txs": len(txs_raw),
+                    "n_buys": len(dts_buy_rf),
+                    "n_sells": len(dts_sell_rf),
+                    "val_ap_calc": float(round(val_ap, 2)),
+                    "dt_em_calc": dt_em,
+                    "liq_cur": float(liq_cur),
+                },
             })
         else:
             cand_tk = _extrair_ticker_b3(code_raw) or _extrair_ticker_b3(name_raw)
@@ -16541,6 +16589,7 @@ def _conciliar_rf_pluggy(
                     orig_l["iof_ref"] = float(it_nv.get("iof_ref") or 0.0)
                     orig_l["imposto_ref"] = float(it_nv.get("imposto_ref") or 0.0)
                     orig_l["dt_sync_rf"] = str(it_nv.get("dt_sync_rf") or hoje_iso)
+                    orig_l["cdi_ult_dt_sync"] = str(it_nv.get("cdi_ult_dt_sync") or "")
                     if float(it_nv.get("valor_orig_ref") or 0.0) > 0.0:
                         orig_l["valor_orig_ref"] = float(it_nv["valor_orig_ref"])
                     if it_nv.get("indexador"):
@@ -16552,7 +16601,7 @@ def _conciliar_rf_pluggy(
                     orig_l["isento_ir"] = bool(it_nv.get("isento_ir", orig_l.get("isento_ir", False)))
                 else:
                     orig_l["valor_atual_ref"] = val_ref_nv
-                    for _k_clr in ("valor_liq_ref", "ir_ref", "iof_ref", "imposto_ref", "dt_sync_rf"):
+                    for _k_clr in ("valor_liq_ref", "ir_ref", "iof_ref", "imposto_ref", "dt_sync_rf", "cdi_ult_dt_sync"):
                         orig_l.pop(_k_clr, None)
                 if it_nv.get("instituicao") and (not orig_l.get("instituicao") or _norm_txt(orig_l["instituicao"]).replace(" ", "") == "meupluggy"):
                     orig_l["instituicao"] = it_nv["instituicao"]
@@ -16596,7 +16645,7 @@ def _conciliar_rf_pluggy(
                 })
             elif diff < -0.50:
                 if len(cands) == 1:
-                    for _k_clr in ("valor_atual_ref", "valor_liq_ref", "ir_ref", "iof_ref", "imposto_ref", "dt_sync_rf"):
+                    for _k_clr in ("valor_atual_ref", "valor_liq_ref", "ir_ref", "iof_ref", "imposto_ref", "dt_sync_rf", "cdi_ult_dt_sync"):
                         resultado[lt_ref["lanc_idx"]].pop(_k_clr, None)
                 resgate_val = round(abs(diff), 2)
                 resultado.append({
@@ -16624,7 +16673,7 @@ def _conciliar_rf_pluggy(
                 })
             elif diff > 0.50:
                 if len(cands) == 1:
-                    for _k_clr in ("valor_atual_ref", "valor_liq_ref", "ir_ref", "iof_ref", "imposto_ref", "dt_sync_rf"):
+                    for _k_clr in ("valor_atual_ref", "valor_liq_ref", "ir_ref", "iof_ref", "imposto_ref", "dt_sync_rf", "cdi_ult_dt_sync"):
                         resultado[lt_ref["lanc_idx"]].pop(_k_clr, None)
                 aporte_val = round(diff, 2)
                 resultado.append({
@@ -18173,6 +18222,10 @@ def modal_atualizar_tudo_carteira(
                 )
             if not res_rf and not res_rv and not d_res.get("erro"):
                 st.success("Todos os ativos, datas e cotações já estavam 100% em dia — nenhuma divergência encontrada.")
+            _diag_rf = d_res.get("diag_rf") or []
+            if _diag_rf:
+                with st.expander("🔍 Diagnóstico Open Finance (Renda Fixa)", expanded=False):
+                    _st_dataframe_fixo(pd.DataFrame(_diag_rf), use_container_width=True, height=min(240, 42 + 35 * len(_diag_rf)))
             if st.button("✅ Concluir e Ver Carteira Atualizada", type="primary", use_container_width=True, key="upd_all_btn_close_ok"):
                 st.session_state.pop("_upd_all_done", None)
                 st.session_state.pop("_upd_all_started", None)
@@ -18495,6 +18548,7 @@ def modal_atualizar_tudo_carteira(
         "erros": errs_items + errs_inv,
         "resumo_rf": resumo_rf_ops,
         "resumo_rv": resumo_rv_ops,
+        "diag_rf": [x["_raw_diag_rf"] for x in itens_rf if isinstance(x.get("_raw_diag_rf"), dict)],
     }
     st.session_state["_upd_all_done"] = res_ok
     _mostrar_resultado_upd(ph_prog, res_ok)
@@ -22506,14 +22560,24 @@ def _emitir_js_tabela_raiox():
             const topTbl = tb.parentElement ? tb.parentElement.querySelector("table.cart-table") : null;
             const hasBot = !!(topTbl && findCartSplitPair(topTbl));
             const cntEl = tb.querySelector('[data-role="count"]');
+            const botTblSig = hasBot ? findCartSplitPair(topTbl) : null;
+            let rowSig = "";
+            [topTbl, botTblSig].forEach(function(tEl) {
+                if (!tEl) return;
+                tEl.querySelectorAll("tbody tr:not(.cart-empty-filter-row)").forEach(function(tr) {
+                    rowSig += (tr.getAttribute("data-f-liq") || "") + ":" + (tr.getAttribute("data-s-val_bruto") || "") + ";";
+                });
+            });
             if (tb.dataset.tbReady === "1") {
-                if ((hasBot && tb.dataset.tbSplitSynced !== "1") || (cntEl && !cntEl.textContent)) {
+                if ((hasBot && tb.dataset.tbSplitSynced !== "1") || (cntEl && !cntEl.textContent) || (tb.dataset.tbRowSig || "") !== rowSig) {
                     if (hasBot) tb.dataset.tbSplitSynced = "1";
+                    tb.dataset.tbRowSig = rowSig;
                     applyCartToolbar(tb);
                 }
                 return;
             }
             tb.dataset.tbReady = "1";
+            tb.dataset.tbRowSig = rowSig;
             if (hasBot) tb.dataset.tbSplitSynced = "1";
 
             const tbId = tb.getAttribute("data-cart-tb") || "";

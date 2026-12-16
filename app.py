@@ -15795,8 +15795,13 @@ def _converter_investimentos_pluggy(
         code_raw = str(inv.get("code") or "").strip()
         type_s = str(inv.get("type") or "").upper()
         subtype_s = str(inv.get("subtype") or "").upper()
-        balance = float(inv.get("balance") if inv.get("balance") is not None else (inv.get("amount") or 0.0))
-        amount_v = float(inv.get("amount") or 0.0)
+        balance_raw = _parse_num_import(inv.get("balance"))
+        amount_raw = _parse_num_import(inv.get("amount"))
+        taxes_ir_v = max(0.0, float(_parse_num_import(inv.get("taxes")) or 0.0))
+        taxes_iof_v = max(0.0, float(_parse_num_import(inv.get("taxes2")) or 0.0))
+        taxes_tot_v = taxes_ir_v + taxes_iof_v
+        balance = float(balance_raw if balance_raw is not None else (amount_raw or 0.0))
+        amount_v = float(amount_raw or 0.0)
         txs_raw = inv.get("_transactions") or inv.get("transactions") or []
         inv_id_s = str(inv.get("id") or "").strip()
 
@@ -15883,16 +15888,18 @@ def _converter_investimentos_pluggy(
             )
             # Proteção: issueDate às vezes vem invertido com dueDate (data futura). A data da aplicação NUNCA pode ser futura.
             dt_raw_issue = _parse_data_import(inv.get("issueDate"))
+            dt_raw_purch = _parse_data_import(inv.get("purchaseDate"))
             dt_raw_due = _parse_data_import(inv.get("dueDate"))
+            dt_ref_inv_s = _parse_data_import(inv.get("date"))
             if dt_raw_issue and dt_raw_issue > hoje_iso:
                 if dt_raw_due and dt_raw_due <= hoje_iso:
                     dt_em = dt_raw_due
                     dt_vc = dt_raw_issue
                 else:
-                    dt_em = (dts_buy_rf[0] if dts_buy_rf else None) or _parse_data_import(inv.get("date")) or hoje_iso
+                    dt_em = (dts_buy_rf[0] if dts_buy_rf else None) or dt_ref_inv_s or hoje_iso
                     dt_vc = dt_raw_issue
             else:
-                dt_em = dt_raw_issue or (dts_buy_rf[0] if dts_buy_rf else None) or _parse_data_import(inv.get("date")) or hoje_iso
+                dt_em = dt_raw_issue or (dt_raw_purch if dt_raw_purch and dt_raw_purch <= hoje_iso else None) or (dts_buy_rf[0] if dts_buy_rf else None) or dt_ref_inv_s or hoje_iso
                 dt_vc = dt_raw_due or ""
 
             if dt_em > hoje_iso:
@@ -15922,42 +15929,115 @@ def _converter_investimentos_pluggy(
                         "data": dt_em,
                         "vencimento": dt_vc,
                         "isento_ir": isento,
-                        "data_resgate": (dts_sell_rf[-1] if dts_sell_rf else None) or _parse_data_import(inv.get("date")) or hoje_iso,
+                        "data_resgate": (dts_sell_rf[-1] if dts_sell_rf else None) or dt_ref_inv_s or hoje_iso,
                     })
                 continue
 
-            saldo_cur = balance if balance > 0.01 else amount_v
+            # Na Pluggy: amount = saldo BRUTO (tax included); balance = saldo LÍQUIDO (após IR/IOF).
+            if amount_v > 0.01 and balance > 0.01:
+                if taxes_tot_v > 0.01 and abs((balance + taxes_tot_v) - amount_v) <= max(1.0, amount_v * 0.01):
+                    saldo_cur = amount_v
+                elif amount_v >= balance - 0.01:
+                    saldo_cur = amount_v
+                else:
+                    saldo_cur = balance + taxes_tot_v
+            elif amount_v > 0.01:
+                saldo_cur = amount_v
+            elif balance > 0.01:
+                saldo_cur = balance + taxes_tot_v
+            else:
+                saldo_cur = 0.0
             if saldo_cur <= 0.01:
                 continue
 
-            dt_em_ts = pd.to_datetime(dt_em, errors="coerce")
-            if pd.isna(dt_em_ts):
-                dt_em_ts = hoje_ts
-            sim_rf = _valorizar_lote_rf(
-                {
-                    "valor": 1000.0,
-                    "data": dt_em_ts,
-                    "indexador": idx_code,
-                    "taxa": float(taxa_val),
-                    "isento_ir": isento,
-                    "instituicao": inst_nome,
-                },
-                hoje_ts,
-                serie_cdi_p,
-                cdi_aa_p,
-                serie_ipca_p,
-            )
-            fator_teo = float(sim_rf["valor_bruto"]) / 1000.0 if sim_rf["valor_bruto"] > 0 else 1.0
-            principal_por_saldo = round(saldo_cur / fator_teo, 2) if fator_teo > 1.0 else round(saldo_cur, 2)
-            amt_orig = float(inv.get("amountOriginal") or 0.0)
+            # Data de referência do saldo informado pela Pluggy (se estiver atrasada > 2 dias, evita distorcer o fator)
+            dt_ref_calc_ts = hoje_ts
+            if dt_ref_inv_s and dt_ref_inv_s < hoje_iso:
+                dt_ref_inv_ts = pd.to_datetime(dt_ref_inv_s, errors="coerce")
+                if pd.notna(dt_ref_inv_ts) and (hoje_ts - dt_ref_inv_ts).days > 2:
+                    dt_ref_calc_ts = dt_ref_inv_ts + timedelta(days=1)
+
+            def _fator_rf_em(dt_ini_s: str, dt_fim_ref: pd.Timestamp) -> float:
+                dt_i_ts = pd.to_datetime(dt_ini_s, errors="coerce")
+                if pd.isna(dt_i_ts):
+                    dt_i_ts = hoje_ts
+                sim_d = _valorizar_lote_rf(
+                    {
+                        "valor": 1000.0,
+                        "data": dt_i_ts,
+                        "indexador": idx_code,
+                        "taxa": float(taxa_val),
+                        "isento_ir": isento,
+                        "instituicao": inst_nome,
+                    },
+                    dt_fim_ref,
+                    serie_cdi_p,
+                    cdi_aa_p,
+                    serie_ipca_p,
+                )
+                return float(sim_d["valor_bruto"]) / 1000.0 if sim_d["valor_bruto"] > 0 else 1.0
+
+            fator_teo = _fator_rf_em(dt_em, dt_ref_calc_ts)
+            amt_orig = float(_parse_num_import(inv.get("amountOriginal")) or 0.0)
             tem_sell_rf = bool(dts_sell_rf)
 
-            if amt_orig > 0.0 and (not tem_sell_rf) and abs((amt_orig * fator_teo) - saldo_cur) <= max(2.0, saldo_cur * 0.015):
+            # Se purchaseDate existir (ex.: mercado secundário) e explicar muito melhor amountOriginal, adota purchaseDate
+            if (
+                amt_orig > 0.0
+                and not tem_sell_rf
+                and dt_raw_purch
+                and dt_raw_purch <= hoje_iso
+                and dt_raw_purch != dt_em
+            ):
+                fator_purch = _fator_rf_em(dt_raw_purch, dt_ref_calc_ts)
+                err_em = abs((amt_orig * fator_teo) - saldo_cur)
+                err_purch = abs((amt_orig * fator_purch) - saldo_cur)
+                if err_purch <= max(2.0, saldo_cur * 0.015) and err_purch < err_em * 0.5:
+                    dt_em = dt_raw_purch
+                    fator_teo = fator_purch
+
+            # Verifica se os BUY individuais em _transactions explicam múltiplos aportes no mesmo título
+            buys_tx = [
+                (
+                    _parse_data_import(tx.get("tradeDate") or tx.get("date")),
+                    float(_parse_num_import(tx.get("amount")) or _parse_num_import(tx.get("netAmount")) or 0.0),
+                )
+                for tx in txs_raw
+                if str(tx.get("type") or "").upper() == "BUY"
+            ]
+            buys_tx = [(d_b, v_b) for d_b, v_b in buys_tx if d_b and v_b > 0.0]
+
+            principal_por_saldo = round(saldo_cur / fator_teo, 2) if fator_teo > 1.0 else round(saldo_cur, 2)
+            tol_saldo = max(2.0, saldo_cur * 0.015)
+            usou_amt_orig = False
+
+            if amt_orig > 0.0 and (not tem_sell_rf) and abs((amt_orig * fator_teo) - saldo_cur) <= tol_saldo:
                 val_ap = amt_orig
+                usou_amt_orig = True
+            elif (
+                not tem_sell_rf
+                and len(buys_tx) >= 2
+                and abs(sum(v_b * _fator_rf_em(d_b, dt_ref_calc_ts) for d_b, v_b in buys_tx) - saldo_cur) <= tol_saldo
+            ):
+                val_ap = round(sum(v_b for _, v_b in buys_tx), 2)
+                fator_alvo = saldo_cur / val_ap if val_ap > 0 else 1.0
+                cands_dt = sorted({d_b for d_b, _ in buys_tx})
+                if len(cands_dt) >= 2 and not serie_cdi_p.empty:
+                    dt_min_b = pd.to_datetime(cands_dt[0])
+                    dt_max_b = pd.to_datetime(cands_dt[-1])
+                    melhor_dt, melhor_err = dt_em, abs(fator_teo - fator_alvo)
+                    for d_cand in pd.date_range(dt_min_b, dt_max_b, freq="D"):
+                        d_s_cand = d_cand.strftime("%Y-%m-%d")
+                        err_cand = abs(_fator_rf_em(d_s_cand, dt_ref_calc_ts) - fator_alvo)
+                        if err_cand < melhor_err:
+                            melhor_err = err_cand
+                            melhor_dt = d_s_cand
+                    dt_em = melhor_dt
             elif amt_orig > 0.0 and (tem_sell_rf or saldo_cur < amt_orig * 0.995 or abs((amt_orig * fator_teo) - saldo_cur) > max(2.0, saldo_cur * 0.02)):
                 val_ap = principal_por_saldo
             else:
                 val_ap = amt_orig if amt_orig > 0.0 else principal_por_saldo
+                usou_amt_orig = amt_orig > 0.0
 
             if val_ap <= 0.0:
                 val_ap = saldo_cur
@@ -15981,6 +16061,10 @@ def _converter_investimentos_pluggy(
                 "pluggy_item_id": it_id_inv,
                 "_dt_ult_sell": dts_sell_rf[-1] if dts_sell_rf else "",
                 "_dt_ult_buy": dts_buy_rf[-1] if dts_buy_rf else "",
+                "_tem_txs_rf": bool(txs_raw),
+                "_usou_amt_orig": usou_amt_orig,
+                "_balance_liq": float(balance),
+                "_taxes_tot": float(taxes_tot_v),
             })
         else:
             if status_s == "TOTAL_WITHDRAWAL" or (balance <= 0.0 and amount_v <= 0.0):
@@ -16167,9 +16251,14 @@ def _conciliar_rf_pluggy(
         it_id_nv = str(it_nv.get("pluggy_item_id") or "").strip().lower()
         dt_sell_nv = str(it_nv.get("_dt_ult_sell") or "")
         dt_buy_nv = str(it_nv.get("_dt_ult_buy") or "")
+        tem_txs_nv = bool(it_nv.get("_tem_txs_rf"))
+        usou_amt_nv = bool(it_nv.get("_usou_amt_orig"))
+        bal_liq_nv = float(it_nv.get("_balance_liq") or 0.0)
+        val_ref_nv = float(it_nv.get("valor_atual_ref") or 0.0)
         cands = _casar_lotes_rf(it_nv, usados_lanc_idx)
 
         if cands:
+            val_ref_ant = float(resultado[cands[0]["lanc_idx"]].get("valor_atual_ref") or 0.0) if len(cands) == 1 else 0.0
             for lt in cands:
                 usados_lanc_idx.add(lt["lanc_idx"])
                 orig_l = resultado[lt["lanc_idx"]]
@@ -16179,7 +16268,7 @@ def _conciliar_rf_pluggy(
                     orig_l["pluggy_item_id"] = it_id_nv
                 if not orig_l.get("origem"):
                     orig_l["origem"] = "pluggy"
-                orig_l["valor_atual_ref"] = float(it_nv.get("valor_atual_ref") or 0.0)
+                orig_l["valor_atual_ref"] = val_ref_nv
                 if it_nv.get("instituicao") and (not orig_l.get("instituicao") or _norm_txt(orig_l["instituicao"]).replace(" ", "") == "meupluggy"):
                     orig_l["instituicao"] = it_nv["instituicao"]
 
@@ -16187,8 +16276,39 @@ def _conciliar_rf_pluggy(
             val_ap_novo = float(it_nv["qtd"])
             diff = round(val_ap_novo - principal_cart, 2)
             lt_ref = cands[0]
+            dt_lote_s = lt_ref["data"].strftime("%Y-%m-%d")
 
-            if diff < -0.50:
+            # Se havia apenas 1 lote Pluggy com a mesma data e o saldo anterior salvo era o líquido (ou não houve BUY/SELL recente),
+            # corrige o valor aplicado diretamente no lote original em vez de criar um falso aporte/resgate na data de hoje.
+            eh_lote_unico_pluggy = (
+                len(cands) == 1
+                and str(resultado[lt_ref["lanc_idx"]].get("origem") or "pluggy") != "manual"
+                and str(resultado[lt_ref["lanc_idx"]].get("tipo") or "C").upper() == "C"
+                and float(resultado[lt_ref["lanc_idx"]].get("qtd") or 0.0) == float(lt_ref["valor"])
+            )
+            sem_mov_recente = (
+                (tem_txs_nv and (not dt_buy_nv or dt_buy_nv <= dt_lote_s) and (not dt_sell_nv or dt_sell_nv <= dt_lote_s))
+                or (
+                    usou_amt_nv
+                    and bal_liq_nv > 0.0
+                    and val_ref_nv > bal_liq_nv + 0.50
+                    and val_ref_ant > 0.0
+                    and abs(val_ref_ant - bal_liq_nv) <= max(35.0, bal_liq_nv * 0.04)
+                )
+            )
+            if eh_lote_unico_pluggy and sem_mov_recente and abs(diff) > 0.05:
+                orig_edit = resultado[lt_ref["lanc_idx"]]
+                orig_edit["qtd"] = round(val_ap_novo, 2)
+                orig_edit["preco"] = 1.0
+                if it_nv.get("data") and it_nv["data"] != dt_lote_s and not tem_txs_nv:
+                    orig_edit["data"] = it_nv["data"]
+                resumo_ops.append({
+                    "acao": "Ajuste de principal (bruto)",
+                    "ticker": lt_ref["ticker"],
+                    "valor_op": round(abs(diff), 2),
+                    "saldo_rest": val_ref_nv,
+                })
+            elif diff < -0.50:
                 resgate_val = round(abs(diff), 2)
                 resultado.append({
                     "ticker": lt_ref["ticker"],
@@ -16211,7 +16331,7 @@ def _conciliar_rf_pluggy(
                     "acao": "Resgate parcial",
                     "ticker": lt_ref["ticker"],
                     "valor_op": resgate_val,
-                    "saldo_rest": float(it_nv.get("valor_atual_ref") or 0.0),
+                    "saldo_rest": val_ref_nv,
                 })
             elif diff > 0.50:
                 aporte_val = round(diff, 2)
@@ -16231,13 +16351,13 @@ def _conciliar_rf_pluggy(
                     "origem": "pluggy",
                     "pluggy_inv_id": pid_nv,
                     "pluggy_item_id": it_id_nv,
-                    "valor_atual_ref": float(it_nv.get("valor_atual_ref") or 0.0),
+                    "valor_atual_ref": val_ref_nv,
                 })
                 resumo_ops.append({
                     "acao": "Novo aporte",
                     "ticker": lt_ref["ticker"],
                     "valor_op": aporte_val,
-                    "saldo_rest": float(it_nv.get("valor_atual_ref") or 0.0),
+                    "saldo_rest": val_ref_nv,
                 })
         else:
             item_limpo = _limpar_temp(it_nv)
@@ -17120,7 +17240,7 @@ def modal_sincronizar_pluggy(tickers_acoes: list[str]):
                             "Instituição": x.get("instituicao") or "—",
                             "Valor/Qtd": f"{x['qtd']:,.2f}",
                             "Preço": f"R$ {x['preco']:,.2f}" if not _eh_renda_fixa(x.get("tipo_ativo", "")) else "—",
-                            "Saldo Ref": f"R$ {x['valor_atual_ref']:,.2f}" if x.get("valor_atual_ref") else "—",
+                            "Saldo Bruto Ref": f"R$ {x['valor_atual_ref']:,.2f}" if x.get("valor_atual_ref") else "—",
                         }
                         for x in novos_itens
                     ])

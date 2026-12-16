@@ -32,10 +32,37 @@ HEADERS = {
 }
 
 TTL_FALHA_YAHOO = 300
-TTL_GF_COTACAO = 60
-TTL_FALHA_GF = 30
+TTL_GF_COTACAO = 30
+TTL_FALHA_GF = 20
 TTL_NOTICIAS = 3 * 3600
 TTL_RANKEAR_PERSIST = 86400
+
+
+def _cotacao_stale_por_horario(cot_ts: float | None) -> bool:
+    """Detecta se uma cotação em cache ficou velha por mudança de dia ou pós-fechamento/leilão B3."""
+    if not cot_ts:
+        return True
+    try:
+        ts_f = float(cot_ts)
+    except (TypeError, ValueError):
+        return True
+    if ts_f <= 0:
+        return True
+    agora_b = datetime.now(BRT)
+    dt_cot = datetime.fromtimestamp(ts_f, tz=BRT)
+    if dt_cot.date() < agora_b.date():
+        # Em dia útil a partir das 10h, ou se a cotação anterior foi colhida antes do fechamento (18:20), força atualização
+        if agora_b.weekday() < 5 and (agora_b.hour > 10 or (agora_b.hour == 10 and agora_b.minute >= 0)):
+            return True
+        if dt_cot.weekday() < 5 and (dt_cot.hour < 18 or (dt_cot.hour == 18 and dt_cot.minute < 20)):
+            return True
+        return False
+    if agora_b.weekday() < 5:
+        for h_m, m_m in ((17, 5), (17, 56), (18, 10), (18, 25)):
+            marco = agora_b.replace(hour=h_m, minute=m_m, second=0, microsecond=0)
+            if dt_cot < marco <= agora_b:
+                return True
+    return False
 
 
 class _BoundedTTLCache:
@@ -1095,77 +1122,76 @@ def _fetch_google_finance_ativo(ticker: str) -> tuple[str, dict]:
         prev_close = None
         var_dia_gf = None
 
-        m_af = re.search(
-            rf'\["{re.escape(sym_af)}"\s*,\s*"{re.escape(exch_af)}"\].{{0,260}}?\[(\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)',
-            html_gf,
-        )
-        if m_af:
-            try:
-                lp_af = float(m_af.group(1))
-                chg_af = float(m_af.group(2))
-                pct_af = float(m_af.group(3))
-                if lp_af > 0.01 and abs(chg_af) < lp_af * 0.50 and abs(pct_af) < 60.0:
-                    pc_af = lp_af - chg_af
-                    if pc_af > 0.01:
-                        pct_calc = ((lp_af / pc_af) - 1.0) * 100.0
-                        if abs(pct_calc - pct_af) <= 1.5:
-                            last_price = lp_af
-                            prev_close = pc_af
-                            var_dia_gf = pct_af
-            except (TypeError, ValueError, ZeroDivisionError):
-                pass
+        # Prioriza o preço oficial exibido no card principal do DOM (evita capturar bloco desatualizado/after-market no script)
+        soup = BeautifulSoup(html_gf, "lxml")
+        el_main_px = soup.select_one("main div.YMlKec.fxKbKc")
+        if el_main_px is not None:
+            lp_txt = _parse_gf_num_ativo(el_main_px.get_text(" ", strip=True), min_val=0.01)
+            if lp_txt:
+                last_price = lp_txt
+
+        el_px = None
+        for cand_el in soup.find_all(attrs={"data-last-price": True}):
+            src_attr = str(cand_el.get("data-source") or "").strip().upper()
+            ex_attr = str(cand_el.get("data-exchange") or "").strip().upper()
+            if src_attr in cands_source and (eh_cripto or not ex_attr or ex_attr == "BVMF"):
+                el_px = cand_el
+                break
+        if el_px is None:
+            main_el = soup.find("main")
+            if main_el is not None:
+                el_px = main_el.find(attrs={"data-last-price": True})
+        if el_px is not None:
+            if last_price is None:
+                try:
+                    lp_dom = float(el_px["data-last-price"])
+                    if lp_dom > 0.01:
+                        last_price = lp_dom
+                except (TypeError, ValueError):
+                    pass
+            if el_px.get("data-previous-close"):
+                try:
+                    pc_dom = float(el_px["data-previous-close"])
+                    if pc_dom > 0.01:
+                        prev_close = pc_dom
+                except (TypeError, ValueError):
+                    pass
+
+        if prev_close is None:
+            for row_gf in soup.select("main div.gyFHrc"):
+                lbl_el = row_gf.select_one("div.mfs7Fc")
+                val_el = row_gf.select_one("div.P6K39c")
+                if not lbl_el or not val_el:
+                    continue
+                tn = _norm_txt(lbl_el.get_text(" ", strip=True))
+                if any(k in tn for k in ("fechamento anterior", "fech. ant", "previous close", "prev close")):
+                    pc_v = _parse_gf_num_ativo(val_el.get_text(" ", strip=True), min_val=0.01)
+                    if pc_v:
+                        prev_close = pc_v
+                        break
 
         if last_price is None or prev_close is None:
-            soup = BeautifulSoup(html_gf, "lxml")
-            el_px = None
-            for cand_el in soup.find_all(attrs={"data-last-price": True}):
-                src_attr = str(cand_el.get("data-source") or "").strip().upper()
-                ex_attr = str(cand_el.get("data-exchange") or "").strip().upper()
-                if src_attr in cands_source and (eh_cripto or not ex_attr or ex_attr == "BVMF"):
-                    el_px = cand_el
-                    break
-            if el_px is None:
-                main_el = soup.find("main")
-                if main_el is not None:
-                    el_px = main_el.find(attrs={"data-last-price": True})
-            if el_px is not None:
-                if last_price is None:
-                    try:
-                        lp_dom = float(el_px["data-last-price"])
-                        if lp_dom > 0.01:
-                            last_price = lp_dom
-                    except (TypeError, ValueError):
-                        pass
-                if prev_close is None and el_px.get("data-previous-close"):
-                    try:
-                        pc_dom = float(el_px["data-previous-close"])
-                        if pc_dom > 0.01:
-                            prev_close = pc_dom
-                    except (TypeError, ValueError):
-                        pass
+            m_af = re.search(
+                rf'\["{re.escape(sym_af)}"\s*,\s*"{re.escape(exch_af)}"\].{{0,260}}?\[(\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)',
+                html_gf,
+            )
+            if m_af:
+                try:
+                    lp_af = float(m_af.group(1))
+                    chg_af = float(m_af.group(2))
+                    pct_af = float(m_af.group(3))
+                    if lp_af > 0.01 and abs(chg_af) < lp_af * 0.50 and abs(pct_af) < 60.0:
+                        pc_af = lp_af - chg_af
+                        if pc_af > 0.01 and abs((((lp_af / pc_af) - 1.0) * 100.0) - pct_af) <= 1.5:
+                            if last_price is None:
+                                last_price = lp_af
+                            if prev_close is None:
+                                prev_close = pc_af
+                except (TypeError, ValueError, ZeroDivisionError):
+                    pass
 
-            if last_price is None:
-                el_main_px = soup.select_one("main div.YMlKec.fxKbKc")
-                if el_main_px is not None:
-                    lp_txt = _parse_gf_num_ativo(el_main_px.get_text(" ", strip=True), min_val=0.01)
-                    if lp_txt:
-                        last_price = lp_txt
-
-            if last_price is not None and prev_close is None:
-                for row_gf in soup.select("main div.gyFHrc"):
-                    lbl_el = row_gf.select_one("div.mfs7Fc")
-                    val_el = row_gf.select_one("div.P6K39c")
-                    if not lbl_el or not val_el:
-                        continue
-                    tn = _norm_txt(lbl_el.get_text(" ", strip=True))
-                    if any(k in tn for k in ("fechamento anterior", "fech. ant", "previous close", "prev close")):
-                        pc_v = _parse_gf_num_ativo(val_el.get_text(" ", strip=True), min_val=0.01)
-                        if pc_v:
-                            prev_close = pc_v
-                            break
-
-            if last_price is not None and prev_close and prev_close > 0.01 and var_dia_gf is None:
-                var_dia_gf = ((last_price / prev_close) - 1.0) * 100.0
+        if last_price is not None and prev_close and prev_close > 0.01:
+            var_dia_gf = ((last_price / prev_close) - 1.0) * 100.0
 
         if last_price is not None and last_price > 0.01:
             return ticker, {
@@ -1193,7 +1219,7 @@ def buscar_google_finance_lote(tickers_tuple: tuple[str, ...]) -> dict[str, dict
             continue
         vistos.add(tk)
         cached = _CACHE_GF.get(tk)
-        if cached is not _CACHE_MISS:
+        if cached is not _CACHE_MISS and not (cached and _cotacao_stale_por_horario(cached.get("_cot_ts"))):
             resultados[tk] = cached
         else:
             faltantes.append(tk)

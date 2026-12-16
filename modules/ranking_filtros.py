@@ -232,10 +232,10 @@ def _reconciliar_roe(roe_i10, roe_fund, roe_yf, lpa, vpa):
     return cands[0]
 
 
-def _escolher_cotacao(yf_p, i10_p, fund_p, gf_p=None) -> tuple[float | None, bool]:
+def _escolher_cotacao(yf_p, i10_p, fund_p, gf_p=None, i10_ts=None, gf_ts=None, yf_ts=None) -> tuple[float | None, bool]:
     """Prioridade B3 oficial (sempre igual ao fechamento/pregão oficial):
-    1. Investidor10 (cotação oficial B3 sem after-market distorcido e sem atraso)
-    2. Google Finance (tempo real / fechamento BVMF quando Investidor10 não disponível)
+    1. Investidor10 fresco (cotação oficial B3 sem after-market distorcido e sem atraso)
+    2. Google Finance fresco (tempo real / fechamento BVMF quando Investidor10 indisponível ou stale)
     3. Yahoo Finance
     4. Fundamentus (último fallback, pois frequentemente atrasa no fechamento pós-18h)
     Retorna (cotação, consenso_br_substituiu_yahoo)."""
@@ -246,7 +246,15 @@ def _escolher_cotacao(yf_p, i10_p, fund_p, gf_p=None) -> tuple[float | None, boo
         except (TypeError, ValueError):
             return None
 
+    def _ts(x):
+        try:
+            v = float(x)
+            return v if v > 0 else 0.0
+        except (TypeError, ValueError):
+            return 0.0
+
     yf_p, i10_p, fund_p, gf_p = _v(yf_p), _v(i10_p), _v(fund_p), _v(gf_p)
+    t_i10, t_gf, t_yf = _ts(i10_ts), _ts(gf_ts), _ts(yf_ts)
 
     # Proteção contra split/grupamento recém-ocorrido quando Investidor10 e Google Finance divergem muito (>35%)
     if i10_p and gf_p and not (0.65 <= (i10_p / gf_p) <= 1.35):
@@ -257,6 +265,12 @@ def _escolher_cotacao(yf_p, i10_p, fund_p, gf_p=None) -> tuple[float | None, boo
             consenso_br = bool(yf_p and not (0.85 <= (gf_p / yf_p) <= 1.15))
             return gf_p, consenso_br
 
+    # Se Investidor10 estiver significativamente mais antigo (> 180s) que o Google Finance fresco,
+    # prefere a cotação fresca do Google Finance para nunca exibir preço congelado.
+    if i10_p and gf_p and t_gf > 0 and (t_i10 <= 0 or (t_gf - t_i10) > 180.0):
+        consenso_br = bool(yf_p and not (0.85 <= (gf_p / yf_p) <= 1.15))
+        return gf_p, consenso_br
+
     if i10_p:
         consenso_br = bool(yf_p and not (0.85 <= (i10_p / yf_p) <= 1.15))
         return i10_p, consenso_br
@@ -264,6 +278,9 @@ def _escolher_cotacao(yf_p, i10_p, fund_p, gf_p=None) -> tuple[float | None, boo
     if gf_p:
         consenso_br = bool(yf_p and not (0.85 <= (gf_p / yf_p) <= 1.15))
         return gf_p, consenso_br
+
+    if yf_p and fund_p and t_yf <= 0:
+        return yf_p, False
 
     if yf_p:
         return yf_p, False
@@ -2146,6 +2163,9 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
         i10_raw_info.get("cotacao_i10"),
         a.get("cotacao"),
         gf_p=gf_info.get("cotacao_gf") or yf_info.get("cotacao_gf"),
+        i10_ts=i10_raw_info.get("_cot_ts"),
+        gf_ts=gf_info.get("_cot_ts") or yf_info.get("_cot_ts"),
+        yf_ts=yf_info.get("_cot_ts"),
     )
     cot = cot or 0.0
     nome_yf = yf_info.get("nome")

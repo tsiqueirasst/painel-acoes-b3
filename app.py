@@ -5857,66 +5857,94 @@ def buscar_historico_cdi_bcb() -> tuple[pd.Series, float | None]:
     """Retorna (serie_cdi_diaria_pct, cdi_anual_atual_pct) via API SGS do Banco Central."""
     agora_brt = datetime.now(BRT)
     hoje_brt = agora_brt.date()
-    cache_k = ("cdi_v2", hoje_brt.isoformat())
+    hoje_iso_b = hoje_brt.isoformat()
+    cache_k = ("cdi_v3", hoje_iso_b)
     cached = _CACHE_SELIC.get(cache_k)
     if cached is not _CACHE_MISS:
-        return cached
+        serie_cdi, cdi_aa, dt_cdi_aa_iso = cached
+    else:
+        serie_cdi = _baixar_serie_sgs_bcb(12, anos=16)
+        cdi_aa = None
+        dt_cdi_aa_iso = ""
+        try:
+            url_aa = (
+                "https://api.bcb.gov.br/dados/serie/bcdata.sgs.4389/dados"
+                f"?formato=json&dataInicial={(hoje_brt - timedelta(days=30)).strftime('%d/%m/%Y')}&dataFinal={hoje_brt.strftime('%d/%m/%Y')}"
+            )
+            with _get_http_session().get(url_aa, headers=HEADERS, timeout=10) as resp_aa:
+                if resp_aa.status_code == 200:
+                    arr_aa = resp_aa.json()
+                    if isinstance(arr_aa, list) and arr_aa:
+                        v_aa = float(str(arr_aa[-1]["valor"]).replace(",", "."))
+                        if v_aa > 0:
+                            cdi_aa = v_aa
+                            dt_aa_raw = str(arr_aa[-1].get("data") or "").strip()
+                            if dt_aa_raw:
+                                try:
+                                    dt_cdi_aa_iso = datetime.strptime(dt_aa_raw, "%d/%m/%Y").strftime("%Y-%m-%d")
+                                except Exception:
+                                    pass
+        except Exception:
+            pass
 
-    serie_cdi = _baixar_serie_sgs_bcb(12, anos=16)
-    cdi_aa = None
-    try:
-        url_aa = (
-            "https://api.bcb.gov.br/dados/serie/bcdata.sgs.4389/dados"
-            f"?formato=json&dataInicial={(hoje_brt - timedelta(days=30)).strftime('%d/%m/%Y')}&dataFinal={hoje_brt.strftime('%d/%m/%Y')}"
-        )
-        with _get_http_session().get(url_aa, headers=HEADERS, timeout=10) as resp_aa:
-            if resp_aa.status_code == 200:
-                arr_aa = resp_aa.json()
-                if isinstance(arr_aa, list) and arr_aa:
-                    v_aa = float(str(arr_aa[-1]["valor"]).replace(",", "."))
-                    if v_aa > 0:
-                        cdi_aa = v_aa
-    except Exception:
-        pass
+        corte_rec = hoje_brt - timedelta(days=10)
+        if serie_cdi.empty or serie_cdi.index.max().date() < corte_rec:
+            s_cdi_rec = _baixar_serie_sgs_bcb(12, anos=2)
+            if not s_cdi_rec.empty:
+                if serie_cdi.empty:
+                    serie_cdi = s_cdi_rec
+                else:
+                    s_comb = pd.concat([serie_cdi, s_cdi_rec])
+                    serie_cdi = s_comb[~s_comb.index.duplicated(keep="last")].sort_index()
 
-    corte_rec = hoje_brt - timedelta(days=10)
-    if serie_cdi.empty or serie_cdi.index.max().date() < corte_rec:
-        s_cdi_rec = _baixar_serie_sgs_bcb(12, anos=2)
-        if not s_cdi_rec.empty:
-            if serie_cdi.empty:
-                serie_cdi = s_cdi_rec
+        if serie_cdi.empty or serie_cdi.index.max().date() < corte_rec:
+            s_sel, sel_aa = buscar_historico_selic_bcb()
+            if not s_sel.empty:
+                if serie_cdi.empty:
+                    serie_cdi = s_sel
+                else:
+                    s_sel_falt = s_sel[s_sel.index > serie_cdi.index.max()]
+                    if not s_sel_falt.empty:
+                        serie_cdi = pd.concat([serie_cdi, s_sel_falt]).sort_index()
+            if cdi_aa is None and sel_aa:
+                cdi_aa = max(0.0, float(sel_aa) - 0.10)
+        elif cdi_aa is None:
+            r_ult = float(serie_cdi.iloc[-1]) / 100.0
+            if r_ult > 0:
+                cdi_aa = ((1.0 + r_ult) ** 252.0 - 1.0) * 100.0
+                dt_cdi_aa_iso = serie_cdi.index.max().strftime("%Y-%m-%d")
             else:
-                s_comb = pd.concat([serie_cdi, s_cdi_rec])
-                serie_cdi = s_comb[~s_comb.index.duplicated(keep="last")].sort_index()
+                _, sel_aa = buscar_historico_selic_bcb()
+                if sel_aa:
+                    cdi_aa = max(0.0, float(sel_aa) - 0.10)
 
-    if serie_cdi.empty or serie_cdi.index.max().date() < corte_rec:
-        s_sel, sel_aa = buscar_historico_selic_bcb()
-        if not s_sel.empty:
-            if serie_cdi.empty:
-                serie_cdi = s_sel
-            else:
-                s_sel_falt = s_sel[s_sel.index > serie_cdi.index.max()]
-                if not s_sel_falt.empty:
-                    serie_cdi = pd.concat([serie_cdi, s_sel_falt]).sort_index()
-        if cdi_aa is None and sel_aa:
-            cdi_aa = max(0.0, float(sel_aa) - 0.10)
-    elif cdi_aa is None:
-        r_ult = float(serie_cdi.iloc[-1]) / 100.0
-        if r_ult > 0:
-            cdi_aa = ((1.0 + r_ult) ** 252.0 - 1.0) * 100.0
-        else:
+        if cdi_aa is None:
             _, sel_aa = buscar_historico_selic_bcb()
             if sel_aa:
                 cdi_aa = max(0.0, float(sel_aa) - 0.10)
 
-    if cdi_aa is None:
-        _, sel_aa = buscar_historico_selic_bcb()
-        if sel_aa:
-            cdi_aa = max(0.0, float(sel_aa) - 0.10)
+        if not dt_cdi_aa_iso and serie_cdi is not None and not serie_cdi.empty:
+            dt_cdi_aa_iso = serie_cdi.index.max().strftime("%Y-%m-%d")
 
-    res = (serie_cdi, cdi_aa)
-    _CACHE_SELIC.set(cache_k, res, ttl=_ttl_serie_diaria_bcb(serie_cdi, agora_brt))
-    return res
+        _CACHE_SELIC.set(cache_k, (serie_cdi, cdi_aa, dt_cdi_aa_iso), ttl=_ttl_serie_diaria_bcb(serie_cdi, agora_brt))
+
+    # Se o Copom alterou a Selic Meta (SGS 432) e a nova vigência já começou hoje antes do fechamento do SGS 4389/12,
+    # atualiza cdi_aa imediatamente (Selic Over / CDI = Selic Meta - 0,10 p.p.) sem prender o cache o dia inteiro.
+    try:
+        sel_info = buscar_selic_meta_efetiva_bcb()
+        meta_val = sel_info.get("meta")
+        meta_dt_s = str(sel_info.get("meta_data") or "").strip()
+        if meta_val and meta_dt_s and meta_dt_s <= hoje_iso_b and (not dt_cdi_aa_iso or meta_dt_s > dt_cdi_aa_iso):
+            ef_val = sel_info.get("efetiva")
+            ef_dt_s = str(sel_info.get("efetiva_data") or "").strip()
+            if ef_val and ef_dt_s and ef_dt_s >= meta_dt_s and ef_dt_s <= hoje_iso_b:
+                cdi_aa = float(ef_val)
+            else:
+                cdi_aa = max(0.0, float(meta_val) - 0.10)
+    except Exception:
+        pass
+
+    return serie_cdi, cdi_aa
 
 def buscar_historico_ipca_bcb() -> pd.Series:
     """Retorna série mensal do IPCA (% a.m., SGS 433) do Banco Central."""
@@ -27849,6 +27877,15 @@ with tab3:
                         itens_tabela_rf, itens_tabela_cart, _cdi_aa_pn, _ipca12_pn, _fator_liq_prov_pn,
                     )
                 _fx_todas = buscar_cotacoes_fx_lote(tuple(_MOEDAS_PAINEL.keys()))
+                _cdi_diario_pn = (
+                    float(_serie_cdi_pn.iloc[-1])
+                    if (_serie_cdi_pn is not None and not _serie_cdi_pn.empty)
+                    else None
+                )
+                if _cdi_aa_pn and _cdi_diario_pn is not None:
+                    _cdi_aa_ser_pn = ((1.0 + (_cdi_diario_pn / 100.0)) ** 252.0 - 1.0) * 100.0
+                    if abs(_cdi_aa_ser_pn - float(_cdi_aa_pn)) > 0.05:
+                        _cdi_diario_pn = (((1.0 + (float(_cdi_aa_pn) / 100.0)) ** (1.0 / 252.0)) - 1.0) * 100.0
                 components.html(
                     html_faixa_macro_iframe(
                         {
@@ -27856,7 +27893,7 @@ with tab3:
                             "indices_inf": _indices_inf_pn,
                             "selic_meta": _sel_pn.get("meta"), "selic_efetiva": _sel_pn.get("efetiva"),
                             "cdi_aa": _cdi_aa_pn,
-                            "cdi_diario": (float(_serie_cdi_pn.iloc[-1]) if (_serie_cdi_pn is not None and not _serie_cdi_pn.empty) else None),
+                            "cdi_diario": _cdi_diario_pn,
                         },
                         _ganho_pn, descontar_ir_cart, _fx_todas,
                     ),

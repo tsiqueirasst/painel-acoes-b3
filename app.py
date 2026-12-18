@@ -27956,8 +27956,12 @@ with tab3:
                 _serie_ipca_pn = serie_ipca if (serie_ipca is not None and not serie_ipca.empty) else buscar_historico_ipca_bcb()
                 _ipca12_pn, _ipca_ref_pn = calcular_ipca_acum_12m(_serie_ipca_pn)
                 _indices_inf_pn = buscar_indices_inflacao_painel(_serie_ipca_pn)
-                _serie_cdi_pn, _cdi_aa_pn = (serie_cdi, cdi_aa) if (cdi_aa and not serie_cdi.empty) else buscar_historico_cdi_bcb()
+                _serie_cdi_pn, _cdi_aa_pn = buscar_historico_cdi_bcb()
                 _sel_pn = buscar_selic_meta_efetiva_bcb()
+                if _sel_pn.get("meta") and float(_sel_pn["meta"]) > 0:
+                    _m_val = float(_sel_pn["meta"])
+                    if _cdi_aa_pn is None or abs(_cdi_aa_pn - _m_val) > 0.35:
+                        _cdi_aa_pn = max(0.0, _m_val - 0.10)
                 _fator_liq_prov_pn = (
                     min(1.0, max(0.0, divs_total_liq / divs_total_bru)) if divs_total_bru > 0.0 else 1.0
                 )
@@ -27972,10 +27976,8 @@ with tab3:
                     if (_serie_cdi_pn is not None and not _serie_cdi_pn.empty)
                     else None
                 )
-                if _cdi_aa_pn and _cdi_diario_pn is not None:
-                    _cdi_aa_ser_pn = ((1.0 + (_cdi_diario_pn / 100.0)) ** 252.0 - 1.0) * 100.0
-                    if abs(_cdi_aa_ser_pn - float(_cdi_aa_pn)) > 0.05:
-                        _cdi_diario_pn = (((1.0 + (float(_cdi_aa_pn) / 100.0)) ** (1.0 / 252.0)) - 1.0) * 100.0
+                if _cdi_aa_pn and (_cdi_diario_pn is None or abs((((1.0 + (_cdi_diario_pn / 100.0)) ** 252.0 - 1.0) * 100.0) - float(_cdi_aa_pn)) > 0.25):
+                    _cdi_diario_pn = (((1.0 + (float(_cdi_aa_pn) / 100.0)) ** (1.0 / 252.0)) - 1.0) * 100.0
                 components.html(
                     html_faixa_macro_iframe(
                         {

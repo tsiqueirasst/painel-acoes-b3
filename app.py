@@ -6103,7 +6103,8 @@ def _fetch_google_finance_fx(codigo: str, tentar_search_fb: bool = False) -> dic
 
         if html_gf:
             soup = BeautifulSoup(html_gf, "lxml")
-            main_el = soup.select_one("main") or soup
+            main_tag = soup.select_one("main")
+            main_el = main_tag or soup
 
             last_price = None
             prev_close = None
@@ -6138,7 +6139,7 @@ def _fetch_google_finance_fx(codigo: str, tentar_search_fb: bool = False) -> dic
                     except (TypeError, ValueError):
                         pass
 
-            el_main_px = main_el.select_one("div.YMlKec.fxKbKc") or soup.select_one("div.YMlKec.fxKbKc")
+            el_main_px = main_tag.select_one("div.YMlKec.fxKbKc") if main_tag is not None else None
             if last_price is None and el_main_px:
                 lp_txt = _parse_gf_num_fx(el_main_px.get_text(" ", strip=True))
                 if lp_txt and lp_txt > 0.0:
@@ -6406,6 +6407,67 @@ def _fetch_wise_fx(codigo: str) -> dict | None:
         return None
 
 
+def _fetch_tradingview_fx_lote(codigos: tuple[str, ...]) -> dict[str, dict]:
+    """Lê cotações institucionais 24/7 (FX_IDC) em 1 única requisição JSON em lote via TradingView Scanner."""
+    out: dict[str, dict] = {}
+    limpos = [str(c or "").strip().upper() for c in codigos if str(c or "").strip() and str(c or "").strip().upper() != "BRL"]
+    if not limpos:
+        return out
+    try:
+        payload = {
+            "symbols": {"tickers": [f"FX_IDC:{c}BRL" for c in limpos]},
+            "columns": ["close", "change", "change_abs"],
+        }
+        hdrs_tv = {
+            **HEADERS,
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "Origin": "https://www.tradingview.com",
+            "Referer": "https://www.tradingview.com/",
+        }
+        with _get_http_session().post("https://scanner.tradingview.com/forex/scan", json=payload, headers=hdrs_tv, timeout=4) as resp:
+            if resp.status_code != 200:
+                return out
+            js = resp.json()
+        rows = js.get("data") if isinstance(js, dict) else None
+        if not isinstance(rows, list):
+            return out
+        agora_ts = time.time()
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            sym_s = str(row.get("s") or "").upper()
+            if not sym_s.endswith("BRL"):
+                continue
+            cod = sym_s.split(":")[-1][:-3]
+            vals = row.get("d")
+            if not isinstance(vals, list) or not vals:
+                continue
+            try:
+                px = float(vals[0]) if vals[0] is not None else 0.0
+                if not (px > 0.0 and math.isfinite(px)):
+                    continue
+                chg_pct = float(vals[1]) if (len(vals) > 1 and vals[1] is not None) else None
+                chg_abs = float(vals[2]) if (len(vals) > 2 and vals[2] is not None) else None
+                if chg_pct is not None and (not math.isfinite(chg_pct) or abs(chg_pct) >= 30.0):
+                    chg_pct = None
+                prev_c = (px - chg_abs) if (chg_abs is not None and math.isfinite(chg_abs) and (px - chg_abs) > 0.0) else None
+                if prev_c is None and chg_pct is not None and (1.0 + chg_pct / 100.0) > 0.0:
+                    prev_c = px / (1.0 + chg_pct / 100.0)
+                out[cod] = {
+                    "valor": px,
+                    "var_pct": chg_pct,
+                    "prev_close": prev_c,
+                    "ts": agora_ts,
+                    "fonte": "TradingView (FX_IDC)",
+                }
+            except (TypeError, ValueError):
+                continue
+    except Exception:
+        pass
+    return out
+
+
 def _fetch_yahoo_fx_fallback(codigo: str) -> dict | None:
     cod = str(codigo or "").strip().upper()
     syms = ["USDBRL=X", "BRL=X"] if cod == "USD" else [f"{cod}BRL=X"]
@@ -6526,37 +6588,46 @@ def _fetch_yahoo_fx_fallback(codigo: str) -> dict | None:
 
 
 @st.cache_data(ttl=15, show_spinner=False, max_entries=24)
-def buscar_cotacao_fx_painel(codigo: str, _v: int = 10) -> dict | None:
-    """Cotação MOEDA/BRL com variação do dia (%). Prioriza Google (Morningstar) e Wise mid-market."""
+def buscar_cotacao_fx_painel(codigo: str, _v: int = 11) -> dict | None:
+    """Cotação MOEDA/BRL com variação do dia (%). Consenso Google (Morningstar), Wise mid-market e TradingView FX_IDC."""
     cod = str(codigo or "").strip().upper()
-    with ThreadPoolExecutor(max_workers=3) as ex_fx1:
+    with ThreadPoolExecutor(max_workers=4) as ex_fx1:
         fut_gf = ex_fx1.submit(_fetch_google_finance_fx, cod, True)
         fut_ws = ex_fx1.submit(_fetch_wise_fx, cod)
+        fut_tv = ex_fx1.submit(_fetch_tradingview_fx_lote, (cod,))
         fut_yf = ex_fx1.submit(_fetch_yahoo_fx_fallback, cod)
         gf = fut_gf.result()
         ws = fut_ws.result()
+        tv = fut_tv.result().get(cod)
         yf_fb = fut_yf.result()
 
     out = None
-    # Valida Google contra Wise/Yahoo (protege contra erro de parsing HTML)
+    refs = sorted(float(x["valor"]) for x in (ws, tv, yf_fb) if x and x.get("valor"))
+    # Valida Google contra consenso externo (evita parsing HTML espúrio)
     if gf and gf.get("valor"):
-        refs = [float(x["valor"]) for x in (ws, yf_fb) if x and x.get("valor")]
-        if not refs or any(abs(float(gf["valor"]) - r) / r < 0.05 for r in refs):
+        med_ref = refs[len(refs) // 2] if refs else None
+        if med_ref is None or abs(float(gf["valor"]) - med_ref) / med_ref < 0.03:
             out = dict(gf)
 
     if out is None and ws and ws.get("valor"):
-        out = dict(ws)
+        if not tv or not tv.get("valor") or abs(float(ws["valor"]) - float(tv["valor"])) / float(tv["valor"]) < 0.02:
+            out = dict(ws)
+        else:
+            out = dict(tv)
+
+    if out is None and tv and tv.get("valor"):
+        out = dict(tv)
 
     if out is None or out.get("var_pct") is None:
         aw = _fetch_awesomeapi_fx_lote((cod,)).get(cod)
         da = _fetch_dolarapi_fx_lote().get(cod)
-        cands = [x for x in (yf_fb, aw, da) if x and x.get("valor")]
+        cands = [x for x in (tv, yf_fb, aw, da) if x and x.get("valor")]
         if cands:
             melhor = max(cands, key=lambda x: float(x.get("ts") or 0.0))
             if out is None or not out.get("valor"):
                 out = dict(melhor)
             elif out.get("var_pct") is None:
-                pc_ref = next((x.get("prev_close") for x in (yf_fb,) if x and x.get("prev_close")), None)
+                pc_ref = next((x.get("prev_close") for x in (tv, yf_fb) if x and x.get("prev_close")), None)
                 if pc_ref and float(pc_ref) > 0.0:
                     out["var_pct"] = ((float(out["valor"]) / float(pc_ref)) - 1.0) * 100.0
                 else:
@@ -6569,9 +6640,9 @@ def buscar_cotacao_fx_painel(codigo: str, _v: int = 10) -> dict | None:
         er_v = _fetch_open_er_brl().get(cod)
         fw_d = _fetch_fawaz_brl_com_var().get(cod)
         if out is None and er_v:
-            out = {"valor": float(er_v), "var_pct": fw_d.get("var_pct") if fw_d else None, "fonte": "ExchangeRate"}
+            out = {"valor": float(er_v), "var_pct": fw_d.get("var_pct") if fw_d else None, "fonte": "ExchangeRate (ref. diária 24h)"}
         elif out is None and fw_d:
-            out = {**fw_d, "fonte": "CurrencyAPI"}
+            out = {**fw_d, "fonte": "CurrencyAPI (ref. diária 24h)"}
         elif out is not None and out.get("var_pct") is None and fw_d and fw_d.get("var_pct") is not None:
             out["var_pct"] = fw_d["var_pct"]
     return out
@@ -6685,42 +6756,44 @@ def _fetch_historico_fx_lote(codigos: tuple[str, ...]) -> tuple[dict[str, list[l
 
 
 @st.cache_data(ttl=15, show_spinner=False, max_entries=4)
-def buscar_cotacoes_fx_lote(codigos: tuple, _v: int = 10) -> dict:
-    """Cotações MOEDA/BRL, variação do dia e série histórica (prioriza Google Morningstar e Wise mid-market)."""
+def buscar_cotacoes_fx_lote(codigos: tuple, _v: int = 11) -> dict:
+    """Cotações MOEDA/BRL, variação e série histórica (consenso Google Morningstar, TradingView FX_IDC e Wise)."""
     out: dict = {c: None for c in codigos}
     if not codigos:
         return out
 
-    with ThreadPoolExecutor(max_workers=3) as ex_top:
+    # Reserva Google/Wise prioritariamente para USD/EUR (preserva reputação do IP); demais moedas usam TradingView FX_IDC em 1 único POST
+    prio_fx = tuple(c for c in codigos if c in ("USD", "EUR"))
+    with ThreadPoolExecutor(max_workers=4) as ex_top:
         fut_hist = ex_top.submit(_fetch_historico_fx_lote, codigos)
-        fut_wise = ex_top.submit(
-            lambda: {c_w: _fetch_wise_fx(c_w) for c_w in codigos}
-            if len(codigos) <= 2 else
-            dict(zip(codigos, ThreadPoolExecutor(max_workers=min(5, len(codigos))).map(_fetch_wise_fx, codigos)))
-        )
+        fut_tv = ex_top.submit(_fetch_tradingview_fx_lote, codigos)
+        futs_ws = {c_w: ex_top.submit(_fetch_wise_fx, c_w) for c_w in prio_fx}
 
         gf_map: dict[str, dict | None] = {}
-        # Busca USD primeiro com fallback Google Search para garantir Morningstar quando disponível
-        if "USD" in codigos:
-            usd_gf = _fetch_google_finance_fx("USD", tentar_search_fb=True)
-            gf_map["USD"] = usd_gf
-        outras_c = [c for c in codigos if c != "USD"]
-        if outras_c:
-            with ThreadPoolExecutor(max_workers=2) as ex_gf:
-                fut_gfs = {c: ex_gf.submit(_fetch_google_finance_fx, c, False) for c in outras_c}
-                for c, f in fut_gfs.items():
-                    gf_map[c] = f.result()
+        if "USD" in prio_fx:
+            gf_map["USD"] = _fetch_google_finance_fx("USD", tentar_search_fb=True)
+        if "EUR" in prio_fx:
+            gf_map["EUR"] = _fetch_google_finance_fx("EUR", tentar_search_fb=False)
 
-        wise_map = fut_wise.result()
+        wise_map = {c_w: f.result() for c_w, f in futs_ws.items()}
+        tv_map = fut_tv.result()
         hist_1y_map, hist_5d_map = fut_hist.result()
 
-    # Sempre confere Yahoo/Awesome/DolarAPI para USD (validação cruzada e var_pct) e para moedas faltantes
+    # Busca Wise apenas para moedas secundárias em que o TradingView não retornou cotação
+    falt_sec_ws = [c for c in codigos if c not in prio_fx and (tv_map.get(c) is None or not tv_map[c].get("valor"))]
+    if falt_sec_ws:
+        with ThreadPoolExecutor(max_workers=min(3, len(falt_sec_ws))) as ex_ws_sec:
+            for c_w, r_w in zip(falt_sec_ws, ex_ws_sec.map(_fetch_wise_fx, falt_sec_ws)):
+                wise_map[c_w] = r_w
+
+    # Confere Yahoo/Awesome/DolarAPI para USD (consenso extra) e para qualquer moeda sem cotação ou sem var_pct
     precisa_br = [
         c for c in codigos
         if c == "USD"
-        or gf_map.get(c) is None
-        or not gf_map[c].get("valor")
-        or gf_map[c].get("var_pct") is None
+        or (
+            (gf_map.get(c) is None or not gf_map[c].get("valor") or gf_map[c].get("var_pct") is None)
+            and (tv_map.get(c) is None or not tv_map[c].get("valor") or tv_map[c].get("var_pct") is None)
+        )
     ]
     awesome_map: dict[str, dict] = {}
     dolarapi_map: dict[str, dict] = {}
@@ -6737,30 +6810,40 @@ def buscar_cotacoes_fx_lote(codigos: tuple, _v: int = 10) -> dict:
     for c in codigos:
         gf_it = gf_map.get(c)
         ws_it = wise_map.get(c)
+        tv_it = tv_map.get(c)
         yf_it = yahoo_map.get(c)
         aw_it = awesome_map.get(c)
         da_it = dolarapi_map.get(c)
 
-        # 1) Google Finance (Morningstar), validado contra fontes de referência para evitar parsing HTML espúrio
+        refs = sorted(float(x["valor"]) for x in (ws_it, tv_it, yf_it, aw_it, da_it) if x and x.get("valor"))
+        med_ref = refs[len(refs) // 2] if refs else None
+
+        # 1) Google Finance (Morningstar), validado contra a mediana das fontes externas (< 3% de desvio)
         cur = None
         if gf_it and gf_it.get("valor"):
-            refs = [float(x["valor"]) for x in (ws_it, yf_it, aw_it, da_it) if x and x.get("valor")]
-            if not refs or any(abs(float(gf_it["valor"]) - r) / r < 0.05 for r in refs):
+            if med_ref is None or abs(float(gf_it["valor"]) - med_ref) / med_ref < 0.03:
                 cur = dict(gf_it)
 
-        # 2) Wise mid-market 24/7 (alinha com Morningstar quando Google bloqueia IPs de servidor)
+        # 2) Wise mid-market 24/7 (validado contra TradingView/referências quando disponível)
         if cur is None and ws_it and ws_it.get("valor"):
-            cur = dict(ws_it)
+            if not tv_it or not tv_it.get("valor") or abs(float(ws_it["valor"]) - float(tv_it["valor"])) / float(tv_it["valor"]) < 0.02:
+                cur = dict(ws_it)
+            else:
+                cur = dict(tv_it)
 
-        # 3) Fallback Yahoo (USDBRL=X) / AwesomeAPI / DolarAPI pelo timestamp mais recente
-        cands_b = [d_f for d_f in (yf_it, aw_it, da_it) if d_f and d_f.get("valor")]
+        # 3) TradingView FX_IDC (feed institucional 24/7 em lote)
+        if cur is None and tv_it and tv_it.get("valor"):
+            cur = dict(tv_it)
+
+        # 4) Fallback Yahoo (USDBRL=X) / AwesomeAPI / DolarAPI pelo timestamp mais recente
+        cands_b = [d_f for d_f in (tv_it, yf_it, aw_it, da_it) if d_f and d_f.get("valor")]
         if cur is None and cands_b:
             melhor_b = max(cands_b, key=lambda x: float(x.get("ts") or 0.0))
             cur = dict(melhor_b)
 
         # Preenche variação do dia de forma consistente com a cotação escolhida
         if cur is not None and cur.get("var_pct") is None:
-            pc_ref = (yf_it or {}).get("prev_close")
+            pc_ref = next((x.get("prev_close") for x in (tv_it, yf_it) if x and x.get("prev_close")), None)
             if pc_ref and float(pc_ref) > 0.0:
                 cur["var_pct"] = ((float(cur["valor"]) / float(pc_ref)) - 1.0) * 100.0
             elif cands_b:
@@ -6786,9 +6869,9 @@ def buscar_cotacoes_fx_lote(codigos: tuple, _v: int = 10) -> dict:
             fw = fawaz_map.get(cod_f)
             if res is None or not res.get("valor"):
                 if er_v:
-                    res = {"valor": float(er_v), "var_pct": fw.get("var_pct") if fw else None, "fonte": "ExchangeRate"}
+                    res = {"valor": float(er_v), "var_pct": fw.get("var_pct") if fw else None, "fonte": "ExchangeRate (ref. diária 24h)"}
                 elif fw and fw.get("valor"):
-                    res = {**fw, "fonte": "CurrencyAPI"}
+                    res = {**fw, "fonte": "CurrencyAPI (ref. diária 24h)"}
             if res is not None and res.get("var_pct") is None and fw and fw.get("var_pct") is not None:
                 res["var_pct"] = fw["var_pct"]
             out[cod_f] = res

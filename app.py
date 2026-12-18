@@ -5995,11 +5995,75 @@ def _parse_gf_num_fx(s_val: str) -> float | None:
         return None
 
 
+def _fetch_google_search_converter(codigo: str) -> dict | None:
+    """Extrai cotação e variação diretamente do conversor oficial Google/Morningstar."""
+    cod = str(codigo or "").strip().upper()
+    if not cod or cod == "BRL":
+        return None
+    headers_g = {
+        **HEADERS,
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
+        "Accept-Language": "pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7",
+        "Cookie": "CONSENT=YES+cb.20210328-17-p0.pt-BR+FX+299; SOCS=CAESHAgBEhJnd3NfMjAyNDA1MTQtMF9SQzIaAmVuIAEaBgiA_LyuBg",
+    }
+    urls = [
+        f"https://www.google.com/search?q=1+{cod}+para+BRL&hl=pt-BR&gl=BR",
+        f"https://www.google.com/search?q=cotacao+{cod}+em+real&hl=pt-BR&gl=BR",
+        f"https://www.google.com/search?q=1+{cod}+to+BRL&hl=en&gl=US",
+    ]
+    for url in urls:
+        try:
+            with requests.Session() as s:
+                resp = s.get(url, headers=headers_g, timeout=7)
+                if resp.status_code != 200 or "consent.google" in str(resp.url or "").lower():
+                    continue
+                html_text = resp.text or ""
+            if not html_text or "before you continue" in html_text[:6000].lower() or "antes de continuar" in html_text[:6000].lower():
+                continue
+            soup = BeautifulSoup(html_text, "lxml")
+            val = None
+            rate_el = soup.select_one("span.DFlfde.SwHCTb") or soup.select_one("span[data-precision]")
+            if rate_el:
+                data_val = rate_el.get("data-value")
+                if data_val:
+                    try:
+                        val = float(data_val)
+                    except ValueError:
+                        pass
+                if val is None:
+                    txt = rate_el.get_text(" ", strip=True)
+                    val = _parse_gf_num_fx(txt)
+            if val is None:
+                div_rate = soup.select_one("div.b1hJbf") or soup.select_one("div[data-exchange-rate]")
+                if div_rate and div_rate.get("data-exchange-rate"):
+                    try:
+                        val = float(div_rate["data-exchange-rate"])
+                    except ValueError:
+                        pass
+            if val and val > 0.0:
+                var_pct = None
+                m_var = re.search(r"([+-]?\d+[\.,]\d+)%\s*(?:no dia|today|1D|1\s*D)", html_text, re.IGNORECASE)
+                if m_var:
+                    var_pct = _parse_gf_num_fx(m_var.group(1))
+                soup.decompose()
+                return {"valor": float(val), "var_pct": var_pct, "ts": time.time(), "fonte": "Google (Morningstar)"}
+            soup.decompose()
+        except Exception:
+            continue
+    return None
+
+
 def _fetch_google_finance_fx(codigo: str) -> dict | None:
-    """Lê cotação e variação do dia de MOEDA/BRL diretamente do Google Finance."""
+    """Lê cotação e variação do dia de MOEDA/BRL diretamente do Google / Google Finance."""
     cod = str(codigo or "").strip().upper()
     if not cod:
         return None
+
+    # Tenta primeiro a caixa oficial do Google Search (mesma fonte Morningstar)
+    g_search = _fetch_google_search_converter(cod)
+    if g_search is not None and g_search.get("valor"):
+        return g_search
+
     soup = None
     html_gf = ""
     try:
@@ -6172,7 +6236,8 @@ def _fetch_dolarapi_fx_lote() -> dict[str, dict]:
                 compra = float(it.get("compra") or 0.0)
                 venda = float(it.get("venda") or 0.0)
                 fecho_ant = float(it.get("fechoAnterior") or 0.0)
-                val = (compra + venda) / 2.0 if (compra > 0.0 and venda > 0.0) else (venda if venda > 0.0 else compra)
+                # No mercado brasileiro de câmbio comercial, a cotação oficial é sempre a de venda (ask)
+                val = venda if venda > 0.0 else ((compra + venda) / 2.0 if compra > 0.0 else compra)
                 ts_da = 0.0
                 dt_da_s = str(it.get("dataAtualizacao") or "").strip()
                 if dt_da_s:
@@ -6277,7 +6342,8 @@ def _fetch_awesomeapi_fx_lote(codigos: tuple[str, ...]) -> dict[str, dict]:
             try:
                 bid_v = float(d.get("bid") or 0.0)
                 ask_v = float(d.get("ask") or 0.0)
-                v = (bid_v + ask_v) / 2.0 if (bid_v > 0.0 and ask_v > 0.0) else (bid_v if bid_v > 0.0 else ask_v)
+                # Câmbio comercial de referência no Brasil é a taxa de venda (ask)
+                v = ask_v if ask_v > 0.0 else ((bid_v + ask_v) / 2.0 if bid_v > 0.0 else bid_v)
                 pct_raw = d.get("pctChange")
                 pct = float(pct_raw) if pct_raw not in (None, "") else None
                 ts_aw = float(d.get("timestamp") or 0.0)
@@ -6400,8 +6466,8 @@ def _fetch_yahoo_fx_fallback(codigo: str) -> dict | None:
 
 
 @st.cache_data(ttl=15, show_spinner=False, max_entries=24)
-def buscar_cotacao_fx_painel(codigo: str, _v: int = 7) -> dict | None:
-    """Cotação MOEDA/BRL com variação do dia (%). Prioriza Google Finance (Morningstar) e escolhe a fonte mais recente em fallback."""
+def buscar_cotacao_fx_painel(codigo: str, _v: int = 9) -> dict | None:
+    """Cotação MOEDA/BRL com variação do dia (%). Prioriza Google (Morningstar) e escolhe a fonte de venda mais recente em fallback."""
     cod = str(codigo or "").strip().upper()
     out = _fetch_google_finance_fx(cod)
     if out is not None and out.get("valor") and out.get("var_pct") is not None:
@@ -6538,8 +6604,8 @@ def _fetch_historico_fx_lote(codigos: tuple[str, ...]) -> tuple[dict[str, list[l
 
 
 @st.cache_data(ttl=15, show_spinner=False, max_entries=4)
-def buscar_cotacoes_fx_lote(codigos: tuple, _v: int = 8) -> dict:
-    """Cotações MOEDA/BRL, variação do dia e série histórica (prioriza Google Finance; em fallback escolhe a fonte mais atualizada)."""
+def buscar_cotacoes_fx_lote(codigos: tuple, _v: int = 9) -> dict:
+    """Cotações MOEDA/BRL, variação do dia e série histórica (prioriza Google Morningstar; em fallback taxa de venda)."""
     out: dict = {c: None for c in codigos}
     if not codigos:
         return out

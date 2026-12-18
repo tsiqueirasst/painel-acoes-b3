@@ -6003,36 +6003,33 @@ def _fetch_google_finance_fx(codigo: str) -> dict | None:
     soup = None
     html_gf = ""
     try:
+        _hdr_en = {
+            **HEADERS,
+            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+            "Accept-Language": "en-US,en;q=0.9,pt-BR;q=0.8,pt;q=0.7",
+            "Cache-Control": "no-cache",
+            "Pragma": "no-cache",
+            "Upgrade-Insecure-Requests": "1",
+            "Cookie": "CONSENT=YES+cb.20210328-17-p0.en+FX+299; SOCS=CAESHAgBEhJnd3NfMjAyNDA1MTQtMF9SQzIaAmVuIAEaBgiA_LyuBg",
+        }
+        _hdr_pt = {
+            **HEADERS,
+            "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+            "Accept-Language": "pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7",
+            "Cache-Control": "no-cache",
+            "Pragma": "no-cache",
+            "Upgrade-Insecure-Requests": "1",
+            "Cookie": "CONSENT=YES+cb.20210328-17-p0.pt-BR+FX+299; SOCS=CAESHAgBEhJnd3NfMjAyNDA1MTQtMF9SQzIaAmVuIAEaBgiA_LyuBg",
+        }
         tentativas_gf = (
-            (
-                f"https://www.google.com/finance/quote/{cod}-BRL?hl=en",
-                {
-                    **HEADERS,
-                    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
-                    "Accept-Language": "en-US,en;q=0.9,pt-BR;q=0.8,pt;q=0.7",
-                    "Cache-Control": "no-cache",
-                    "Pragma": "no-cache",
-                    "Upgrade-Insecure-Requests": "1",
-                    "Cookie": "CONSENT=YES+cb.20210328-17-p0.en+FX+299; SOCS=CAISHAgBEhJnd3NfMjAyMzA4MTAtMF9SQzIaAmVuIAEaBgiAo_CmBg",
-                },
-            ),
-            (
-                f"https://www.google.com/finance/quote/{cod}-BRL?gl=BR&hl=pt-BR",
-                {
-                    **HEADERS,
-                    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
-                    "Accept-Language": "pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7",
-                    "Cache-Control": "no-cache",
-                    "Pragma": "no-cache",
-                    "Upgrade-Insecure-Requests": "1",
-                    "Cookie": "CONSENT=YES+cb.20210328-17-p0.pt-BR+FX+299; SOCS=CAISHAgBEhJnd3NfMjAyMzA4MTAtMF9SQzIaAmVuIAEaBgiAo_CmBg",
-                },
-            ),
+            (f"https://www.google.com/finance/quote/{cod}-BRL?hl=en", _hdr_en),
+            (f"https://www.google.com/finance/quote/{cod}-BRL?hl=en&gl=US", _hdr_en),
+            (f"https://www.google.com/finance/quote/{cod}-BRL?gl=BR&hl=pt-BR", _hdr_pt),
         )
         for url_gf, hdrs_gf in tentativas_gf:
             try:
                 with requests.Session() as sess_gf:
-                    with sess_gf.get(url_gf, headers=hdrs_gf, timeout=7) as resp:
+                    with sess_gf.get(url_gf, headers=hdrs_gf, timeout=9) as resp:
                         if resp.status_code != 200 or "consent.google" in str(resp.url or "").lower():
                             continue
                         cand_html = resp.text or ""
@@ -6122,7 +6119,7 @@ def _fetch_google_finance_fx(codigo: str) -> dict | None:
 
         if last_price is None or (prev_close is None and pct_direct is None):
             m_af = re.search(
-                rf'\["{re.escape(cod)}"\s*,\s*"BRL"\].{{0,600}}?\[(\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)',
+                rf'\["{re.escape(cod)}"\s*,\s*"BRL"\].{{0,1500}}?\[(\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)',
                 html_gf,
                 re.DOTALL,
             )
@@ -6181,6 +6178,8 @@ def _fetch_dolarapi_fx_lote() -> dict[str, dict]:
                 if dt_da_s:
                     dt_da_ts = pd.to_datetime(dt_da_s, errors="coerce")
                     if pd.notna(dt_da_ts):
+                        if dt_da_ts.tzinfo is None:
+                            dt_da_ts = dt_da_ts.tz_localize(BRT)
                         ts_da = float(dt_da_ts.timestamp())
                 if val > 0.0:
                     var_pct = ((val / fecho_ant) - 1.0) * 100.0 if fecho_ant > 0.0 else None
@@ -6293,40 +6292,53 @@ def _fetch_awesomeapi_fx_lote(codigos: tuple[str, ...]) -> dict[str, dict]:
 
 def _fetch_yahoo_fx_fallback(codigo: str) -> dict | None:
     cod = str(codigo or "").strip().upper()
-    syms = ["USDBRL=X", "BRL=X"] if cod == "USD" else [f"{cod}BRL=X"]
+    syms = ["BRL=X", "USDBRL=X"] if cod == "USD" else [f"{cod}BRL=X"]
+    cands_v8: list[dict] = []
+    for prio_idx, sym in enumerate(syms):
+        try:
+            url_v8 = f"https://query1.finance.yahoo.com/v8/finance/chart/{sym}?range=2d&interval=5m"
+            with _get_http_session().get(url_v8, headers=HEADERS, timeout=6) as r_v8:
+                if r_v8.status_code == 200:
+                    res_l = ((r_v8.json() or {}).get("chart") or {}).get("result") or []
+                    if res_l:
+                        meta8 = res_l[0].get("meta") or {}
+                        reg_px = float(meta8.get("regularMarketPrice") or 0.0)
+                        reg_tm = float(meta8.get("regularMarketTime") or 0.0)
+                        ts_5m = res_l[0].get("timestamp") or []
+                        cl_5m = (((res_l[0].get("indicators") or {}).get("quote") or [{}])[0]).get("close") or []
+                        for t_5, c_5 in reversed(list(zip(ts_5m, cl_5m))):
+                            if c_5 is not None and float(c_5) > 0.0:
+                                if float(t_5) > reg_tm:
+                                    reg_px = float(c_5)
+                                    reg_tm = float(t_5)
+                                break
+                        prev_c = float(meta8.get("chartPreviousClose") or meta8.get("previousClose") or 0.0)
+                        if reg_px > 0.0:
+                            url_1d = f"https://query1.finance.yahoo.com/v8/finance/chart/{sym}?range=10d&interval=1d"
+                            with _get_http_session().get(url_1d, headers=HEADERS, timeout=5) as r_1d:
+                                if r_1d.status_code == 200:
+                                    res1 = ((r_1d.json() or {}).get("chart") or {}).get("result") or []
+                                    if res1:
+                                        ts_1d = res1[0].get("timestamp") or []
+                                        cl_1d = (((res1[0].get("indicators") or {}).get("quote") or [{}])[0]).get("close") or []
+                                        ref_d8 = datetime.fromtimestamp(reg_tm, tz=BRT).date() if reg_tm > 0 else datetime.now(BRT).date()
+                                        for t_s, c_s in reversed(list(zip(ts_1d, cl_1d))):
+                                            if c_s is None or float(c_s) <= 0.0:
+                                                continue
+                                            dt_bar = datetime.fromtimestamp(float(t_s), tz=BRT).date()
+                                            if dt_bar < ref_d8:
+                                                prev_c = float(c_s)
+                                                break
+                            var_8 = ((reg_px / prev_c) - 1.0) * 100.0 if prev_c > 0.0 else None
+                            cands_v8.append({"valor": reg_px, "var_pct": var_8, "ts": reg_tm, "prio": -prio_idx, "fonte": "Yahoo Finance"})
+        except Exception:
+            pass
+    if cands_v8:
+        melhor_v8 = max(cands_v8, key=lambda x: (float(x.get("ts") or 0.0), int(x.get("prio") or 0)))
+        return {"valor": melhor_v8["valor"], "var_pct": melhor_v8["var_pct"], "ts": melhor_v8["ts"], "fonte": melhor_v8["fonte"]}
+
     for sym in syms:
         try:
-            # Caminho rápido via chart API v8 (24h em tempo real para Forex)
-            try:
-                url_v8 = f"https://query1.finance.yahoo.com/v8/finance/chart/{sym}?range=5d&interval=15m"
-                with _get_http_session().get(url_v8, headers=HEADERS, timeout=6) as r_v8:
-                    if r_v8.status_code == 200:
-                        res_l = ((r_v8.json() or {}).get("chart") or {}).get("result") or []
-                        if res_l:
-                            meta8 = res_l[0].get("meta") or {}
-                            reg_px = float(meta8.get("regularMarketPrice") or 0.0)
-                            reg_tm = float(meta8.get("regularMarketTime") or 0.0)
-                            prev_c = float(meta8.get("chartPreviousClose") or meta8.get("previousClose") or 0.0)
-                            if reg_px > 0.0:
-                                url_1d = f"https://query1.finance.yahoo.com/v8/finance/chart/{sym}?range=10d&interval=1d"
-                                with _get_http_session().get(url_1d, headers=HEADERS, timeout=5) as r_1d:
-                                    if r_1d.status_code == 200:
-                                        res1 = ((r_1d.json() or {}).get("chart") or {}).get("result") or []
-                                        if res1:
-                                            ts_1d = res1[0].get("timestamp") or []
-                                            cl_1d = (((res1[0].get("indicators") or {}).get("quote") or [{}])[0]).get("close") or []
-                                            ref_d8 = datetime.fromtimestamp(reg_tm, tz=BRT).date() if reg_tm > 0 else datetime.now(BRT).date()
-                                            for t_s, c_s in reversed(list(zip(ts_1d, cl_1d))):
-                                                if c_s is None or float(c_s) <= 0.0:
-                                                    continue
-                                                dt_bar = datetime.fromtimestamp(float(t_s), tz=BRT).date()
-                                                if dt_bar < ref_d8:
-                                                    prev_c = float(c_s)
-                                                    break
-                                var_8 = ((reg_px / prev_c) - 1.0) * 100.0 if prev_c > 0.0 else None
-                                return {"valor": reg_px, "var_pct": var_8, "ts": reg_tm, "fonte": "Yahoo Finance"}
-            except Exception:
-                pass
 
             tk = yf.Ticker(sym)
             fi_px, fi_pc = None, None
@@ -6387,8 +6399,8 @@ def _fetch_yahoo_fx_fallback(codigo: str) -> dict | None:
     return None
 
 
-@st.cache_data(ttl=30, show_spinner=False, max_entries=24)
-def buscar_cotacao_fx_painel(codigo: str, _v: int = 6) -> dict | None:
+@st.cache_data(ttl=15, show_spinner=False, max_entries=24)
+def buscar_cotacao_fx_painel(codigo: str, _v: int = 7) -> dict | None:
     """Cotação MOEDA/BRL com variação do dia (%). Prioriza Google Finance (Morningstar) e escolhe a fonte mais recente em fallback."""
     cod = str(codigo or "").strip().upper()
     out = _fetch_google_finance_fx(cod)
@@ -6525,17 +6537,29 @@ def _fetch_historico_fx_lote(codigos: tuple[str, ...]) -> tuple[dict[str, list[l
     return out_1y, out_5d
 
 
-@st.cache_data(ttl=30, show_spinner=False, max_entries=4)
-def buscar_cotacoes_fx_lote(codigos: tuple, _v: int = 7) -> dict:
+@st.cache_data(ttl=15, show_spinner=False, max_entries=4)
+def buscar_cotacoes_fx_lote(codigos: tuple, _v: int = 8) -> dict:
     """Cotações MOEDA/BRL, variação do dia e série histórica (prioriza Google Finance; em fallback escolhe a fonte mais atualizada)."""
     out: dict = {c: None for c in codigos}
     if not codigos:
         return out
 
-    with ThreadPoolExecutor(max_workers=4) as ex_gf, ThreadPoolExecutor(max_workers=1) as ex_hist:
+    with ThreadPoolExecutor(max_workers=1) as ex_hist:
         fut_hist = ex_hist.submit(_fetch_historico_fx_lote, codigos)
-        fut_gfs = {c: ex_gf.submit(_fetch_google_finance_fx, c) for c in codigos}
-        gf_map = {c: f.result() for c, f in fut_gfs.items()}
+        gf_map: dict[str, dict | None] = {}
+        # Busca USD primeiro (com 1 retry) sem rajada paralela para evitar bloqueio/consentimento do Google Finance
+        if "USD" in codigos:
+            usd_gf = _fetch_google_finance_fx("USD")
+            if usd_gf is None or not usd_gf.get("valor"):
+                time.sleep(0.25)
+                usd_gf = _fetch_google_finance_fx("USD")
+            gf_map["USD"] = usd_gf
+        outras_c = [c for c in codigos if c != "USD"]
+        if outras_c:
+            with ThreadPoolExecutor(max_workers=2) as ex_gf:
+                fut_gfs = {c: ex_gf.submit(_fetch_google_finance_fx, c) for c in outras_c}
+                for c, f in fut_gfs.items():
+                    gf_map[c] = f.result()
         hist_1y_map, hist_5d_map = fut_hist.result()
 
     falt_br: list[str] = []

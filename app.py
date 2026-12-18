@@ -6868,15 +6868,17 @@ def _nome_agrupado_rf_grafico(lt: dict) -> str:
     return sem_cod or f"{prefix_sub} {taxa_lbl}"
 
 # Convenção de centavos e impostos de cada instituição (chave = nome em minúsculas, sem espaços).
-#   "bruto":           como o valor bruto do título é arredondado (padrão: "round")
-#   "impostos":        como IOF e IR são arredondados (padrão: "round")
-#   "ignorar_liq_ext": se True, ignora valor_liq_ref da API (quando vem defasado em relação ao bruto)
-#                      e calcula IOF/IR direto pela tabela regressiva sobre o ganho bruto.
+#   "bruto":               como o valor bruto do título é arredondado (padrão: "round")
+#   "impostos":            como IOF e IR são arredondados (padrão: "round")
+#   "ignorar_liq_ext":     se True, ignora valor_liq_ref da API (quando vem defasado em relação ao bruto)
+#                          e calcula IOF/IR direto pela tabela regressiva sobre o ganho bruto.
+#   "credito_dia_noturno": se True, inclui o rendimento do dia útil já fechado (após 18h BRT) antes
+#                          da publicação do CDI oficial pelo BCB na manhã seguinte.
 # Modos: "round" (meio para cima), "floor" (trunca). Títulos de outras instituições seguem o padrão.
-# Calibrado com os saldos reais: Nubank = trunca IR/IOF; PicPay = trunca bruto e calcula IOF/IR na curva.
+# Calibrado com os saldos reais: Nubank = trunca IR/IOF; PicPay = trunca bruto, curva regressiva e D0 noturno.
 _REGRA_ARRED_RF_BANCO: dict[str, dict[str, object]] = {
     "nubank": {"impostos": "floor"},
-    "picpay": {"bruto": "floor", "ignorar_liq_ext": True},
+    "picpay": {"bruto": "floor", "ignorar_liq_ext": True, "credito_dia_noturno": True},
 }
 
 
@@ -7026,6 +7028,47 @@ def _valorizar_lote_rf(
         valor_bruto = _arred_cent(valor_bruto, str(_regra_bk.get("bruto") or "round"))
     else:
         valor_bruto = round(valor_bruto, 2)
+
+    if _regra_bk.get("credito_dia_noturno"):
+        agora_brt_rf = datetime.now(BRT)
+        hoje_brt_d = agora_brt_rf.date()
+        if dt_fim >= pd.Timestamp(hoje_brt_d) and valor_bruto > 0.0:
+            if _eh_dia_util_b3(hoje_brt_d) and agora_brt_rf.hour >= 18:
+                ult_util_fechado = hoje_brt_d
+            else:
+                ult_util_fechado = hoje_brt_d - timedelta(days=1)
+                while not _eh_dia_util_b3(ult_util_fechado):
+                    ult_util_fechado -= timedelta(days=1)
+            max_dt_cdi = serie_cdi.index.max().date() if (serie_cdi is not None and not serie_cdi.empty) else None
+            base_dt_cdi = max_dt_cdi
+            if ancora_ativa and fator_pos_sync <= 1.0 + 1e-12 and pd.notna(dt_sync_ts):
+                dt_s_d = dt_sync_ts.date()
+                if dt_s_d == hoje_brt_d and val_ref_ext > (val_ap * fator) * 1.0002:
+                    base_dt_cdi = ult_util_fechado
+                elif dt_s_d == hoje_brt_d and max_dt_cdi is not None:
+                    base_dt_cdi = max(max_dt_cdi, hoje_brt_d - timedelta(days=1))
+            du_pend = (
+                min(5, _contar_dias_uteis_aprox(base_dt_cdi + timedelta(days=1), ult_util_fechado + timedelta(days=1)))
+                if base_dt_cdi is not None
+                else 0
+            )
+            if du_pend > 0:
+                if cdi_aa and cdi_aa > 0:
+                    r_cdi_dia = (1.0 + float(cdi_aa) / 100.0) ** (1.0 / 252.0) - 1.0
+                elif serie_cdi is not None and not serie_cdi.empty:
+                    r_cdi_dia = float(serie_cdi.iloc[-1]) / 100.0
+                else:
+                    r_cdi_dia = 0.0
+                fator_extra = 1.0
+                if idx_code == "CDI" and r_cdi_dia > 0.0:
+                    fator_extra = (1.0 + r_cdi_dia * (max(0.0, taxa) / 100.0)) ** du_pend
+                elif idx_code == "CDI+" and r_cdi_dia > 0.0:
+                    fator_extra = ((1.0 + r_cdi_dia) * ((1.0 + max(0.0, taxa) / 100.0) ** (1.0 / 252.0))) ** du_pend
+                elif idx_code == "Prefixado":
+                    fator_extra = (1.0 + max(0.0, taxa) / 100.0) ** (du_pend / 252.0)
+                if fator_extra > 1.0 + 1e-12:
+                    valor_bruto = _arred_cent(valor_bruto * fator_extra, str(_regra_bk.get("bruto") or "round"))
+
     ganho_bruto = max(0.0, valor_bruto - val_ap)
 
     if isento:

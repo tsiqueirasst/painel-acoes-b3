@@ -1057,7 +1057,7 @@ def buscar_serie_max_ajustada(ticker: str) -> pd.Series:
 @st.cache_data(ttl=900, show_spinner=False, max_entries=4)
 def buscar_selic_meta_efetiva_bcb() -> dict:
     """Selic Meta (Copom, SGS 432) e Selic Efetiva/Over (SGS 1178), ambas em % a.a., via API SGS do Banco Central."""
-    out: dict = {"meta": None, "efetiva": None}
+    out: dict = {"meta": None, "efetiva": None, "meta_data": None, "efetiva_data": None}
     for chave, cod in (("meta", 432), ("efetiva", 1178)):
         try:
             url = f"https://api.bcb.gov.br/dados/serie/bcdata.sgs.{cod}/dados/ultimos/1?formato=json"
@@ -1065,9 +1065,15 @@ def buscar_selic_meta_efetiva_bcb() -> dict:
                 if resp.status_code == 200:
                     arr = resp.json()
                     if isinstance(arr, list) and arr:
-                        v = float(arr[-1]["valor"])
+                        v = float(str(arr[-1]["valor"]).replace(",", "."))
                         if v > 0:
                             out[chave] = v
+                        dt_raw = str(arr[-1].get("data") or "").strip()
+                        if dt_raw:
+                            try:
+                                out[f"{chave}_data"] = datetime.strptime(dt_raw, "%d/%m/%Y").strftime("%Y-%m-%d")
+                            except Exception:
+                                pass
         except Exception:
             continue
     return out

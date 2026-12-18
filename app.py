@@ -6867,14 +6867,16 @@ def _nome_agrupado_rf_grafico(lt: dict) -> str:
     sem_cod = re.sub(r"\s+(?:CDB|LCI|LCA|RDB|CRI|CRA|DEB|LC)[A-Z0-9]{5,}$", "", tk_exib, flags=re.IGNORECASE).strip()
     return sem_cod or f"{prefix_sub} {taxa_lbl}"
 
-# Convenção de centavos de cada instituição (chave = nome em minúsculas, sem espaços).
-#   "bruto":    como o valor bruto do título é arredondado (padrão: "round")
-#   "impostos": como IOF e IR são arredondados (padrão: "round")
+# Convenção de centavos e impostos de cada instituição (chave = nome em minúsculas, sem espaços).
+#   "bruto":           como o valor bruto do título é arredondado (padrão: "round")
+#   "impostos":        como IOF e IR são arredondados (padrão: "round")
+#   "ignorar_liq_ext": se True, ignora valor_liq_ref da API (quando vem defasado em relação ao bruto)
+#                      e calcula IOF/IR direto pela tabela regressiva sobre o ganho bruto.
 # Modos: "round" (meio para cima), "floor" (trunca). Títulos de outras instituições seguem o padrão.
-# Calibrado com os saldos reais: Nubank = trunca IR/IOF; PicPay = trunca o valor bruto.
-_REGRA_ARRED_RF_BANCO: dict[str, dict[str, str]] = {
+# Calibrado com os saldos reais: Nubank = trunca IR/IOF; PicPay = trunca bruto e calcula IOF/IR na curva.
+_REGRA_ARRED_RF_BANCO: dict[str, dict[str, object]] = {
     "nubank": {"impostos": "floor"},
-    "picpay": {"bruto": "floor"},
+    "picpay": {"bruto": "floor", "ignorar_liq_ext": True},
 }
 
 
@@ -6994,6 +6996,8 @@ def _valorizar_lote_rf(
 
     _inst_key = str(lote.get("instituicao") or "").strip().lower().replace(" ", "")
     _regra_bk = _REGRA_ARRED_RF_BANCO.get(_inst_key, {})
+    if not _regra_bk and "picpay" in _inst_key:
+        _regra_bk = _REGRA_ARRED_RF_BANCO["picpay"]
 
     # Ancoragem oficial do Open Finance: garante exatidão no dia do sync sem duplicar o último CDI já incorporado
     ancora_ativa = False
@@ -7019,7 +7023,7 @@ def _valorizar_lote_rf(
         valor_bruto = val_ref_ext
 
     if _regra_bk:
-        valor_bruto = _arred_cent(valor_bruto, _regra_bk.get("bruto", "round"))
+        valor_bruto = _arred_cent(valor_bruto, str(_regra_bk.get("bruto") or "round"))
     else:
         valor_bruto = round(valor_bruto, 2)
     ganho_bruto = max(0.0, valor_bruto - val_ap)
@@ -7027,7 +7031,7 @@ def _valorizar_lote_rf(
     if isento:
         iof_v, ir_v, al_iof, al_ir, imp_tot = 0.0, 0.0, 0.0, 0.0, 0.0
         valor_liq = valor_bruto
-    elif ancora_ativa and val_liq_ext > 0.0:
+    elif ancora_ativa and val_liq_ext > 0.0 and not _regra_bk.get("ignorar_liq_ext"):
         _, _, al_iof, al_ir, imp_calc_tot = _calc_impostos_renda_fixa(ganho_bruto, dias_corridos)
         if fator_pos_sync <= 1.0 + 1e-12:
             valor_liq = _arred_cent(min(valor_bruto, val_liq_ext))
@@ -7056,7 +7060,7 @@ def _valorizar_lote_rf(
     else:
         iof_v, ir_v, al_iof, al_ir, imp_tot = _calc_impostos_renda_fixa(ganho_bruto, dias_corridos)
         if _regra_bk:
-            _m_imp = _regra_bk.get("impostos", "round")
+            _m_imp = str(_regra_bk.get("impostos") or "round")
             iof_v, ir_v = _arred_cent(iof_v, _m_imp), _arred_cent(ir_v, _m_imp)
             imp_tot = iof_v + ir_v
             valor_liq = _arred_cent(max(0.0, valor_bruto - imp_tot))

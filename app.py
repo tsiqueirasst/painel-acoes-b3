@@ -15280,6 +15280,123 @@ JS_MEMORIA_INTERFACE = """
 """
 
 
+_CSS_TELA_LOGIN = (
+    "<style>"
+    "div[data-testid='stElementContainer']:has(.b3-login-host),"
+    "div.element-container:has(.b3-login-host){display:none!important;margin:0!important;padding:0!important;height:0!important;}"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-full),"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> div.element-container .b3-login-full){"
+    "max-width:720px!important;width:100%!important;margin:18px auto 12px auto!important;"
+    "background:#12151f!important;border:1px solid rgba(148,163,184,0.20)!important;"
+    "border-radius:18px!important;padding:28px 30px 24px 30px!important;"
+    "box-shadow:0 18px 42px rgba(0,0,0,0.45)!important;box-sizing:border-box!important;}"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) .b3-login-title{"
+    "text-align:center!important;font-size:23px!important;font-weight:700!important;"
+    "color:#f8fafc!important;line-height:1.28!important;max-width:560px!important;margin:0 auto 14px auto!important;}"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) .b3-login-or{"
+    "display:flex!important;align-items:center!important;gap:12px!important;margin:6px 0 8px 0!important;"
+    "color:#94a3b8!important;font-size:12.5px!important;font-weight:500!important;}"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) .b3-login-or::before,"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) .b3-login-or::after{"
+    "content:''!important;flex:1!important;height:1px!important;background:rgba(148,163,184,0.22)!important;}"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stButton'] button[kind='primary'],"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stButton'] button[data-testid='stBaseButton-primary']{"
+    "background:#ffffff!important;background-color:#ffffff!important;border:1px solid rgba(255,255,255,0.92)!important;"
+    "color:#111827!important;border-radius:11px!important;font-weight:700!important;min-height:42px!important;"
+    "box-shadow:0 2px 10px rgba(0,0,0,0.28)!important;transition:all 0.15s ease!important;}"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stButton'] button[kind='primary'] p,"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stButton'] button[data-testid='stBaseButton-primary'] p,"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stButton'] button[kind='primary'] span,"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stButton'] button[data-testid='stBaseButton-primary'] span{"
+    "color:#111827!important;font-weight:700!important;}"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stButton'] button[kind='primary']:hover,"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stButton'] button[data-testid='stBaseButton-primary']:hover{"
+    "background:#f1f5f9!important;background-color:#f1f5f9!important;border-color:#e2e8f0!important;color:#0f172a!important;}"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stTabs'] [data-baseweb='tab-border'],"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stTabs'] [data-baseweb='tab-highlight']{"
+    "display:none!important;height:0!important;opacity:0!important;}"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stTabs'] [role='tablist']{"
+    "display:flex!important;flex-direction:row!important;flex-wrap:nowrap!important;align-items:stretch!important;"
+    "width:100%!important;border-bottom:none!important;box-shadow:none!important;overflow:visible!important;}"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-sb) [data-testid='stTabs'] [role='tablist']{"
+    "gap:5px!important;padding:2px 0 6px 0!important;}"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-full) [data-testid='stTabs'] [role='tablist']{"
+    "gap:10px!important;padding:2px 0 8px 0!important;}"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stTabs'] [role='tablist'] [role='tab']{"
+    "flex:1 1 0%!important;min-width:0!important;width:auto!important;margin:0!important;"
+    "justify-content:center!important;align-items:center!important;text-align:center!important;"
+    "background:#12151f!important;background-color:#12151f!important;"
+    "border:1px solid rgba(148,163,184,0.24)!important;border-radius:10px!important;"
+    "color:#e2e8f0!important;box-shadow:none!important;outline:none!important;transition:all 0.15s ease!important;}"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-sb) [data-testid='stTabs'] [role='tablist'] [role='tab']{"
+    "padding:7px 3px!important;min-height:34px!important;height:auto!important;border-radius:9px!important;flex:1 1 auto!important;}"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-full) [data-testid='stTabs'] [role='tablist'] [role='tab']{"
+    "padding:10px 12px!important;min-height:42px!important;height:auto!important;}"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stTabs'] [role='tablist'] [role='tab']:hover{"
+    "background:#1b2030!important;background-color:#1b2030!important;border-color:rgba(148,163,184,0.42)!important;color:#ffffff!important;}"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stTabs'] [role='tablist'] [role='tab'][aria-selected='true']{"
+    "background:linear-gradient(180deg,#e11d48 0%,#be123c 100%)!important;background-color:#e11d48!important;"
+    "border:1px solid rgba(251,113,133,0.65)!important;color:#ffffff!important;"
+    "box-shadow:0 3px 12px rgba(225,29,72,0.32)!important;}"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stTabs'] [role='tablist'] [role='tab'] p,"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stTabs'] [role='tablist'] [role='tab'] div{"
+    "margin:0!important;color:inherit!important;line-height:1.15!important;white-space:nowrap!important;gap:0!important;}"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-sb) [data-testid='stTabs'] [role='tablist'] [role='tab'] p{"
+    "font-size:11px!important;font-weight:600!important;}"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-full) [data-testid='stTabs'] [role='tablist'] [role='tab'] p{"
+    "font-size:13.5px!important;font-weight:600!important;}"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stTabs'] [data-baseweb='tab-panel']{"
+    "padding:6px 0 0 0!important;}"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-sb) [data-testid='stForm']{"
+    "background:#12151f!important;border:1px solid rgba(148,163,184,0.22)!important;border-radius:14px!important;"
+    "padding:14px 12px 12px 12px!important;box-shadow:0 4px 14px rgba(0,0,0,0.24)!important;}"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-full) [data-testid='stForm']{"
+    "background:transparent!important;border:none!important;padding:4px 0 0 0!important;box-shadow:none!important;}"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stForm'] label p{"
+    "color:#cbd5e1!important;font-size:12.5px!important;font-weight:500!important;}"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stForm'] div[data-baseweb='input']{"
+    "background:#0c0f17!important;background-color:#0c0f17!important;border:1px solid rgba(148,163,184,0.26)!important;"
+    "border-radius:10px!important;transition:border-color 0.15s ease!important;}"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stForm'] div[data-baseweb='input']:hover{"
+    "border-color:rgba(148,163,184,0.45)!important;}"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stForm'] div[data-baseweb='input']:focus-within{"
+    "border-color:rgba(244,63,94,0.75)!important;box-shadow:0 0 0 1px rgba(244,63,94,0.25)!important;}"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stForm'] div[data-baseweb='base-input'],"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stForm'] input{"
+    "background:transparent!important;background-color:transparent!important;color:#f8fafc!important;}"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stForm'] input::placeholder{"
+    "color:#94a3b8!important;opacity:0.85!important;}"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stFormSubmitButton'] button[kind='primaryFormSubmit'],"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stFormSubmitButton'] button[data-testid='stBaseButton-primaryFormSubmit'],"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stFormSubmitButton'] button[kind='primary']{"
+    "background:linear-gradient(180deg,#e11d48 0%,#c81e46 100%)!important;background-color:#e11d48!important;"
+    "border:1px solid rgba(251,113,133,0.48)!important;color:#ffffff!important;"
+    "border-radius:10px!important;font-weight:700!important;min-height:42px!important;"
+    "box-shadow:0 4px 14px rgba(225,29,72,0.28)!important;transition:all 0.15s ease!important;}"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stFormSubmitButton'] button[kind='primaryFormSubmit']:hover,"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stFormSubmitButton'] button[data-testid='stBaseButton-primaryFormSubmit']:hover,"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stFormSubmitButton'] button[kind='primary']:hover{"
+    "background:linear-gradient(180deg,#f43f5e 0%,#d61f4d 100%)!important;border-color:rgba(253,164,175,0.68)!important;}"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stFormSubmitButton'] button[kind='secondaryFormSubmit'],"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stFormSubmitButton'] button[data-testid='stBaseButton-secondaryFormSubmit'],"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stFormSubmitButton'] button[kind='secondary']{"
+    "background:#1a2030!important;background-color:#1a2030!important;border:1px solid rgba(148,163,184,0.32)!important;"
+    "color:#f1f5f9!important;border-radius:10px!important;font-weight:600!important;min-height:38px!important;}"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stFormSubmitButton'] button[kind='secondaryFormSubmit']:hover,"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stFormSubmitButton'] button[data-testid='stBaseButton-secondaryFormSubmit']:hover,"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stFormSubmitButton'] button[kind='secondary']:hover{"
+    "background:#232b40!important;border-color:rgba(148,163,184,0.5)!important;color:#ffffff!important;}"
+    "@media(max-width:640px){"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-full){padding:20px 16px!important;border-radius:14px!important;}"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-full) .b3-login-title{font-size:19px!important;}"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-full) [data-testid='stTabs'] [role='tablist']{flex-wrap:wrap!important;gap:6px!important;}"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-full) [data-testid='stTabs'] [role='tablist'] [role='tab']{flex:1 1 auto!important;padding:8px 10px!important;}"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-full) [data-testid='stTabs'] [role='tablist'] [role='tab'] p{font-size:12px!important;}"
+    "}"
+    "</style>"
+)
+
+
 def render_tela_login(key_prefix: str = "login", compacto: bool = False):
     if not gist_configurado():
         st.warning(
@@ -15288,10 +15405,23 @@ def render_tela_login(key_prefix: str = "login", compacto: bool = False):
         )
         return
 
+    _cls_modo = "b3-login-sb" if compacto else "b3-login-full"
+    with st.container():
+        st.markdown(
+            f"<span class='b3-login-host {_cls_modo}' style='display:none;'></span>{_CSS_TELA_LOGIN}",
+            unsafe_allow_html=True,
+        )
+        _render_tela_login_corpo(key_prefix=key_prefix, compacto=compacto)
+
+
+def _render_tela_login_corpo(key_prefix: str = "login", compacto: bool = False):
     if compacto:
         st.caption("🔐 Modo visitante. Faça login para salvar sua Carteira e Favoritos na nuvem:")
     else:
-        st.markdown("### 🔐 Acesse sua conta para visualizar e salvar sua Carteira e Favoritos")
+        st.markdown(
+            "<div class='b3-login-title'>🔐 Acesse sua conta para visualizar e salvar sua Carteira e Favoritos</div>",
+            unsafe_allow_html=True,
+        )
 
     if sso_configurado():
         lbl_sso = "🔵 Entrar com Google" if compacto else "🔵 Entrar com Google (SSO)"
@@ -15302,7 +15432,7 @@ def render_tela_login(key_prefix: str = "login", compacto: bool = False):
             else:
                 st.login()
         if not compacto:
-            st.markdown("---")
+            st.markdown("<div class='b3-login-or'><span>ou</span></div>", unsafe_allow_html=True)
 
     tabs_labels = (
         ["Entrar", "Criar Conta", "Recuperar"]

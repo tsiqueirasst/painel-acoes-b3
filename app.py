@@ -15335,7 +15335,7 @@ _CSS_TELA_LOGIN = (
     "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stTabs'] [role='tablist'] [role='tab']:hover{"
     "background:#1b2030!important;background-color:#1b2030!important;border-color:rgba(148,163,184,0.42)!important;color:#ffffff!important;}"
     "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stTabs'] [role='tablist'] [role='tab'][aria-selected='true']{"
-    "background:linear-gradient(180deg,#e11d48 0%,#be123c 100%)!important;background-color:#e11d48!important;"
+    "background-color:#e11d48!important;background-image:linear-gradient(180deg,#e11d48 0%,#be123c 100%)!important;"
     "border:1px solid rgba(251,113,133,0.65)!important;color:#ffffff!important;"
     "box-shadow:0 3px 12px rgba(225,29,72,0.32)!important;}"
     "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stTabs'] [role='tablist'] [role='tab'] p,"
@@ -15345,47 +15345,52 @@ _CSS_TELA_LOGIN = (
     "font-size:11px!important;font-weight:600!important;}"
     "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-full) [data-testid='stTabs'] [role='tablist'] [role='tab'] p{"
     "font-size:13.5px!important;font-weight:600!important;}"
-    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stTabs'] [data-baseweb='tab-panel']{"
-    "padding:6px 0 0 0!important;}"
-    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-sb) [data-testid='stForm']{"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-sb) [data-testid='stTabs'] [data-baseweb='tab-panel']{"
     "background:#12151f!important;border:1px solid rgba(148,163,184,0.22)!important;border-radius:14px!important;"
-    "padding:14px 12px 12px 12px!important;box-shadow:0 4px 14px rgba(0,0,0,0.24)!important;}"
-    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-full) [data-testid='stForm']{"
-    "background:transparent!important;border:none!important;padding:4px 0 0 0!important;box-shadow:none!important;}"
-    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stForm'] label p{"
+    "padding:14px 12px 12px 12px!important;margin-top:4px!important;box-shadow:0 4px 14px rgba(0,0,0,0.24)!important;}"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-full) [data-testid='stTabs'] [data-baseweb='tab-panel']{"
+    "padding:8px 0 0 0!important;}"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stForm']{"
+    "background:transparent!important;border:none!important;padding:0!important;margin:0!important;box-shadow:none!important;}"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) label p{"
     "color:#cbd5e1!important;font-size:12.5px!important;font-weight:500!important;}"
-    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stForm'] div[data-baseweb='input']{"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) div[data-baseweb='input']{"
     "background:#0c0f17!important;background-color:#0c0f17!important;border:1px solid rgba(148,163,184,0.26)!important;"
     "border-radius:10px!important;transition:border-color 0.15s ease!important;}"
-    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stForm'] div[data-baseweb='input']:hover{"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) div[data-baseweb='input']:hover{"
     "border-color:rgba(148,163,184,0.45)!important;}"
-    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stForm'] div[data-baseweb='input']:focus-within{"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) div[data-baseweb='input']:focus-within{"
     "border-color:rgba(244,63,94,0.75)!important;box-shadow:0 0 0 1px rgba(244,63,94,0.25)!important;}"
-    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stForm'] div[data-baseweb='base-input'],"
-    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stForm'] input{"
-    "background:transparent!important;background-color:transparent!important;color:#f8fafc!important;}"
-    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stForm'] input::placeholder{"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) div[data-baseweb='input']>div,"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) div[data-baseweb='base-input'],"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) input{"
+    "background:transparent!important;background-color:transparent!important;border:none!important;color:#f8fafc!important;}"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) input::placeholder{"
     "color:#94a3b8!important;opacity:0.85!important;}"
     "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stFormSubmitButton'] button[kind='primaryFormSubmit'],"
     "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stFormSubmitButton'] button[data-testid='stBaseButton-primaryFormSubmit'],"
     "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stFormSubmitButton'] button[kind='primary']{"
-    "background:linear-gradient(180deg,#e11d48 0%,#c81e46 100%)!important;background-color:#e11d48!important;"
+    "background-color:#e11d48!important;background-image:linear-gradient(180deg,#e11d48 0%,#c81e46 100%)!important;"
     "border:1px solid rgba(251,113,133,0.48)!important;color:#ffffff!important;"
     "border-radius:10px!important;font-weight:700!important;min-height:42px!important;"
     "box-shadow:0 4px 14px rgba(225,29,72,0.28)!important;transition:all 0.15s ease!important;}"
     "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stFormSubmitButton'] button[kind='primaryFormSubmit']:hover,"
     "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stFormSubmitButton'] button[data-testid='stBaseButton-primaryFormSubmit']:hover,"
     "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stFormSubmitButton'] button[kind='primary']:hover{"
-    "background:linear-gradient(180deg,#f43f5e 0%,#d61f4d 100%)!important;border-color:rgba(253,164,175,0.68)!important;}"
+    "background-image:linear-gradient(180deg,#f43f5e 0%,#d61f4d 100%)!important;border-color:rgba(253,164,175,0.68)!important;}"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stButton'] button[kind='secondary'],"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stButton'] button[data-testid='stBaseButton-secondary'],"
     "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stFormSubmitButton'] button[kind='secondaryFormSubmit'],"
     "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stFormSubmitButton'] button[data-testid='stBaseButton-secondaryFormSubmit'],"
     "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stFormSubmitButton'] button[kind='secondary']{"
     "background:#1a2030!important;background-color:#1a2030!important;border:1px solid rgba(148,163,184,0.32)!important;"
     "color:#f1f5f9!important;border-radius:10px!important;font-weight:600!important;min-height:38px!important;}"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stButton'] button[kind='secondary']:hover,"
+    "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stButton'] button[data-testid='stBaseButton-secondary']:hover,"
     "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stFormSubmitButton'] button[kind='secondaryFormSubmit']:hover,"
     "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stFormSubmitButton'] button[data-testid='stBaseButton-secondaryFormSubmit']:hover,"
     "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-host) [data-testid='stFormSubmitButton'] button[kind='secondary']:hover{"
-    "background:#232b40!important;border-color:rgba(148,163,184,0.5)!important;color:#ffffff!important;}"
+    "background:#232b40!important;border-color:rgba(148,163,184,0.52)!important;color:#ffffff!important;}"
     "@media(max-width:640px){"
     "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-full){padding:20px 16px!important;border-radius:14px!important;}"
     "html body:not(#_r) [data-testid='stVerticalBlock']:has(> [data-testid='stElementContainer'] .b3-login-full) .b3-login-title{font-size:19px!important;}"
@@ -15471,70 +15476,60 @@ def _render_tela_login_corpo(key_prefix: str = "login", compacto: bool = False):
                 "(e opcionalmente `SMTP_PORT` e `SMTP_FROM`) nos **Secrets** do Streamlit."
             )
         else:
-            st.caption("1️⃣ Enviaremos um código de 6 dígitos para confirmar seu e-mail:")
-            with st.form(f"{key_prefix}_form_up_req"):
-                em_n_req = st.text_input("Seu e-mail:", placeholder="seu@email.com", key=f"{key_prefix}_up_em_req").strip().lower()
-                ok_env_up = st.form_submit_button("Enviar código de confirmação", use_container_width=True)
-                if ok_env_up:
-                    if "@" not in em_n_req or "." not in em_n_req:
-                        st.error("Digite um e-mail válido.")
-                    else:
-                        try:
-                            db, filename = ler_db_gist()
-                            if em_n_req in db["usuarios"] and db["usuarios"][em_n_req].get("senha_hash"):
-                                st.error("Esse e-mail já possui conta cadastrada. Use Entrar ou Recuperar.")
+            em_n = st.text_input("Seu e-mail:", placeholder="seu@email.com", key=f"{key_prefix}_up_em").strip().lower()
+            lbl_env_up = "Enviar código" if compacto else "Enviar código de confirmação"
+            if st.button(lbl_env_up, key=f"{key_prefix}_up_btn_env", use_container_width=True):
+                if "@" not in em_n or "." not in em_n:
+                    st.error("Digite um e-mail válido.")
+                else:
+                    try:
+                        db, filename = ler_db_gist()
+                        if em_n in db["usuarios"] and db["usuarios"][em_n].get("senha_hash"):
+                            st.error("Esse e-mail já possui conta cadastrada. Use Entrar ou Recuperar.")
+                        else:
+                            agora_ts = time.time()
+                            pends = db.get("cadastros_pendentes")
+                            if not isinstance(pends, dict):
+                                pends = {}
+                            pends = {
+                                k: v
+                                for k, v in pends.items()
+                                if isinstance(v, dict) and float(v.get("exp", 0.0) or 0.0) >= agora_ts
+                            }
+                            pt_ant = pends.get(em_n) or {}
+                            if agora_ts - float(pt_ant.get("enviado_em", 0.0) or 0.0) < 60:
+                                st.warning("Aguarde 1 minuto antes de solicitar outro código.")
                             else:
-                                agora_ts = time.time()
-                                pends = db.get("cadastros_pendentes")
-                                if not isinstance(pends, dict):
-                                    pends = {}
-                                pends = {
-                                    k: v
-                                    for k, v in pends.items()
-                                    if isinstance(v, dict) and float(v.get("exp", 0.0) or 0.0) >= agora_ts
+                                codigo_6 = f"{secrets.randbelow(1_000_000):06d}"
+                                s_tok, h_tok = hash_senha(codigo_6)
+                                pends[em_n] = {
+                                    "salt": s_tok,
+                                    "hash": h_tok,
+                                    "exp": agora_ts + 900,
+                                    "tentativas": 0,
+                                    "enviado_em": agora_ts,
                                 }
-                                pt_ant = pends.get(em_n_req) or {}
-                                if agora_ts - float(pt_ant.get("enviado_em", 0.0) or 0.0) < 60:
-                                    st.warning("Aguarde 1 minuto antes de solicitar outro código.")
-                                else:
-                                    codigo_6 = f"{secrets.randbelow(1_000_000):06d}"
-                                    s_tok, h_tok = hash_senha(codigo_6)
-                                    pends[em_n_req] = {
-                                        "salt": s_tok,
-                                        "hash": h_tok,
-                                        "exp": agora_ts + 900,
-                                        "tentativas": 0,
-                                        "enviado_em": agora_ts,
-                                    }
+                                db["cadastros_pendentes"] = pends
+                                salvar_db_gist(db, filename)
+                                try:
+                                    enviar_email_codigo_verificacao(em_n, codigo_6, finalidade="cadastro", minutos=15)
+                                except Exception:
+                                    pends.pop(em_n, None)
                                     db["cadastros_pendentes"] = pends
                                     salvar_db_gist(db, filename)
-                                    try:
-                                        enviar_email_codigo_verificacao(em_n_req, codigo_6, finalidade="cadastro", minutos=15)
-                                    except Exception:
-                                        pends.pop(em_n_req, None)
-                                        db["cadastros_pendentes"] = pends
-                                        salvar_db_gist(db, filename)
-                                        raise
-                                    st.session_state[f"{key_prefix}_up_em_pend"] = em_n_req
-                                    st.success("Código enviado! Confira sua caixa de entrada e o spam (válido por 15 min).")
-                        except Exception:
-                            st.error("Erro ao enviar o e-mail. Confira as configurações SMTP nos Secrets.")
+                                    raise
+                                st.success("Código enviado! Confira sua caixa de entrada e o spam (válido por 15 min).")
+                    except Exception:
+                        st.error("Erro ao enviar o e-mail. Confira as configurações SMTP nos Secrets.")
 
-            _em_up_pend = st.session_state.get(f"{key_prefix}_up_em_pend", "")
-            _k_em_up = f"{key_prefix}_up_em"
-            if _em_up_pend and not st.session_state.get(_k_em_up):
-                st.session_state[_k_em_up] = _em_up_pend
-
-            st.caption("2️⃣ Digite o código recebido no e-mail e crie sua senha:")
             with st.form(f"{key_prefix}_form_up"):
-                em_n = st.text_input("Seu e-mail:", placeholder="seu@email.com", key=_k_em_up).strip().lower()
                 cod_up = st.text_input("Código (6 dígitos):", placeholder="000000", key=f"{key_prefix}_up_cod").strip()
                 sn_n = st.text_input("Crie uma senha (mín. 6 caracteres):", type="password", key=f"{key_prefix}_up_sn")
                 sn_c = st.text_input("Confirme a senha:", type="password", key=f"{key_prefix}_up_sc")
                 ok_n = st.form_submit_button("Confirmar e Criar Conta", type="primary", use_container_width=True)
                 if ok_n:
                     if "@" not in em_n or "." not in em_n:
-                        st.error("Digite um e-mail válido.")
+                        st.error("Digite um e-mail válido acima.")
                     elif not cod_up:
                         st.error("Informe o código de 6 dígitos enviado para o seu e-mail.")
                     elif len(sn_n) < 6:
@@ -15552,17 +15547,17 @@ def _render_tela_login_corpo(key_prefix: str = "login", compacto: bool = False):
                                     pends = {}
                                 pt = pends.get(em_n) or {}
                                 if not pt.get("hash"):
-                                    st.error("Código inválido ou expirado. Solicite um novo código acima.")
+                                    st.error("Código inválido ou expirado. Clique em Enviar código acima.")
                                 elif time.time() > float(pt.get("exp", 0.0) or 0.0):
                                     pends.pop(em_n, None)
                                     db["cadastros_pendentes"] = pends
                                     salvar_db_gist(db, filename)
-                                    st.error("Código expirado. Solicite um novo código acima.")
+                                    st.error("Código expirado. Clique em Enviar código acima.")
                                 elif int(pt.get("tentativas", 0) or 0) >= 5:
                                     pends.pop(em_n, None)
                                     db["cadastros_pendentes"] = pends
                                     salvar_db_gist(db, filename)
-                                    st.error("Muitas tentativas inválidas. Solicite um novo código acima.")
+                                    st.error("Muitas tentativas inválidas. Clique em Enviar código acima.")
                                 elif not verificar_senha(cod_up, pt.get("salt", ""), pt.get("hash", "")):
                                     pt["tentativas"] = int(pt.get("tentativas", 0) or 0) + 1
                                     if pt["tentativas"] >= 5:
@@ -15585,7 +15580,6 @@ def _render_tela_login_corpo(key_prefix: str = "login", compacto: bool = False):
                                     pends.pop(em_n, None)
                                     db["cadastros_pendentes"] = pends
                                     salvar_db_gist(db, filename)
-                                    st.session_state.pop(f"{key_prefix}_up_em_pend", None)
                                     st.session_state["usuario_email"] = em_n
                                     st.session_state["metodo_auth"] = "senha"
                                     carregar_dados_usuario_nuvem(em_n)
@@ -15603,61 +15597,52 @@ def _render_tela_login_corpo(key_prefix: str = "login", compacto: bool = False):
             if sso_configurado():
                 st.caption("Enquanto isso, você pode entrar com **Google** acima e definir uma nova senha em **🔑 Trocar Senha**.")
         else:
-            st.caption("1️⃣ Solicite um código de 6 dígitos para o seu e-mail:")
-            with st.form(f"{key_prefix}_form_rec_req"):
-                em_r = st.text_input("E-mail cadastrado:", placeholder="seu@email.com", key=f"{key_prefix}_rec_em").strip().lower()
-                ok_env = st.form_submit_button("Enviar código", use_container_width=True)
-                if ok_env:
-                    if "@" not in em_r or "." not in em_r:
-                        st.error("Digite um e-mail válido.")
-                    else:
-                        try:
-                            db, filename = ler_db_gist()
-                            u_r = db["usuarios"].get(em_r)
-                            agora_ts = time.time()
-                            rt_ant = (u_r or {}).get("reset_token") or {}
-                            if u_r and agora_ts - float(rt_ant.get("enviado_em", 0.0) or 0.0) < 60:
-                                st.warning("Aguarde 1 minuto antes de solicitar outro código.")
-                            else:
-                                if u_r:
-                                    codigo_6 = f"{secrets.randbelow(1_000_000):06d}"
-                                    s_tok, h_tok = hash_senha(codigo_6)
-                                    u_r["reset_token"] = {
-                                        "salt": s_tok,
-                                        "hash": h_tok,
-                                        "exp": agora_ts + 900,
-                                        "tentativas": 0,
-                                        "enviado_em": agora_ts,
-                                    }
+            em_r = st.text_input("E-mail cadastrado:", placeholder="seu@email.com", key=f"{key_prefix}_rec_em").strip().lower()
+            if st.button("Enviar código", key=f"{key_prefix}_rec_btn_env", use_container_width=True):
+                if "@" not in em_r or "." not in em_r:
+                    st.error("Digite um e-mail válido.")
+                else:
+                    try:
+                        db, filename = ler_db_gist()
+                        u_r = db["usuarios"].get(em_r)
+                        agora_ts = time.time()
+                        rt_ant = (u_r or {}).get("reset_token") or {}
+                        if u_r and agora_ts - float(rt_ant.get("enviado_em", 0.0) or 0.0) < 60:
+                            st.warning("Aguarde 1 minuto antes de solicitar outro código.")
+                        else:
+                            if u_r:
+                                codigo_6 = f"{secrets.randbelow(1_000_000):06d}"
+                                s_tok, h_tok = hash_senha(codigo_6)
+                                u_r["reset_token"] = {
+                                    "salt": s_tok,
+                                    "hash": h_tok,
+                                    "exp": agora_ts + 900,
+                                    "tentativas": 0,
+                                    "enviado_em": agora_ts,
+                                }
+                                db["usuarios"][em_r] = u_r
+                                salvar_db_gist(db, filename)
+                                try:
+                                    enviar_email_codigo_verificacao(em_r, codigo_6, finalidade="recuperacao", minutos=15)
+                                except Exception:
+                                    u_r.pop("reset_token", None)
                                     db["usuarios"][em_r] = u_r
                                     salvar_db_gist(db, filename)
-                                    try:
-                                        enviar_email_codigo_verificacao(em_r, codigo_6, finalidade="recuperacao", minutos=15)
-                                    except Exception:
-                                        u_r.pop("reset_token", None)
-                                        db["usuarios"][em_r] = u_r
-                                        salvar_db_gist(db, filename)
-                                        raise
-                                st.session_state[f"{key_prefix}_rec_em_pend"] = em_r
-                                st.success("Se o e-mail estiver cadastrado, enviamos um código de 6 dígitos (válido por 15 min).")
-                        except Exception:
-                            st.error("Erro ao enviar o e-mail. Confira as configurações SMTP nos Secrets.")
+                                    raise
+                            st.success("Se o e-mail estiver cadastrado, enviamos um código de 6 dígitos (válido por 15 min).")
+                    except Exception:
+                        st.error("Erro ao enviar o e-mail. Confira as configurações SMTP nos Secrets.")
 
-            _em_pend = st.session_state.get(f"{key_prefix}_rec_em_pend", "")
-            _k_em_c = f"{key_prefix}_rec_em_c"
-            if _em_pend and not st.session_state.get(_k_em_c):
-                st.session_state[_k_em_c] = _em_pend
-
-            st.caption("2️⃣ Digite o código recebido no e-mail e defina uma nova senha:")
             with st.form(f"{key_prefix}_form_rec_conf"):
-                em_c = st.text_input("E-mail:", placeholder="seu@email.com", key=_k_em_c).strip().lower()
                 cod_c = st.text_input("Código (6 dígitos):", placeholder="000000", key=f"{key_prefix}_rec_cod").strip()
                 sn_r1 = st.text_input("Nova senha (mín. 6 caracteres):", type="password", key=f"{key_prefix}_rec_sn1")
                 sn_r2 = st.text_input("Confirme a nova senha:", type="password", key=f"{key_prefix}_rec_sn2")
                 ok_def = st.form_submit_button("Redefinir Senha", type="primary", use_container_width=True)
                 if ok_def:
-                    if not em_c or not cod_c:
-                        st.error("Informe o e-mail e o código recebido.")
+                    if "@" not in em_r or "." not in em_r:
+                        st.error("Digite um e-mail válido acima.")
+                    elif not cod_c:
+                        st.error("Informe o código recebido no e-mail.")
                     elif len(sn_r1) < 6:
                         st.error("A nova senha deve ter pelo menos 6 caracteres.")
                     elif sn_r1 != sn_r2:
@@ -15665,27 +15650,27 @@ def _render_tela_login_corpo(key_prefix: str = "login", compacto: bool = False):
                     else:
                         try:
                             db, filename = ler_db_gist()
-                            u_c = db["usuarios"].get(em_c)
+                            u_c = db["usuarios"].get(em_r)
                             rt = (u_c or {}).get("reset_token") or {}
                             if not u_c or not rt.get("hash"):
-                                st.error("Código inválido ou expirado. Solicite um novo código.")
+                                st.error("Código inválido ou expirado. Clique em Enviar código acima.")
                             elif time.time() > float(rt.get("exp", 0.0) or 0.0):
                                 u_c.pop("reset_token", None)
-                                db["usuarios"][em_c] = u_c
+                                db["usuarios"][em_r] = u_c
                                 salvar_db_gist(db, filename)
-                                st.error("Código expirado. Solicite um novo código.")
+                                st.error("Código expirado. Clique em Enviar código acima.")
                             elif int(rt.get("tentativas", 0) or 0) >= 5:
                                 u_c.pop("reset_token", None)
-                                db["usuarios"][em_c] = u_c
+                                db["usuarios"][em_r] = u_c
                                 salvar_db_gist(db, filename)
-                                st.error("Muitas tentativas inválidas. Solicite um novo código.")
+                                st.error("Muitas tentativas inválidas. Clique em Enviar código acima.")
                             elif not verificar_senha(cod_c, rt.get("salt", ""), rt.get("hash", "")):
                                 rt["tentativas"] = int(rt.get("tentativas", 0) or 0) + 1
                                 if rt["tentativas"] >= 5:
                                     u_c.pop("reset_token", None)
                                 else:
                                     u_c["reset_token"] = rt
-                                db["usuarios"][em_c] = u_c
+                                db["usuarios"][em_r] = u_c
                                 salvar_db_gist(db, filename)
                                 st.error("Código incorreto.")
                             else:
@@ -15694,12 +15679,11 @@ def _render_tela_login_corpo(key_prefix: str = "login", compacto: bool = False):
                                 u_c["senha_hash"] = hash_h
                                 u_c["email_verificado"] = True
                                 u_c.pop("reset_token", None)
-                                db["usuarios"][em_c] = u_c
+                                db["usuarios"][em_r] = u_c
                                 salvar_db_gist(db, filename)
-                                st.session_state.pop(f"{key_prefix}_rec_em_pend", None)
-                                st.session_state["usuario_email"] = em_c
+                                st.session_state["usuario_email"] = em_r
                                 st.session_state["metodo_auth"] = "senha"
-                                carregar_dados_usuario_nuvem(em_c)
+                                carregar_dados_usuario_nuvem(em_r)
                                 st.success("Senha redefinida com sucesso!")
                                 st.rerun()
                         except Exception:
@@ -19538,7 +19522,7 @@ with st.sidebar:
         "section[data-testid='stSidebar'][aria-expanded='true']{min-width:296px!important;}"
         "section[data-testid='stSidebar'],section[data-testid='stSidebar']>div:first-child,"
         "section[data-testid='stSidebar'] [data-testid='stSidebarContent']{"
-        "background:#111113!important;border-right:1px solid rgba(255,255,255,0.07)!important;color:#e4e4e7!important;}"
+        "background:#0c0f17!important;border-right:1px solid rgba(148,163,184,0.14)!important;color:#e2e8f0!important;}"
         "section[data-testid='stSidebar'] [data-testid='stSidebarHeader']{"
         "padding:0.45rem 0.75rem 0.05rem 0.75rem!important;min-height:0!important;height:auto!important;margin-bottom:0!important;}"
         "section[data-testid='stSidebar'] [data-testid='stSidebarUserContent']{"
@@ -19547,59 +19531,72 @@ with st.sidebar:
         "gap:0.55rem!important;}"
         "section[data-testid='stSidebar'] [data-stale='true']{display:none!important;}"
         "section[data-testid='stSidebar'] [data-testid='stVerticalBlockBorderWrapper']{"
-        "background:#18181b!important;border:1px solid rgba(255,255,255,0.09)!important;"
-        "border-radius:12px!important;padding:11px 12px!important;box-shadow:0 2px 10px rgba(0,0,0,0.22)!important;}"
-        "section[data-testid='stSidebar'] [data-testid='stButton'] button[kind='primary']{"
-        "background:#27272a!important;border:1px solid rgba(255,255,255,0.15)!important;color:#f4f4f5!important;"
-        "border-radius:10px!important;font-weight:600!important;min-height:38px!important;"
-        "box-shadow:0 1px 4px rgba(0,0,0,0.28)!important;transition:all 0.15s ease!important;}"
-        "section[data-testid='stSidebar'] [data-testid='stButton'] button[kind='primary']:hover{"
-        "background:#323238!important;border-color:rgba(255,255,255,0.28)!important;color:#ffffff!important;}"
-        "section[data-testid='stSidebar'] [data-testid='stButton'] button[kind='secondary']{"
-        "background:rgba(255,255,255,0.03)!important;border:1px solid rgba(255,255,255,0.10)!important;color:#d4d4d8!important;"
-        "border-radius:10px!important;font-weight:500!important;min-height:36px!important;transition:all 0.15s ease!important;}"
-        "section[data-testid='stSidebar'] [data-testid='stButton'] button[kind='secondary']:hover{"
-        "background:#242429!important;border-color:rgba(255,255,255,0.22)!important;color:#ffffff!important;}"
+        "background:#12151f!important;border:1px solid rgba(148,163,184,0.22)!important;"
+        "border-radius:14px!important;padding:13px 12px!important;box-shadow:0 4px 16px rgba(0,0,0,0.28)!important;}"
+        "section[data-testid='stSidebar'] [data-testid='stButton'] button[kind='primary'],"
+        "section[data-testid='stSidebar'] [data-testid='stButton'] button[data-testid='stBaseButton-primary'],"
+        "section[data-testid='stSidebar'] [data-testid='stButton'] button[kind='secondary'],"
+        "section[data-testid='stSidebar'] [data-testid='stButton'] button[data-testid='stBaseButton-secondary']{"
+        "background:#1a2030!important;background-color:#1a2030!important;"
+        "border:1px solid rgba(148,163,184,0.30)!important;color:#f1f5f9!important;"
+        "border-radius:10px!important;font-weight:600!important;min-height:40px!important;"
+        "box-shadow:0 2px 8px rgba(0,0,0,0.22)!important;transition:all 0.15s ease!important;}"
+        "section[data-testid='stSidebar'] [data-testid='stButton'] button[kind='primary']:hover,"
+        "section[data-testid='stSidebar'] [data-testid='stButton'] button[data-testid='stBaseButton-primary']:hover,"
+        "section[data-testid='stSidebar'] [data-testid='stButton'] button[kind='secondary']:hover,"
+        "section[data-testid='stSidebar'] [data-testid='stButton'] button[data-testid='stBaseButton-secondary']:hover{"
+        "background:#232b40!important;background-color:#232b40!important;"
+        "border-color:rgba(148,163,184,0.50)!important;color:#ffffff!important;}"
+        "section[data-testid='stSidebar'] [data-baseweb='tab-highlight'],"
+        "section[data-testid='stSidebar'] [data-baseweb='tab-border']{"
+        "display:none!important;height:0!important;opacity:0!important;}"
         "section[data-testid='stSidebar'] div[data-baseweb='select']>div,"
-        "section[data-testid='stSidebar'] div[data-baseweb='input']>div{"
-        "background-color:#111114!important;border:1px solid rgba(255,255,255,0.11)!important;"
-        "border-radius:8px!important;color:#e4e4e7!important;}"
+        "section[data-testid='stSidebar'] div[data-baseweb='input']{"
+        "background:#0c0f17!important;background-color:#0c0f17!important;"
+        "border:1px solid rgba(148,163,184,0.26)!important;"
+        "border-radius:10px!important;color:#f8fafc!important;transition:border-color 0.15s ease,box-shadow 0.15s ease!important;}"
+        "section[data-testid='stSidebar'] div[data-baseweb='input']>div,"
+        "section[data-testid='stSidebar'] div[data-baseweb='base-input'],"
+        "section[data-testid='stSidebar'] div[data-baseweb='input'] input{"
+        "background:transparent!important;background-color:transparent!important;border:none!important;color:#f8fafc!important;}"
+        "section[data-testid='stSidebar'] div[data-baseweb='input'] input::placeholder{"
+        "color:#94a3b8!important;opacity:0.85!important;}"
         "section[data-testid='stSidebar'] div[data-baseweb='select']>div:hover,"
-        "section[data-testid='stSidebar'] div[data-baseweb='input']>div:hover{"
-        "border-color:rgba(255,255,255,0.22)!important;}"
+        "section[data-testid='stSidebar'] div[data-baseweb='input']:hover{"
+        "border-color:rgba(148,163,184,0.45)!important;}"
         "section[data-testid='stSidebar'] div[data-baseweb='select']>div:focus-within,"
-        "section[data-testid='stSidebar'] div[data-baseweb='input']>div:focus-within{"
-        "border-color:rgba(255,255,255,0.34)!important;box-shadow:none!important;}"
+        "section[data-testid='stSidebar'] div[data-baseweb='input']:focus-within{"
+        "border-color:rgba(244,63,94,0.72)!important;box-shadow:0 0 0 1px rgba(244,63,94,0.22)!important;}"
         "section[data-testid='stSidebar'] [data-baseweb='tag'],"
         "section[data-testid='stSidebar'] [data-testid='stMultiSelect'] [data-baseweb='tag'],"
         "section[data-testid='stSidebar'] div[data-baseweb='select'] [data-baseweb='tag']{"
-        "background:#27272a!important;background-color:#27272a!important;"
-        "border:1px solid rgba(255,255,255,0.16)!important;"
-        "color:#f4f4f5!important;border-radius:6px!important;}"
+        "background-color:#e11d48!important;background-image:linear-gradient(180deg,#e11d48 0%,#be123c 100%)!important;"
+        "border:1px solid rgba(251,113,133,0.48)!important;"
+        "color:#ffffff!important;border-radius:7px!important;}"
         "section[data-testid='stSidebar'] [data-baseweb='tag'] span{"
-        "color:#f4f4f5!important;}"
+        "color:#ffffff!important;font-weight:600!important;}"
         "section[data-testid='stSidebar'] [data-baseweb='tag'] svg{"
-        "color:#a1a1aa!important;fill:#a1a1aa!important;}"
+        "color:#ffe4e6!important;fill:#ffe4e6!important;}"
         "section[data-testid='stSidebar'] [data-baseweb='tag'] svg:hover{"
         "color:#ffffff!important;fill:#ffffff!important;}"
         "section[data-testid='stSidebar'] label p{"
-        "color:#a1a1aa!important;font-size:12.5px!important;font-weight:500!important;}"
+        "color:#cbd5e1!important;font-size:12.5px!important;font-weight:500!important;}"
         ".sb-sec-label{font-size:10px;font-weight:700;letter-spacing:0.09em;text-transform:uppercase;"
-        "color:#71717a;margin-bottom:6px;}"
+        "color:#94a3b8;margin-bottom:6px;}"
         ".sb-card-head{display:flex;align-items:center;gap:8px;margin-bottom:4px;}"
-        ".sb-card-title{font-size:14.5px;font-weight:700;color:#f4f4f5;line-height:1.2;}"
-        ".sb-card-sub{font-size:12px;color:#a1a1aa;line-height:1.38;margin-bottom:8px;}"
+        ".sb-card-title{font-size:14.5px;font-weight:700;color:#f8fafc;line-height:1.2;}"
+        ".sb-card-sub{font-size:12px;color:#94a3b8;line-height:1.38;margin-bottom:8px;}"
         "</style>"
         "<div style='display:flex;align-items:center;gap:10px;"
-        "padding:0 2px 10px 2px;margin-bottom:4px;border-bottom:1px solid rgba(255,255,255,0.07);'>"
-        "<div style='width:34px;height:34px;border-radius:10px;background:#27272a;"
-        "border:1px solid rgba(255,255,255,0.14);display:flex;align-items:center;justify-content:center;flex-shrink:0;'>"
-        "<svg width='18' height='18' viewBox='0 0 24 24' fill='none' stroke='#f4f4f5' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'>"
+        "padding:0 2px 10px 2px;margin-bottom:4px;border-bottom:1px solid rgba(148,163,184,0.14);'>"
+        "<div style='width:34px;height:34px;border-radius:10px;background:#1a2030;"
+        "border:1px solid rgba(148,163,184,0.28);display:flex;align-items:center;justify-content:center;flex-shrink:0;'>"
+        "<svg width='18' height='18' viewBox='0 0 24 24' fill='none' stroke='#f8fafc' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'>"
         "<path d='M3 3v18h18'/><path d='m19 9-5 5-4-4-3 3'/></svg>"
         "</div>"
         "<div>"
-        "<div style='font-size:15px;font-weight:700;color:#f4f4f5;letter-spacing:0.02em;line-height:1.15;'>PAINEL B3</div>"
-        "<div style='font-size:11.5px;color:#71717a;line-height:1.2;margin-top:1px;'>Valuation &amp; Análise</div>"
+        "<div style='font-size:15px;font-weight:700;color:#f8fafc;letter-spacing:0.02em;line-height:1.15;'>PAINEL B3</div>"
+        "<div style='font-size:11.5px;color:#94a3b8;line-height:1.2;margin-top:1px;'>Valuation &amp; Análise</div>"
         "</div>"
         "</div>",
         unsafe_allow_html=True,

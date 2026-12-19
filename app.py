@@ -1163,33 +1163,12 @@ def smtp_configurado() -> bool:
     )
 
 
-def admin_reset_configurado() -> bool:
-    return bool(str(get_secret("ADMIN_RESET_KEY", "") or "").strip())
-
-
-def gerar_codigo_recuperacao() -> str:
-    alfabeto = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-    grupos = ["".join(secrets.choice(alfabeto) for _ in range(4)) for _ in range(3)]
-    return "-".join(grupos)
-
-
-def _normalizar_codigo_recuperacao(codigo: str) -> str:
-    return re.sub(r"[^A-Z0-9]", "", str(codigo or "").upper())
-
-
-def _gerar_e_aplicar_codigo_recuperacao(u_dict: dict) -> str:
-    cod_plano = gerar_codigo_recuperacao()
-    cod_norm = _normalizar_codigo_recuperacao(cod_plano)
-    salt_r, hash_r = hash_senha(cod_norm)
-    u_dict["recovery_salt"] = salt_r
-    u_dict["recovery_hash"] = hash_r
-    u_dict["recovery_gerado_em"] = datetime.now(BRT).strftime("%d/%m/%Y %H:%M")
-    u_dict.pop("recovery_tentativas", None)
-    u_dict.pop("recovery_bloqueado_ate", None)
-    return cod_plano
-
-
-def enviar_email_codigo_recuperacao(email_dest: str, codigo: str, minutos: int = 15) -> None:
+def enviar_email_codigo_verificacao(
+    email_dest: str,
+    codigo: str,
+    finalidade: str = "recuperacao",
+    minutos: int = 15,
+) -> None:
     import smtplib
     from email.message import EmailMessage
 
@@ -1205,13 +1184,20 @@ def enviar_email_codigo_recuperacao(email_dest: str, codigo: str, minutos: int =
     ssl_cfg = get_secret("SMTP_USE_SSL", None)
     usar_ssl = (port == 465) if ssl_cfg is None else str(ssl_cfg).strip().lower() in ("1", "true", "sim", "yes")
 
+    if finalidade == "cadastro":
+        assunto = "Painel B3 — Código para confirmar seu e-mail"
+        acao_txt = "a criação da sua conta e senha no Painel B3"
+    else:
+        assunto = "Painel B3 — Código para recuperação de senha"
+        acao_txt = "a redefinição de senha da sua conta no Painel B3"
+
     msg = EmailMessage()
-    msg["Subject"] = "Painel B3 — Código para recuperação de senha"
+    msg["Subject"] = assunto
     msg["From"] = remetente
     msg["To"] = email_dest
     msg.set_content(
         "Olá,\n\n"
-        "Você solicitou a redefinição de senha da sua conta no Painel B3.\n\n"
+        f"Você solicitou {acao_txt}.\n\n"
         f"Seu código de verificação é: {codigo}\n\n"
         f"Este código expira em {minutos} minutos.\n"
         "Se você não fez esta solicitação, pode ignorar este e-mail com segurança.\n"
@@ -15346,64 +15332,147 @@ def render_tela_login(key_prefix: str = "login", compacto: bool = False):
                     except Exception:
                         st.error("Erro ao verificar login. Confira as credenciais do Gist nos Secrets.")
 
+    tem_smtp = smtp_configurado()
+
     with t_criar:
-        with st.form(f"{key_prefix}_form_up"):
-            em_n = st.text_input("Seu e-mail:", placeholder="seu@email.com", key=f"{key_prefix}_up_em").strip().lower()
-            sn_n = st.text_input("Crie uma senha (mín. 6 caracteres):", type="password", key=f"{key_prefix}_up_sn")
-            sn_c = st.text_input("Confirme a senha:", type="password", key=f"{key_prefix}_up_sc")
-            ok_n = st.form_submit_button("Criar Conta", use_container_width=True)
-            if ok_n:
-                if "@" not in em_n or "." not in em_n:
-                    st.error("Digite um e-mail válido.")
-                elif len(sn_n) < 6:
-                    st.error("A senha deve ter pelo menos 6 caracteres.")
-                elif sn_n != sn_c:
-                    st.error("As senhas não coincidem.")
-                else:
-                    try:
-                        db, filename = ler_db_gist()
-                        if em_n in db["usuarios"] and db["usuarios"][em_n].get("senha_hash"):
-                            st.error("Esse e-mail já possui conta cadastrada.")
-                        else:
-                            salt_h, hash_h = hash_senha(sn_n)
-                            u_atual = db["usuarios"].get(em_n, {})
-                            u_atual["salt"] = salt_h
-                            u_atual["senha_hash"] = hash_h
-                            cod_rec_novo = _gerar_e_aplicar_codigo_recuperacao(u_atual)
-                            u_atual.setdefault("favoritos", [])
-                            u_atual.setdefault("lancamentos", [])
-                            db["usuarios"][em_n] = u_atual
-                            salvar_db_gist(db, filename)
-                            st.session_state["_novo_cod_rec_exibir"] = cod_rec_novo
-                            st.session_state["usuario_email"] = em_n
-                            st.session_state["metodo_auth"] = "senha"
-                            carregar_dados_usuario_nuvem(em_n)
-                            st.success("Conta criada com sucesso!")
-                            st.rerun()
-                    except Exception:
-                        st.error("Erro ao criar conta. Confira as credenciais do Gist nos Secrets.")
-
-    with t_rec:
-        tem_smtp = smtp_configurado()
-        tem_admin_key = admin_reset_configurado()
-        opcoes_rec = []
-        if tem_smtp:
-            opcoes_rec.append("📧 E-mail" if compacto else "📧 Código por e-mail")
-        opcoes_rec.append("🛟 Código salvo" if compacto else "🛟 Código de recuperação")
-        if tem_admin_key:
-            opcoes_rec.append("🛡️ Admin" if compacto else "🛡️ Chave do administrador")
-
-        if len(opcoes_rec) > 1:
-            modo_rec = st.radio(
-                "Recuperar via:",
-                opcoes_rec,
-                horizontal=not compacto,
-                key=f"{key_prefix}_rec_modo",
+        if not tem_smtp:
+            st.warning(
+                "📧 Para criar conta com confirmação de e-mail, configure `SMTP_HOST`, `SMTP_USER` e `SMTP_PASS` "
+                "(e opcionalmente `SMTP_PORT` e `SMTP_FROM`) nos **Secrets** do Streamlit."
             )
         else:
-            modo_rec = opcoes_rec[0]
+            st.caption("1️⃣ Enviaremos um código de 6 dígitos para confirmar seu e-mail:")
+            with st.form(f"{key_prefix}_form_up_req"):
+                em_n_req = st.text_input("Seu e-mail:", placeholder="seu@email.com", key=f"{key_prefix}_up_em_req").strip().lower()
+                ok_env_up = st.form_submit_button("Enviar código de confirmação", use_container_width=True)
+                if ok_env_up:
+                    if "@" not in em_n_req or "." not in em_n_req:
+                        st.error("Digite um e-mail válido.")
+                    else:
+                        try:
+                            db, filename = ler_db_gist()
+                            if em_n_req in db["usuarios"] and db["usuarios"][em_n_req].get("senha_hash"):
+                                st.error("Esse e-mail já possui conta cadastrada. Use Entrar ou Recuperar.")
+                            else:
+                                agora_ts = time.time()
+                                pends = db.get("cadastros_pendentes")
+                                if not isinstance(pends, dict):
+                                    pends = {}
+                                pends = {
+                                    k: v
+                                    for k, v in pends.items()
+                                    if isinstance(v, dict) and float(v.get("exp", 0.0) or 0.0) >= agora_ts
+                                }
+                                pt_ant = pends.get(em_n_req) or {}
+                                if agora_ts - float(pt_ant.get("enviado_em", 0.0) or 0.0) < 60:
+                                    st.warning("Aguarde 1 minuto antes de solicitar outro código.")
+                                else:
+                                    codigo_6 = f"{secrets.randbelow(1_000_000):06d}"
+                                    s_tok, h_tok = hash_senha(codigo_6)
+                                    pends[em_n_req] = {
+                                        "salt": s_tok,
+                                        "hash": h_tok,
+                                        "exp": agora_ts + 900,
+                                        "tentativas": 0,
+                                        "enviado_em": agora_ts,
+                                    }
+                                    db["cadastros_pendentes"] = pends
+                                    salvar_db_gist(db, filename)
+                                    try:
+                                        enviar_email_codigo_verificacao(em_n_req, codigo_6, finalidade="cadastro", minutos=15)
+                                    except Exception:
+                                        pends.pop(em_n_req, None)
+                                        db["cadastros_pendentes"] = pends
+                                        salvar_db_gist(db, filename)
+                                        raise
+                                    st.session_state[f"{key_prefix}_up_em_pend"] = em_n_req
+                                    st.success("Código enviado! Confira sua caixa de entrada e o spam (válido por 15 min).")
+                        except Exception:
+                            st.error("Erro ao enviar o e-mail. Confira as configurações SMTP nos Secrets.")
 
-        if modo_rec.startswith("📧"):
+            _em_up_pend = st.session_state.get(f"{key_prefix}_up_em_pend", "")
+            _k_em_up = f"{key_prefix}_up_em"
+            if _em_up_pend and not st.session_state.get(_k_em_up):
+                st.session_state[_k_em_up] = _em_up_pend
+
+            st.caption("2️⃣ Digite o código recebido no e-mail e crie sua senha:")
+            with st.form(f"{key_prefix}_form_up"):
+                em_n = st.text_input("Seu e-mail:", placeholder="seu@email.com", key=_k_em_up).strip().lower()
+                cod_up = st.text_input("Código (6 dígitos):", placeholder="000000", key=f"{key_prefix}_up_cod").strip()
+                sn_n = st.text_input("Crie uma senha (mín. 6 caracteres):", type="password", key=f"{key_prefix}_up_sn")
+                sn_c = st.text_input("Confirme a senha:", type="password", key=f"{key_prefix}_up_sc")
+                ok_n = st.form_submit_button("Confirmar e Criar Conta", type="primary", use_container_width=True)
+                if ok_n:
+                    if "@" not in em_n or "." not in em_n:
+                        st.error("Digite um e-mail válido.")
+                    elif not cod_up:
+                        st.error("Informe o código de 6 dígitos enviado para o seu e-mail.")
+                    elif len(sn_n) < 6:
+                        st.error("A senha deve ter pelo menos 6 caracteres.")
+                    elif sn_n != sn_c:
+                        st.error("As senhas não coincidem.")
+                    else:
+                        try:
+                            db, filename = ler_db_gist()
+                            if em_n in db["usuarios"] and db["usuarios"][em_n].get("senha_hash"):
+                                st.error("Esse e-mail já possui conta cadastrada.")
+                            else:
+                                pends = db.get("cadastros_pendentes")
+                                if not isinstance(pends, dict):
+                                    pends = {}
+                                pt = pends.get(em_n) or {}
+                                if not pt.get("hash"):
+                                    st.error("Código inválido ou expirado. Solicite um novo código acima.")
+                                elif time.time() > float(pt.get("exp", 0.0) or 0.0):
+                                    pends.pop(em_n, None)
+                                    db["cadastros_pendentes"] = pends
+                                    salvar_db_gist(db, filename)
+                                    st.error("Código expirado. Solicite um novo código acima.")
+                                elif int(pt.get("tentativas", 0) or 0) >= 5:
+                                    pends.pop(em_n, None)
+                                    db["cadastros_pendentes"] = pends
+                                    salvar_db_gist(db, filename)
+                                    st.error("Muitas tentativas inválidas. Solicite um novo código acima.")
+                                elif not verificar_senha(cod_up, pt.get("salt", ""), pt.get("hash", "")):
+                                    pt["tentativas"] = int(pt.get("tentativas", 0) or 0) + 1
+                                    if pt["tentativas"] >= 5:
+                                        pends.pop(em_n, None)
+                                    else:
+                                        pends[em_n] = pt
+                                    db["cadastros_pendentes"] = pends
+                                    salvar_db_gist(db, filename)
+                                    st.error("Código incorreto.")
+                                else:
+                                    salt_h, hash_h = hash_senha(sn_n)
+                                    u_atual = db["usuarios"].get(em_n, {})
+                                    u_atual["salt"] = salt_h
+                                    u_atual["senha_hash"] = hash_h
+                                    u_atual["email_verificado"] = True
+                                    u_atual.pop("reset_token", None)
+                                    u_atual.setdefault("favoritos", [])
+                                    u_atual.setdefault("lancamentos", [])
+                                    db["usuarios"][em_n] = u_atual
+                                    pends.pop(em_n, None)
+                                    db["cadastros_pendentes"] = pends
+                                    salvar_db_gist(db, filename)
+                                    st.session_state.pop(f"{key_prefix}_up_em_pend", None)
+                                    st.session_state["usuario_email"] = em_n
+                                    st.session_state["metodo_auth"] = "senha"
+                                    carregar_dados_usuario_nuvem(em_n)
+                                    st.success("Conta criada e e-mail confirmado com sucesso!")
+                                    st.rerun()
+                        except Exception:
+                            st.error("Erro ao criar conta. Confira as credenciais do Gist nos Secrets.")
+
+    with t_rec:
+        if not tem_smtp:
+            st.warning(
+                "📧 Para recuperar senha por código de e-mail, configure `SMTP_HOST`, `SMTP_USER` e `SMTP_PASS` "
+                "(e opcionalmente `SMTP_PORT` e `SMTP_FROM`) nos **Secrets** do Streamlit."
+            )
+            if sso_configurado():
+                st.caption("Enquanto isso, você pode entrar com **Google** acima e definir uma nova senha em **🔑 Trocar Senha**.")
+        else:
             st.caption("1️⃣ Solicite um código de 6 dígitos para o seu e-mail:")
             with st.form(f"{key_prefix}_form_rec_req"):
                 em_r = st.text_input("E-mail cadastrado:", placeholder="seu@email.com", key=f"{key_prefix}_rec_em").strip().lower()
@@ -15433,7 +15502,7 @@ def render_tela_login(key_prefix: str = "login", compacto: bool = False):
                                     db["usuarios"][em_r] = u_r
                                     salvar_db_gist(db, filename)
                                     try:
-                                        enviar_email_codigo_recuperacao(em_r, codigo_6, minutos=15)
+                                        enviar_email_codigo_verificacao(em_r, codigo_6, finalidade="recuperacao", minutos=15)
                                     except Exception:
                                         u_r.pop("reset_token", None)
                                         db["usuarios"][em_r] = u_r
@@ -15449,7 +15518,7 @@ def render_tela_login(key_prefix: str = "login", compacto: bool = False):
             if _em_pend and not st.session_state.get(_k_em_c):
                 st.session_state[_k_em_c] = _em_pend
 
-            st.caption("2️⃣ Digite o código recebido e defina uma nova senha:")
+            st.caption("2️⃣ Digite o código recebido no e-mail e defina uma nova senha:")
             with st.form(f"{key_prefix}_form_rec_conf"):
                 em_c = st.text_input("E-mail:", placeholder="seu@email.com", key=_k_em_c).strip().lower()
                 cod_c = st.text_input("Código (6 dígitos):", placeholder="000000", key=f"{key_prefix}_rec_cod").strip()
@@ -15493,9 +15562,8 @@ def render_tela_login(key_prefix: str = "login", compacto: bool = False):
                                 salt_h, hash_h = hash_senha(sn_r1)
                                 u_c["salt"] = salt_h
                                 u_c["senha_hash"] = hash_h
+                                u_c["email_verificado"] = True
                                 u_c.pop("reset_token", None)
-                                u_c.pop("recovery_tentativas", None)
-                                u_c.pop("recovery_bloqueado_ate", None)
                                 db["usuarios"][em_c] = u_c
                                 salvar_db_gist(db, filename)
                                 st.session_state.pop(f"{key_prefix}_rec_em_pend", None)
@@ -15507,104 +15575,8 @@ def render_tela_login(key_prefix: str = "login", compacto: bool = False):
                         except Exception:
                             st.error("Erro ao redefinir a senha. Tente novamente.")
 
-        elif modo_rec.startswith("🛟"):
-            st.caption("Use o código pessoal gerado ao criar sua conta ou em **🔑 Trocar Senha**.")
-            with st.form(f"{key_prefix}_form_rec_bak"):
-                em_b = st.text_input("E-mail:", placeholder="seu@email.com", key=f"{key_prefix}_bak_em").strip().lower()
-                cod_b = st.text_input("Código de recuperação:", placeholder="XXXX-XXXX-XXXX", key=f"{key_prefix}_bak_cod").strip()
-                sn_b1 = st.text_input("Nova senha (mín. 6 caracteres):", type="password", key=f"{key_prefix}_bak_sn1")
-                sn_b2 = st.text_input("Confirme a nova senha:", type="password", key=f"{key_prefix}_bak_sn2")
-                ok_bak = st.form_submit_button("Redefinir Senha", type="primary", use_container_width=True)
-                if ok_bak:
-                    cod_norm = _normalizar_codigo_recuperacao(cod_b)
-                    if not em_b or not cod_norm:
-                        st.error("Informe o e-mail e o código de recuperação.")
-                    elif len(sn_b1) < 6:
-                        st.error("A nova senha deve ter pelo menos 6 caracteres.")
-                    elif sn_b1 != sn_b2:
-                        st.error("As senhas não coincidem.")
-                    else:
-                        try:
-                            db, filename = ler_db_gist()
-                            u_b = db["usuarios"].get(em_b)
-                            if not u_b or not u_b.get("recovery_hash"):
-                                st.error("E-mail ou código de recuperação inválido.")
-                            else:
-                                bloq_ate = float(u_b.get("recovery_bloqueado_ate", 0.0) or 0.0)
-                                if time.time() < bloq_ate:
-                                    mins_rest = max(1, int(math.ceil((bloq_ate - time.time()) / 60.0)))
-                                    st.error(f"Muitas tentativas inválidas. Tente novamente em {mins_rest} min.")
-                                elif not verificar_senha(cod_norm, u_b.get("recovery_salt", ""), u_b.get("recovery_hash", "")):
-                                    tent = int(u_b.get("recovery_tentativas", 0) or 0) + 1
-                                    if tent >= 5:
-                                        u_b["recovery_tentativas"] = 0
-                                        u_b["recovery_bloqueado_ate"] = time.time() + 900
-                                    else:
-                                        u_b["recovery_tentativas"] = tent
-                                    db["usuarios"][em_b] = u_b
-                                    salvar_db_gist(db, filename)
-                                    st.error("Código de recuperação incorreto.")
-                                else:
-                                    salt_h, hash_h = hash_senha(sn_b1)
-                                    u_b["salt"] = salt_h
-                                    u_b["senha_hash"] = hash_h
-                                    u_b.pop("reset_token", None)
-                                    novo_cod_bak = _gerar_e_aplicar_codigo_recuperacao(u_b)
-                                    db["usuarios"][em_b] = u_b
-                                    salvar_db_gist(db, filename)
-                                    st.session_state["_novo_cod_rec_exibir"] = novo_cod_bak
-                                    st.session_state["usuario_email"] = em_b
-                                    st.session_state["metodo_auth"] = "senha"
-                                    carregar_dados_usuario_nuvem(em_b)
-                                    st.success("Senha redefinida! Um novo código de recuperação foi gerado.")
-                                    st.rerun()
-                        except Exception:
-                            st.error("Erro ao validar o código de recuperação. Tente novamente.")
-            if not tem_smtp:
-                if sso_configurado():
-                    st.caption("Sem código salvo? Entre com **Google** acima e defina uma nova senha em **🔑 Trocar Senha**.")
-                else:
-                    st.caption("Sem código salvo? Configure `SMTP_HOST`, `SMTP_USER` e `SMTP_PASS` (ou `ADMIN_RESET_KEY`) nos Secrets.")
 
-        else:
-            st.caption("Redefinição administrativa usando `ADMIN_RESET_KEY`.")
-            with st.form(f"{key_prefix}_form_rec_adm"):
-                em_a = st.text_input("E-mail da conta:", placeholder="seu@email.com", key=f"{key_prefix}_adm_em").strip().lower()
-                ch_a = st.text_input("Chave do administrador:", type="password", key=f"{key_prefix}_adm_key")
-                sn_a1 = st.text_input("Nova senha (mín. 6 caracteres):", type="password", key=f"{key_prefix}_adm_sn1")
-                sn_a2 = st.text_input("Confirme a nova senha:", type="password", key=f"{key_prefix}_adm_sn2")
-                ok_adm = st.form_submit_button("Redefinir Senha", type="primary", use_container_width=True)
-                if ok_adm:
-                    chave_cfg = str(get_secret("ADMIN_RESET_KEY", "") or "").strip()
-                    if not em_a or not ch_a:
-                        st.error("Informe o e-mail e a chave do administrador.")
-                    elif not chave_cfg or not hmac.compare_digest(ch_a.strip(), chave_cfg):
-                        st.error("Chave de administrador inválida.")
-                    elif len(sn_a1) < 6:
-                        st.error("A nova senha deve ter pelo menos 6 caracteres.")
-                    elif sn_a1 != sn_a2:
-                        st.error("As senhas não coincidem.")
-                    else:
-                        try:
-                            db, filename = ler_db_gist()
-                            u_a = db["usuarios"].get(em_a)
-                            if not u_a:
-                                st.error("Conta não encontrada para esse e-mail.")
-                            else:
-                                salt_h, hash_h = hash_senha(sn_a1)
-                                u_a["salt"] = salt_h
-                                u_a["senha_hash"] = hash_h
-                                u_a.pop("reset_token", None)
-                                u_a.pop("recovery_tentativas", None)
-                                u_a.pop("recovery_bloqueado_ate", None)
-                                db["usuarios"][em_a] = u_a
-                                salvar_db_gist(db, filename)
-                                st.success("Senha redefinida com sucesso! Já pode entrar na aba Entrar.")
-                        except Exception:
-                            st.error("Erro ao redefinir a senha. Tente novamente.")
-
-
-@st.dialog("🔑 Trocar Senha e Recuperação")
+@st.dialog("🔑 Trocar Senha")
 def modal_trocar_senha():
     email_raw = str(st.session_state.get("usuario_email") or "").strip().lower()
     metodo = str(st.session_state.get("metodo_auth") or "")
@@ -15623,97 +15595,51 @@ def modal_trocar_senha():
         return
 
     tem_senha = bool(u_info.get("senha_hash"))
-    tem_rec = bool(u_info.get("recovery_hash"))
-    rec_em = str(u_info.get("recovery_gerado_em") or "").strip()
     exige_atual = tem_senha and metodo != "sso"
 
     st.caption(f"Conta: **{email_raw}**")
-    tab_sn, tab_rec = st.tabs(["🔒 Alterar Senha", "🛟 Código de Recuperação"])
-
-    with tab_sn:
-        if metodo == "sso":
-            if tem_senha:
-                st.info("Você entrou com **Google**. Como sua identidade já foi confirmada, você pode definir uma nova senha diretamente.")
-            else:
-                st.info("Sua conta ainda não possui senha local. Defina uma abaixo se quiser também entrar com e-mail e senha.")
-        elif not tem_senha:
-            st.info("Defina uma senha para proteger seu acesso com e-mail e senha.")
-
-        with st.form("modal_form_trocar_senha"):
-            sn_atual = ""
-            if exige_atual:
-                sn_atual = st.text_input("Senha atual:", type="password", key="mod_sn_atual")
-            sn_nova = st.text_input("Nova senha (mín. 6 caracteres):", type="password", key="mod_sn_nova")
-            sn_conf = st.text_input("Confirme a nova senha:", type="password", key="mod_sn_conf")
-            ok_sn = st.form_submit_button("💾 Salvar nova senha", type="primary", use_container_width=True)
-            if ok_sn:
-                if exige_atual and not sn_atual:
-                    st.error("Informe sua senha atual.")
-                elif len(sn_nova) < 6:
-                    st.error("A nova senha deve ter pelo menos 6 caracteres.")
-                elif sn_nova != sn_conf:
-                    st.error("A confirmação não coincide com a nova senha.")
-                elif exige_atual and sn_nova == sn_atual:
-                    st.error("A nova senha deve ser diferente da senha atual.")
-                else:
-                    try:
-                        db, filename = ler_db_gist()
-                        u = db["usuarios"].get(email_raw, {})
-                        if exige_atual and not verificar_senha(sn_atual, u.get("salt", ""), u.get("senha_hash", "")):
-                            st.error("Senha atual incorreta.")
-                        else:
-                            salt_h, hash_h = hash_senha(sn_nova)
-                            u["salt"] = salt_h
-                            u["senha_hash"] = hash_h
-                            u.pop("reset_token", None)
-                            u.setdefault("favoritos", [])
-                            u.setdefault("lancamentos", [])
-                            db["usuarios"][email_raw] = u
-                            salvar_db_gist(db, filename)
-                            st.success("Senha atualizada com sucesso!")
-                    except Exception:
-                        st.error("Erro ao atualizar a senha. Tente novamente.")
-
-    with tab_rec:
-        if tem_rec:
-            det_rec = f" (gerado em {rec_em})" if rec_em else ""
-            st.success(f"Código de recuperação ativo{det_rec}.")
-            st.caption("Se gerar um novo código, o código anterior deixará de funcionar.")
+    if metodo == "sso":
+        if tem_senha:
+            st.info("Você entrou com **Google**. Como sua identidade já foi confirmada, você pode definir uma nova senha diretamente.")
         else:
-            st.warning("Você ainda não possui um código de recuperação pessoal.")
-            st.caption("Gere um código agora e guarde em local seguro para poder recuperar sua senha mesmo sem e-mail configurado.")
+            st.info("Sua conta ainda não possui senha local. Defina uma abaixo se quiser também entrar com e-mail e senha.")
+    elif not tem_senha:
+        st.info("Defina uma senha para proteger seu acesso com e-mail e senha.")
 
-        cod_visivel = st.session_state.get("_novo_cod_rec_exibir")
-        if cod_visivel:
-            st.warning("Guarde este código em um local seguro — ele só é exibido agora:")
-            st.code(cod_visivel, language=None)
-
-        with st.form("modal_form_gerar_rec"):
-            sn_rec_atual = ""
-            if exige_atual:
-                sn_rec_atual = st.text_input("Confirme sua senha atual:", type="password", key="mod_rec_sn_atual")
-            lbl_btn_rec = "🔄 Gerar novo código de recuperação" if tem_rec else "✨ Gerar código de recuperação"
-            ok_rec = st.form_submit_button(lbl_btn_rec, type="primary", use_container_width=True)
-            if ok_rec:
-                if exige_atual and not sn_rec_atual:
-                    st.error("Informe sua senha atual para gerar o código.")
-                else:
-                    try:
-                        db, filename = ler_db_gist()
-                        u = db["usuarios"].get(email_raw, {})
-                        if exige_atual and not verificar_senha(sn_rec_atual, u.get("salt", ""), u.get("senha_hash", "")):
-                            st.error("Senha atual incorreta.")
-                        else:
-                            novo_cod = _gerar_e_aplicar_codigo_recuperacao(u)
-                            u.setdefault("favoritos", [])
-                            u.setdefault("lancamentos", [])
-                            db["usuarios"][email_raw] = u
-                            salvar_db_gist(db, filename)
-                            st.session_state["_novo_cod_rec_exibir"] = novo_cod
-                            st.success("Código de recuperação gerado! Guarde-o em local seguro:")
-                            st.code(novo_cod, language=None)
-                    except Exception:
-                        st.error("Erro ao gerar código de recuperação. Tente novamente.")
+    with st.form("modal_form_trocar_senha"):
+        sn_atual = ""
+        if exige_atual:
+            sn_atual = st.text_input("Senha atual:", type="password", key="mod_sn_atual")
+        sn_nova = st.text_input("Nova senha (mín. 6 caracteres):", type="password", key="mod_sn_nova")
+        sn_conf = st.text_input("Confirme a nova senha:", type="password", key="mod_sn_conf")
+        ok_sn = st.form_submit_button("💾 Salvar nova senha", type="primary", use_container_width=True)
+        if ok_sn:
+            if exige_atual and not sn_atual:
+                st.error("Informe sua senha atual.")
+            elif len(sn_nova) < 6:
+                st.error("A nova senha deve ter pelo menos 6 caracteres.")
+            elif sn_nova != sn_conf:
+                st.error("A confirmação não coincide com a nova senha.")
+            elif exige_atual and sn_nova == sn_atual:
+                st.error("A nova senha deve ser diferente da senha atual.")
+            else:
+                try:
+                    db, filename = ler_db_gist()
+                    u = db["usuarios"].get(email_raw, {})
+                    if exige_atual and not verificar_senha(sn_atual, u.get("salt", ""), u.get("senha_hash", "")):
+                        st.error("Senha atual incorreta.")
+                    else:
+                        salt_h, hash_h = hash_senha(sn_nova)
+                        u["salt"] = salt_h
+                        u["senha_hash"] = hash_h
+                        u.pop("reset_token", None)
+                        u.setdefault("favoritos", [])
+                        u.setdefault("lancamentos", [])
+                        db["usuarios"][email_raw] = u
+                        salvar_db_gist(db, filename)
+                        st.success("Senha atualizada com sucesso!")
+                except Exception:
+                    st.error("Erro ao atualizar a senha. Tente novamente.")
 
 
 @st.dialog("Adicionar Lançamento")
@@ -19571,18 +19497,11 @@ with st.sidebar:
                 "</div>",
                 unsafe_allow_html=True,
             )
-            _cod_rec_sb = st.session_state.get("_novo_cod_rec_exibir")
-            if _cod_rec_sb:
-                st.warning("Guarde seu código de recuperação de senha:")
-                st.code(_cod_rec_sb, language=None)
-                if st.button("✅ Já guardei, ocultar", key="btn_ocultar_cod_rec_sb", use_container_width=True):
-                    st.session_state.pop("_novo_cod_rec_exibir", None)
-                    st.rerun()
             if st.button("🔑 Trocar Senha", key="btn_trocar_senha_sidebar", use_container_width=True):
                 modal_trocar_senha()
             if st.button("🚪 Sair da Conta", use_container_width=True):
                 metodo = st.session_state.get("metodo_auth")
-                for k in ("usuario_email", "metodo_auth", "nuvem_carregada_para", "sb_filtro_listas", "_sb_auto_lista_origem", "_novo_cod_rec_exibir"):
+                for k in ("usuario_email", "metodo_auth", "nuvem_carregada_para", "sb_filtro_listas", "_sb_auto_lista_origem"):
                     st.session_state.pop(k, None)
                 for k_cdb in [k for k in st.session_state.keys() if k.startswith("cdb_cmp_")]:
                     st.session_state.pop(k_cdb, None)

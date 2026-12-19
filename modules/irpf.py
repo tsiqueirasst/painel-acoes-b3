@@ -8,7 +8,7 @@ import re
 from typing import Any
 
 import openpyxl
-from openpyxl.styles import Alignment, Font, PatternFill
+from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 import pandas as pd
 
 from modules.carteira import _calc_ir_cripto_gcap, _eh_renda_fixa, _qtd_ate
@@ -314,17 +314,18 @@ def calcular_relatorio_irpf(
         grupo, codigo, tipo_lbl = _grupo_codigo_rv(classe, tk)
         cnpj_fmt = _fmt_cnpj(mapa_cnpj.get(tk))
         nome_emp = str(mapa_nomes.get(tk) or tk).strip()
+        unid_txt = "ações" if classe == "Ações" else ("cotas" if classe in ("FIIs", "ETFs") else ("BDRs" if classe == "BDRs" else "unidades"))
         if pf["qtd"] > 0:
             disc = (
-                f"{_fmt_qtd(pf['qtd'])} {'ações' if classe == 'Ações' else ('cotas' if classe in ('FIIs', 'ETFs') else 'unidades')} "
-                f"de {nome_emp} ({tk}), CNPJ {cnpj_fmt}, adquiridas ao preço médio de {_fmt_brl(pf['pm'])}, "
-                f"custo total de aquisição de {_fmt_brl(pf['custo'])}. Posição mantida em custódia."
+                f"Em 31/12/{ano_base}, possuía {_fmt_qtd(pf['qtd'])} {unid_txt} de {tk} "
+                f"(CNPJ: {cnpj_fmt}), adquiridas a custo médio de {_fmt_brl(pf['pm'])}, "
+                f"totalizando {_fmt_brl(pf['custo'])}."
             )
         else:
             disc = (
-                f"Posição encerrada em {ano_base} de {nome_emp} ({tk}), CNPJ {cnpj_fmt}. "
-                f"Saldo anterior em 31/12/{ano_base - 1}: {_fmt_qtd(pa['qtd'])} unidades ({_fmt_brl(pa['custo'])}). "
-                f"Saldo em 31/12/{ano_base}: 0."
+                f"Posição encerrada em {ano_base} de {tk} ({nome_emp} — CNPJ: {cnpj_fmt}). "
+                f"Saldo em 31/12/{ano_base - 1}: {_fmt_qtd(pa['qtd'])} {unid_txt} ({_fmt_brl(pa['custo'])}). "
+                f"Saldo em 31/12/{ano_base}: R$ 0,00."
             )
         bens.append({
             "classe": classe,
@@ -388,6 +389,8 @@ def calcular_relatorio_irpf(
 
     isentos: list[dict] = []
     exclusiva: list[dict] = []
+    jcp_receber: list[dict] = []
+    div_receber: list[dict] = []
     avisos_div50k: list[str] = []
     for tk in sorted(lancs_por_tk.keys()):
         pags = (pagamentos_map or {}).get(tk) or []
@@ -399,9 +402,32 @@ def calcular_relatorio_irpf(
         nome_emp = str(mapa_nomes.get(tk) or tk).strip()
         div_bruto, jcp_bruto, rend_bruto = 0.0, 0.0, 0.0
         div_mes: dict[int, float] = {}
+        jcp_rec_ant, jcp_rec_fim = 0.0, 0.0
+        div_rec_ant, div_rec_fim = 0.0, 0.0
         for item_p in pags:
             dt_com, dt_pag, valor = item_p[0], item_p[1], item_p[2]
             tp_ev = str(item_p[3] if len(item_p) >= 4 else "div").lower()
+            dt_com_ts = pd.Timestamp(dt_com).normalize()
+            dt_pag_ts = pd.Timestamp(dt_pag).normalize() if dt_pag is not None else None
+            qtd_ev = _qtd_ate(lancs_tk, dt_com_ts, inclusive=True)
+            if qtd_ev > 0:
+                vb_ev = float(qtd_ev) * float(valor)
+                for flag_r, dt_corte in (("ant", dt_ant), ("fim", dt_fim)):
+                    if dt_com_ts <= dt_corte and (dt_pag_ts is None or dt_pag_ts > dt_corte):
+                        if dt_pag_ts is None and dt_com_ts.year < dt_corte.year - 1:
+                            continue
+                        if tp_ev == "jcp":
+                            yr_eff = dt_pag_ts.year if dt_pag_ts is not None else max(dt_com_ts.year, dt_corte.year)
+                            aliq_r = 0.175 if yr_eff >= 2026 else 0.15
+                            if flag_r == "ant":
+                                jcp_rec_ant += vb_ev * (1.0 - aliq_r)
+                            else:
+                                jcp_rec_fim += vb_ev * (1.0 - aliq_r)
+                        else:
+                            if flag_r == "ant":
+                                div_rec_ant += vb_ev
+                            else:
+                                div_rec_fim += vb_ev
             if dt_pag is None:
                 continue
             dt_pag_ts = pd.Timestamp(dt_pag)
@@ -459,6 +485,33 @@ def calcular_relatorio_irpf(
                 "valor_liquido": round(jcp_bruto - irrf_jcp, 2),
                 "valor_bruto": round(jcp_bruto, 2),
                 "irrf": round(irrf_jcp, 2),
+            })
+        if jcp_rec_ant > 0.005 or jcp_rec_fim > 0.005:
+            jcp_receber.append({
+                "grupo": "99",
+                "codigo": "07",
+                "produto": nome_emp,
+                "ticker": tk,
+                "cnpj": cnpj_fmt,
+                "qtd": 1,
+                "sit_ant": round(jcp_rec_ant, 2),
+                "sit_fim": round(jcp_rec_fim, 2),
+                "discriminacao": f"JSCP creditados mas ainda não pagos em {ano_base} da empresa {nome_emp} (CNPJ: {cnpj_fmt}).",
+            })
+        if div_rec_ant > 0.005 or div_rec_fim > 0.005:
+            tp_rec_lbl = "RENDIMENTO" if classe_tk == "FIIs" else "DIVIDENDO"
+            txt_rec_lbl = "Rendimentos" if classe_tk == "FIIs" else "Dividendos"
+            div_receber.append({
+                "grupo": "99",
+                "codigo": "99",
+                "produto": nome_emp,
+                "ticker": tk,
+                "tipo": tp_rec_lbl,
+                "cnpj": cnpj_fmt,
+                "qtd": 1,
+                "sit_ant": round(div_rec_ant, 2),
+                "sit_fim": round(div_rec_fim, 2),
+                "discriminacao": f"{txt_rec_lbl} creditados mas ainda não pagos em {ano_base} da empresa {nome_emp} (CNPJ: {cnpj_fmt}).",
             })
 
     op_comuns, op_fiis, isento_ac_mes, isento_cr_mes = _apurar_operacoes_ano(lancs_rv, ano_base)

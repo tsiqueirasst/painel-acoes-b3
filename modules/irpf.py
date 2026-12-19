@@ -1,0 +1,651 @@
+"""Motor de apuração para Declaração de Imposto de Renda (IRPF) estilo Copia e Cola + Excel."""
+
+from __future__ import annotations
+
+from datetime import date
+import io
+import re
+from typing import Any
+
+import openpyxl
+from openpyxl.styles import Alignment, Font, PatternFill
+import pandas as pd
+
+from modules.carteira import _calc_ir_cripto_gcap, _eh_renda_fixa, _qtd_ate
+
+
+def _fmt_brl(v: float | None) -> str:
+    val = float(v or 0.0)
+    neg = val < 0
+    s = f"{abs(val):,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+    return f"-R$ {s}" if neg else f"R$ {s}"
+
+
+def _fmt_qtd(q: float) -> str:
+    qf = float(q or 0.0)
+    if abs(qf - round(qf)) < 1e-6:
+        return f"{int(round(qf)):,}".replace(",", ".")
+    return f"{qf:,.6f}".rstrip("0").rstrip(".").replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def _fmt_cnpj(cnpj: str | None) -> str:
+    d = re.sub(r"\D", "", str(cnpj or ""))
+    if len(d) == 14:
+        return f"{d[:2]}.{d[2:5]}.{d[5:8]}/{d[8:12]}-{d[12:]}"
+    return str(cnpj or "").strip() or "Conferir no informe da corretora"
+
+
+def _classe_normalizada(tipo_ativo: str, ticker: str) -> str:
+    ta = str(tipo_ativo or "").strip().upper()
+    tk = str(ticker or "").strip().upper()
+    if _eh_renda_fixa(ta):
+        return "RF"
+    if "FII" in ta or "FIAGRO" in ta:
+        return "FIIs"
+    if "ETF" in ta:
+        return "ETFs"
+    if "BDR" in ta:
+        return "BDRs"
+    if "CRIPTO" in ta or tk.endswith("-BRL"):
+        return "Criptomoedas"
+    return "Ações"
+
+
+def _grupo_codigo_rf(tipo_ativo: str, ticker: str) -> tuple[str, str, str, bool]:
+    ref = f"{tipo_ativo} {ticker}".upper()
+    if any(k in ref for k in ("LCI", "LCA", "CRI", "CRA")):
+        return ("04", "03", "Título isento de IR (LCI/LCA/CRI/CRA)", True)
+    return ("04", "02", "Título tributado (CDB/RDB/Tesouro/Debênture)", False)
+
+
+def _grupo_codigo_rv(classe: str, ticker: str) -> tuple[str, str, str]:
+    tk = str(ticker or "").upper().replace("-BRL", "")
+    if classe == "FIIs":
+        return ("07", "03", "Fundos de Investimento Imobiliário (FII)")
+    if classe == "ETFs":
+        return ("07", "09", "Demais Fundos de Índice de Mercado (ETF)")
+    if classe == "BDRs":
+        return ("04", "04", "Ativos negociados em Bolsa no Brasil (BDRs)")
+    if classe == "Criptomoedas":
+        if tk == "BTC":
+            return ("08", "01", "Criptoativo Bitcoin (BTC)")
+        if tk in ("USDT", "USDC", "BRLA", "DAI", "BUSD", "TUSD"):
+            return ("08", "03", "Criptoativos - Stablecoins")
+        if tk in ("ETH", "SOL", "ADA", "DOT", "AVAX", "MATIC", "POL", "XRP", "LTC", "BNB"):
+            return ("08", "02", "Demais criptoativos (Altcoins)")
+        return ("08", "99", "Outros criptoativos")
+    return ("03", "01", "Ações (inclusive as listadas em bolsa)")
+
+
+def anos_base_disponiveis(lancamentos: list[dict], ano_atual: int) -> list[int]:
+    anos: set[int] = {ano_atual, ano_atual - 1}
+    for l in lancamentos or []:
+        dt = pd.to_datetime(l.get("data"), errors="coerce")
+        if not pd.isna(dt) and 2000 <= dt.year <= ano_atual:
+            anos.add(int(dt.year))
+    return sorted(anos, reverse=True)
+
+
+def _posicao_rv_ate(lancs_rv: list[dict], dt_lim: pd.Timestamp) -> dict[str, dict]:
+    ordenados = sorted(
+        (l for l in lancs_rv if not pd.isna(pd.to_datetime(l.get("data"), errors="coerce"))),
+        key=lambda x: (str(x.get("data") or "")[:10], 0 if x.get("tipo", "C") == "C" else 1),
+    )
+    pos: dict[str, dict] = {}
+    for l in ordenados:
+        dt = pd.to_datetime(l.get("data")).normalize()
+        if dt > dt_lim:
+            break
+        tk = str(l.get("ticker") or "").strip().upper()
+        if not tk:
+            continue
+        if tk not in pos:
+            pos[tk] = {
+                "qtd": 0.0,
+                "custo": 0.0,
+                "pm": 0.0,
+                "tipo_ativo": str(l.get("tipo_ativo") or "Ações"),
+                "classe": _classe_normalizada(str(l.get("tipo_ativo") or ""), tk),
+            }
+        p = pos[tk]
+        q_op = max(0.0, float(l.get("qtd") or 0.0))
+        pr_op = max(0.0, float(l.get("preco") or 0.0))
+        if l.get("tipo", "C") == "C":
+            p["qtd"] += q_op
+            p["custo"] += q_op * pr_op
+            p["pm"] = (p["custo"] / p["qtd"]) if p["qtd"] > 0 else 0.0
+        else:
+            q_v = min(p["qtd"], q_op)
+            p["qtd"] -= q_v
+            p["custo"] = p["qtd"] * p["pm"]
+            if p["qtd"] <= 1e-8:
+                p["qtd"] = 0.0
+                p["custo"] = 0.0
+    return pos
+
+
+def _lotes_rf_ativos_em(lancs_rf: list[dict], dt_lim: pd.Timestamp) -> list[dict]:
+    itens = sorted(
+        (l for l in lancs_rf if not pd.isna(pd.to_datetime(l.get("data"), errors="coerce"))),
+        key=lambda x: (str(x.get("data") or "")[:10], 0 if x.get("tipo", "C") == "C" else 1),
+    )
+    ativos: list[dict] = []
+    for l in itens:
+        dt = pd.to_datetime(l.get("data")).normalize()
+        if dt > dt_lim:
+            break
+        tk = str(l.get("ticker") or "").strip()
+        inst = str(l.get("instituicao") or "").strip()
+        val_op = max(0.0, float(l.get("qtd") or 0.0) * float(l.get("preco") or 0.0))
+        if val_op <= 0:
+            continue
+        if l.get("tipo", "C") == "C":
+            ativos.append({
+                "ticker": tk,
+                "instituicao": inst,
+                "tipo_ativo": str(l.get("tipo_ativo") or "Renda Fixa"),
+                "indexador": str(l.get("indexador") or "CDI"),
+                "taxa": float(l.get("taxa") if l.get("taxa") is not None else 100.0),
+                "vencimento": str(l.get("vencimento") or "")[:10],
+                "valor": val_op,
+            })
+        else:
+            rest = val_op
+            for lt in ativos:
+                if rest <= 1e-6:
+                    break
+                if lt["ticker"].upper() == tk.upper() and lt["valor"] > 0:
+                    abat = min(lt["valor"], rest)
+                    lt["valor"] -= abat
+                    rest -= abat
+    return [a for a in ativos if a["valor"] > 0.01]
+
+
+def _apurar_operacoes_ano(lancs_rv: list[dict], ano_base: int) -> tuple[list[dict], list[dict], dict[int, float], dict[int, float]]:
+    ordenados = sorted(
+        (l for l in lancs_rv if not pd.isna(pd.to_datetime(l.get("data"), errors="coerce"))),
+        key=lambda x: (str(x.get("data") or "")[:10], 0 if x.get("tipo", "C") == "C" else 1),
+    )
+    pos: dict[str, dict] = {}
+    compras_dia: set[tuple[str, str]] = set()
+    por_mes: dict[int, dict[str, float]] = {
+        m: {
+            "ac_vendas": 0.0, "ac_res": 0.0,
+            "eb_vendas": 0.0, "eb_res": 0.0,
+            "cr_vendas": 0.0, "cr_res": 0.0,
+            "fii_vendas": 0.0, "fii_res": 0.0,
+            "daytrade": 0.0,
+        }
+        for m in range(1, 13)
+    }
+    for l in ordenados:
+        dt = pd.to_datetime(l.get("data")).normalize()
+        dt_s = dt.strftime("%Y-%m-%d")
+        tk = str(l.get("ticker") or "").strip().upper()
+        if not tk:
+            continue
+        classe = _classe_normalizada(str(l.get("tipo_ativo") or ""), tk)
+        q_op = max(0.0, float(l.get("qtd") or 0.0))
+        pr_op = max(0.0, float(l.get("preco") or 0.0))
+        custos = max(0.0, float(l.get("custos") or 0.0))
+        if tk not in pos:
+            pos[tk] = {"qtd": 0.0, "custo": 0.0, "pm": 0.0}
+        p = pos[tk]
+        if l.get("tipo", "C") == "C":
+            p["qtd"] += q_op
+            p["custo"] += q_op * pr_op
+            p["pm"] = (p["custo"] / p["qtd"]) if p["qtd"] > 0 else 0.0
+            compras_dia.add((tk, dt_s))
+        else:
+            q_v = min(p["qtd"], q_op) if p["qtd"] > 0 else q_op
+            val_venda = q_v * pr_op
+            custo_venda = q_v * p["pm"]
+            res = val_venda - custo_venda - custos
+            p["qtd"] = max(0.0, p["qtd"] - q_v)
+            p["custo"] = p["qtd"] * p["pm"]
+            if dt.year == ano_base:
+                bm = por_mes[dt.month]
+                if (tk, dt_s) in compras_dia:
+                    bm["daytrade"] += 1.0
+                if classe == "FIIs":
+                    bm["fii_vendas"] += val_venda
+                    bm["fii_res"] += res
+                elif classe in ("ETFs", "BDRs"):
+                    bm["eb_vendas"] += val_venda
+                    bm["eb_res"] += res
+                elif classe == "Criptomoedas":
+                    bm["cr_vendas"] += val_venda
+                    bm["cr_res"] += res
+                else:
+                    bm["ac_vendas"] += val_venda
+                    bm["ac_res"] += res
+
+    nomes_mes = ("Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro")
+    op_comuns: list[dict] = []
+    op_fiis: list[dict] = []
+    isento_ac_mes: dict[int, float] = {}
+    isento_cr_mes: dict[int, float] = {}
+    prej_comum = 0.0
+    prej_fii = 0.0
+    for m in range(1, 13):
+        bm = por_mes[m]
+        ac_v, ac_r = bm["ac_vendas"], bm["ac_res"]
+        eb_v, eb_r = bm["eb_vendas"], bm["eb_res"]
+        cr_v, cr_r = bm["cr_vendas"], bm["cr_res"]
+        if ac_v > 0 and ac_v <= 20_000.0 and ac_r > 0:
+            isento_ac_mes[m] = ac_r
+            res_ac_trib = 0.0
+        else:
+            res_ac_trib = ac_r
+        if cr_v > 0 and cr_v <= 35_000.0 and cr_r > 0:
+            isento_cr_mes[m] = cr_r
+            ir_cr = 0.0
+        else:
+            ir_cr = _calc_ir_cripto_gcap(cr_r) if cr_r > 0 else 0.0
+        base_com = res_ac_trib + eb_r
+        if base_com < 0:
+            prej_comum += abs(base_com)
+            ir_com = 0.0
+        else:
+            comp = min(base_com, prej_comum)
+            prej_comum -= comp
+            ir_com = max(0.0, base_com - comp) * 0.15
+        if ac_v > 0 or eb_v > 0 or cr_v > 0:
+            op_comuns.append({
+                "mes_num": m,
+                "mes": nomes_mes[m - 1],
+                "vendas_acoes": ac_v,
+                "res_acoes": ac_r,
+                "isento_acoes_20k": isento_ac_mes.get(m, 0.0),
+                "vendas_etf_bdr": eb_v,
+                "res_etf_bdr": eb_r,
+                "vendas_cripto": cr_v,
+                "res_cripto": cr_r,
+                "prej_acumulado": prej_comum,
+                "ir_estimado": ir_com + ir_cr,
+                "alerta_daytrade": int(bm["daytrade"]) > 0,
+            })
+
+        fv, fr = bm["fii_vendas"], bm["fii_res"]
+        if fr < 0:
+            prej_fii += abs(fr)
+            ir_fii = 0.0
+        else:
+            comp_f = min(fr, prej_fii)
+            prej_fii -= comp_f
+            ir_fii = max(0.0, fr - comp_f) * 0.20
+        if fv > 0:
+            op_fiis.append({
+                "mes_num": m,
+                "mes": nomes_mes[m - 1],
+                "vendas_fii": fv,
+                "resultado_fii": fr,
+                "prej_acumulado": prej_fii,
+                "ir_estimado": ir_fii,
+            })
+
+    return op_comuns, op_fiis, isento_ac_mes, isento_cr_mes
+
+
+def calcular_relatorio_irpf(
+    lancamentos: list[dict],
+    ano_base: int,
+    pagamentos_map: dict[str, list],
+    mapa_cnpj: dict[str, str],
+    mapa_nomes: dict[str, str],
+) -> dict[str, Any]:
+    """Calcula todas as fichas do IRPF para um ano-base a partir dos lançamentos e proventos."""
+    dt_ant = pd.Timestamp(year=ano_base - 1, month=12, day=31)
+    dt_fim = pd.Timestamp(year=ano_base, month=12, day=31)
+    lancs_rv = [l for l in (lancamentos or []) if not _eh_renda_fixa(str(l.get("tipo_ativo") or ""))]
+    lancs_rf = [l for l in (lancamentos or []) if _eh_renda_fixa(str(l.get("tipo_ativo") or ""))]
+
+    pos_ant = _posicao_rv_ate(lancs_rv, dt_ant)
+    pos_fim = _posicao_rv_ate(lancs_rv, dt_fim)
+    tks_todos = sorted(set(pos_ant.keys()) | set(pos_fim.keys()))
+
+    bens: list[dict] = []
+    for tk in tks_todos:
+        pa = pos_ant.get(tk) or {"qtd": 0.0, "custo": 0.0, "pm": 0.0, "classe": "Ações"}
+        pf = pos_fim.get(tk) or {"qtd": 0.0, "custo": 0.0, "pm": 0.0, "classe": pa.get("classe", "Ações")}
+        if pa["custo"] <= 0.01 and pf["custo"] <= 0.01:
+            continue
+        classe = str(pf.get("classe") or pa.get("classe") or "Ações")
+        grupo, codigo, tipo_lbl = _grupo_codigo_rv(classe, tk)
+        cnpj_fmt = _fmt_cnpj(mapa_cnpj.get(tk))
+        nome_emp = str(mapa_nomes.get(tk) or tk).strip()
+        if pf["qtd"] > 0:
+            disc = (
+                f"{_fmt_qtd(pf['qtd'])} {'ações' if classe == 'Ações' else ('cotas' if classe in ('FIIs', 'ETFs') else 'unidades')} "
+                f"de {nome_emp} ({tk}), CNPJ {cnpj_fmt}, adquiridas ao preço médio de {_fmt_brl(pf['pm'])}, "
+                f"custo total de aquisição de {_fmt_brl(pf['custo'])}. Posição mantida em custódia."
+            )
+        else:
+            disc = (
+                f"Posição encerrada em {ano_base} de {nome_emp} ({tk}), CNPJ {cnpj_fmt}. "
+                f"Saldo anterior em 31/12/{ano_base - 1}: {_fmt_qtd(pa['qtd'])} unidades ({_fmt_brl(pa['custo'])}). "
+                f"Saldo em 31/12/{ano_base}: 0."
+            )
+        bens.append({
+            "classe": classe,
+            "ticker": tk,
+            "nome": nome_emp,
+            "grupo": grupo,
+            "codigo": codigo,
+            "tipo": tipo_lbl,
+            "localizacao": "105 - Brasil",
+            "cnpj": cnpj_fmt,
+            "qtd_ant": pa["qtd"],
+            "sit_ant": round(float(pa["custo"]), 2),
+            "qtd_fim": pf["qtd"],
+            "sit_fim": round(float(pf["custo"]), 2),
+            "pm_fim": float(pf["pm"]),
+            "discriminacao": disc,
+        })
+
+    # Renda Fixa agrupada por (ticker, instituicao, tipo_ativo, indexador, taxa, vencimento)
+    rf_ant = _lotes_rf_ativos_em(lancs_rf, dt_ant)
+    rf_fim = _lotes_rf_ativos_em(lancs_rf, dt_fim)
+    mapa_rf: dict[tuple, dict] = {}
+    for flag, lista in (("ant", rf_ant), ("fim", rf_fim)):
+        for lt in lista:
+            ch = (lt["ticker"], lt["instituicao"], lt["tipo_ativo"], lt["indexador"], lt["taxa"], lt["vencimento"])
+            if ch not in mapa_rf:
+                mapa_rf[ch] = {"meta": lt, "ant": 0.0, "fim": 0.0}
+            mapa_rf[ch][flag] += float(lt["valor"])
+    for entry in mapa_rf.values():
+        lt = entry["meta"]
+        grupo, codigo, tipo_lbl, _ = _grupo_codigo_rf(lt["tipo_ativo"], lt["ticker"])
+        inst_txt = lt["instituicao"] or "Instituição financeira (conferir informe)"
+        venc_txt = f", vencimento {lt['vencimento']}" if lt["vencimento"] else ""
+        disc = (
+            f"{tipo_lbl} — {lt['ticker']} em {inst_txt}, indexador {lt['indexador']} "
+            f"({lt['taxa']:g}){venc_txt}. Custo aplicado em 31/12/{ano_base}: {_fmt_brl(entry['fim'])}."
+        )
+        bens.append({
+            "classe": "Renda Fixa",
+            "ticker": lt["ticker"],
+            "nome": f"{lt['ticker']} ({inst_txt})",
+            "grupo": grupo,
+            "codigo": codigo,
+            "tipo": tipo_lbl,
+            "localizacao": "105 - Brasil",
+            "cnpj": "Conferir no informe da corretora/banco",
+            "qtd_ant": 1.0 if entry["ant"] > 0 else 0.0,
+            "sit_ant": round(entry["ant"], 2),
+            "qtd_fim": 1.0 if entry["fim"] > 0 else 0.0,
+            "sit_fim": round(entry["fim"], 2),
+            "pm_fim": round(entry["fim"], 2),
+            "discriminacao": disc,
+        })
+
+    # Proventos recebidos no ano-base (dividendos, rendimentos FII e JCP)
+    lancs_por_tk: dict[str, list[dict]] = {}
+    for l in lancs_rv:
+        tk = str(l.get("ticker") or "").strip().upper()
+        if tk:
+            lancs_por_tk.setdefault(tk, []).append(l)
+
+    isentos: list[dict] = []
+    exclusiva: list[dict] = []
+    avisos_div50k: list[str] = []
+    for tk in sorted(lancs_por_tk.keys()):
+        pags = (pagamentos_map or {}).get(tk) or []
+        if not pags:
+            continue
+        lancs_tk = lancs_por_tk[tk]
+        classe_tk = _classe_normalizada(str(lancs_tk[0].get("tipo_ativo") or ""), tk)
+        cnpj_fmt = _fmt_cnpj(mapa_cnpj.get(tk))
+        nome_emp = str(mapa_nomes.get(tk) or tk).strip()
+        div_bruto, jcp_bruto, rend_bruto = 0.0, 0.0, 0.0
+        div_mes: dict[int, float] = {}
+        for item_p in pags:
+            dt_com, dt_pag, valor = item_p[0], item_p[1], item_p[2]
+            tp_ev = str(item_p[3] if len(item_p) >= 4 else "div").lower()
+            if dt_pag is None:
+                continue
+            dt_pag_ts = pd.Timestamp(dt_pag)
+            if dt_pag_ts.year != ano_base:
+                continue
+            qtd = _qtd_ate(lancs_tk, pd.Timestamp(dt_com), inclusive=True)
+            if qtd <= 0:
+                continue
+            vb = float(qtd) * float(valor)
+            if tp_ev == "jcp":
+                jcp_bruto += vb
+            elif tp_ev == "rend" or classe_tk == "FIIs":
+                rend_bruto += vb
+            else:
+                div_bruto += vb
+                if ano_base >= 2026:
+                    div_mes[dt_pag_ts.month] = div_mes.get(dt_pag_ts.month, 0.0) + vb
+        if div_bruto > 0.005:
+            ir_div_ex = 0.0
+            if ano_base >= 2026:
+                for m_d, v_md in div_mes.items():
+                    if v_md > 50_000.0:
+                        ir_div_ex += v_md * 0.10
+                        avisos_div50k.append(f"{tk} (mês {m_d:02d}/{ano_base}: {_fmt_brl(v_md)})")
+            isentos.append({
+                "codigo": "09",
+                "tipo": "Lucros e dividendos recebidos",
+                "ticker": tk,
+                "fonte_pagadora": nome_emp,
+                "cnpj": cnpj_fmt,
+                "valor": round(div_bruto - ir_div_ex, 2),
+                "valor_bruto": round(div_bruto, 2),
+                "irrf": round(ir_div_ex, 2),
+            })
+        if rend_bruto > 0.005:
+            isentos.append({
+                "codigo": "26",
+                "tipo": "Outros (Rendimentos de FIIs / Fiagros)",
+                "ticker": tk,
+                "fonte_pagadora": nome_emp,
+                "cnpj": cnpj_fmt,
+                "valor": round(rend_bruto, 2),
+                "valor_bruto": round(rend_bruto, 2),
+                "irrf": 0.0,
+            })
+        if jcp_bruto > 0.005:
+            aliq_jcp = 0.175 if ano_base >= 2026 else 0.15
+            irrf_jcp = jcp_bruto * aliq_jcp
+            exclusiva.append({
+                "codigo": "10",
+                "tipo": "Juros sobre Capital Próprio (JCP)",
+                "ticker": tk,
+                "fonte_pagadora": nome_emp,
+                "cnpj": cnpj_fmt,
+                "valor_liquido": round(jcp_bruto - irrf_jcp, 2),
+                "valor_bruto": round(jcp_bruto, 2),
+                "irrf": round(irrf_jcp, 2),
+            })
+
+    op_comuns, op_fiis, isento_ac_mes, isento_cr_mes = _apurar_operacoes_ano(lancs_rv, ano_base)
+    tot_isento_ac = sum(isento_ac_mes.values())
+    if tot_isento_ac > 0.005:
+        isentos.append({
+            "codigo": "20",
+            "tipo": "Ganhos líquidos em ações (vendas ≤ R$ 20.000/mês)",
+            "ticker": "CARTEIRA",
+            "fonte_pagadora": "Operações no mercado à vista (B3)",
+            "cnpj": "—",
+            "valor": round(tot_isento_ac, 2),
+            "valor_bruto": round(tot_isento_ac, 2),
+            "irrf": 0.0,
+        })
+    tot_isento_cr = sum(isento_cr_mes.values())
+    if tot_isento_cr > 0.005:
+        isentos.append({
+            "codigo": "05",
+            "tipo": "Ganho de capital isento em cripto (vendas ≤ R$ 35.000/mês)",
+            "ticker": "CRIPTO",
+            "fonte_pagadora": "Operações com criptoativos",
+            "cnpj": "—",
+            "valor": round(tot_isento_cr, 2),
+            "valor_bruto": round(tot_isento_cr, 2),
+            "irrf": 0.0,
+        })
+
+    return {
+        "ano_base": ano_base,
+        "exercicio": ano_base + 1,
+        "bens": bens,
+        "isentos": isentos,
+        "exclusiva": exclusiva,
+        "op_comuns": op_comuns,
+        "op_fiis": op_fiis,
+        "avisos_div50k": avisos_div50k,
+        "totais": {
+            "bens_ant": round(sum(b["sit_ant"] for b in bens), 2),
+            "bens_fim": round(sum(b["sit_fim"] for b in bens), 2),
+            "isentos": round(sum(i["valor"] for i in isentos), 2),
+            "exclusiva": round(sum(e["valor_liquido"] for e in exclusiva), 2),
+            "ir_comuns": round(sum(o["ir_estimado"] for o in op_comuns), 2),
+            "ir_fiis": round(sum(o["ir_estimado"] for o in op_fiis), 2),
+        },
+    }
+
+
+def gerar_texto_irpf_completo(rel: dict[str, Any]) -> str:
+    """Gera texto estruturado pronto para copiar e colar no programa da Receita Federal."""
+    ano = rel["ano_base"]
+    ex = rel["exercicio"]
+    linhas = [
+        f"DECLARAÇÃO IRPF {ex} — ANO-BASE {ano} (TEXTO PRONTO COPIA E COLA)",
+        "=" * 72,
+        "ATENÇÃO: Confira todos os valores com os Informes de Rendimentos oficiais",
+        "da B3, corretoras e bancos antes de enviar à Receita Federal.",
+        "",
+        f"RESUMO GERAL:",
+        f"- Bens e Direitos em 31/12/{ano - 1}: {_fmt_brl(rel['totais']['bens_ant'])}",
+        f"- Bens e Direitos em 31/12/{ano}: {_fmt_brl(rel['totais']['bens_fim'])}",
+        f"- Rendimentos Isentos e Não Tributáveis: {_fmt_brl(rel['totais']['isentos'])}",
+        f"- Rendimentos Sujeitos à Tributação Exclusiva (JCP líq.): {_fmt_brl(rel['totais']['exclusiva'])}",
+        "",
+        "1) BENS E DIREITOS",
+        "-" * 72,
+    ]
+    for b in rel["bens"]:
+        linhas.extend([
+            f"[{b['ticker']}] Grupo {b['grupo']} | Código {b['codigo']} — {b['tipo']}",
+            f"Localização: {b['localizacao']} | CNPJ: {b['cnpj']}",
+            f"Situação em 31/12/{ano - 1}: {_fmt_brl(b['sit_ant'])} | Situação em 31/12/{ano}: {_fmt_brl(b['sit_fim'])}",
+            f"Discriminação: {b['discriminacao']}",
+            "",
+        ])
+    linhas.extend(["2) RENDIMENTOS ISENTOS E NÃO TRIBUTÁVEIS", "-" * 72])
+    for i in rel["isentos"]:
+        linhas.append(f"Código {i['codigo']} | {i['ticker']} — {i['fonte_pagadora']} | CNPJ: {i['cnpj']} | Valor: {_fmt_brl(i['valor'])}")
+    linhas.extend(["", "3) RENDIMENTOS SUJEITOS À TRIBUTAÇÃO EXCLUSIVA / DEFINITIVA", "-" * 72])
+    for e in rel["exclusiva"]:
+        linhas.append(
+            f"Código {e['codigo']} | {e['ticker']} — {e['fonte_pagadora']} | CNPJ: {e['cnpj']} | "
+            f"Líquido: {_fmt_brl(e['valor_liquido'])} (Bruto: {_fmt_brl(e['valor_bruto'])} | IRRF: {_fmt_brl(e['irrf'])})"
+        )
+    linhas.extend(["", "4) OPERAÇÕES COMUNS / DAY TRADE (MENSAL)", "-" * 72])
+    for o in rel["op_comuns"]:
+        linhas.append(
+            f"{o['mes']}/{ano} | Vendas Ações: {_fmt_brl(o['vendas_acoes'])} (Res.: {_fmt_brl(o['res_acoes'])}) | "
+            f"ETF/BDR: {_fmt_brl(o['vendas_etf_bdr'])} (Res.: {_fmt_brl(o['res_etf_bdr'])}) | "
+            f"Cripto: {_fmt_brl(o['vendas_cripto'])} (Res.: {_fmt_brl(o['res_cripto'])}) | IR est.: {_fmt_brl(o['ir_estimado'])}"
+        )
+    linhas.extend(["", "5) OPERAÇÕES EM FII OU FIAGRO (MENSAL)", "-" * 72])
+    for o in rel["op_fiis"]:
+        linhas.append(
+            f"{o['mes']}/{ano} | Vendas: {_fmt_brl(o['vendas_fii'])} | Resultado: {_fmt_brl(o['resultado_fii'])} | "
+            f"Prej. acum.: {_fmt_brl(o['prej_acumulado'])} | IR est. (20%): {_fmt_brl(o['ir_estimado'])}"
+        )
+    return "\n".join(linhas)
+
+
+def gerar_excel_irpf_bytes(rel: dict[str, Any]) -> bytes:
+    """Gera planilha Excel (.xlsx) formatada com todas as fichas do IRPF."""
+    ano = rel["ano_base"]
+    wb = openpyxl.Workbook()
+    fill_hdr = PatternFill(start_color="0F2942", end_color="0F2942", fill_type="solid")
+    font_hdr = Font(color="FFFFFF", bold=True, size=11)
+    align_c = Alignment(vertical="center", wrap_text=True)
+
+    def _estilizar(ws, headers: list[str], rows: list[list[Any]], cols_brl: set[int] | None = None):
+        ws.append(headers)
+        for col_i in range(1, len(headers) + 1):
+            c = ws.cell(row=1, column=col_i)
+            c.fill = fill_hdr
+            c.font = font_hdr
+            c.alignment = align_c
+        for r_idx, r in enumerate(rows, start=2):
+            ws.append(r)
+            for col_i in range(1, len(headers) + 1):
+                c = ws.cell(row=r_idx, column=col_i)
+                c.alignment = Alignment(vertical="top", wrap_text=(headers[col_i - 1] == "Discriminação"))
+                if cols_brl and col_i in cols_brl:
+                    c.number_format = '"R$" #,##0.00'
+        for col_i, h in enumerate(headers, start=1):
+            col_l = openpyxl.utils.get_column_letter(col_i)
+            if h == "Discriminação":
+                ws.column_dimensions[col_l].width = 62
+            elif "Fonte" in h or "Tipo" in h or "Nome" in h:
+                ws.column_dimensions[col_l].width = 34
+            else:
+                ws.column_dimensions[col_l].width = max(14, min(28, len(h) + 4))
+        ws.freeze_panes = "A2"
+
+    ws_res = wb.active
+    ws_res.title = "Resumo"
+    _estilizar(
+        ws_res,
+        ["Ficha / Indicador", "Valor"],
+        [
+            [f"Ano-base", ano],
+            [f"Exercício (Declaração)", rel["exercicio"]],
+            [f"Bens e Direitos em 31/12/{ano - 1}", rel["totais"]["bens_ant"]],
+            [f"Bens e Direitos em 31/12/{ano}", rel["totais"]["bens_fim"]],
+            ["Rendimentos Isentos e Não Tributáveis", rel["totais"]["isentos"]],
+            ["Tributação Exclusiva (JCP líquido)", rel["totais"]["exclusiva"]],
+            ["IR Estimado — Operações Comuns / Cripto", rel["totais"]["ir_comuns"]],
+            ["IR Estimado — Operações em FIIs", rel["totais"]["ir_fiis"]],
+        ],
+        cols_brl={2},
+    )
+
+    ws_b = wb.create_sheet("Bens e Direitos")
+    _estilizar(
+        ws_b,
+        ["Classe", "Ticker", "Grupo", "Código", "Tipo", "CNPJ", f"Sit. 31/12/{ano - 1}", f"Sit. 31/12/{ano}", "Discriminação"],
+        [[b["classe"], b["ticker"], b["grupo"], b["codigo"], b["tipo"], b["cnpj"], b["sit_ant"], b["sit_fim"], b["discriminacao"]] for b in rel["bens"]],
+        cols_brl={7, 8},
+    )
+
+    ws_i = wb.create_sheet("Rendimentos Isentos")
+    _estilizar(
+        ws_i,
+        ["Código", "Tipo", "Ticker", "Fonte Pagadora", "CNPJ", "Valor Recebido"],
+        [[i["codigo"], i["tipo"], i["ticker"], i["fonte_pagadora"], i["cnpj"], i["valor"]] for i in rel["isentos"]],
+        cols_brl={6},
+    )
+
+    ws_e = wb.create_sheet("Tributacao Exclusiva")
+    _estilizar(
+        ws_e,
+        ["Código", "Tipo", "Ticker", "Fonte Pagadora", "CNPJ", "Valor Bruto", "IRRF Estimado", "Valor Líquido"],
+        [[e["codigo"], e["tipo"], e["ticker"], e["fonte_pagadora"], e["cnpj"], e["valor_bruto"], e["irrf"], e["valor_liquido"]] for e in rel["exclusiva"]],
+        cols_brl={6, 7, 8},
+    )
+
+    ws_o = wb.create_sheet("Operacoes Mensais")
+    rows_op: list[list[Any]] = []
+    for o in rel["op_comuns"]:
+        rows_op.append(["Comuns/Cripto", f"{o['mes']}/{ano}", o["vendas_acoes"], o["res_acoes"], o["vendas_etf_bdr"], o["res_etf_bdr"], o["vendas_cripto"], o["res_cripto"], o["prej_acumulado"], o["ir_estimado"]])
+    for o in rel["op_fiis"]:
+        rows_op.append(["FII/Fiagro", f"{o['mes']}/{ano}", 0.0, 0.0, o["vendas_fii"], o["resultado_fii"], 0.0, 0.0, o["prej_acumulado"], o["ir_estimado"]])
+    _estilizar(
+        ws_o,
+        ["Categoria", "Mês", "Vendas Ações", "Res. Ações", "Vendas ETF/BDR/FII", "Res. ETF/BDR/FII", "Vendas Cripto", "Res. Cripto", "Prejuízo Acum.", "IR Estimado"],
+        rows_op,
+        cols_brl={3, 4, 5, 6, 7, 8, 9, 10},
+    )
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()

@@ -122,6 +122,12 @@ from modules.charts import (
     criar_fig_pilares_separado,
     criar_fig_historico_juntos,
 )
+from modules.irpf import (
+    anos_base_disponiveis,
+    calcular_relatorio_irpf,
+    gerar_excel_irpf_bytes,
+    gerar_texto_irpf_completo,
+)
 
 st.set_page_config(page_title="Painel Valuation B3", page_icon="📈", layout="wide")
 st.session_state["_run_t0"] = time.time()  # início desta execução (usado para validar o "abrir ranking")
@@ -23580,10 +23586,11 @@ def _emitir_js_tabela_raiox():
 with slot_topo_abas:
     st.markdown("<span class='topo-abas-anchor' style='display:none;'></span>", unsafe_allow_html=True)
     _lbl_carteira_tab = f"{len(posicoes_carteira)}" if usuario_atual else "Login"
-    tab1, tab2, tab3 = st.tabs([
+    tab1, tab2, tab3, tab4 = st.tabs([
         f"📊 Tabela & Raio-X :blue-background[({len(resultados)} ativos)]",
         "⚖️ Comparar Ativos",
         f"🔒 Minha Carteira :red-background[({_lbl_carteira_tab})]",
+        "🧾 IRPF",
     ])
 
 
@@ -32276,6 +32283,276 @@ with tab3:
 
         with st.expander("🏦 Comparador de CDB — Simule Taxas, Vencimentos, Liquidez e Reinvestimento", expanded=False):
             _frag_comparador_cdb()
+
+
+# ==================== ABA 4: IRPF (DECLARAÇÃO COPIA E COLA) ====================
+with tab4:
+    if not usuario_atual:
+        render_tela_login(key_prefix="tab_irpf")
+    else:
+        @st.fragment
+        def _frag_irpf():
+            lancs_irpf = list(st.session_state.get("lancamentos") or [])
+            st.markdown(
+                "<div style='background:rgba(15,23,42,0.82);border:1px solid rgba(148,163,184,0.22);"
+                "border-radius:10px;padding:10px 14px;margin:4px 0 12px 0;font-size:12.5px;color:#cbd5e1;'>"
+                "⚠️ <strong>Atenção:</strong> é de responsabilidade exclusiva do usuário a conferência dos dados disponibilizados "
+                "com os <strong>Informes de Rendimentos oficiais</strong> da B3, corretoras e bancos. "
+                "Esta ferramenta não substitui a consulta a um profissional qualificado.</div>",
+                unsafe_allow_html=True,
+            )
+            st.markdown(
+                "<div style='display:flex;align-items:center;gap:12px;margin-bottom:10px;'>"
+                "<div style='width:42px;height:42px;border-radius:50%;background:rgba(30,41,59,0.95);"
+                "border:1px solid rgba(148,163,184,0.28);display:flex;align-items:center;justify-content:center;font-size:20px;'>🧾</div>"
+                "<div><div style='font-size:21px;font-weight:800;color:#f8fafc;line-height:1.15;'>IRPF — Declaração Copia e Cola</div>"
+                "<div style='font-size:12.5px;color:#94a3b8;'>Copie textos prontos para o programa da Receita Federal ou baixe sua planilha Excel organizada por ficha.</div></div>"
+                "</div>",
+                unsafe_allow_html=True,
+            )
+
+            if not lancs_irpf:
+                st.info("Nenhum lançamento encontrado na sua carteira. Adicione seus ativos na aba **Minha Carteira** para gerar sua declaração.")
+                return
+
+            ano_atual_irpf = datetime.now(BRT).year
+            anos_opts = anos_base_disponiveis(lancs_irpf, ano_atual_irpf)
+            secoes_opts = [
+                "Todas as seções",
+                "Bens e Direitos",
+                "Rendimentos Isentos e Não Tributáveis",
+                "Tributação Exclusiva / Definitiva",
+                "Operações Comuns / Day Trade",
+                "Operações em FII ou Fiagro",
+            ]
+
+            c_ir1, c_ir2, c_ir3, c_ir4 = st.columns([0.95, 1.55, 0.95, 0.95], vertical_alignment="bottom")
+            with c_ir1:
+                ano_sel = st.selectbox(
+                    "Ano-base:",
+                    anos_opts,
+                    index=0,
+                    key="irpf_ano_base_sel",
+                    format_func=lambda a: f"Ano-base: {a}",
+                )
+            with c_ir2:
+                sec_sel = st.selectbox("Exibir ficha:", secoes_opts, index=0, key="irpf_sec_sel")
+
+            tks_rv_irpf = sorted({
+                str(l.get("ticker") or "").strip().upper()
+                for l in lancs_irpf
+                if not _eh_renda_fixa(str(l.get("tipo_ativo") or "")) and str(l.get("ticker") or "").strip()
+            })
+            with st.spinner("Calculando apuração de IRPF..."):
+                mapa_cnpj_irpf = obter_mapa_tk_cnpj_div()
+                try:
+                    mapa_nomes_irpf = carregar_nomes_cvm_tickers()
+                except Exception:
+                    mapa_nomes_irpf = {}
+                try:
+                    pags_irpf = buscar_pagamentos_proventos(tuple(tks_rv_irpf)) if tks_rv_irpf else {}
+                except Exception:
+                    pags_irpf = {}
+                rel_irpf = calcular_relatorio_irpf(
+                    lancs_irpf,
+                    int(ano_sel),
+                    pags_irpf,
+                    mapa_cnpj_irpf,
+                    mapa_nomes_irpf,
+                )
+
+            txt_completo = gerar_texto_irpf_completo(rel_irpf)
+            xlsx_bytes = gerar_excel_irpf_bytes(rel_irpf)
+
+            with c_ir3:
+                st.download_button(
+                    "📥 Excel (.xlsx)",
+                    data=xlsx_bytes,
+                    file_name=f"IRPF_{ano_sel + 1}_ano_base_{ano_sel}.xlsx",
+                    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    type="primary",
+                    use_container_width=True,
+                    key="irpf_dl_xlsx",
+                )
+            with c_ir4:
+                st.download_button(
+                    "📄 Baixar TXT",
+                    data=txt_completo.encode("utf-8"),
+                    file_name=f"IRPF_{ano_sel + 1}_ano_base_{ano_sel}.txt",
+                    mime="text/plain",
+                    use_container_width=True,
+                    key="irpf_dl_txt",
+                )
+
+            def _brl_i(v: float) -> str:
+                return f"R$ {fmt_num(float(v or 0.0), 2)}"
+
+            tots = rel_irpf["totais"]
+            k1, k2, k3, k4 = st.columns(4)
+            for col_k, tit_k, val_k, cor_k in (
+                (k1, f"Bens em 31/12/{ano_sel - 1}", _brl_i(tots["bens_ant"]), "#cbd5e1"),
+                (k2, f"Bens em 31/12/{ano_sel}", _brl_i(tots["bens_fim"]), "#38bdf8"),
+                (k3, "Rendimentos Isentos", _brl_i(tots["isentos"]), "#4ade80"),
+                (k4, "Trib. Exclusiva (JCP líq.)", _brl_i(tots["exclusiva"]), "#fbbf24"),
+            ):
+                col_k.markdown(
+                    f"<div style='background:#12151f;border:1px solid rgba(148,163,184,0.22);border-radius:12px;padding:12px 14px;margin:6px 0 12px 0;'>"
+                    f"<div style='font-size:11.5px;color:#94a3b8;font-weight:500;'>{tit_k}</div>"
+                    f"<div style='font-size:19px;font-weight:800;color:{cor_k};margin-top:2px;'>{val_k}</div></div>",
+                    unsafe_allow_html=True,
+                )
+
+            col_esq, col_dir = st.columns([2.25, 1.0], gap="large")
+            with col_esq:
+                st.markdown(
+                    f"<div style='font-size:18px;font-weight:700;color:#f8fafc;margin-bottom:2px;'>Declaração Copia e Cola</div>"
+                    f"<div style='font-size:12.5px;color:#94a3b8;margin-bottom:10px;'>Declaração {ano_sel + 1} → Ano-base {ano_sel} · Clique no ícone no canto direito de cada caixa para copiar.</div>",
+                    unsafe_allow_html=True,
+                )
+
+                mostrar_todos = (sec_sel == "Todas as seções")
+
+                if mostrar_todos or sec_sel == "Bens e Direitos":
+                    bens_l = rel_irpf["bens"]
+                    with st.expander(f"🏦 Bens e Direitos ({len(bens_l)} item(ns))", expanded=(sec_sel == "Bens e Direitos")):
+                        if not bens_l:
+                            st.info("Nenhuma posição em custódia no ano-base selecionado.")
+                        else:
+                            df_b = pd.DataFrame([{
+                                "Classe": b["classe"],
+                                "Ticker": b["ticker"],
+                                "Grupo": b["grupo"],
+                                "Código": b["codigo"],
+                                "CNPJ": b["cnpj"],
+                                f"31/12/{ano_sel - 1}": _brl_i(b["sit_ant"]),
+                                f"31/12/{ano_sel}": _brl_i(b["sit_fim"]),
+                            } for b in bens_l])
+                            _st_dataframe_fixo(df_b, use_container_width=True, hide_index=True)
+                            st.caption("Textos prontos de **Discriminação** (passe o mouse na caixa e clique em copiar):")
+                            for b in bens_l:
+                                st.markdown(
+                                    f"**{b['ticker']}** — Grupo `{b['grupo']}` · Código `{b['codigo']}` · "
+                                    f"CNPJ `{b['cnpj']}` · 31/12/{ano_sel - 1}: `{_brl_i(b['sit_ant'])}` · 31/12/{ano_sel}: `{_brl_i(b['sit_fim'])}`"
+                                )
+                                st.code(b["discriminacao"], language=None)
+
+                if mostrar_todos or sec_sel == "Rendimentos Isentos e Não Tributáveis":
+                    ise_l = rel_irpf["isentos"]
+                    with st.expander(f"💚 Rendimentos Isentos e Não Tributáveis ({len(ise_l)} item(ns))", expanded=(sec_sel == "Rendimentos Isentos e Não Tributáveis")):
+                        if rel_irpf.get("avisos_div50k"):
+                            st.warning(
+                                "Regra 2026+: detectados dividendos acima de R$ 50.000 no mesmo mês em: "
+                                + ", ".join(rel_irpf["avisos_div50k"])
+                                + " (retenção estimada de 10% descontada)."
+                            )
+                        if not ise_l:
+                            st.info("Nenhum dividendo, rendimento de FII ou ganho isento apurado neste ano-base.")
+                        else:
+                            df_i = pd.DataFrame([{
+                                "Código": i["codigo"],
+                                "Tipo": i["tipo"],
+                                "Ticker": i["ticker"],
+                                "Fonte Pagadora": i["fonte_pagadora"],
+                                "CNPJ": i["cnpj"],
+                                "Valor": _brl_i(i["valor"]),
+                            } for i in ise_l])
+                            _st_dataframe_fixo(df_i, use_container_width=True, hide_index=True)
+                            st.code(
+                                "\n".join(
+                                    f"Cód. {i['codigo']} | {i['ticker']} — {i['fonte_pagadora']} | CNPJ: {i['cnpj']} | {_brl_i(i['valor'])}"
+                                    for i in ise_l
+                                ),
+                                language=None,
+                            )
+                        st.caption("💡 **LCI / LCA / CRI / CRA (Código 12):** confira o rendimento líquido anual no Informe de Rendimentos do seu banco/corretora.")
+
+                if mostrar_todos or sec_sel == "Tributação Exclusiva / Definitiva":
+                    exc_l = rel_irpf["exclusiva"]
+                    with st.expander(f"🧾 Rendimentos Sujeitos à Tributação Exclusiva / Definitiva ({len(exc_l)} item(ns))", expanded=(sec_sel == "Tributação Exclusiva / Definitiva")):
+                        if not exc_l:
+                            st.info("Nenhum JCP recebido neste ano-base.")
+                        else:
+                            df_e = pd.DataFrame([{
+                                "Código": e["codigo"],
+                                "Ticker": e["ticker"],
+                                "Fonte Pagadora": e["fonte_pagadora"],
+                                "CNPJ": e["cnpj"],
+                                "Bruto": _brl_i(e["valor_bruto"]),
+                                "IRRF": _brl_i(e["irrf"]),
+                                "Líquido (declarar)": _brl_i(e["valor_liquido"]),
+                            } for e in exc_l])
+                            _st_dataframe_fixo(df_e, use_container_width=True, hide_index=True)
+                            st.code(
+                                "\n".join(
+                                    f"Cód. {e['codigo']} | {e['ticker']} — {e['fonte_pagadora']} | CNPJ: {e['cnpj']} | Valor líquido: {_brl_i(e['valor_liquido'])}"
+                                    for e in exc_l
+                                ),
+                                language=None,
+                            )
+                        st.caption("💡 **CDB / RDB / Tesouro Direto (Código 06):** declare apenas os rendimentos líquidos de títulos resgatados ou vencidos no ano-base (conforme informe da corretora).")
+
+                if mostrar_todos or sec_sel == "Operações Comuns / Day Trade":
+                    opc_l = rel_irpf["op_comuns"]
+                    with st.expander(f"📊 Operações Comuns / Day Trade ({len(opc_l)} mês(es) com vendas)", expanded=(sec_sel == "Operações Comuns / Day Trade")):
+                        if not opc_l:
+                            st.info("Nenhuma venda de Ações, ETFs, BDRs ou Cripto registrada neste ano-base.")
+                        else:
+                            if any(o.get("alerta_daytrade") for o in opc_l):
+                                st.warning("⚠️ Detectada compra e venda no mesmo dia e ativo (possível **Day Trade**). Confira suas notas de corretagem para apurar separado (alíquota 20%).")
+                            df_oc = pd.DataFrame([{
+                                "Mês": f"{o['mes']}/{ano_sel}",
+                                "Vendas Ações": _brl_i(o["vendas_acoes"]),
+                                "Res. Ações": _brl_i(o["res_acoes"]),
+                                "Isento ≤20k": _brl_i(o["isento_acoes_20k"]),
+                                "Vendas ETF/BDR": _brl_i(o["vendas_etf_bdr"]),
+                                "Res. ETF/BDR": _brl_i(o["res_etf_bdr"]),
+                                "Vendas Cripto": _brl_i(o["vendas_cripto"]),
+                                "Res. Cripto": _brl_i(o["res_cripto"]),
+                                "Prej. Acum.": _brl_i(o["prej_acumulado"]),
+                                "IR Est.": _brl_i(o["ir_estimado"]),
+                            } for o in opc_l])
+                            _st_dataframe_fixo(df_oc, use_container_width=True, hide_index=True)
+
+                if mostrar_todos or sec_sel == "Operações em FII ou Fiagro":
+                    opf_l = rel_irpf["op_fiis"]
+                    with st.expander(f"🏢 Operações em FII ou Fiagro ({len(opf_l)} mês(es) com vendas)", expanded=(sec_sel == "Operações em FII ou Fiagro")):
+                        if not opf_l:
+                            st.info("Nenhuma venda de FII ou Fiagro registrada neste ano-base.")
+                        else:
+                            df_of = pd.DataFrame([{
+                                "Mês": f"{o['mes']}/{ano_sel}",
+                                "Vendas FII": _brl_i(o["vendas_fii"]),
+                                "Resultado": _brl_i(o["resultado_fii"]),
+                                "Prej. Acum.": _brl_i(o["prej_acumulado"]),
+                                "IR Est. (20%)": _brl_i(o["ir_estimado"]),
+                            } for o in opf_l])
+                            _st_dataframe_fixo(df_of, use_container_width=True, hide_index=True)
+
+                with st.expander("📋 Copiar Relatório Completo (tudo em 1 clique)", expanded=False):
+                    st.code(txt_completo, language=None)
+
+            with col_dir:
+                st.markdown(
+                    "<div style='background:#12151f;border:1px solid rgba(148,163,184,0.22);border-radius:14px;padding:18px 18px 16px 18px;'>"
+                    "<div style='display:flex;align-items:center;gap:10px;margin-bottom:12px;'>"
+                    "<span style='font-size:20px;'>🖥️</span>"
+                    "<span style='font-size:15px;font-weight:700;color:#f8fafc;'>Como declarar investimentos</span></div>"
+                    "<div style='display:flex;gap:10px;margin-bottom:12px;'>"
+                    "<span style='width:8px;height:8px;border-radius:50%;background:#22c55e;margin-top:6px;flex-shrink:0;'></span>"
+                    "<div style='font-size:12.5px;color:#cbd5e1;line-height:1.45;'><strong>Passo 1:</strong> Baixe o programa oficial do Imposto de Renda no site da Receita Federal (<code>gov.br/receitafederal</code>).</div></div>"
+                    "<div style='display:flex;gap:10px;margin-bottom:12px;'>"
+                    "<span style='width:8px;height:8px;border-radius:50%;background:#22c55e;margin-top:6px;flex-shrink:0;'></span>"
+                    "<div style='font-size:12.5px;color:#cbd5e1;line-height:1.45;'><strong>Passo 2:</strong> Aqui na aba <strong>IRPF</strong>, seus dados já estão agrupados por ficha da Receita. Use o botão de copiar ou baixe a planilha <strong>Excel (.xlsx)</strong>.</div></div>"
+                    "<div style='display:flex;gap:10px;margin-bottom:14px;'>"
+                    "<span style='width:8px;height:8px;border-radius:50%;background:#22c55e;margin-top:6px;flex-shrink:0;'></span>"
+                    "<div style='font-size:12.5px;color:#cbd5e1;line-height:1.45;'><strong>Passo 3:</strong> Confira com os Informes de Rendimentos das corretoras, bancos e Portal do Investidor da B3 antes de enviar.</div></div>"
+                    "<div style='background:rgba(15,23,42,0.75);border:1px solid rgba(148,163,184,0.18);border-radius:10px;padding:10px 12px;font-size:11.5px;color:#94a3b8;line-height:1.4;'>"
+                    "💡 <strong>Dica:</strong> Ações, FIIs, ETFs e BDRs são declarados em <em>Bens e Direitos</em> pelo <strong>custo de aquisição (PM × qtd)</strong>, nunca pela cotação atual de mercado."
+                    "</div></div>",
+                    unsafe_allow_html=True,
+                )
+
+        _frag_irpf()
 
 
 

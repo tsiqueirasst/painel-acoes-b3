@@ -32414,27 +32414,56 @@ with tab4:
 
                 if mostrar_todos or sec_sel == "Bens e Direitos":
                     bens_l = rel_irpf["bens"]
-                    with st.expander(f"🏦 Bens e Direitos ({len(bens_l)} item(ns))", expanded=(sec_sel == "Bens e Direitos")):
-                        if not bens_l:
-                            st.info("Nenhuma posição em custódia no ano-base selecionado.")
-                        else:
+                    jcp_rec_l = rel_irpf.get("jcp_receber") or []
+                    div_rec_l = rel_irpf.get("div_receber") or []
+                    qtd_bens_tot = len(bens_l) + len(jcp_rec_l) + len(div_rec_l)
+                    with st.expander(f"🏦 Bens e Direitos ({qtd_bens_tot} item(ns))", expanded=(sec_sel == "Bens e Direitos")):
+                        if not qtd_bens_tot:
+                            st.info("Nenhuma posição em custódia ou provento a receber no ano-base selecionado.")
+                        if bens_l:
                             df_b = pd.DataFrame([{
-                                "Classe": b["classe"],
-                                "Ticker": b["ticker"],
-                                "Grupo": b["grupo"],
-                                "Código": b["codigo"],
+                                "Empresa": b["nome"],
                                 "CNPJ": b["cnpj"],
+                                "Código": b["ticker"],
+                                "Grupo/Cód.": f"{b['grupo']}/{b['codigo']}",
                                 f"31/12/{ano_sel - 1}": _brl_i(b["sit_ant"]),
                                 f"31/12/{ano_sel}": _brl_i(b["sit_fim"]),
                             } for b in bens_l])
                             _st_dataframe_fixo(df_b, use_container_width=True, hide_index=True)
-                            st.caption("Textos prontos de **Discriminação** (passe o mouse na caixa e clique em copiar):")
+                            st.caption("Textos prontos de **Descrição** (clique no ícone da caixa para copiar):")
                             for b in bens_l:
                                 st.markdown(
                                     f"**{b['ticker']}** — Grupo `{b['grupo']}` · Código `{b['codigo']}` · "
                                     f"CNPJ `{b['cnpj']}` · 31/12/{ano_sel - 1}: `{_brl_i(b['sit_ant'])}` · 31/12/{ano_sel}: `{_brl_i(b['sit_fim'])}`"
                                 )
                                 st.code(b["discriminacao"], language=None)
+                        if jcp_rec_l:
+                            st.markdown("---")
+                            st.markdown("**Grupo 99 · Código 07 — Juros sobre Capital Próprio a receber**")
+                            _st_dataframe_fixo(pd.DataFrame([{
+                                "Produto": j["produto"],
+                                "CNPJ": j["cnpj"],
+                                "Código": j["ticker"],
+                                f"31/12/{ano_sel - 1}": _brl_i(j["sit_ant"]),
+                                f"31/12/{ano_sel}": _brl_i(j["sit_fim"]),
+                            } for j in jcp_rec_l]), use_container_width=True, hide_index=True)
+                            for j in jcp_rec_l:
+                                st.markdown(f"**{j['ticker']}** — `99/07` · 31/12/{ano_sel - 1}: `{_brl_i(j['sit_ant'])}` · 31/12/{ano_sel}: `{_brl_i(j['sit_fim'])}`")
+                                st.code(j["discriminacao"], language=None)
+                        if div_rec_l:
+                            st.markdown("---")
+                            st.markdown("**Grupo 99 · Código 99 — Outros bens e direitos (Dividendos / Rendimentos a receber)**")
+                            _st_dataframe_fixo(pd.DataFrame([{
+                                "Produto": d["produto"],
+                                "CNPJ": d["cnpj"],
+                                "Tipo": d["tipo"],
+                                "Ticker": d["ticker"],
+                                f"31/12/{ano_sel - 1}": _brl_i(d["sit_ant"]),
+                                f"31/12/{ano_sel}": _brl_i(d["sit_fim"]),
+                            } for d in div_rec_l]), use_container_width=True, hide_index=True)
+                            for d in div_rec_l:
+                                st.markdown(f"**{d['ticker']}** — `99/99` · 31/12/{ano_sel - 1}: `{_brl_i(d['sit_ant'])}` · 31/12/{ano_sel}: `{_brl_i(d['sit_fim'])}`")
+                                st.code(d["discriminacao"], language=None)
 
                 if mostrar_todos or sec_sel == "Rendimentos Isentos e Não Tributáveis":
                     ise_l = rel_irpf["isentos"]

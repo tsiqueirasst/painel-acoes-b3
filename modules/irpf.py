@@ -544,6 +544,8 @@ def calcular_relatorio_irpf(
         "ano_base": ano_base,
         "exercicio": ano_base + 1,
         "bens": bens,
+        "jcp_receber": jcp_receber,
+        "div_receber": div_receber,
         "isentos": isentos,
         "exclusiva": exclusiva,
         "op_comuns": op_comuns,
@@ -552,6 +554,8 @@ def calcular_relatorio_irpf(
         "totais": {
             "bens_ant": round(sum(b["sit_ant"] for b in bens), 2),
             "bens_fim": round(sum(b["sit_fim"] for b in bens), 2),
+            "prov_rec_ant": round(sum(x["sit_ant"] for x in jcp_receber) + sum(x["sit_ant"] for x in div_receber), 2),
+            "prov_rec_fim": round(sum(x["sit_fim"] for x in jcp_receber) + sum(x["sit_fim"] for x in div_receber), 2),
             "isentos": round(sum(i["valor"] for i in isentos), 2),
             "exclusiva": round(sum(e["valor_liquido"] for e in exclusiva), 2),
             "ir_comuns": round(sum(o["ir_estimado"] for o in op_comuns), 2),
@@ -567,12 +571,13 @@ def gerar_texto_irpf_completo(rel: dict[str, Any]) -> str:
     linhas = [
         f"DECLARAÇÃO IRPF {ex} — ANO-BASE {ano} (TEXTO PRONTO COPIA E COLA)",
         "=" * 72,
-        "ATENÇÃO: Confira todos os valores com os Informes de Rendimentos oficiais",
-        "da B3, corretoras e bancos antes de enviar à Receita Federal.",
+        "ATENÇÃO: É de responsabilidade exclusiva do usuário a conferência dos dados",
+        "disponibilizados. Esta ferramenta não substitui um profissional qualificado.",
         "",
-        f"RESUMO GERAL:",
+        "RESUMO GERAL:",
         f"- Bens e Direitos em 31/12/{ano - 1}: {_fmt_brl(rel['totais']['bens_ant'])}",
         f"- Bens e Direitos em 31/12/{ano}: {_fmt_brl(rel['totais']['bens_fim'])}",
+        f"- JCP/Dividendos a Receber (Grupo 99) em 31/12/{ano}: {_fmt_brl(rel['totais'].get('prov_rec_fim', 0.0))}",
         f"- Rendimentos Isentos e Não Tributáveis: {_fmt_brl(rel['totais']['isentos'])}",
         f"- Rendimentos Sujeitos à Tributação Exclusiva (JCP líq.): {_fmt_brl(rel['totais']['exclusiva'])}",
         "",
@@ -582,11 +587,26 @@ def gerar_texto_irpf_completo(rel: dict[str, Any]) -> str:
     for b in rel["bens"]:
         linhas.extend([
             f"[{b['ticker']}] Grupo {b['grupo']} | Código {b['codigo']} — {b['tipo']}",
-            f"Localização: {b['localizacao']} | CNPJ: {b['cnpj']}",
-            f"Situação em 31/12/{ano - 1}: {_fmt_brl(b['sit_ant'])} | Situação em 31/12/{ano}: {_fmt_brl(b['sit_fim'])}",
-            f"Discriminação: {b['discriminacao']}",
+            f"CNPJ: {b['cnpj']} | Situação em 31/12/{ano - 1}: {_fmt_brl(b['sit_ant'])} | Situação em 31/12/{ano}: {_fmt_brl(b['sit_fim'])}",
+            f"Descrição: {b['discriminacao']}",
             "",
         ])
+    if rel.get("jcp_receber"):
+        linhas.extend(["1B) GRUPO 99 / CÓDIGO 07 — JUROS SOBRE CAPITAL PRÓPRIO A RECEBER", "-" * 72])
+        for j in rel["jcp_receber"]:
+            linhas.extend([
+                f"[{j['ticker']}] {j['produto']} | CNPJ: {j['cnpj']} | 31/12/{ano - 1}: {_fmt_brl(j['sit_ant'])} | 31/12/{ano}: {_fmt_brl(j['sit_fim'])}",
+                f"Descrição: {j['discriminacao']}",
+                "",
+            ])
+    if rel.get("div_receber"):
+        linhas.extend(["1C) GRUPO 99 / CÓDIGO 99 — DIVIDENDOS / RENDIMENTOS A RECEBER", "-" * 72])
+        for d in rel["div_receber"]:
+            linhas.extend([
+                f"[{d['ticker']}] {d['produto']} ({d['tipo']}) | CNPJ: {d['cnpj']} | 31/12/{ano - 1}: {_fmt_brl(d['sit_ant'])} | 31/12/{ano}: {_fmt_brl(d['sit_fim'])}",
+                f"Descrição: {d['discriminacao']}",
+                "",
+            ])
     linhas.extend(["2) RENDIMENTOS ISENTOS E NÃO TRIBUTÁVEIS", "-" * 72])
     for i in rel["isentos"]:
         linhas.append(f"Código {i['codigo']} | {i['ticker']} — {i['fonte_pagadora']} | CNPJ: {i['cnpj']} | Valor: {_fmt_brl(i['valor'])}")
@@ -613,91 +633,189 @@ def gerar_texto_irpf_completo(rel: dict[str, Any]) -> str:
 
 
 def gerar_excel_irpf_bytes(rel: dict[str, Any]) -> bytes:
-    """Gera planilha Excel (.xlsx) formatada com todas as fichas do IRPF."""
+    """Gera planilha Excel (.xlsx) no padrão visual do Investidor10, mantendo cada ficha em sua aba."""
     ano = rel["ano_base"]
     wb = openpyxl.Workbook()
-    fill_hdr = PatternFill(start_color="0F2942", end_color="0F2942", fill_type="solid")
-    font_hdr = Font(color="FFFFFF", bold=True, size=11)
-    align_c = Alignment(vertical="center", wrap_text=True)
+    fill_banner = PatternFill(start_color="0F2942", end_color="0F2942", fill_type="solid")
+    fill_hdr = PatternFill(start_color="1E293B", end_color="1E293B", fill_type="solid")
+    fill_zebra = PatternFill(start_color="F8FAFC", end_color="F8FAFC", fill_type="solid")
+    font_banner = Font(color="FFFFFF", bold=True, size=12)
+    font_aviso = Font(color="475569", italic=True, size=9)
+    font_hdr = Font(color="FFFFFF", bold=True, size=10)
+    borda_f = Border(bottom=Side(style="thin", color="CBD5E1"))
+    fmt_moeda = '"R$" #,##0.00;-"R$" #,##0.00;"-"'
+    aviso_txt = "Atenção! É de responsabilidade exclusiva do usuário a conferência dos dados disponibilizados. Esta ferramenta não substitui a consulta a um profissional qualificado."
 
-    def _estilizar(ws, headers: list[str], rows: list[list[Any]], cols_brl: set[int] | None = None):
-        ws.append(headers)
-        for col_i in range(1, len(headers) + 1):
-            c = ws.cell(row=1, column=col_i)
+    def _escrever_bloco(ws, titulo_bloco: str, headers: list[str], rows: list[list[Any]], cols_brl: set[int] | None = None, cols_qtd: set[int] | None = None, primeiro: bool = False):
+        if not primeiro:
+            ws.append([])
+            ws.append([])
+        r_ban = ws.max_row + 1 if not (primeiro and ws.max_row == 1 and ws.cell(1, 1).value is None) else 1
+        ws.cell(row=r_ban, column=1, value=titulo_bloco)
+        ws.merge_cells(start_row=r_ban, start_column=1, end_row=r_ban, end_column=len(headers))
+        for ci in range(1, len(headers) + 1):
+            c = ws.cell(row=r_ban, column=ci)
+            c.fill = fill_banner
+            c.font = font_banner
+            c.alignment = Alignment(vertical="center", horizontal="left")
+        ws.row_dimensions[r_ban].height = 24
+
+        r_av = r_ban + 1
+        ws.cell(row=r_av, column=1, value=aviso_txt)
+        ws.merge_cells(start_row=r_av, start_column=1, end_row=r_av, end_column=len(headers))
+        ws.cell(row=r_av, column=1).font = font_aviso
+        ws.append([])
+
+        r_hdr = ws.max_row + 1
+        for ci, h in enumerate(headers, start=1):
+            c = ws.cell(row=r_hdr, column=ci, value=h)
             c.fill = fill_hdr
             c.font = font_hdr
-            c.alignment = align_c
-        for r_idx, r in enumerate(rows, start=2):
-            ws.append(r)
-            for col_i in range(1, len(headers) + 1):
-                c = ws.cell(row=r_idx, column=col_i)
-                c.alignment = Alignment(vertical="top", wrap_text=(headers[col_i - 1] == "Discriminação"))
-                if cols_brl and col_i in cols_brl:
-                    c.number_format = '"R$" #,##0.00'
-        for col_i, h in enumerate(headers, start=1):
-            col_l = openpyxl.utils.get_column_letter(col_i)
-            if h == "Discriminação":
-                ws.column_dimensions[col_l].width = 62
-            elif "Fonte" in h or "Tipo" in h or "Nome" in h:
-                ws.column_dimensions[col_l].width = 34
+            c.alignment = Alignment(vertical="center", horizontal="right" if (cols_brl and ci in cols_brl) else "left", wrap_text=True)
+        ws.row_dimensions[r_hdr].height = 22
+
+        for idx_l, r in enumerate(rows):
+            r_cur = r_hdr + 1 + idx_l
+            for ci, val in enumerate(r, start=1):
+                c = ws.cell(row=r_cur, column=ci, value=val)
+                h_lbl = headers[ci - 1]
+                eh_desc = h_lbl.startswith(("Descrição", "Discriminação"))
+                c.alignment = Alignment(
+                    vertical="center",
+                    horizontal="right" if (cols_brl and ci in cols_brl) else ("center" if (cols_qtd and ci in cols_qtd) else "left"),
+                    wrap_text=eh_desc,
+                )
+                c.border = borda_f
+                if idx_l % 2 == 1:
+                    c.fill = fill_zebra
+                if cols_brl and ci in cols_brl and isinstance(val, (int, float)):
+                    c.number_format = fmt_moeda
+
+    def _ajustar_larguras(ws, headers: list[str], larg_extra: dict[str, int] | None = None):
+        for ci, h in enumerate(headers, start=1):
+            col_l = openpyxl.utils.get_column_letter(ci)
+            if larg_extra and h in larg_extra:
+                ws.column_dimensions[col_l].width = larg_extra[h]
+            elif h.startswith(("Descrição", "Discriminação")):
+                ws.column_dimensions[col_l].width = 64
+            elif any(k in h for k in ("Empresa", "Produto", "Fonte", "Tipo")):
+                ws.column_dimensions[col_l].width = 30
+            elif "CNPJ" in h:
+                ws.column_dimensions[col_l].width = 21
             else:
-                ws.column_dimensions[col_l].width = max(14, min(28, len(h) + 4))
-        ws.freeze_panes = "A2"
+                ws.column_dimensions[col_l].width = max(14, min(26, len(h) + 4))
 
     ws_res = wb.active
     ws_res.title = "Resumo"
-    _estilizar(
+    _escrever_bloco(
         ws_res,
+        f"RESUMO DA DECLARAÇÃO IRPF {rel['exercicio']} — ANO-BASE {ano}",
         ["Ficha / Indicador", "Valor"],
         [
-            [f"Ano-base", ano],
-            [f"Exercício (Declaração)", rel["exercicio"]],
+            ["Ano-base", ano],
+            ["Exercício (Declaração)", rel["exercicio"]],
             [f"Bens e Direitos em 31/12/{ano - 1}", rel["totais"]["bens_ant"]],
             [f"Bens e Direitos em 31/12/{ano}", rel["totais"]["bens_fim"]],
+            [f"JCP / Dividendos a Receber (Grupo 99) em 31/12/{ano}", rel["totais"].get("prov_rec_fim", 0.0)],
             ["Rendimentos Isentos e Não Tributáveis", rel["totais"]["isentos"]],
             ["Tributação Exclusiva (JCP líquido)", rel["totais"]["exclusiva"]],
             ["IR Estimado — Operações Comuns / Cripto", rel["totais"]["ir_comuns"]],
             ["IR Estimado — Operações em FIIs", rel["totais"]["ir_fiis"]],
         ],
-        cols_brl={2},
+        cols_brl=None,
+        primeiro=True,
     )
+    for r_brl in range(7, 14):
+        ws_res.cell(row=r_brl, column=2).number_format = fmt_moeda
+        ws_res.cell(row=r_brl, column=2).alignment = Alignment(vertical="center", horizontal="right")
+    _ajustar_larguras(ws_res, ["Ficha / Indicador", "Valor"], {"Ficha / Indicador": 48, "Valor": 22})
 
     ws_b = wb.create_sheet("Bens e Direitos")
-    _estilizar(
-        ws_b,
-        ["Classe", "Ticker", "Grupo", "Código", "Tipo", "CNPJ", f"Sit. 31/12/{ano - 1}", f"Sit. 31/12/{ano}", "Discriminação"],
-        [[b["classe"], b["ticker"], b["grupo"], b["codigo"], b["tipo"], b["cnpj"], b["sit_ant"], b["sit_fim"], b["discriminacao"]] for b in rel["bens"]],
-        cols_brl={7, 8},
+    hdr_bens = ["Empresa", "CNPJ", "Código", "Qde", f"Situação em 31/12/{ano - 1}", f"Situação em 31/12/{ano}", f"Descrição do ano-base {ano}"]
+    grupos_bens: dict[tuple[str, str, str], list[dict]] = {}
+    for b in rel["bens"]:
+        grupos_bens.setdefault((b["grupo"], b["codigo"], b["tipo"]), []).append(b)
+    if not grupos_bens:
+        _escrever_bloco(ws_b, "BENS E DIREITOS", hdr_bens, [], cols_brl={5, 6}, cols_qtd={4}, primeiro=True)
+    else:
+        for idx_g, ((gr, cd, tp), itens_g) in enumerate(sorted(grupos_bens.items())):
+            rows_g = [[it["nome"], it["cnpj"], it["ticker"], it["qtd_fim"], it["sit_ant"], it["sit_fim"], it["discriminacao"]] for it in itens_g]
+            _escrever_bloco(
+                ws_b,
+                f"BENS E DIREITOS / GRUPO {gr} / Código {cd} - {tp}",
+                hdr_bens,
+                rows_g,
+                cols_brl={5, 6},
+                cols_qtd={4},
+                primeiro=(idx_g == 0),
+            )
+    _ajustar_larguras(ws_b, hdr_bens, {"Código": 12, "Qde": 12})
+
+    ws_g99 = wb.create_sheet("Proventos a Receber (G99)")
+    hdr_j = ["Produto", "CNPJ", "Código", "Qde", f"Situação em 31/12/{ano - 1}", f"Situação em 31/12/{ano}", f"Descrição do ano-base {ano}"]
+    rows_j = [[j["produto"], j["cnpj"], j["ticker"], j["qtd"], j["sit_ant"], j["sit_fim"], j["discriminacao"]] for j in rel.get("jcp_receber", [])]
+    _escrever_bloco(
+        ws_g99,
+        "Grupo 99 - Outros Bens e Direitos / Código 07 - Juros sobre Capital Próprio a receber",
+        hdr_j,
+        rows_j,
+        cols_brl={5, 6},
+        cols_qtd={4},
+        primeiro=True,
     )
+    hdr_d = ["Produto", "CNPJ", "Tipo", "Qde", f"Situação em 31/12/{ano - 1}", f"Situação em 31/12/{ano}", f"Descrição do ano-base {ano}"]
+    rows_d = [[d["produto"], d["cnpj"], d["tipo"], d["qtd"], d["sit_ant"], d["sit_fim"], d["discriminacao"]] for d in rel.get("div_receber", [])]
+    _escrever_bloco(
+        ws_g99,
+        "Grupo 99 - Outros Bens e Direitos / Código 99 - Outros bens e direitos (Dividendos/Rend. a receber)",
+        hdr_d,
+        rows_d,
+        cols_brl={5, 6},
+        cols_qtd={4},
+        primeiro=False,
+    )
+    _ajustar_larguras(ws_g99, hdr_j, {"Código": 14, "Qde": 10})
 
     ws_i = wb.create_sheet("Rendimentos Isentos")
-    _estilizar(
+    hdr_i = ["Código", "Tipo", "Ticker", "Fonte Pagadora", "CNPJ", "Valor Recebido"]
+    _escrever_bloco(
         ws_i,
-        ["Código", "Tipo", "Ticker", "Fonte Pagadora", "CNPJ", "Valor Recebido"],
+        f"RENDIMENTOS ISENTOS E NÃO TRIBUTÁVEIS — ANO-BASE {ano}",
+        hdr_i,
         [[i["codigo"], i["tipo"], i["ticker"], i["fonte_pagadora"], i["cnpj"], i["valor"]] for i in rel["isentos"]],
         cols_brl={6},
+        primeiro=True,
     )
+    _ajustar_larguras(ws_i, hdr_i, {"Código": 10, "Ticker": 12, "Valor Recebido": 18})
 
     ws_e = wb.create_sheet("Tributacao Exclusiva")
-    _estilizar(
+    hdr_e = ["Código", "Tipo", "Ticker", "Fonte Pagadora", "CNPJ", "Valor Bruto", "IRRF Estimado", "Valor Líquido"]
+    _escrever_bloco(
         ws_e,
-        ["Código", "Tipo", "Ticker", "Fonte Pagadora", "CNPJ", "Valor Bruto", "IRRF Estimado", "Valor Líquido"],
+        f"RENDIMENTOS SUJEITOS À TRIBUTAÇÃO EXCLUSIVA / DEFINITIVA — ANO-BASE {ano}",
+        hdr_e,
         [[e["codigo"], e["tipo"], e["ticker"], e["fonte_pagadora"], e["cnpj"], e["valor_bruto"], e["irrf"], e["valor_liquido"]] for e in rel["exclusiva"]],
         cols_brl={6, 7, 8},
+        primeiro=True,
     )
+    _ajustar_larguras(ws_e, hdr_e, {"Código": 10, "Ticker": 12})
 
     ws_o = wb.create_sheet("Operacoes Mensais")
+    hdr_o = ["Categoria", "Mês", "Vendas Ações", "Res. Ações", "Vendas ETF/BDR/FII", "Res. ETF/BDR/FII", "Vendas Cripto", "Res. Cripto", "Prejuízo Acum.", "IR Estimado"]
     rows_op: list[list[Any]] = []
     for o in rel["op_comuns"]:
         rows_op.append(["Comuns/Cripto", f"{o['mes']}/{ano}", o["vendas_acoes"], o["res_acoes"], o["vendas_etf_bdr"], o["res_etf_bdr"], o["vendas_cripto"], o["res_cripto"], o["prej_acumulado"], o["ir_estimado"]])
     for o in rel["op_fiis"]:
         rows_op.append(["FII/Fiagro", f"{o['mes']}/{ano}", 0.0, 0.0, o["vendas_fii"], o["resultado_fii"], 0.0, 0.0, o["prej_acumulado"], o["ir_estimado"]])
-    _estilizar(
+    _escrever_bloco(
         ws_o,
-        ["Categoria", "Mês", "Vendas Ações", "Res. Ações", "Vendas ETF/BDR/FII", "Res. ETF/BDR/FII", "Vendas Cripto", "Res. Cripto", "Prejuízo Acum.", "IR Estimado"],
+        f"OPERAÇÕES COMUNS, CRIPTO E FIIs (APURAÇÃO MENSAL) — ANO-BASE {ano}",
+        hdr_o,
         rows_op,
         cols_brl={3, 4, 5, 6, 7, 8, 9, 10},
+        primeiro=True,
     )
+    _ajustar_larguras(ws_o, hdr_o)
 
     buf = io.BytesIO()
     wb.save(buf)

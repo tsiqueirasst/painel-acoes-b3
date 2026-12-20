@@ -1362,11 +1362,14 @@ def _eh_pagina_seo_ou_irrelevante(titulo: str, fonte: str = "", link: str = "") 
     if any(p in t for p in padroes_seo_exatos):
         return True
 
-    if re.search(
-        r"(?:imagem\s+do\s+gr[aá]fico|tradingview|melhores\s+\w+\s+em\s+20\d{2}|"
-        r"oportunidade\s+swing\s+trade|alerta\s+estrat[eé]gia\s+radar|"
-        r"onde\s+assistir|anuncia\s+live\s+sobre|irrigador(?:es)?\s+dentais?)",
-        t,
+    if (
+        ("tradingview" in f and "cotacao hoje" in t)
+        or re.search(
+            r"(?:imagem\s+do\s+gr[aá]fico|tradingview|bmfbovespa:[a-z]{4}\d|melhores\s+\w+\s+em\s+20\d{2}|"
+            r"oportunidade\s+swing\s+trade|alerta\s+estrat[eé]gia\s+radar|"
+            r"onde\s+assistir|anuncia\s+live\s+sobre|irrigador(?:es)?\s+dentais?)",
+            t,
+        )
     ):
         return True
 
@@ -1594,6 +1597,7 @@ _NEWS_POS_REGEX = (
     (re.compile(r"\b(?:receita\s+em\s+forte\s+expansao|margem\s+de\s+r\$)"), 1.4),
     (re.compile(r"\b(?:aposta\s+em|ve\s+alta|projeta\s+valorizacao\s+expressiva|dia\s+de\s+estrela|segura\s+ibov\w*\s+no\s+azul)\b"), 1.6),
     (re.compile(r"\b(?:projecao|potencial)\s+de\s+alta\s+de\s+\d+(?:[.,]\d+)?\s*%"), 1.8),
+    (re.compile(r"\b(?:abandona|encerra|retira|tira|deixa\s+de\s+ter)\s+(?:\w+\s+){0,2}?(?:recomendacao\s+de\s+)?venda\b"), 2.0),
     (re.compile(r"\b(?:guidance|preve|projeta)\s+.{0,35}\b(?:lucro|crescimento|geracao\s+de\s+caixa|faturamento|receita|vendas)\b"), 1.6),
     (re.compile(r"\bconclui\s+(?:a\s+)?aquisicao\s+d[aeo]\b"), 1.3),
     (re.compile(r"\b(?:separa|provisiona|reserva)\s+(?:dividendos?|jcp|proventos?)\b"), 1.2),
@@ -1631,7 +1635,8 @@ _NEWS_NEG_REGEX = (
     (re.compile(r"\b(?:risco\s+de\s+diluicao|aumento\s+de\s+capital\s+com\s+desconto)\b"), -2.0),
     (re.compile(r"\b(?:vendas|receitas|margens)\s+(?:esfriam|desaceleram|recuam|pressionam)\b"), -1.6),
     (re.compile(r"\b(?:rebaixa\w*|reduz\w*|corta\w*)\s+.{0,40}\bpara\s+neutr[ao]\b"), -1.8),
-    (re.compile(r"\bmeta\s+(?:\w+\s+){0,2}?improvave(?:l|is)\b"), -1.5),
+    (re.compile(r"\bsubstitui\s+(?:\w+\s+){0,3}?por\s+outr[ao]\b"), -1.4),
+    (re.compile(r"\bmeta\s+(?:\w+\s+){0,4}?improvave(?:l|is)\b"), -1.5),
     (re.compile(r"\bfecha\s+acordo\s+de\s+r\$\s*[\d.,]+\s*(?:mi|bi|milh\w*|bilh\w*)\s+com\s+(?:minas|o\s+estado|o\s+governo|a\s+uniao)\b"), -0.8),
     (re.compile(r"\b(?:pagara|vai\s+pagar|fecha\w*\s+acordo\s+e\s+pagara)\s+r\$\s*[\d.,]+\s*(?:mi|bi|milh\w*|bilh\w*)\s+(?:ao\s+governo|ao\s+estado|para\s+encerrar|em\s+acordo|de\s+multa)\b"), -1.0),
     (re.compile(r"\b(?:pouco\s+valor|gerar?\s+pouco\s+valor|ponto\s+de\s+atencao|divida\s+exige\s+atencao)\b"), -1.2),
@@ -1907,14 +1912,21 @@ def _classificar_sentimento_noticia(
         score = bonus_cap + s_main
 
     # Override explícito apenas de casas de análise no final da manchete ou perda de recomendação
-    if re.search(
-        r";\s*negativo\b|\bvisao\s+negativa\b|\brecomendacao\s+de\s+venda\b|\bunderperform\b|"
-        r"\b(?:perde|retira|corta|suspende|encerra|rebaixa)\w*\s+(?:\w+\s+){0,2}?(?:recomendacao(?:\s+de\s+compra)?|compra)\b",
-        t,
+    _abandona_venda = bool(
+        re.search(r"\b(?:abandona|encerra|retira|tira|deixa\s+de\s+ter|corta|suspende)\s+(?:\w+\s+){0,2}?(?:recomendacao\s+de\s+)?venda\b", t)
+    )
+    if (
+        (not _abandona_venda and re.search(r"\brecomendacao\s+de\s+venda\b", t))
+        or re.search(
+            r";\s*negativo\b|\bvisao\s+negativa\b|\bunderperform\b|"
+            r"\b(?:perde|retira|corta|suspende|encerra|rebaixa)\w*\s+(?:\w+\s+){0,2}?(?:recomendacao(?:\s+de\s+compra)?|compra)\b",
+            t,
+        )
     ):
         score = min(score, -2.5)
     elif re.search(r";\s*positivo\b|\bvisao\s+positiva\b|\boutperform\b", t) and not re.search(
-        r"\b(?:afunda|desaba|tomba|despenca|derrete)\b", t
+        r"\b(?:afunda|desaba|tomba|despenca|derrete|substitui\s+.{1,30}\bpor\s+outr[ao]|retira\s+.{1,30}\bcarteira|exclui\s+.{1,30}\bcarteira)\b",
+        t,
     ):
         score = max(score, 2.2)
 
@@ -10032,11 +10044,13 @@ def gerar_justificativa_detalhada(r: dict, modo: str = "score_geral") -> str:
         _fc_lp = float(detalhes.get("fator_cobertura") or 1.0)
         _teto_lp_d = detalhes.get("teto_lp_instavel")
         _lp_br_d = detalhes.get("lp_bruto")
-        if (_fq_lp <= 0.96 or _fa_lp < 0.999 or _teto_lp_d is not None or _fc_lp < 0.99) and _lp_br_d is not None:
+        _pre_teto_d = float(_lp_br_d) * _fq_lp * _fa_lp if _lp_br_d is not None else 0.0
+        _teto_atuou_d = (_teto_lp_d is not None) and (_pre_teto_d > float(_teto_lp_d) - 8.0)
+        if (_fq_lp <= 0.96 or _fa_lp < 0.999 or _teto_atuou_d or _fc_lp < 0.99) and _lp_br_d is not None:
             _parts_dec = [f"bruto={fmt_num(float(_lp_br_d), 1)}"]
             if _fq_lp * _fa_lp < 0.999:
                 _parts_dec.append(f"×{fmt_num(_fq_lp * _fa_lp, 2)}")
-            if _teto_lp_d is not None:
+            if _teto_atuou_d:
                 _parts_dec.append(f"teto={fmt_num(float(_teto_lp_d), 1)}")
             if _fc_lp < 0.99:
                 _parts_dec.append(f"×cob={fmt_num(_fc_lp, 2)}")
@@ -10069,10 +10083,17 @@ def gerar_justificativa_detalhada(r: dict, modo: str = "score_geral") -> str:
                     f"IFR em {fmt_num(ifr_14, 1)}: o sinal técnico não anula o risco apontado pela trava anti-armadilha."
                 )
             elif 35.0 <= ifr_14 <= 48.0 and preco_firme_cp:
-                partes.append(
-                    f"Em excelente ponto de entrada técnico: o IFR está em {fmt_num(ifr_14, 1)} "
-                    "(região de respiro favorável para retomada)."
-                )
+                _mm50_d = r.get("mm50")
+                _curto_ok = bool(r.get("mm20_incl_pos")) or (_mm50_d is not None and float(_mm50_d) > 0 and cot >= float(_mm50_d))
+                if _curto_ok:
+                    partes.append(
+                        f"Em excelente ponto de entrada técnico: o IFR está em {fmt_num(ifr_14, 1)} "
+                        "(região de respiro favorável para retomada)."
+                    )
+                else:
+                    partes.append(
+                        f"IFR em zona de respiro ({fmt_num(ifr_14, 1)}), aguardando retomada acima da MM50 ou virada positiva da MM20."
+                    )
             elif 35.0 <= ifr_14 <= 48.0 and tem_alguma_trava_cp:
                 partes.append(
                     f"IFR em {fmt_num(ifr_14, 1)} (região neutra de respiro, porém com trava de momento ou recuo recente de 5d)."

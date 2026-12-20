@@ -329,7 +329,7 @@ def _apurar_resgates_rf_ano(
     for l in itens:
         dt_l = pd.to_datetime(l.get("data")).normalize()
         tk = str(l.get("ticker") or "CDB").strip()
-        tk_up = tk.upper()
+        tk_norm = re.sub(r"[^A-Z0-9]", "", tk.upper())
         pid = str(l.get("pluggy_inv_id") or "").strip()
         val_op = max(0.0, float(l.get("qtd") or 0.0) * float(l.get("preco") or 0.0))
         if val_op <= 0.0:
@@ -346,7 +346,7 @@ def _apurar_resgates_rf_ano(
                 "data": dt_l,
                 "valor": val_op + max(0.0, float(l.get("custos") or 0.0)),
             }
-            lotes_por_tk.setdefault(tk_up, []).append(lt_obj)
+            lotes_por_tk.setdefault(tk_norm, []).append(lt_obj)
             if pid:
                 lotes_por_pid.setdefault(pid, []).append(lt_obj)
         else:
@@ -361,7 +361,7 @@ def _apurar_resgates_rf_ano(
                     _acumular(lt, abat, dt_l, l)
                     lt["valor"] -= abat
                     rest -= abat
-            for lt in lotes_por_tk.get(tk_up, []):
+            for lt in lotes_por_tk.get(tk_norm, []):
                 if rest <= 1e-6:
                     break
                 if lt["valor"] <= 0.0:
@@ -993,7 +993,7 @@ def gerar_excel_irpf_bytes(rel: dict[str, Any]) -> bytes:
         cols_brl=None,
         primeiro=True,
     )
-    for r_brl in range(7, 14):
+    for r_brl in range(6, 13):
         ws_res.cell(row=r_brl, column=2).number_format = fmt_moeda
         ws_res.cell(row=r_brl, column=2).alignment = Alignment(vertical="center", horizontal="right")
     _ajustar_larguras(ws_res, ["Ficha / Indicador", "Valor"], {"Ficha / Indicador": 48, "Valor": 22})

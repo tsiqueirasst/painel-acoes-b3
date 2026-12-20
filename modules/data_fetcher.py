@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 import gc
 import io
 import json
+import math
 import os
 import re
 import tempfile
@@ -1287,7 +1288,100 @@ def _fetch_google_finance_ativo(ticker: str) -> tuple[str, dict]:
     return ticker, {}
 
 
+_GF_BLOCK_LOCK = threading.Lock()
+_GF_BLOCKED_UNTIL = 0.0
+
+
+def _gf_market_ts_eh_pre_fechamento(market_ts: float | None) -> bool:
+    """Detecta se o timestamp oficial retornado pelo Google Finance ficou congelado antes do fechamento/leilão B3."""
+    if not market_ts:
+        return False
+    try:
+        ts_f = float(market_ts)
+    except (TypeError, ValueError):
+        return False
+    if ts_f <= 0:
+        return False
+    agora_b = datetime.now(BRT)
+    dt_m = datetime.fromtimestamp(ts_f, tz=BRT)
+    if dt_m.weekday() < 5 and (dt_m.hour < 17 or (dt_m.hour == 17 and dt_m.minute < 50)):
+        if dt_m.date() < agora_b.date():
+            return True
+        if dt_m.date() == agora_b.date() and (agora_b.hour > 18 or (agora_b.hour == 18 and agora_b.minute >= 20)):
+            return True
+    return False
+
+
+def _fetch_tradingview_b3_lote(tickers_b3: list[str]) -> dict[str, dict]:
+    """Busca cotações oficiais BMFBOVESPA (fechamento/tempo real) em 1 único POST JSON via TradingView Scanner."""
+    out: dict[str, dict] = {}
+    limpos = list(dict.fromkeys(
+        str(t or "").strip().upper().replace(".SA", "")
+        for t in tickers_b3
+        if str(t or "").strip() and "-" not in str(t)
+    ))
+    if not limpos:
+        return out
+    try:
+        payload = {
+            "symbols": {"tickers": [f"BMFBOVESPA:{t}" for t in limpos]},
+            "columns": ["close", "change", "change_abs"],
+        }
+        hdrs_tv = {
+            **HEADERS,
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "Origin": "https://www.tradingview.com",
+            "Referer": "https://www.tradingview.com/",
+        }
+        with _get_http_session().post(
+            "https://scanner.tradingview.com/brazil/scan",
+            json=payload,
+            headers=hdrs_tv,
+            timeout=(4, 6),
+        ) as resp:
+            if resp.status_code != 200:
+                return out
+            js = resp.json()
+        rows = js.get("data") if isinstance(js, dict) else None
+        if not isinstance(rows, list):
+            return out
+        agora_ts = time.time()
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            sym_s = str(row.get("s") or "").upper()
+            tk_r = sym_s.split(":")[-1].strip()
+            vals = row.get("d")
+            if not tk_r or not isinstance(vals, list) or not vals:
+                continue
+            try:
+                px = float(vals[0]) if vals[0] is not None else 0.0
+                if not (px > 0.0 and math.isfinite(px)):
+                    continue
+                chg_pct = float(vals[1]) if (len(vals) > 1 and vals[1] is not None) else None
+                chg_abs = float(vals[2]) if (len(vals) > 2 and vals[2] is not None) else None
+                if chg_pct is not None and (not math.isfinite(chg_pct) or abs(chg_pct) >= 60.0):
+                    chg_pct = None
+                prev_c = (px - chg_abs) if (chg_abs is not None and math.isfinite(chg_abs) and (px - chg_abs) > 0.0) else None
+                if prev_c is None and chg_pct is not None and (1.0 + chg_pct / 100.0) > 0.0:
+                    prev_c = px / (1.0 + chg_pct / 100.0)
+                out[tk_r] = {
+                    "cotacao_tv": float(px),
+                    "prev_close_tv": float(prev_c) if (prev_c and prev_c > 0.0) else None,
+                    "var_dia_tv": float(chg_pct) if chg_pct is not None else None,
+                    "_cot_ts": agora_ts,
+                    "fonte_cot": "tradingview",
+                }
+            except (TypeError, ValueError):
+                continue
+    except Exception:
+        pass
+    return out
+
+
 def buscar_google_finance_lote(tickers_tuple: tuple[str, ...]) -> dict[str, dict]:
+    global _GF_BLOCKED_UNTIL
     if not tickers_tuple:
         return {}
     resultados: dict[str, dict] = {}
@@ -1303,19 +1397,51 @@ def buscar_google_finance_lote(tickers_tuple: tuple[str, ...]) -> dict[str, dict
         else:
             faltantes.append(tk)
 
-    if faltantes:
-        falhas_retry: list[str] = []
+    if not faltantes:
+        return resultados
+
+    agora = time.time()
+    with _GF_BLOCK_LOCK:
+        gf_em_cooldown = agora < _GF_BLOCKED_UNTIL
+
+    coletados_gf: dict[str, dict] = {}
+    precisam_tv: list[str] = []
+
+    if not gf_em_cooldown:
         with ThreadPoolExecutor(max_workers=min(10, len(faltantes))) as ex:
             for tk_r, dados_r in ex.map(_fetch_google_finance_ativo, faltantes):
-                if dados_r:
-                    _CACHE_GF.set(tk_r, dados_r)
-                    resultados[tk_r] = dados_r
-                else:
-                    falhas_retry.append(tk_r)
-        if falhas_retry:
-            time.sleep(0.35)
-            with ThreadPoolExecutor(max_workers=min(4, len(falhas_retry))) as ex_r:
-                for tk_r, dados_r in ex_r.map(_fetch_google_finance_ativo, falhas_retry):
-                    _CACHE_GF.set(tk_r, dados_r, ttl=None if dados_r else TTL_FALHA_GF)
-                    resultados[tk_r] = dados_r
+                if dados_r and dados_r.get("cotacao_gf"):
+                    coletados_gf[tk_r] = dados_r
+                    if _gf_market_ts_eh_pre_fechamento(dados_r.get("_gf_market_ts")):
+                        dados_r["_gf_stale"] = True
+                        if "-" not in tk_r:
+                            precisam_tv.append(tk_r)
+                elif "-" not in tk_r:
+                    precisam_tv.append(tk_r)
+        if len(faltantes) >= 2 and not coletados_gf:
+            with _GF_BLOCK_LOCK:
+                _GF_BLOCKED_UNTIL = time.time() + 180.0
+    else:
+        precisam_tv.extend(tk_r for tk_r in faltantes if "-" not in tk_r)
+
+    tv_map = _fetch_tradingview_b3_lote(precisam_tv) if precisam_tv else {}
+
+    for tk_r in faltantes:
+        d_gf = coletados_gf.get(tk_r) or {}
+        d_tv = tv_map.get(tk_r) or {}
+        if d_gf and d_tv:
+            mesclado = {**d_gf, **d_tv, "_cot_ts": max(float(d_gf.get("_cot_ts") or 0.0), float(d_tv.get("_cot_ts") or 0.0))}
+            if d_gf.get("_gf_stale"):
+                mesclado["fonte_cot"] = "tradingview"
+            _CACHE_GF.set(tk_r, mesclado)
+            resultados[tk_r] = mesclado
+        elif d_gf:
+            _CACHE_GF.set(tk_r, d_gf)
+            resultados[tk_r] = d_gf
+        elif d_tv:
+            _CACHE_GF.set(tk_r, d_tv)
+            resultados[tk_r] = d_tv
+        else:
+            _CACHE_GF.set(tk_r, {}, ttl=TTL_FALHA_GF)
+            resultados[tk_r] = {}
     return resultados

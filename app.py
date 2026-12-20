@@ -5370,7 +5370,8 @@ def _refrescar_cotacoes_cache_lote(
         ttl_gf_eff = min(ttl_eff, 30.0) if ttl_eff > 0 else 0.0
         for tk in tks_unicos:
             ent_gf = dados_gf_d.get(tk)
-            if not ent_gf or _precisa_refresh(ent_gf, "cotacao_gf", ttl_gf_eff):
+            campo_ok_gf = "cotacao_tv" if (ent_gf and not ent_gf.get("cotacao_gf") and ent_gf.get("cotacao_tv")) else "cotacao_gf"
+            if not ent_gf or _precisa_refresh(ent_gf, campo_ok_gf, ttl_gf_eff):
                 alvos_gf.append(tk)
 
     if alvos_i10:
@@ -5404,7 +5405,7 @@ def _refrescar_cotacoes_cache_lote(
         _CACHE_GF.delete_keys(alvos_gf)
         gf_novos = buscar_google_finance_lote(tuple(alvos_gf))
         for tk_g, ent_g in gf_novos.items():
-            if ent_g and ent_g.get("cotacao_gf"):
+            if ent_g and (ent_g.get("cotacao_gf") or ent_g.get("cotacao_tv")):
                 dados_gf_d[tk_g] = ent_g
             else:
                 ent_ant_g = dados_gf_d.get(tk_g)
@@ -28113,9 +28114,12 @@ with tab3:
                 if classe_pos in ("FIIs", "ETFs", "BDRs", "Criptomoedas"):
                     # Sem Fundamentus/ranking: prioriza Google Finance (BVMF/Cripto) e usa Yahoo como fallback
                     px_s_e = hist_cart.get(t, {}).get("px", pd.Series(dtype=float))
+                    _gf_e = dados_gf.get(t) or {}
                     cot_e = (
-                        (dados_gf.get(t) or {}).get("cotacao_gf")
+                        (_gf_e.get("cotacao_gf") if not _gf_e.get("_gf_stale") else None)
+                        or _gf_e.get("cotacao_tv")
                         or (dados_yf.get(t) or {}).get("cotacao_yf")
+                        or _gf_e.get("cotacao_gf")
                         or (float(px_s_e.iloc[-1]) if not px_s_e.empty else pos["pm"])
                     )
                     cot_e = float(cot_e or 0.0)
@@ -28143,10 +28147,13 @@ with tab3:
                 base = mapa_todos.get(t)
                 if not base:
                     yf_b = dados_yf.get(t, {})
+                    _gf_b = dados_gf.get(t) or {}
                     cot_fb = (
-                        (dados_gf.get(t) or {}).get("cotacao_gf")
-                        or (dados_i10.get(t) or {}).get("cotacao_i10")
+                        (_gf_b.get("cotacao_gf") if not _gf_b.get("_gf_stale") else None)
+                        or _gf_b.get("cotacao_tv")
                         or yf_b.get("cotacao_yf")
+                        or _gf_b.get("cotacao_gf")
+                        or (dados_i10.get(t) or {}).get("cotacao_i10")
                     )
                     if not cot_fb:
                         px_s = hist_cart.get(t, {}).get("px", pd.Series(dtype=float))
@@ -29506,7 +29513,7 @@ with tab3:
                         rows_c.append(
                             f"<tr class='{cls_rx_c}' data-cart-raiox-ticker='{html.escape(r['ticker'], quote=True)}' {attrs_c}>"
                             f"<td><div style='display:flex; align-items:center; gap:10px;'>{logo_c}<div style='min-width:0;'><span style='color:#60a5fa; font-weight:700;'>{html.escape(r['ticker'])}</span>{estrela_c}<br><small style='opacity:0.88;'>{nome_esc_c}</small>{setor_badge_c}</div></div></td>"
-                            f"<td>Qtd: <strong>{_fmt_qtd_cart(r['qtd'])}</strong><br>PM: {_html_pm(r['pm'], cot)}<br>Atual: <strong>R$ {fmt_num(cot)}</strong></td>"
+                            f"<td>Qtd: <strong>{_fmt_qtd_cart(r['qtd'])}</strong><br>PM: {_html_pm(r['pm'], cot)}<br><span title='Fonte: {html.escape(str(r.get('fonte_cot') or '—'), quote=True)}'>Atual: <strong>R$ {fmt_num(cot)}</strong></span></td>"
                             f"<td><div>Investido: <strong>R$ {fmt_num(r['inv'])}</strong></div>"
                             f"<div>Bruto: <strong>R$ {fmt_num(r['saldo_bruto'])}</strong></div>"
                             f"<div style='padding-left:12px; border-left:2px solid rgba(148,163,184,0.28); margin-left:3px; font-size:12px;'>Dif. bruta: <span style='color:{_cor_sinal_cart(r['ganho_bruto'])}; font-weight:600;'>{_brl_dif_cart(r['ganho_bruto'])}</span> ({_fmt_pct_sinal_cart(r['var_bruto_pct'], 2)})</div>"

@@ -177,6 +177,8 @@ def _descontar_ir_proventos(eventos_brutos: list[tuple[pd.Timestamp, float, str]
         if tp_ev == "jcp":
             aliq_jcp = 0.175 if dt_ref.year >= 2026 else 0.15
             liquidos.append((dt_ref, vb * (1.0 - aliq_jcp)))
+        elif tp_ev == "rend_trib":
+            liquidos.append((dt_ref, vb * 0.775))
         elif tp_ev == "div" and dt_ref.year >= 2026 and divs_mes.get((dt_ref.year, dt_ref.month), 0.0) > 50_000.0:
             liquidos.append((dt_ref, vb * 0.90))
         else:

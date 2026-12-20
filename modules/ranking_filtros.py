@@ -1891,7 +1891,12 @@ def _calc_veredito_e_motivos(
         )
     ):
         acima_teto_bom = (preco_teto_modelo is not None and cot > float(preco_teto_modelo))
-        if (score_cp is not None and score_cp < 50.0 and score_lp >= 72.0) or (trava_vol_dist and score_lp >= 72.0):
+        if (
+            (score_cp is not None and score_cp < 50.0 and score_lp >= 72.0)
+            or (trava_vol_dist and score_lp >= 72.0)
+            or trava_ifr_mm200
+            or trava_tendencia_cp
+        ):
             veredito = "🔵 Bom (Aguardar Gatilho Técnico)"
         elif acima_teto_bom:
             veredito = "🔵 Bom (Foco em Renda Passiva)"
@@ -2256,11 +2261,16 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
     lpa = lpa_i10 if lpa_i10 is not None else (lpa_f if lpa_f is not None else yf_info.get("lpa_yf"))
     vpa = vpa_i10 if vpa_i10 is not None else (vpa_f if vpa_f is not None else yf_info.get("vpa_yf"))
     roe_yf_val = yf_info.get("roe_yf")
+    _eh_fin_san = (t in mapa_fin_seg) or (
+        mapear_trilha(mapa_setores_ativos.get(t, "") or mapa_fin_seg.get(t, ""), ticker=t) == "FINANCEIRO"
+    )
     ml_raw_san = i10_info.get("marg_liq_i10") if i10_info.get("marg_liq_i10") is not None else a.get("marg_liq")
+    if _eh_fin_san and ml_raw_san in (0, 0.0):
+        ml_raw_san = None
     pl_neg_ou_prej = (
         (vpa is not None and float(vpa) <= 0.0)
         or (lpa is not None and float(lpa) <= 0.0)
-        or (ml_raw_san is not None and float(ml_raw_san) <= 0.0)
+        or (ml_raw_san is not None and float(ml_raw_san) < 0.0)
     )
     roe_fund_san = None if (pl_neg_ou_prej and a.get("roe") is not None and float(a["roe"]) > 0.0) else a.get("roe")
     roe_i10_san = None if (pl_neg_ou_prej and roe_i10 is not None and float(roe_i10) > 0.0) else roe_i10
@@ -2295,7 +2305,7 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
         roe_fontes_corrigido = True
         roe_divergente_fontes = True
 
-    if (vpa is not None and float(vpa) <= 0.0) or (lpa is not None and float(lpa) <= 0.0) or (ml_raw_san is not None and float(ml_raw_san) <= 0.0):
+    if (vpa is not None and float(vpa) <= 0.0) or (lpa is not None and float(lpa) <= 0.0) or (ml_raw_san is not None and float(ml_raw_san) < 0.0):
         if roe is not None and float(roe) > 0.0:
             roe = None
     roe_lv_bdr = (float(lpa) / float(vpa) * 100.0) if (lpa is not None and vpa is not None and float(vpa) > 0.0) else None

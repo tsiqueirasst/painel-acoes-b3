@@ -788,7 +788,8 @@ def _calc_valuation_e_alertas_lp(d: dict, s: dict, al: dict, pt_bazin: float | N
         graham_no_tripe = min(float(graham), float(vpa) * pvp_cap_bco)
     elif eh_real_estate and graham is not None and vpa is not None and float(vpa) > 0.0:
         if not s["eh_properties_shopping"]:
-            graham_no_tripe = min(float(graham), max(float(vpa) * 1.45, float(graham) * 0.75))
+            _teto_vpa_re = 1.25 if (fcf_yield is not None and float(fcf_yield) < 0.0) else 1.40
+            graham_no_tripe = min(float(graham), max(float(vpa) * _teto_vpa_re, float(graham) * 0.72))
         elif marg_liq is not None and (float(marg_liq) > 35.0 or (marg_ebit is not None and float(marg_liq) > float(marg_ebit))):
             graham_no_tripe = min(float(graham), max(float(vpa) * 1.65, float(graham) * 0.80))
         else:
@@ -1188,7 +1189,8 @@ def _calc_saude_e_trava_lp(s: dict, al: dict, vr: dict, val_r: dict) -> dict:
     if eh_banco_seg:
         pts_prov = _concava(float(anos_divs_consec), 6.5, 9.0) if anos_divs_consec > 0 else 0.0
         cresc_b = cresc_lucro_5a if cresc_lucro_5a is not None else (min(float(cresc_rec_5a), 25.0) if cresc_rec_5a is not None else None)
-        pts_cresc = _concava(max(0.0, cresc_b + 5.0), 16.0, 9.0) if cresc_b is not None else 3.5
+        _teto_cresc_b = 9.0 if cresc_lucro_5a is not None else 6.0
+        pts_cresc = min(_teto_cresc_b, _concava(max(0.0, cresc_b + 5.0), 16.0, 9.0)) if cresc_b is not None else 3.5
         if lpa is None:
             pts_solv = 4.5
         elif lpa <= 0.0 or (roe is not None and roe <= 0.0):
@@ -2739,8 +2741,8 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
         if cot <= 0 or ev_eb_val is None or float(ev_eb_val) <= 0:
             return None
         mult_alvo_eff = float(mult_alvo_ev)
-        if div_liq_ebitda is not None and float(div_liq_ebitda) > 3.5:
-            mult_alvo_eff = max(3.5, mult_alvo_eff - 0.5 * (float(div_liq_ebitda) - 3.0))
+        if div_liq_ebitda is not None and float(div_liq_ebitda) > 3.8:
+            mult_alvo_eff = max(4.2, mult_alvo_eff - 0.35 * (float(div_liq_ebitda) - 3.5))
         div_liq_acao = None
         if div_liq_mkt_ratio is not None:
             cand_div = cot * float(div_liq_mkt_ratio)

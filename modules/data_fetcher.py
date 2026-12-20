@@ -1295,6 +1295,7 @@ _GS_LOCK = threading.Lock()
 _GS_CACHE_MAP: dict[str, dict] = {}
 _GS_CACHE_EXP = 0.0
 _GS_CACHE_URL = ""
+_GS_META: dict = {"configurado": False, "ok": False, "qtd": 0, "ts": 0.0, "erro": ""}
 _GS_TTL_OK = 45.0
 _GS_TTL_ERR = 30.0
 
@@ -1336,6 +1337,8 @@ def _carregar_google_sheets_cotacoes() -> dict[str, dict]:
     global _GS_CACHE_MAP, _GS_CACHE_EXP, _GS_CACHE_URL
     url = _obter_url_gs_cotacoes()
     if not url:
+        with _GS_LOCK:
+            _GS_META.update({"configurado": False, "ok": False, "qtd": 0, "erro": ""})
         return {}
     agora = time.monotonic()
     with _GS_LOCK:
@@ -1344,6 +1347,7 @@ def _carregar_google_sheets_cotacoes() -> dict[str, dict]:
 
     mapa: dict[str, dict] = {}
     ttl_prox = _GS_TTL_ERR
+    erro_msg = ""
     try:
         hdrs_gs = {
             **HEADERS,
@@ -1352,9 +1356,13 @@ def _carregar_google_sheets_cotacoes() -> dict[str, dict]:
             "Pragma": "no-cache",
         }
         with _get_http_session().get(url, headers=hdrs_gs, timeout=(4, 8)) as resp:
-            if resp.status_code == 200:
+            if resp.status_code != 200:
+                erro_msg = f"HTTP {resp.status_code}"
+            else:
                 txt = resp.content.decode("utf-8-sig", errors="replace").strip()
-                if txt and not txt[:20].lower().startswith(("<!doctype", "<html")):
+                if not txt or txt[:20].lower().startswith(("<!doctype", "<html")):
+                    erro_msg = "resposta inválida (não-CSV)"
+                else:
                     primeira_linha = txt.splitlines()[0] if txt.splitlines() else ""
                     delim = ";" if (";" in primeira_linha and "," not in primeira_linha) else ","
                     leitor = list(csv.reader(io.StringIO(txt), delimiter=delim))
@@ -1389,18 +1397,54 @@ def _carregar_google_sheets_cotacoes() -> dict[str, dict]:
                             }
                         if mapa:
                             ttl_prox = _GS_TTL_OK
-    except Exception:
+                        else:
+                            erro_msg = "nenhuma cotação válida no CSV"
+                    else:
+                        erro_msg = "CSV vazio"
+    except Exception as exc:
         mapa = {}
+        erro_msg = type(exc).__name__
 
     with _GS_LOCK:
         _GS_CACHE_URL = url
         if mapa:
             _GS_CACHE_MAP = mapa
             _GS_CACHE_EXP = time.monotonic() + ttl_prox
+            _GS_META.update({"configurado": True, "ok": True, "qtd": len(mapa), "ts": time.time(), "erro": ""})
         else:
             # Se falhou transitoriamente, mantém mapa anterior válido se houver por curto prazo
             _GS_CACHE_EXP = time.monotonic() + _GS_TTL_ERR
+            _GS_META.update({"configurado": True, "ok": False, "qtd": len(_GS_CACHE_MAP), "erro": erro_msg or "erro"})
         return _GS_CACHE_MAP if _GS_CACHE_MAP else mapa
+
+
+def obter_cotacoes_gs_cache() -> dict[str, dict]:
+    """Retorna o mapa de cotações da planilha Google Sheets em memória (1 req HTTP a cada 45s)."""
+    return _carregar_google_sheets_cotacoes()
+
+
+def invalidar_cache_google_sheets() -> None:
+    """Força nova leitura do CSV do Google Sheets na próxima consulta."""
+    global _GS_CACHE_EXP
+    with _GS_LOCK:
+        _GS_CACHE_EXP = 0.0
+
+
+def status_fontes_cotacoes() -> dict:
+    """Resumo leve de saúde das fontes de cotação para exibição discreta na sidebar."""
+    url_cfg = bool(_obter_url_gs_cotacoes())
+    with _GS_LOCK:
+        meta = dict(_GS_META)
+    with _GF_BLOCK_LOCK:
+        gf_cooldown = max(0.0, _GF_BLOCKED_UNTIL - time.time())
+    return {
+        "gs_configurado": url_cfg,
+        "gs_ok": bool(meta.get("ok")),
+        "gs_qtd": int(meta.get("qtd") or 0),
+        "gs_ts": float(meta.get("ts") or 0.0),
+        "gs_erro": str(meta.get("erro") or ""),
+        "gf_cooldown_s": int(round(gf_cooldown)),
+    }
 
 
 def _gf_market_ts_eh_pre_fechamento(market_ts: float | None) -> bool:
@@ -1491,6 +1535,84 @@ def _fetch_tradingview_b3_lote(tickers_b3: list[str]) -> dict[str, dict]:
     return out
 
 
+def _fetch_tradingview_cripto_lote(tickers_cripto: list[str]) -> dict[str, dict]:
+    """Busca cotações de criptomoedas (*-BRL) em 1 único POST JSON via TradingView Crypto Scanner."""
+    out: dict[str, dict] = {}
+    pares: dict[str, str] = {}
+    syms_req: list[str] = []
+    for raw_t in tickers_cripto:
+        tk_u = str(raw_t or "").strip().upper()
+        if "-" not in tk_u:
+            continue
+        base_c, quote_c = tk_u.split("-", 1)
+        if not base_c or not quote_c:
+            continue
+        pares[f"{base_c}{quote_c}"] = tk_u
+        syms_req.append(f"BINANCE:{base_c}{quote_c}")
+        syms_req.append(f"MERCADOBITCOIN:{base_c}{quote_c}")
+    if not syms_req:
+        return out
+    try:
+        payload = {
+            "symbols": {"tickers": list(dict.fromkeys(syms_req))},
+            "columns": ["close", "change", "change_abs"],
+        }
+        hdrs_tv = {
+            **HEADERS,
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "Origin": "https://www.tradingview.com",
+            "Referer": "https://www.tradingview.com/",
+        }
+        with _get_http_session().post(
+            "https://scanner.tradingview.com/crypto/scan",
+            json=payload,
+            headers=hdrs_tv,
+            timeout=(4, 6),
+        ) as resp:
+            if resp.status_code != 200:
+                return out
+            js = resp.json()
+        rows = js.get("data") if isinstance(js, dict) else None
+        if not isinstance(rows, list):
+            return out
+        agora_ts = time.time()
+        # Processa MERCADOBITCOIN primeiro e deixa BINANCE sobrescrever se ambos vierem
+        rows_ord = sorted(rows, key=lambda rw: 1 if str((rw or {}).get("s") or "").upper().startswith("BINANCE:") else 0)
+        for row in rows_ord:
+            if not isinstance(row, dict):
+                continue
+            sym_s = str(row.get("s") or "").upper()
+            par_k = sym_s.split(":")[-1].strip()
+            tk_orig = pares.get(par_k)
+            vals = row.get("d")
+            if not tk_orig or not isinstance(vals, list) or not vals:
+                continue
+            try:
+                px = float(vals[0]) if vals[0] is not None else 0.0
+                if not (px > 0.0 and math.isfinite(px)):
+                    continue
+                chg_pct = float(vals[1]) if (len(vals) > 1 and vals[1] is not None) else None
+                chg_abs = float(vals[2]) if (len(vals) > 2 and vals[2] is not None) else None
+                if chg_pct is not None and (not math.isfinite(chg_pct) or abs(chg_pct) >= 95.0):
+                    chg_pct = None
+                prev_c = (px - chg_abs) if (chg_abs is not None and math.isfinite(chg_abs) and (px - chg_abs) > 0.0) else None
+                if prev_c is None and chg_pct is not None and (1.0 + chg_pct / 100.0) > 0.0:
+                    prev_c = px / (1.0 + chg_pct / 100.0)
+                out[tk_orig] = {
+                    "cotacao_tv": float(px),
+                    "prev_close_tv": float(prev_c) if (prev_c and prev_c > 0.0) else None,
+                    "var_dia_tv": float(chg_pct) if chg_pct is not None else None,
+                    "_cot_ts": agora_ts,
+                    "fonte_cot": "tradingview_crypto",
+                }
+            except (TypeError, ValueError):
+                continue
+    except Exception:
+        pass
+    return out
+
+
 def buscar_google_finance_lote(tickers_tuple: tuple[str, ...]) -> dict[str, dict]:
     global _GF_BLOCKED_UNTIL
     if not tickers_tuple:
@@ -1517,6 +1639,7 @@ def buscar_google_finance_lote(tickers_tuple: tuple[str, ...]) -> dict[str, dict
     coletados_gs: dict[str, dict] = {}
     faltam_gf: list[str] = []
     precisam_tv: list[str] = []
+    precisam_tv_cripto: list[str] = []
 
     for tk_r in faltantes:
         tk_k = str(tk_r or "").strip().upper().replace(".SA", "")
@@ -1530,7 +1653,7 @@ def buscar_google_finance_lote(tickers_tuple: tuple[str, ...]) -> dict[str, dict
         else:
             faltam_gf.append(tk_r)
 
-    # 2) Para ativos fora da planilha (ex.: cripto ou ticker novo), usa Google Finance -> TradingView
+    # 2) Para ativos fora da planilha (ex.: cripto ou ticker novo), usa Google Finance -> TradingView (B3 / Crypto)
     coletados_gf: dict[str, dict] = {}
     if faltam_gf:
         agora = time.time()
@@ -1546,15 +1669,24 @@ def buscar_google_finance_lote(tickers_tuple: tuple[str, ...]) -> dict[str, dict
                             dados_r["_gf_stale"] = True
                             if "-" not in tk_r:
                                 precisam_tv.append(tk_r)
-                    elif "-" not in tk_r:
+                    elif "-" in tk_r:
+                        precisam_tv_cripto.append(tk_r)
+                    else:
                         precisam_tv.append(tk_r)
             if len(faltam_gf) >= 2 and not coletados_gf:
                 with _GF_BLOCK_LOCK:
                     _GF_BLOCKED_UNTIL = time.time() + 180.0
         else:
-            precisam_tv.extend(tk_r for tk_r in faltam_gf if "-" not in tk_r)
+            for tk_r in faltam_gf:
+                if "-" in tk_r:
+                    precisam_tv_cripto.append(tk_r)
+                else:
+                    precisam_tv.append(tk_r)
 
     tv_map = _fetch_tradingview_b3_lote(precisam_tv) if precisam_tv else {}
+    tv_cripto_map = _fetch_tradingview_cripto_lote(precisam_tv_cripto) if precisam_tv_cripto else {}
+    if tv_cripto_map:
+        tv_map.update(tv_cripto_map)
 
     for tk_r in faltantes:
         d_gs = coletados_gs.get(tk_r) or {}

@@ -13944,10 +13944,12 @@ def _extrair_pagamentos_fundamentus(soup) -> list[tuple[date, date | None, float
 
 
 def buscar_pagamentos_proventos(tickers_tuple: tuple[str, ...]) -> dict[str, list]:
-    """Proventos com data de pagamento (Fundamentus, com fallback Investidor10). Lista vazia = fonte indisponível."""
+    """Proventos com data de pagamento mesclando Investidor10 (provisionados recentes) + Fundamentus (histórico longo)."""
     def _one(t: str):
         tk_up = str(t or "").strip().upper()
-        evs: list[tuple[date, date | None, float, str]] = []
+        evs_fund: list[tuple[date, date | None, float, str]] = []
+        evs_i10: list[tuple[date, date | None, float, str]] = []
+
         urls_fund = [f"https://www.fundamentus.com.br/proventos.php?papel={tk_up}&tipo=2"]
         if tk_up.endswith("11"):
             urls_fund.append(f"https://www.fundamentus.com.br/fii_proventos.php?papel={tk_up}&tipo=2")
@@ -13960,9 +13962,10 @@ def buscar_pagamentos_proventos(tickers_tuple: tuple[str, ...]) -> dict[str, lis
                         if not resp.encoding or resp.encoding.lower() in ("ascii", "utf-8"):
                             resp.encoding = "ISO-8859-1"
                         soup = BeautifulSoup(resp.text, "lxml")
-                        evs = _extrair_pagamentos_fundamentus(soup)
-                        if evs:
-                            return t, evs
+                        evs_f_cand = _extrair_pagamentos_fundamentus(soup)
+                        if evs_f_cand:
+                            evs_fund = evs_f_cand
+                            break
             except Exception:
                 pass
             finally:
@@ -13978,27 +13981,62 @@ def buscar_pagamentos_proventos(tickers_tuple: tuple[str, ...]) -> dict[str, lis
             "Accept-Language": "pt-BR,pt;q=0.9,en-US;q=0.8",
             "Referer": "https://investidor10.com.br/",
         }
+        cookie_i10 = str(get_secret("INVESTIDOR10_COOKIE", "") or "").strip()
+        if cookie_i10:
+            hdrs_i10["Cookie"] = cookie_i10
         for url_i10 in urls_i10:
             soup_i10 = None
             try:
                 with _get_http_session().get(url_i10, headers=hdrs_i10, timeout=8) as r_i10:
                     if r_i10.status_code == 200 and "cf-browser-verification" not in r_i10.text[:1500]:
                         soup_i10 = BeautifulSoup(r_i10.text, "lxml")
-                        evs = _extrair_pagamentos_fundamentus(soup_i10)
-                        if evs:
-                            return t, evs
+                        tbl_hist_i10 = soup_i10.select_one("#table-dividends-history") or soup_i10
+                        evs_i_cand = _extrair_pagamentos_fundamentus(tbl_hist_i10)
+                        if not evs_i_cand and tbl_hist_i10 is not soup_i10:
+                            evs_i_cand = _extrair_pagamentos_fundamentus(soup_i10)
+                        if evs_i_cand:
+                            evs_i10 = evs_i_cand
+                            break
             except Exception:
                 pass
             finally:
                 if soup_i10 is not None:
                     soup_i10.decompose()
 
-        return t, []
+        if not evs_i10:
+            return t, evs_fund
+        if not evs_fund:
+            return t, evs_i10
+
+        # Mescla Investidor10 + Fundamentus sem duplicar (preserva parcelas múltiplas na mesma data-com e eventos futuros sem data)
+        mesclados: list[tuple[date, date | None, float, str]] = list(evs_i10)
+        for dt_com_f, dt_pag_f, val_f, tp_f in evs_fund:
+            idx_match = None
+            for i_m, (dt_com_m, dt_pag_m, val_m, tp_m) in enumerate(mesclados):
+                if tp_m != tp_f:
+                    continue
+                if abs((dt_com_f - dt_com_m).days) > 2:
+                    continue
+                if abs(val_f - val_m) > max(0.003, 0.03 * max(val_f, val_m)):
+                    continue
+                if dt_pag_f is not None and dt_pag_m is not None and abs((dt_pag_f - dt_pag_m).days) > 5:
+                    continue
+                idx_match = i_m
+                break
+            if idx_match is None:
+                mesclados.append((dt_com_f, dt_pag_f, val_f, tp_f))
+            else:
+                dt_com_m, dt_pag_m, val_m, tp_m = mesclados[idx_match]
+                if dt_pag_m is None and dt_pag_f is not None:
+                    mesclados[idx_match] = (dt_com_m, dt_pag_f, val_m, tp_m)
+
+        mesclados.sort(key=lambda x: (x[0], x[1] or date.max), reverse=True)
+        return t, mesclados
 
     out: dict[str, list] = {}
     faltantes = []
     for t in dict.fromkeys(tickers_tuple):
-        cached = _CACHE_DIVS_AT.get(("pagamentos_v3", t))
+        cached = _CACHE_DIVS_AT.get(("pagamentos_v4", t))
         if cached is not _CACHE_MISS:
             out[t] = cached
         else:
@@ -14006,7 +14044,7 @@ def buscar_pagamentos_proventos(tickers_tuple: tuple[str, ...]) -> dict[str, lis
     if faltantes:
         with ThreadPoolExecutor(max_workers=6) as ex:
             for t, res in ex.map(_one, faltantes):
-                _CACHE_DIVS_AT.set(("pagamentos_v3", t), res, ttl=6 * 3600 if res else 120)
+                _CACHE_DIVS_AT.set(("pagamentos_v4", t), res, ttl=6 * 3600 if res else 120)
                 out[t] = res
     return out
 

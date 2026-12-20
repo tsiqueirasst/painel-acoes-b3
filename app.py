@@ -10164,7 +10164,12 @@ def gerar_justificativa_detalhada(r: dict, modo: str = "score_geral") -> str:
     if dist_mm200 is not None and dist_mm200 < -10.0:
         sinais_alerta_cp.append(f"preço {fmt_num(abs(dist_mm200), 1)}% abaixo da MM200")
     _ver_diag_g = str(r.get("veredito") or "")
-    if abs(score_lp - score_cp) >= 25.0 and min(score_lp, score_cp) < 50.0 and not _ver_diag_g.startswith("🟢 Excelente"):
+    if (
+        r.get("score_cp") is not None
+        and abs(score_lp - score_cp) >= 25.0
+        and min(score_lp, score_cp) < 50.0
+        and not _ver_diag_g.startswith("🟢 Excelente")
+    ):
         sinais_alerta_cp.append(f"forte divergência entre LP ({fmt_num(score_lp, 1)}) e CP ({fmt_num(score_cp, 1)})")
 
     sinais_pos_cp = []
@@ -10186,7 +10191,7 @@ def gerar_justificativa_detalhada(r: dict, modo: str = "score_geral") -> str:
             mot_caut = [f"preço abaixo da MM200 ({fmt_num(dist_mm200, 1)}%)" if dist_mm200 is not None else "tendência de curto prazo ainda frágil"]
         texto_fundamentos = f"{base_lp}, mas sinaliza cautela no curto prazo devido a {' e '.join(mot_caut)}."
     elif (
-        sinais_pos_cp and (not sinais_alerta_cp) and score_cp >= 65.0 and (not detalhes.get("trava_ifr_mm200"))
+        sinais_pos_cp and (not sinais_alerta_cp) and (r.get("score_cp") is not None and score_cp >= 65.0) and (not detalhes.get("trava_ifr_mm200"))
         and abs(score_lp - score_cp) < 25.0
         and (r.get("mm50") is None or float(r.get("cotacao") or 0.0) >= float(r.get("mm50") or 0.0))
         and (r.get("ret_5d_pct") is None or float(r.get("ret_5d_pct")) > -2.0)
@@ -10319,7 +10324,7 @@ def gerar_relatorio_auditoria_ia_v2(itens: list[dict], ctx: dict) -> str:
         d52 = r.get("dist_max_52s_pct")
         if _ok_n(d52) and _num(d52) <= -60.0:
             out.append(("QUEDA52>=60%", "a " + _f(d52, 1, "%") + " da máxima de 52s (queda por provento/evento?)"))
-        if abs(_num(r.get("score_lp")) - _num(r.get("score_cp"))) >= 30.0:
+        if _ok_n(r.get("score_cp")) and abs(_num(r.get("score_lp")) - _num(r.get("score_cp"))) >= 30.0:
             out.append(("GAP_LP_CP>=30", "LP " + _f(r.get("score_lp"), 1) + " vs CP " + _f(r.get("score_cp"), 1)))
         if r.get("split_suspeito"):
             out.append(("SPLIT_SUSP", "salto/divergência entre fontes (P/L, P/VP e CP suspensos por segurança)"))

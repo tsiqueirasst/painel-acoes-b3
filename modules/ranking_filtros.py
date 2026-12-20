@@ -261,8 +261,14 @@ def _escolher_cotacao(
 
     yf_p, i10_p, fund_p, gf_p, tv_p, gs_p = _v(yf_p), _v(i10_p), _v(fund_p), _v(gf_p), _v(tv_p), _v(gs_p)
 
-    # 1) Planilha Google Sheets (=GOOGLEFINANCE)
+    # 1) Planilha Google Sheets (=GOOGLEFINANCE) com trava leve contra outlier extremo (ex.: split recente/erro de célula)
     if gs_p:
+        outros_gs = [x for x in ((gf_p if not gf_stale else None), tv_p, yf_p, fund_p) if x]
+        if len(outros_gs) >= 2 and all(not (0.60 <= (gs_p / x) <= 1.40) for x in outros_gs):
+            if max(outros_gs) / min(outros_gs) <= 1.20:
+                alt_gs = (gf_p if not gf_stale else None) or tv_p or yf_p or fund_p
+                consenso_br = bool(yf_p and alt_gs and not (0.85 <= (alt_gs / yf_p) <= 1.15))
+                return alt_gs, consenso_br
         consenso_br = bool(yf_p and not (0.85 <= (gs_p / yf_p) <= 1.15))
         return gs_p, consenso_br
 

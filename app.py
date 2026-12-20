@@ -13935,8 +13935,9 @@ def _extrair_pagamentos_fundamentus(soup) -> list[tuple[date, date | None, float
             if por and por > 0:
                 valor /= por
             eh_jcp = any(k in tipo for k in ("jcp", "jscp", "jrs", "jur", "juro"))
-            eh_rend = any(k in tipo for k in ("rendimento", "rend."))
-            tipo_ev = "jcp" if eh_jcp else ("rend" if eh_rend else "div")
+            eh_rend_trib = ("trib" in tipo) and any(k in tipo for k in ("rendimento", "rend.", "rend"))
+            eh_rend = (not eh_rend_trib) and any(k in tipo for k in ("rendimento", "rend."))
+            tipo_ev = "jcp" if eh_jcp else ("rend_trib" if eh_rend_trib else ("rend" if eh_rend else "div"))
             eventos.append((dt_com, _data(tds[i_pag]), float(valor), tipo_ev))
         if eventos:
             return eventos
@@ -14013,7 +14014,7 @@ def buscar_pagamentos_proventos(tickers_tuple: tuple[str, ...]) -> dict[str, lis
         for dt_com_f, dt_pag_f, val_f, tp_f in evs_fund:
             idx_match = None
             for i_m, (dt_com_m, dt_pag_m, val_m, tp_m) in enumerate(mesclados):
-                if tp_m != tp_f:
+                if tp_m != tp_f and not (tp_m == "rend_trib" and tp_f in ("rend", "div")):
                     continue
                 if abs((dt_com_f - dt_com_m).days) > 2:
                     continue
@@ -14036,7 +14037,7 @@ def buscar_pagamentos_proventos(tickers_tuple: tuple[str, ...]) -> dict[str, lis
     out: dict[str, list] = {}
     faltantes = []
     for t in dict.fromkeys(tickers_tuple):
-        cached = _CACHE_DIVS_AT.get(("pagamentos_v4", t))
+        cached = _CACHE_DIVS_AT.get(("pagamentos_v5", t))
         if cached is not _CACHE_MISS:
             out[t] = cached
         else:
@@ -14044,7 +14045,7 @@ def buscar_pagamentos_proventos(tickers_tuple: tuple[str, ...]) -> dict[str, lis
     if faltantes:
         with ThreadPoolExecutor(max_workers=6) as ex:
             for t, res in ex.map(_one, faltantes):
-                _CACHE_DIVS_AT.set(("pagamentos_v4", t), res, ttl=6 * 3600 if res else 120)
+                _CACHE_DIVS_AT.set(("pagamentos_v5", t), res, ttl=6 * 3600 if res else 120)
                 out[t] = res
     return out
 

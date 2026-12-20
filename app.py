@@ -5380,7 +5380,12 @@ def _refrescar_cotacoes_cache_lote(
         ttl_gf_eff = min(ttl_eff, 30.0) if ttl_eff > 0 else 0.0
         for tk in tks_unicos:
             ent_gf = dados_gf_d.get(tk)
-            campo_ok_gf = "cotacao_tv" if (ent_gf and not ent_gf.get("cotacao_gf") and ent_gf.get("cotacao_tv")) else "cotacao_gf"
+            if ent_gf and ent_gf.get("cotacao_gs"):
+                campo_ok_gf = "cotacao_gs"
+            elif ent_gf and not ent_gf.get("cotacao_gf") and ent_gf.get("cotacao_tv"):
+                campo_ok_gf = "cotacao_tv"
+            else:
+                campo_ok_gf = "cotacao_gf"
             if not ent_gf or _precisa_refresh(ent_gf, campo_ok_gf, ttl_gf_eff):
                 alvos_gf.append(tk)
 
@@ -5415,7 +5420,7 @@ def _refrescar_cotacoes_cache_lote(
         _CACHE_GF.delete_keys(alvos_gf)
         gf_novos = buscar_google_finance_lote(tuple(alvos_gf))
         for tk_g, ent_g in gf_novos.items():
-            if ent_g and (ent_g.get("cotacao_gf") or ent_g.get("cotacao_tv")):
+            if ent_g and (ent_g.get("cotacao_gs") or ent_g.get("cotacao_gf") or ent_g.get("cotacao_tv")):
                 dados_gf_d[tk_g] = ent_g
             else:
                 ent_ant_g = dados_gf_d.get(tk_g)
@@ -10789,11 +10794,14 @@ def render_grafico_e_tabela_ativo(
         if gf_cache_rx is _CACHE_MISS:
             gf_cache_rx = buscar_google_finance_lote((ticker,)).get(ticker, {})
         _gf_rx_d = gf_cache_rx if gf_cache_rx is not _CACHE_MISS and isinstance(gf_cache_rx, dict) else {}
+        cot_gs_rx = _gf_rx_d.get("cotacao_gs") or ((base_ativo or {}).get("cotacao_gs"))
         cot_gf_rx = _gf_rx_d.get("cotacao_gf") or ((base_ativo or {}).get("cotacao_gf"))
         cot_tv_rx = _gf_rx_d.get("cotacao_tv") or ((base_ativo or {}).get("cotacao_tv"))
         gf_stale_rx = bool(_gf_rx_d.get("_gf_stale", False))
         cot_base_rx = float(base_ativo.get("cotacao") or 0.0) if base_ativo else None
-        if cot_gf_rx and not gf_stale_rx and float(cot_gf_rx) > 0:
+        if cot_gs_rx and float(cot_gs_rx) > 0:
+            cot_ref_live = float(cot_gs_rx)
+        elif cot_gf_rx and not gf_stale_rx and float(cot_gf_rx) > 0:
             cot_ref_live = float(cot_gf_rx)
         elif cot_tv_rx and float(cot_tv_rx) > 0:
             cot_ref_live = float(cot_tv_rx)
@@ -28174,7 +28182,8 @@ with tab3:
                     px_s_e = hist_cart.get(t, {}).get("px", pd.Series(dtype=float))
                     _gf_e = dados_gf.get(t) or {}
                     cot_e = (
-                        (_gf_e.get("cotacao_gf") if not _gf_e.get("_gf_stale") else None)
+                        _gf_e.get("cotacao_gs")
+                        or (_gf_e.get("cotacao_gf") if not _gf_e.get("_gf_stale") else None)
                         or _gf_e.get("cotacao_tv")
                         or (dados_yf.get(t) or {}).get("cotacao_yf")
                         or _gf_e.get("cotacao_gf")
@@ -28207,7 +28216,8 @@ with tab3:
                     yf_b = dados_yf.get(t, {})
                     _gf_b = dados_gf.get(t) or {}
                     cot_fb = (
-                        (_gf_b.get("cotacao_gf") if not _gf_b.get("_gf_stale") else None)
+                        _gf_b.get("cotacao_gs")
+                        or (_gf_b.get("cotacao_gf") if not _gf_b.get("_gf_stale") else None)
                         or _gf_b.get("cotacao_tv")
                         or yf_b.get("cotacao_yf")
                         or _gf_b.get("cotacao_gf")

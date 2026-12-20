@@ -943,7 +943,14 @@ def _calc_valuation_e_alertas_lp(d: dict, s: dict, al: dict, pt_bazin: float | N
 
     split_susp = bool(d.get("split_suspeito"))
     if split_susp:
-        alertas_graves.append("cotação divergente entre fontes (provável grupamento/desdobramento): múltiplos não confiáveis")
+        _cyf_al, _cfd_al = d.get("cot_yf"), d.get("cot_fund")
+        _so_salto_yf = bool(d.get("evento_serie_nao_ajustada")) and bool(
+            _cyf_al and _cfd_al and float(_cfd_al) > 0 and 0.90 <= (float(_cyf_al) / float(_cfd_al)) <= 1.10
+        )
+        if _so_salto_yf:
+            alertas_graves.append("salto >45% na série histórica do Yahoo: apenas indicadores técnicos (CP/IFR/MM) suspensos")
+        else:
+            alertas_graves.append("cotação divergente entre fontes (provável grupamento/desdobramento): múltiplos não confiáveis")
     if news_tem_opa:
         alertas_graves.append("possível troca de controle / OPA nas notícias recentes")
     if d.get("fonte_divergente_alerta"):
@@ -1478,6 +1485,8 @@ def _calc_cp_tecnico(d: dict, s: dict) -> dict:
         else:
             pts_ifr_base = max(4.0, 17.0 - (35.0 - ifr_v) * 0.6)
         pts_ifr = pts_ifr_base
+        if (not mm20_incl_pos) and (mm50 is not None and mm50 > 0 and cot > 0 and cot < mm50) and pts_ifr > 22.5:
+            pts_ifr = 22.5
         if mm200 is not None and mm200 > 0 and cot > 0 and dist_200_v < -7.5 and not em_reversao_alta:
             ratio_m200 = cot / mm200
             if mm50 is not None and mm50 > 0 and cot < mm50 and dist_50_v < -7.5:
@@ -2355,7 +2364,12 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
         pvp = None
         pl_residual = True
 
-    if split_suspeito:
+    _cot_div_real = bool(consenso_br_cot) or (
+        cot > 0 and cot_f > 0 and not (0.4 <= cot / cot_f <= 2.5)
+    ) or (
+        cot > 0 and cot_i10 and float(cot_i10) > 0 and not (0.4 <= cot / float(cot_i10) <= 2.5)
+    )
+    if _cot_div_real:
         pl = None
         pvp = None
 
@@ -2724,6 +2738,9 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
     def _calc_pt_ev_ebitda(mult_alvo_ev: float) -> float | None:
         if cot <= 0 or ev_eb_val is None or float(ev_eb_val) <= 0:
             return None
+        mult_alvo_eff = float(mult_alvo_ev)
+        if div_liq_ebitda is not None and float(div_liq_ebitda) > 3.5:
+            mult_alvo_eff = max(3.5, mult_alvo_eff - 0.5 * (float(div_liq_ebitda) - 3.0))
         div_liq_acao = None
         if div_liq_mkt_ratio is not None:
             cand_div = cot * float(div_liq_mkt_ratio)
@@ -2740,11 +2757,13 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
             ev_acao_atual = cot + div_liq_acao
             if ev_acao_atual > 0:
                 ebitda_acao = ev_acao_atual / float(ev_eb_val)
-                pt_ev_calc = (mult_alvo_ev * ebitda_acao) - div_liq_acao
+                pt_ev_calc = (mult_alvo_eff * ebitda_acao) - div_liq_acao
+                if div_liq_ebitda is not None and float(div_liq_ebitda) > 3.5:
+                    pt_ev_calc = min(pt_ev_calc, cot * 1.65)
                 if pt_ev_calc >= cot * 0.25:
                     return float(pt_ev_calc)
         elif div_liq_ebitda is None:
-            return cot * (mult_alvo_ev / float(ev_eb_val))
+            return cot * (mult_alvo_eff / float(ev_eb_val))
         return None
 
     ebitda_distorcido_pre = bool(

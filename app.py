@@ -4044,11 +4044,19 @@ def buscar_serie_investidor10_chart_com_info(
     cot_live: float | None = None,
     _v: int = 19,
 ) -> tuple[pd.Series, str]:
-    """Tenta obter a série exata do gráfico do Investidor10 (retorna (serie, motivo))."""
+    """Obtém a série do gráfico do Investidor10 e atualiza o último ponto com a cotação oficial atual (como faz o frontend do Investidor10)."""
     s_base, diag = _buscar_serie_investidor10_chart_base(ticker, periodo_label, ajustada, _v=_v)
     if s_base.empty:
         return s_base, diag
-    return s_base.copy(), diag
+    s_out = s_base.copy()
+    if (
+        cot_live is not None
+        and float(cot_live) > 0.0
+        and abs(float(s_out.iloc[-1]) - float(cot_live)) > 0.001
+        and 0.90 <= (float(s_out.iloc[-1]) / float(cot_live)) <= 1.10
+    ):
+        s_out.iloc[-1] = float(cot_live)
+    return s_out, diag
 
 
 def buscar_serie_investidor10_chart(
@@ -10958,18 +10966,28 @@ def render_grafico_e_tabela_ativo(
             with chart_box:
                 st.warning(f"Não foi possível carregar o gráfico de {ticker} para o período {lbl_per_exib}.")
         else:
-            # Mantém a série oficial do Investidor10 intacta (inclusive o último ponto exato do gráfico).
-            # Só ajusta o último ponto com cot_ref_live quando a série vier do fallback (Yahoo Finance).
+            # Sincroniza o último ponto com a cotação oficial atual (Google Finance / TradingView),
+            # reproduzindo o comportamento do site do Investidor10 em 30D, 6M, YTD, 1A, 5A, 10A e 15A
+            # (a API histórica /cotacoes/acao/chart/ costuma manter o último fechamento atrasado).
             if (
-                (not usou_i10_graf)
-                and moeda_graf == "Real"
+                moeda_graf == "Real"
                 and not usar_custom_range
                 and cot_ref_live and float(cot_ref_live) > 0.0
-                and abs(float(serie.iloc[-1]) - float(cot_ref_live)) > 0.001
-                and 0.90 <= (float(serie.iloc[-1]) / float(cot_ref_live)) <= 1.10
             ):
-                serie = serie.copy()
-                serie.iloc[-1] = float(cot_ref_live)
+                _cot_sync_f = float(cot_ref_live)
+                if (
+                    abs(float(serie.iloc[-1]) - _cot_sync_f) > 0.001
+                    and 0.90 <= (float(serie.iloc[-1]) / _cot_sync_f) <= 1.10
+                ):
+                    serie = serie.copy()
+                    serie.iloc[-1] = _cot_sync_f
+                if (
+                    not serie_alt.empty
+                    and abs(float(serie_alt.iloc[-1]) - _cot_sync_f) > 0.001
+                    and 0.90 <= (float(serie_alt.iloc[-1]) / _cot_sync_f) <= 1.10
+                ):
+                    serie_alt = serie_alt.copy()
+                    serie_alt.iloc[-1] = _cot_sync_f
             p_ini, p_fim = float(serie.iloc[0]), float(serie.iloc[-1])
             p_ref_var = p_ini
             var_1d_i10_ok = None
@@ -11023,16 +11041,20 @@ def render_grafico_e_tabela_ativo(
                 elif i10_eh_diaria_7d and not serie_i10_c.empty:
                     p_ref_var = float(serie_i10_c.iloc[0])
             var_pct = ((p_fim - p_ref_var) / p_ref_var) * 100.0 if p_ref_var > 0 else 0.0
-            var_gf_rx = (gf_cache_rx if gf_cache_rx is not _CACHE_MISS and isinstance(gf_cache_rx, dict) else {}).get("var_dia_gf")
-            if var_1d_i10_ok is not None:
-                var_pct = var_1d_i10_ok
-            elif (not usar_custom_range) and periodo == "1 D" and moeda_graf == "Real" and var_gf_rx is not None and cot_gf_rx and abs(p_fim - float(cot_gf_rx)) <= max(0.02, p_fim * 0.005):
-                var_pct = float(var_gf_rx)
-            elif (not usou_i10_graf) and (not usar_custom_range) and periodo == "1 D" and moeda_graf == "Real":
+            if (not usar_custom_range) and periodo == "1 D" and moeda_graf == "Real":
+                _gf_rx_d2 = gf_cache_rx if gf_cache_rx is not _CACHE_MISS and isinstance(gf_cache_rx, dict) else {}
+                var_gf_rx = _gf_rx_d2.get("var_dia_gf") if not gf_stale_rx else None
+                var_tv_rx = _gf_rx_d2.get("var_dia_tv")
                 cot_base_ref2 = (base_ativo or {}).get("cotacao")
                 var_base_ref2 = (base_ativo or {}).get("var_dia_pct")
                 if var_base_ref2 is not None and cot_base_ref2 and abs(p_fim - float(cot_base_ref2)) <= max(0.02, p_fim * 0.005):
                     var_pct = float(var_base_ref2)
+                elif var_gf_rx is not None and cot_gf_rx and abs(p_fim - float(cot_gf_rx)) <= max(0.02, p_fim * 0.005):
+                    var_pct = float(var_gf_rx)
+                elif var_tv_rx is not None and cot_tv_rx and abs(p_fim - float(cot_tv_rx)) <= max(0.02, p_fim * 0.005):
+                    var_pct = float(var_tv_rx)
+                elif var_1d_i10_ok is not None:
+                    var_pct = var_1d_i10_ok
             cor = "#22c55e" if var_pct >= 0 else "#ef4444"
             fill_cor = "rgba(34, 197, 94, 0.17)" if var_pct >= 0 else "rgba(239, 68, 68, 0.19)"
             pill_bg = "rgba(34, 197, 94, 0.16)" if var_pct >= 0 else "rgba(239, 68, 68, 0.18)"

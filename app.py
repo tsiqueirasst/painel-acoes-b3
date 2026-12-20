@@ -32662,12 +32662,30 @@ with tab4:
                     pags_irpf = buscar_pagamentos_proventos(tuple(tks_rv_irpf)) if tks_rv_irpf else {}
                 except Exception:
                     pags_irpf = {}
+                tem_resgate_rf_irpf = any(
+                    _eh_renda_fixa(str(l.get("tipo_ativo") or ""))
+                    and str(l.get("tipo") or "C").upper() != "C"
+                    for l in lancs_irpf
+                )
+                s_cdi_irpf, cdi_aa_irpf, s_ipca_irpf = None, None, None
+                if tem_resgate_rf_irpf:
+                    try:
+                        s_cdi_irpf, cdi_aa_irpf = buscar_historico_cdi_bcb()
+                    except Exception:
+                        s_cdi_irpf, cdi_aa_irpf = None, None
+                    try:
+                        s_ipca_irpf = buscar_historico_ipca_bcb()
+                    except Exception:
+                        s_ipca_irpf = None
                 rel_irpf = calcular_relatorio_irpf(
                     lancs_irpf,
                     int(ano_sel),
                     pags_irpf,
                     mapa_cnpj_irpf,
                     mapa_nomes_irpf,
+                    serie_cdi=s_cdi_irpf,
+                    cdi_aa=cdi_aa_irpf,
+                    serie_ipca=s_ipca_irpf,
                 )
 
             txt_completo = gerar_texto_irpf_completo(rel_irpf)
@@ -32702,7 +32720,7 @@ with tab4:
                 (k1, f"Bens em 31/12/{ano_sel - 1}", _brl_i(tots["bens_ant"]), "#cbd5e1"),
                 (k2, f"Bens em 31/12/{ano_sel}", _brl_i(tots["bens_fim"]), "#38bdf8"),
                 (k3, "Rendimentos Isentos", _brl_i(tots["isentos"]), "#4ade80"),
-                (k4, "Trib. Exclusiva (JCP líq.)", _brl_i(tots["exclusiva"]), "#fbbf24"),
+                (k4, "Trib. Exclusiva (JCP/RF líq.)", _brl_i(tots["exclusiva"]), "#fbbf24"),
             ):
                 col_k.markdown(
                     f"<div style='background:#12151f;border:1px solid rgba(148,163,184,0.22);border-radius:12px;padding:12px 14px;margin:6px 0 12px 0;'>"
@@ -32802,16 +32820,17 @@ with tab4:
                                 ),
                                 language=None,
                             )
-                        st.caption("💡 **LCI / LCA / CRI / CRA (Código 12):** confira o rendimento líquido anual no Informe de Rendimentos do seu banco/corretora.")
+                        st.caption("💡 **LCI / LCA / CRI / CRA (Código 12):** resgates cadastrados são estimados automaticamente pela curva contratada. Confira e ajuste com o Informe de Rendimentos do banco/corretora.")
 
                 if mostrar_todos or sec_sel == "Tributação Exclusiva / Definitiva":
                     exc_l = rel_irpf["exclusiva"]
                     with st.expander(f"🧾 Rendimentos Sujeitos à Tributação Exclusiva / Definitiva ({len(exc_l)} item(ns))", expanded=(sec_sel == "Tributação Exclusiva / Definitiva")):
                         if not exc_l:
-                            st.info("Nenhum JCP recebido neste ano-base.")
+                            st.info("Nenhum JCP ou rendimento de resgate de Renda Fixa apurado neste ano-base.")
                         else:
                             df_e = pd.DataFrame([{
                                 "Código": e["codigo"],
+                                "Tipo": e["tipo"],
                                 "Ticker": e["ticker"],
                                 "Fonte Pagadora": e["fonte_pagadora"],
                                 "CNPJ": e["cnpj"],
@@ -32827,7 +32846,7 @@ with tab4:
                                 ),
                                 language=None,
                             )
-                        st.caption("💡 **CDB / RDB / Tesouro Direto (Código 06):** declare apenas os rendimentos líquidos de títulos resgatados ou vencidos no ano-base (conforme informe da corretora).")
+                        st.caption("💡 **CDB / RDB / Tesouro Direto (Código 06):** resgates/vendas cadastrados são estimados automaticamente pela curva contratada (já descontando IOF/IR regressivo). Confira e ajuste com o Informe de Rendimentos da corretora/banco.")
 
                 if mostrar_todos or sec_sel == "Operações Comuns / Day Trade":
                     opc_l = rel_irpf["op_comuns"]

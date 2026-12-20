@@ -233,11 +233,11 @@ def _reconciliar_roe(roe_i10, roe_fund, roe_yf, lpa, vpa):
 
 
 def _escolher_cotacao(yf_p, i10_p, fund_p, gf_p=None, i10_ts=None, gf_ts=None, yf_ts=None) -> tuple[float | None, bool]:
-    """Prioridade B3 oficial (sempre igual ao fechamento/pregão oficial):
-    1. Investidor10 fresco (cotação oficial B3 sem after-market distorcido e sem atraso)
-    2. Google Finance fresco (tempo real / fechamento BVMF quando Investidor10 indisponível ou stale)
+    """Prioridade de cotação (idêntica a =GOOGLEFINANCE("BVMF:TICKER";"price")):
+    1. Google Finance (BVMF — mesma fonte oficial do Google Sheets)
+    2. Investidor10 (fallback caso Google Finance falhe)
     3. Yahoo Finance
-    4. Fundamentus (último fallback, pois frequentemente atrasa no fechamento pós-18h)
+    4. Fundamentus (último fallback)
     Retorna (cotação, consenso_br_substituiu_yahoo)."""
     def _v(x):
         try:
@@ -246,41 +246,25 @@ def _escolher_cotacao(yf_p, i10_p, fund_p, gf_p=None, i10_ts=None, gf_ts=None, y
         except (TypeError, ValueError):
             return None
 
-    def _ts(x):
-        try:
-            v = float(x)
-            return v if v > 0 else 0.0
-        except (TypeError, ValueError):
-            return 0.0
-
     yf_p, i10_p, fund_p, gf_p = _v(yf_p), _v(i10_p), _v(fund_p), _v(gf_p)
-    t_i10, t_gf, t_yf = _ts(i10_ts), _ts(gf_ts), _ts(yf_ts)
 
-    # Proteção contra split/grupamento recém-ocorrido quando Investidor10 e Google Finance divergem muito (>35%)
-    if i10_p and gf_p and not (0.65 <= (i10_p / gf_p) <= 1.35):
-        outros = [x for x in (yf_p, fund_p) if x]
-        votos_i10 = sum(1 for x in outros if 0.75 <= (i10_p / x) <= 1.25)
-        votos_gf = sum(1 for x in outros if 0.75 <= (gf_p / x) <= 1.25)
-        if votos_gf > votos_i10:
-            consenso_br = bool(yf_p and not (0.85 <= (gf_p / yf_p) <= 1.15))
-            return gf_p, consenso_br
-
-    # Se Investidor10 estiver significativamente mais antigo (> 180s) que o Google Finance fresco,
-    # prefere a cotação fresca do Google Finance para nunca exibir preço congelado.
-    if i10_p and gf_p and t_gf > 0 and (t_i10 <= 0 or (t_gf - t_i10) > 180.0):
+    # 1) Google Finance é a fonte primária oficial (BVMF)
+    if gf_p:
+        # Só descarta Google Finance em caso extremo de símbolo incorreto/corrompido:
+        # pelo menos 2 outras fontes concordam entre si (<=20%) e divergem >35% do Google Finance.
+        outros = [x for x in (i10_p, yf_p, fund_p) if x]
+        if len(outros) >= 2 and all(not (0.65 <= (gf_p / x) <= 1.35) for x in outros):
+            if max(outros) / min(outros) <= 1.20:
+                alt_p = i10_p or yf_p or fund_p
+                consenso_br = bool(yf_p and alt_p and not (0.85 <= (alt_p / yf_p) <= 1.15))
+                return alt_p, consenso_br
         consenso_br = bool(yf_p and not (0.85 <= (gf_p / yf_p) <= 1.15))
         return gf_p, consenso_br
 
+    # 2) Fallbacks apenas quando Google Finance está indisponível
     if i10_p:
         consenso_br = bool(yf_p and not (0.85 <= (i10_p / yf_p) <= 1.15))
         return i10_p, consenso_br
-
-    if gf_p:
-        consenso_br = bool(yf_p and not (0.85 <= (gf_p / yf_p) <= 1.15))
-        return gf_p, consenso_br
-
-    if yf_p and fund_p and t_yf <= 0:
-        return yf_p, False
 
     if yf_p:
         return yf_p, False
@@ -2816,19 +2800,23 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
         "yield_exigido_bazin": yield_bazin_eff * 100.0,
         "logo_i10": i10_raw_info.get("logo_i10", ""),
         "var_dia_pct": (
-            _var_i10_valida(i10_raw_info.get("var_dia_i10"), yf_info.get("var_dia_pct"))
-            if (
-                i10_raw_info.get("cotacao_i10")
-                and abs(float(i10_raw_info["cotacao_i10"]) - cot) <= 0.02
-                and _var_i10_valida(i10_raw_info.get("var_dia_i10"), yf_info.get("var_dia_pct")) is not None
-            )
+            gf_info.get("var_dia_gf")
+            if (gf_info.get("var_dia_gf") is not None and gf_info.get("cotacao_gf") and abs(float(gf_info["cotacao_gf"]) - cot) <= 0.02)
             else (
-                gf_info.get("var_dia_gf")
-                if (gf_info.get("var_dia_gf") is not None and gf_info.get("cotacao_gf") and abs(float(gf_info["cotacao_gf"]) - cot) <= 0.02)
+                _var_i10_valida(i10_raw_info.get("var_dia_i10"), yf_info.get("var_dia_pct"))
+                if (
+                    i10_raw_info.get("cotacao_i10")
+                    and abs(float(i10_raw_info["cotacao_i10"]) - cot) <= 0.02
+                    and _var_i10_valida(i10_raw_info.get("var_dia_i10"), yf_info.get("var_dia_pct")) is not None
+                )
                 else (
-                    _var_i10_valida(i10_raw_info.get("var_dia_i10"), yf_info.get("var_dia_pct"))
-                    if _var_i10_valida(i10_raw_info.get("var_dia_i10"), yf_info.get("var_dia_pct")) is not None
-                    else yf_info.get("var_dia_pct")
+                    gf_info.get("var_dia_gf")
+                    if gf_info.get("var_dia_gf") is not None
+                    else (
+                        _var_i10_valida(i10_raw_info.get("var_dia_i10"), yf_info.get("var_dia_pct"))
+                        if _var_i10_valida(i10_raw_info.get("var_dia_i10"), yf_info.get("var_dia_pct")) is not None
+                        else yf_info.get("var_dia_pct")
+                    )
                 )
             )
         ),

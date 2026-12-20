@@ -1533,6 +1533,10 @@ _NEWS_FRASES = (
     ("alerta de grandes bancos", -1.8), ("alertas de grandes bancos", -1.8),
     ("dinheiro no caixa", 1.2), ("lucro bilionario", 1.8), ("renova recordes", 1.8),
     ("renova recorde", 1.8), ("novo contrato", 1.0),
+    ("na direcao oposta", -1.8), ("em direcao oposta", -1.8),
+    ("desfecho favoravel", 2.0), ("decisao favoravel", 2.0),
+    ("sai da b3", -2.0), ("deixa a b3", -2.0),
+    ("divulga guidance", 1.0), ("separa jcp", 1.2),
 )
 
 
@@ -1589,6 +1593,10 @@ _NEWS_POS_REGEX = (
     (re.compile(r"\b(?:consenso\s+otimista|preco\s*alvo\s+revisado|projetam\s+alta\s+de\s+(?:ate\s+)?\d+%)"), 1.6),
     (re.compile(r"\b(?:receita\s+em\s+forte\s+expansao|margem\s+de\s+r\$)"), 1.4),
     (re.compile(r"\b(?:aposta\s+em|ve\s+alta|projeta\s+valorizacao\s+expressiva|dia\s+de\s+estrela|segura\s+ibov\w*\s+no\s+azul)\b"), 1.6),
+    (re.compile(r"\b(?:projecao|potencial)\s+de\s+alta\s+de\s+\d+(?:[.,]\d+)?\s*%"), 1.8),
+    (re.compile(r"\b(?:guidance|preve|projeta)\s+.{0,35}\b(?:lucro|crescimento|geracao\s+de\s+caixa)\b"), 1.6),
+    (re.compile(r"\bconclui\s+(?:a\s+)?aquisicao\s+d[aeo]\b"), 1.3),
+    (re.compile(r"\b(?:separa|provisiona|reserva)\s+(?:dividendos?|jcp|proventos?)\b"), 1.2),
     (re.compile(r"\b(?:dispara|salta|sobe|avanca)\s+(?:ate\s+)?(?:\d+(?:[.,]\d+)?\s*%|\bcom\s+alivio\b|\bna\s+bolsa\b)"), 1.5),
     (re.compile(r"\b(?:registra|apura|reporta)\s+lucro(?:\s+liquido)?\s+de\s+r\$\s*\d+"), 0.8),
     (re.compile(r"\b(?:anuncia|aprova|paga)\s+.{0,30}\b(?:proventos|dividendos|jcp)\s+(?:de\s+)?r\$\s*\d+"), 1.0),
@@ -1622,6 +1630,8 @@ _NEWS_NEG_REGEX = (
     (re.compile(r"(?:;\s*negativo\b|\bvisao\s+negativa\b|\bunderperform\b)"), -2.5),
     (re.compile(r"\b(?:risco\s+de\s+diluicao|aumento\s+de\s+capital\s+com\s+desconto)\b"), -2.0),
     (re.compile(r"\b(?:vendas|receitas|margens)\s+(?:esfriam|desaceleram|recuam|pressionam)\b"), -1.6),
+    (re.compile(r"\b(?:rebaixa\w*|reduz\w*|corta\w*)\s+.{0,40}\bpara\s+neutr[ao]\b"), -1.8),
+    (re.compile(r"\b(?:pagara|vai\s+pagar|fecha\w*\s+acordo\s+e\s+pagara)\s+r\$\s*[\d.,]+\s*(?:mi|bi|milh\w*|bilh\w*)\s+(?:ao\s+governo|ao\s+estado|para\s+encerrar|em\s+acordo|de\s+multa)\b"), -1.0),
     (re.compile(r"\b(?:pouco\s+valor|gerar?\s+pouco\s+valor|ponto\s+de\s+atencao|divida\s+exige\s+atencao)\b"), -1.2),
     (re.compile(r"\b(?:cai|recua|tomba|desaba|afunda|despenca|derrete)\s+(?:ate\s+)?(?:[5-9]|[1-9]\d+)(?:[.,]\d+)?\s*%"), -2.2),
     (re.compile(r"\b(?:recua|cai|tomba|desaba|afunda)\s+(?:ate\s+)?\d+(?:[.,]\d+)?\s*%"), -1.4),
@@ -1645,12 +1655,13 @@ def _extrair_trecho_empresa_noticia(texto: str, rz_set: set[str] | None, al_set:
         return ""
     clausulas_prim = re.split(r"\s*(?:;|\||\benquanto\b|\bao passo que\b|\bjá\s+(?:as?|o|os)\b|\bja\s+(?:as?|o|os)\b|[–—])\s*", t_clean, flags=re.I)
     partes_finais: list[str] = []
-    _pred_re = re.compile(r"%|\b(?:sobe|sobem|salta|saltam|avanca|avancam|dispara|disparam|cai|caem|recua|recuam|tomba|desaba|afunda|eleva|corta|rebaixa|lucr\w*|preju\w*|vende\w*|compra\w*|segura|despenca\w*)\b", re.I)
+    _pred_re = re.compile(r"%|\b(?:sobe|sobem|salta|saltam|avanca|avancam|dispara|disparam|cai|caem|recua|recuam|tomba|desaba|afunda|eleva|corta|rebaixa|lucr\w*|preju\w*|vende\w*|compra\w*|segura|despenca\w*|aposta|anuncia|anunciam|paga|pagam|entra|entram|aprova|aprovam|fecha|fecham|projeta|lanca|divulga)\b", re.I)
     _split_conj = (
         r"\s*(?:,\s*|\s+e\s+)(?=[A-Z]{4}\d{1,2}\b)"
         r"|\s*,\s*(?=(?:acoes|ações|papeis|papéis)\s+(?:sobe|sobem|cai|caem|recuam|avancam|avançam|disparam))"
-        r"|\s+e\s+(?=[A-ZÀ-Ú][a-zà-ú]+(?:\s+e\s+[A-ZÀ-Ú][a-zà-ú]+)*\s+(?:sobe|sobem|salta|saltam|avanca|avança|avancam|avançam|dispara|disparam|cai|caem|recua|recuam|tomba|desaba|afunda)\b)"
-        r"|\s*,\s+(?=[A-ZÀ-Ú][a-zà-ú]+\s+(?:sobe|sobem|salta|saltam|avanca|avança|avancam|avançam|dispara|disparam|cai|caem|recua|recuam|tomba|desaba|afunda)\b)"
+        r"|\s+e\s+(?=(?:eleva|elevam|rebaixa|rebaixam|corta|cortam|mantem|mantém|indica|indicam|recomenda|recomendam)\b)"
+        r"|\s+e\s+(?=[A-ZÀ-Ú][a-zà-ú]+(?:\s+e\s+[A-ZÀ-Ú][a-zà-ú]+)*\s+(?:sobe|sobem|salta|saltam|avanca|avança|avancam|avançam|dispara|disparam|cai|caem|recua|recuam|tomba|desaba|afunda|aposta|anuncia|paga|entra|aprova|fecha|projeta)\b)"
+        r"|\s*,\s+(?=[A-ZÀ-Ú][a-zà-ú]+\s+(?:sobe|sobem|salta|saltam|avanca|avança|avancam|avançam|dispara|disparam|cai|caem|recua|recuam|tomba|desaba|afunda|aposta|anuncia|paga|entra|aprova|fecha|projeta)\b)"
     )
     for cl in clausulas_prim:
         sub = [s_.strip() for s_ in re.split(_split_conj, cl) if s_ and s_.strip()]
@@ -1689,7 +1700,12 @@ def _pontuar_trecho_news(t_span: str) -> tuple[float, bool, bool]:
         r"|\b(?:reduz\w*|corta\w*|diminu\w*|encolh\w*|menor)\s+(?:o\s+)?prejuizo\b"
     )
     prej_encolhendo = bool(re.search(prej_red_pat, tw))
-    tem_prejuizo_abs = ("prejuizo" in tw) and not re.search(r"\b(?:reverte|reverteu|sai|saiu|supera|superou|sem)\s+(?:o\s+)?prejuizo\b", tw)
+    _eh_disputa_prej = bool(
+        re.search(r"\b(?:disputa|arbitragem|processo|acao|indenizacao)\s+(?:por|de|sobre)\s+prejuizo\w*|\bdesfecho\s+favoravel\b", tw)
+    )
+    if _eh_disputa_prej:
+        tw = re.sub(r"\bprejuizos?\b", " ", tw)
+    tem_prejuizo_abs = ("prejuizo" in tw) and not _eh_disputa_prej and not re.search(r"\b(?:reverte|reverteu|sai|saiu|supera|superou|sem)\s+(?:o\s+)?prejuizo\b", tw)
     if prej_encolhendo:
         sc -= 0.5
         tw = re.sub(prej_red_pat, " ", tw)
@@ -1767,6 +1783,14 @@ def _classificar_sentimento_noticia(
 
     tit_orig = (titulo or "").strip()
     tem_interrogacao = "?" in tit_orig
+    t_orig_norm = _norm_txt(tit_orig)
+
+    # Se outra empresa foi colocada "no lugar da" / "em vez da" empresa analisada, é sinal negativo (substituição/exclusão)
+    if (rz_set or al_set) and re.search(r"\b(?:eleva\w*|inclui\w*|favorita\w*|preferida\w*|compra|top\s*pick)\b", t_orig_norm):
+        for _m_sub in re.finditer(r"\b(?:no\s+lugar\s+d[aeo]|em\s+vez\s+d[aeo])\s+(?:a\s+|o\s+)?([a-z0-9]{3,18})\b", t_orig_norm):
+            _w_sub = _m_sub.group(1)
+            if _w_sub and (_w_sub.upper() in (rz_set or set()) or any(_w_sub in al for al in (al_set or set()))):
+                return "🟠 Levemente Negativo", "negativo", -1.6
 
     # Isola cláusula da empresa ANTES de limpar ';' para preservar segmentação multi-ticker
     tit_alvo = _extrair_trecho_empresa_noticia(tit_orig, rz_set, al_set)
@@ -1800,8 +1824,13 @@ def _classificar_sentimento_noticia(
     t_num = re.sub(r"(?<=\d),(?=\d)", ".", t)
     t_work = f" {' '.join(re.sub(r'(?<!\d)\.(?!\d)|[^a-z0-9%$.]+', ' ', t_num).split())} "
 
-    if re.search(r"\b(?:patrocini\w*|patrocina\w*|campanha de natal|stock car|futsal|copinha|camera gigante|selecao brasileira)\b", t_work) and not re.search(
-        r"\b(?:lucro|prejuizo|ebitda|receita|dividendo|jcp|provento|balanco|resultado|aquisicao|contrato|preco alvo)\b", t_work
+    if re.search(
+        r"\b(?:patrocini\w*|patrocina\w*|campanha de natal|stock car|futsal|copinha|camera gigante|selecao brasileira|"
+        r"premiacao|premio melhores|vence categoria|melhores do agronegocio|condecorad\w*|cidadao conquistense|"
+        r"exposicao natalina|natal solidario|prefeitura|zeladoria|emancipacao politica|copa itatiaia|campeonato|semifinal|futebol)\b",
+        t_work,
+    ) and not re.search(
+        r"\b(?:lucro|prejuizo|ebitda|receita|dividendo|jcp|provento|balanco|resultado|aquisicao|contrato|preco alvo|rating)\b", t_work
     ):
         return "📰 Notícia", "neutro", 0.0
 
@@ -1830,17 +1859,23 @@ def _classificar_sentimento_noticia(
         and re.search(r"maiores (?:altas|baixas)|\bibovespa\b|\bibov\b|\bdolar\b|na bolsa hoje|nas acoes hoje|na abertura", t_work)
     ):
         return "📰 Notícia", "neutro", 0.0
+    _sem_cat_fund = not re.search(
+        r"\b(?:lucro|prejuizo|ebitda|balanco|resultado|dividendo|jcp|provento|xp|btg|itau|jpmorgan|santander|citi|bofa|ubs|goldman|safra|acordo|aquisicao|venda|rj)\b",
+        t_work,
+    )
     _eh_pregao_dia = bool(
-        re.search(r"\b(?:ibovespa|ibov)\b", t_work)
+        (re.search(r"\b(?:ibovespa|ibov|maiores (?:altas|baixas))\b", t_orig_norm) and _sem_cat_fund)
         or (
-            re.search(r"\b(?:sobe|subiu|sobem|salta|dispara|avanca|cai|caiu|caem|recua|recuou|tomba|desaba)\s+\d+(?:\.\d+)?\s*%?\s*(?:hoje|na b3|no pregao)\b", t_work)
-            and not re.search(r"\b(?:lucro|prejuizo|ebitda|balanco|resultado|dividendo|jcp|provento|xp|btg|itau|jpmorgan|santander|citi|acordo|aquisicao|venda|rj)\b", t_work)
+            re.search(r"\b(?:sobe|subiu|sobem|salta|dispara|avanca|cai|caiu|caem|recua|recuou|tomba|desaba)\s+\d+(?:[.,]\d+)?\s*%?\s*(?:hoje|na b3|no pregao|na bolsa)\b", t_orig_norm)
+            and _sem_cat_fund
         )
     )
     t_work = re.sub(r"\b(?:ibovespa|ibov|dolar)\s+(?:sobe|subiu|cai|caiu|recua|recuou|avanca|avancou|fecha em (?:alta|queda))\s+(?:de\s+)?\d+(?:\.\d+)?\s*%?", " ", t_work)
 
     # Pré-limpeza idiomática (antes do léxico para evitar falsos negativos/positivos)
     t_work = re.sub(r"\b(?:quanto|quando|dinheiro|dividendos?|proventos?|jcp|valor|grana)\s+cai\s+na\s+conta\b", " provento pago na conta ", t_work)
+    if re.search(r"\b(?:dividendos?|proventos?|jcp|juros sobre capital)\b", t_work):
+        t_work = re.sub(r"\b(?:o\s+que|que|quando|quanto)\s+cai(?:\s+hoje)?\b", " pago hoje ", t_work)
     t_work = re.sub(r"\bcai\s+na\s+conta\b", " pago na conta ", t_work)
     t_work = re.sub(r"\bdata\s+(?:de\s+)?corte\b|\bdata\s*com\b", " ", t_work)
 
@@ -2145,7 +2180,10 @@ def analisar_sentimento_noticias(itens: list[dict], agora_ts: float | None = Non
             cnt_critico += 1
         elif cat == "negativo" and saldo_manchete < 0.0:
             cnt_neg += 1
-            if any(k in t_norm for k in ("prejuizo", "reverte lucro", "queima de caixa", "calote", "queda de receita", "queda na receita")):
+            _eh_disputa_prej_r = bool(
+                re.search(r"\b(?:disputa|arbitragem|processo|acao|indenizacao)\s+(?:por|de|sobre)\s+prejuizo\w*|\bdesfecho\s+favoravel\b", t_norm)
+            )
+            if (not _eh_disputa_prej_r) and any(k in t_norm for k in ("prejuizo", "reverte lucro", "queima de caixa", "calote", "queda de receita", "queda na receita")):
                 tem_prej_real = True
             elif any(k in t_norm for k in ("corta", "corte", "rebaixa", "downgrade", "perde recomendacao", "frustra")):
                 tem_corte_analista = True
@@ -9925,16 +9963,20 @@ def gerar_justificativa_detalhada(r: dict, modo: str = "score_geral") -> str:
 
         _cond_px_diag = " (desconto fundamentalista condicionado à estabilização técnica/resolução de alertas)" if str(r.get("veredito") or "").startswith(("🟠", "🔴")) else ""
         if avg_ms is not None and avg_ms >= 15.0:
-            frase_val = f"Negocia com ampla margem de segurança consolidada de {avg_ms:+.1f}% abaixo do valor justo{_cond_px_diag}"
+            frase_val = f"Negocia com ampla margem de segurança consolidada de +{fmt_num(avg_ms, 1)}% abaixo do valor justo{_cond_px_diag}"
         elif avg_ms is not None and avg_ms > 0.0:
-            frase_val = f"Negocia com desconto moderado ({avg_ms:+.1f}%) frente aos métodos de valuation{_cond_px_diag}"
+            frase_val = f"Negocia com desconto moderado (+{fmt_num(avg_ms, 1)}%) frente aos métodos de valuation{_cond_px_diag}"
+        elif avg_ms is not None and avg_ms < -5.0:
+            frase_val = f"Cotação negocia {fmt_num(acima_justo_pct, 1)}% acima do preço justo consolidado do modelo"
+            if pvp is not None and 0.0 < pvp <= 0.95:
+                frase_val += f" (embora abaixo do valor patrimonial, P/VP de {fmt_num(pvp)}x)"
         elif tem_desc_patr:
             det_p = [f"P/VP de {fmt_num(pvp)}x"]
             if graham is not None and graham > 0.0 and cot > 0.0 and cot <= float(graham):
                 det_p.append(f"abaixo do Graham Ajustado (R$ {fmt_num(graham)})")
             frase_val = f"Apresenta desconto patrimonial relevante ({', '.join(det_p)})"
         elif avg_ms is not None:
-            frase_val = f"Cotação negocia {acima_justo_pct:.1f}% acima do preço justo consolidado do modelo"
+            frase_val = f"Cotação negocia {fmt_num(acima_justo_pct, 1)}% acima do preço justo consolidado do modelo"
         elif n_metodos == 0:
             frase_val = "Sem lucro positivo ou histórico suficiente para estimar preço justo"
         else:
@@ -10045,26 +10087,27 @@ def gerar_justificativa_detalhada(r: dict, modo: str = "score_geral") -> str:
 
         if dist_mm200 is not None:
             if dist_mm200 >= 0.0 and dist_mm200 <= 18.0:
-                tr_txt = f"O preço segue {dist_mm200:+.1f}% acima da MM200 (tendência primária construtiva)"
+                tr_txt = f"O preço segue +{fmt_num(dist_mm200, 1)}% acima da MM200 (tendência primária construtiva)"
             elif dist_mm200 > 18.0:
-                tr_txt = f"O preço negocia bem esticado acima da MM200 ({dist_mm200:+.1f}%)"
+                tr_txt = f"O preço negocia bem esticado acima da MM200 (+{fmt_num(dist_mm200, 1)}%)"
             elif dist_mm200 >= -10.0:
-                tr_txt = f"A cotação testa região próxima abaixo da MM200 ({dist_mm200:+.1f}%)"
+                tr_txt = f"A cotação testa região próxima abaixo da MM200 ({fmt_num(dist_mm200, 1)}%)"
             else:
-                tr_txt = f"O papel segue {abs(dist_mm200):.1f}% abaixo da MM200, ainda em tendência corretiva forte"
+                tr_txt = f"O papel segue {fmt_num(abs(dist_mm200), 1)}% abaixo da MM200, ainda em tendência corretiva forte"
             if dist_52s is not None:
                 if -25.0 <= dist_52s <= -5.0:
-                    tr_txt += f", com desconto de {abs(dist_52s):.1f}% frente à máxima de 52 semanas."
+                    tr_txt += f", com desconto de {fmt_num(abs(dist_52s), 1)}% frente à máxima de 52 semanas."
                 elif dist_52s > -5.0:
                     tr_txt += ", encostado na máxima de 52 semanas."
                 else:
-                    tr_txt += f" e {abs(dist_52s):.1f}% distante do topo de 52 semanas."
+                    tr_txt += f" e {fmt_num(abs(dist_52s), 1)}% distante do topo de 52 semanas."
             else:
                 tr_txt += "."
             partes.append(tr_txt)
 
         if forca_rel is not None:
-            partes.append(f"Força relativa de {forca_rel:+.1f} p.p. frente ao Ibovespa em 30 dias.")
+            _sinal_fr = "+" if forca_rel > 0 else ""
+            partes.append(f"Força relativa de {_sinal_fr}{fmt_num(forca_rel, 1)} p.p. frente ao Ibovespa em 30 dias.")
 
         if razao_vol is not None and razao_vol >= 1.25:
             if detalhes.get("trava_vol_dist"):
@@ -10101,11 +10144,11 @@ def gerar_justificativa_detalhada(r: dict, modo: str = "score_geral") -> str:
 
         base_lp = abertura + (f" com {', '.join(det_lp)}" if det_lp else "")
         if avg_ms is not None and avg_ms > 5.0:
-            base_lp += f" e margem de segurança consolidada de {avg_ms:+.1f}%"
+            base_lp += f" e margem de segurança consolidada de +{fmt_num(avg_ms, 1)}%"
+        elif avg_ms is not None and avg_ms < -5.0:
+            base_lp += f", embora negocie {fmt_num(acima_justo_pct, 1)}% acima do valor justo consolidado"
         elif tem_desc_patr:
             base_lp += " e negocia com desconto patrimonial"
-        elif avg_ms is not None and avg_ms < -5.0:
-            base_lp += f", embora negocie {acima_justo_pct:.1f}% acima do valor justo consolidado"
 
     sinais_alerta_cp = []
     if r.get("news_indisponivel") or not r.get("tem_news", True):
@@ -10117,18 +10160,18 @@ def gerar_justificativa_detalhada(r: dict, modo: str = "score_geral") -> str:
     elif ifr_14 is not None and ifr_14 < 30.0:
         sinais_alerta_cp.append(f"IFR fortemente sobrevendido ({fmt_num(ifr_14, 1)})")
     if news_score <= -2.0:
-        sinais_alerta_cp.append(f"pressão de notícias negativas recentes ({news_score:+.1f} — {news_resumo})")
+        sinais_alerta_cp.append(f"pressão de notícias negativas recentes ({fmt_num(news_score, 1)} — {news_resumo})")
     if dist_mm200 is not None and dist_mm200 < -10.0:
-        sinais_alerta_cp.append(f"preço {abs(dist_mm200):.1f}% abaixo da MM200")
+        sinais_alerta_cp.append(f"preço {fmt_num(abs(dist_mm200), 1)}% abaixo da MM200")
     _ver_diag_g = str(r.get("veredito") or "")
     if abs(score_lp - score_cp) >= 25.0 and min(score_lp, score_cp) < 50.0 and not _ver_diag_g.startswith("🟢 Excelente"):
-        sinais_alerta_cp.append(f"forte divergência entre LP ({score_lp}) e CP ({score_cp})")
+        sinais_alerta_cp.append(f"forte divergência entre LP ({fmt_num(score_lp, 1)}) e CP ({fmt_num(score_cp, 1)})")
 
     sinais_pos_cp = []
     if ifr_14 is not None and 35.0 <= ifr_14 <= 48.0 and not detalhes.get("trava_ifr_mm200") and not detalhes.get("trava_tendencia_cp") and not detalhes.get("trava_momento_cp"):
         sinais_pos_cp.append(f"IFR em ponto técnico atrativo ({fmt_num(ifr_14, 1)})")
     if news_score >= 2.0:
-        sinais_pos_cp.append(f"notícias recentes positivas ({news_score:+.1f} — {news_resumo})")
+        sinais_pos_cp.append(f"notícias recentes positivas (+{fmt_num(news_score, 1)} — {news_resumo})")
     if razao_vol is not None and razao_vol >= 1.25 and not detalhes.get("trava_vol_dist") and (r.get("ret_5d_pct") is None or float(r.get("ret_5d_pct")) > 0.0):
         sinais_pos_cp.append(f"volume em aceleração ({fmt_num(razao_vol, 2)}x)")
 
@@ -10238,7 +10281,7 @@ def gerar_relatorio_auditoria_ia_v2(itens: list[dict], ctx: dict) -> str:
         disp = _num(det.get("dispersao"), 1.0)
         if disp > 5.0:
             out.append(("DISPERSAO>5x", "métodos de preço justo divergem " + _f(disp, 1, "x")))
-        _pl_neg_an = (_ok_n(r.get("vpa")) and _num(r.get("vpa")) <= 0.0) or (_ok_n(lpa) and _num(lpa) <= 0.0) or (_ok_n(ml) and _num(ml) <= 0.0)
+        _pl_neg_an = (_ok_n(r.get("vpa")) and _num(r.get("vpa")) <= 0.0) or (_ok_n(lpa) and _num(lpa) <= 0.0) or ((not eh_bco) and _ok_n(ml) and _num(ml) < 0.0)
         refs_roe = [float(x) for x in (r.get("roe_fund"), r.get("roe_i10"), r.get("roe_yf")) if _ok_n(x) and not (_pl_neg_an and float(x) > 0.0)]
         if (
             len(refs_roe) >= 2 and (max(refs_roe) - min(refs_roe)) > 8.0

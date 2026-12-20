@@ -1875,7 +1875,7 @@ def _classificar_sentimento_noticia(
     # Pré-limpeza idiomática (antes do léxico para evitar falsos negativos/positivos)
     t_work = re.sub(r"\b(?:quanto|quando|dinheiro|dividendos?|proventos?|jcp|valor|grana)\s+cai\s+na\s+conta\b", " provento pago na conta ", t_work)
     if re.search(r"\b(?:dividendos?|proventos?|jcp|juros sobre capital)\b", t_work):
-        t_work = re.sub(r"\b(?:o\s+que|que|quando|quanto)\s+cai(?:\s+hoje)?\b", " pago hoje ", t_work)
+        t_work = re.sub(r"\b(?:o\s+que|que|quando|quanto)\s+cai(?:\s+hoje)?\b", " data de pagamento ", t_work)
     t_work = re.sub(r"\bcai\s+na\s+conta\b", " pago na conta ", t_work)
     t_work = re.sub(r"\bdata\s+(?:de\s+)?corte\b|\bdata\s*com\b", " ", t_work)
 
@@ -10183,7 +10183,7 @@ def gerar_justificativa_detalhada(r: dict, modo: str = "score_geral") -> str:
         elif detalhes.get("trava_vol_dist"):
             mot_caut = ["volume elevado em queda recente (trava de distribuição)"]
         else:
-            mot_caut = [f"preço abaixo da MM200 ({dist_mm200:+.1f}%)" if dist_mm200 is not None else "tendência de curto prazo ainda frágil"]
+            mot_caut = [f"preço abaixo da MM200 ({fmt_num(dist_mm200, 1)}%)" if dist_mm200 is not None else "tendência de curto prazo ainda frágil"]
         texto_fundamentos = f"{base_lp}, mas sinaliza cautela no curto prazo devido a {' e '.join(mot_caut)}."
     elif (
         sinais_pos_cp and (not sinais_alerta_cp) and score_cp >= 65.0 and (not detalhes.get("trava_ifr_mm200"))
@@ -10194,7 +10194,7 @@ def gerar_justificativa_detalhada(r: dict, modo: str = "score_geral") -> str:
         texto_fundamentos = f"{base_lp}, somando bom momento no curto prazo com {' e '.join(sinais_pos_cp)}."
     elif sinais_alerta_cp:
         texto_fundamentos = f"{base_lp}, além de registrar {' e '.join(sinais_alerta_cp)}."
-    elif ifr_14 is not None:
+    elif ifr_14 is not None and r.get("score_cp") is not None:
         texto_fundamentos = f"{base_lp}, mantendo quadro técnico equilibrado (IFR em {fmt_num(ifr_14, 1)}) e sentimento de mercado {news_resumo.lower()}."
     else:
         texto_fundamentos = f"{base_lp}, com cobertura técnica indisponível no momento e sentimento de mercado {news_resumo.lower()}."
@@ -10321,6 +10321,8 @@ def gerar_relatorio_auditoria_ia_v2(itens: list[dict], ctx: dict) -> str:
             out.append(("QUEDA52>=60%", "a " + _f(d52, 1, "%") + " da máxima de 52s (queda por provento/evento?)"))
         if abs(_num(r.get("score_lp")) - _num(r.get("score_cp"))) >= 30.0:
             out.append(("GAP_LP_CP>=30", "LP " + _f(r.get("score_lp"), 1) + " vs CP " + _f(r.get("score_cp"), 1)))
+        if r.get("split_suspeito"):
+            out.append(("SPLIT_SUSP", "salto/divergência entre fontes (P/L, P/VP e CP suspensos por segurança)"))
         if r.get("_rankeado") and r.get("fonte_yf") != "completo":
             out.append(("SEM_YAHOO_COMPLETO", "ranqueado sem dados Yahoo completos"))
         if not r.get("setor_oficial"):
@@ -10591,7 +10593,7 @@ def gerar_relatorio_auditoria_ia_v2(itens: list[dict], ctx: dict) -> str:
         L.extend([
             f"### {tk} — {r.get('nome', tk)} | Setor: {r.get('setor_oficial') or 'N/D'} | Trilha: {det.get('trilha', '?')} (Transmissora={r.get('eh_transmissora', False)}) | Posições: Geral {pos_g[tk]}º · LP {pos_lp[tk]}º · CP {pos_cp[tk]}º",
             f"- Cotação: R$ {fmt_num(_num(r.get('cotacao')))} | Var. dia: {_f(r.get('var_dia_pct'), 2, '%')} | Liquidez 2m: R$ {fmt_bi_mi(r.get('liq_2m'))} | SplitSuspeito={r.get('split_suspeito', False)}",
-            f"- Scores: Geral={r['score_geral']} | LP={r['score_lp']} [Val={det.get('pts_val_lp', 0)}/45 (MS={det.get('pts_ms', 0)}/26 [conf {det.get('fator_confianca', 1)}], Múlt={det.get('pts_mult', 0)}×{det.get('fator_roe_val', 1)}={round(_num(det.get('pts_mult')) * _num(det.get('fator_roe_val'), 1), 1)}/12, Div={det.get('pts_div', 0)}/7), Rent={det.get('pts_rent_lp', 0)}/28, Saúde={det.get('pts_saude_lp', 0)}/27 | bruto={det.get('lp_bruto', 0)} → pós-teto/trap={det.get('lp_pos_teto', 0)} (teto LP={det.get('teto_lp_instavel') or 'não'}, ValueTrap={r.get('eh_value_trap', False)})] | CP={r['score_cp']}{' (INDISPONÍVEL/sem IFR)' if det.get('cp_indisponivel') else ''} [Médias+Estr={det.get('pts_medias_cp', 0)}/30, IFR={det.get('pts_ifr_cp', 0)}/25 (teto {det.get('teto_ifr_aplicado', 25)}), Vol={det.get('pts_vol_cp', 0)}/15, IBOV={det.get('pts_ibov_cp', 0)}/15, News={det.get('pts_news_cp', 0)}/15, FatorQueda5d={det.get('fator_queda_5d_cp', 1)}, FatorVolFraco={det.get('fator_vol_fraco_cp', 1)}, FatorFundCP={det.get('fator_cp_fund', 1)}, trava IFR×MM200={det.get('trava_ifr_mm200')}, trava volume={det.get('trava_vol_dist')}] | Cobertura×Liquidez={det.get('fator_cobertura', 1)}×{det.get('fator_liquidez', 1)} | FatorQueda52s={det.get('fator_queda', 1)} | FatorAlerta={det.get('fator_alerta', 1)}",
+            f"- Scores: Geral={r['score_geral']} | LP={r['score_lp']} [Val={det.get('pts_val_lp', 0)}/45 (MS={det.get('pts_ms', 0)}/26 [conf {det.get('fator_confianca', 1)}], Múlt={det.get('pts_mult', 0)}×{det.get('fator_roe_val', 1)}={round(_num(det.get('pts_mult')) * _num(det.get('fator_roe_val'), 1), 1)}/12, Div={det.get('pts_div', 0)}/7), Rent={det.get('pts_rent_lp', 0)}/28, Saúde={det.get('pts_saude_lp', 0)}/27 | bruto={det.get('lp_bruto', 0)} → pós-teto/trap={det.get('lp_pos_teto', 0)} (teto LP={det.get('teto_lp_instavel') or 'não'}, ValueTrap={r.get('eh_value_trap', False)})] | CP={r['score_cp']}{(' (INDISPONÍVEL/sem MM20)' if (det.get('cp_indisponivel') and r.get('ifr_14') is not None) else (' (INDISPONÍVEL/sem IFR)' if det.get('cp_indisponivel') else ''))} [Médias+Estr={det.get('pts_medias_cp', 0)}/30, IFR={det.get('pts_ifr_cp', 0)}/25 (teto {det.get('teto_ifr_aplicado', 25)}), Vol={det.get('pts_vol_cp', 0)}/15, IBOV={det.get('pts_ibov_cp', 0)}/15, News={det.get('pts_news_cp', 0)}/15, FatorQueda5d={det.get('fator_queda_5d_cp', 1)}, FatorVolFraco={det.get('fator_vol_fraco_cp', 1)}, FatorFundCP={det.get('fator_cp_fund', 1)}, trava IFR×MM200={det.get('trava_ifr_mm200')}, trava volume={det.get('trava_vol_dist')}] | Cobertura×Liquidez={det.get('fator_cobertura', 1)}×{det.get('fator_liquidez', 1)} | FatorQueda52s={det.get('fator_queda', 1)} | FatorAlerta={det.get('fator_alerta', 1)}",
             f"- Veredito: {r.get('veredito', '')} | Motivos: {'; '.join(r.get('motivos') or []) or 'Nenhum'}",
             f"- Preço justo: Bazin={_rs(mp.get('bazin'))} | Graham Adj (bruto)={_rs(r.get('graham'))}{graham_obs} | {det.get('rotulo_slot_graham', 'Graham Adj')} (no tripé)={_rs(mp.get('graham'))} | Múlt. Justo (no tripé)={_rs(mp.get('mult_justo'))} | métodos usados={det.get('n_metodos', 0)} | dispersão={det.get('dispersao', 'N/D')}x | Justo Consolidado={_rs(r.get('pt_justo_consolidado'))} | MS bruta={_f(det.get('ms_bruta'), 1, '%')} (MS exibida={_f(r.get('avg_ms'), 1, '%')})",
             f"- Faixa de preço ({dfp['regra_sp_lbl']}): Desconto={dfp['z_desc']} | Neutra={dfp['z_neutro']} | Sobrepreço={dfp['z_sobre']} | {re.sub(r'[*]+', '', dfp['veredito_px'])}{' (condicionado à estabilização técnica/resolução de alertas)' if str(r.get('veredito') or '').startswith(('🟠', '🔴')) and 'Oportunidade' in dfp['veredito_px'] else ''}",

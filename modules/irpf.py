@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 import io
 import re
 from typing import Any
@@ -12,6 +12,12 @@ from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 import pandas as pd
 
 from modules.carteira import _calc_ir_cripto_gcap, _eh_renda_fixa, _qtd_ate
+
+_TABELA_IOF_RF = (
+    100, 96, 93, 90, 86, 83, 80, 76, 73, 70,
+    66, 63, 60, 56, 53, 50, 46, 43, 40, 36,
+    33, 30, 26, 23, 20, 16, 13, 10, 6, 3,
+)
 
 
 def _fmt_brl(v: float | None) -> str:
@@ -161,6 +167,240 @@ def _lotes_rf_ativos_em(lancs_rf: list[dict], dt_lim: pd.Timestamp) -> list[dict
     return [a for a in ativos if a["valor"] > 0.01]
 
 
+def _dias_uteis_aprox_irpf(dt_a: pd.Timestamp, dt_b: pd.Timestamp, serie_cdi: pd.Series | None = None) -> int:
+    if dt_b <= dt_a:
+        return 0
+    if serie_cdi is not None and not serie_cdi.empty:
+        dt_max = serie_cdi.index.max().normalize()
+        sub = serie_cdi[(serie_cdi.index >= dt_a) & (serie_cdi.index < dt_b)]
+        du_hist = int(len(sub))
+        if dt_b <= dt_max + timedelta(days=1):
+            return du_hist
+        ini_ext = max(dt_a, dt_max + timedelta(days=1))
+        du_ext = int(len(pd.bdate_range(ini_ext, dt_b - timedelta(days=1)))) if ini_ext < dt_b else 0
+        return du_hist + du_ext
+    return int(len(pd.bdate_range(dt_a, dt_b - timedelta(days=1))))
+
+
+def _fator_curva_rf_irpf(
+    idx_code: str,
+    taxa: float,
+    dt_a: pd.Timestamp,
+    dt_b: pd.Timestamp,
+    serie_cdi: pd.Series | None,
+    cdi_aa: float | None,
+    serie_ipca: pd.Series | None = None,
+) -> float:
+    if dt_b <= dt_a:
+        return 1.0
+    idx_up = str(idx_code or "CDI").strip()
+    if idx_up == "CDI":
+        pct_cdi = max(0.0, float(taxa)) / 100.0
+        if serie_cdi is not None and not serie_cdi.empty:
+            sub = serie_cdi[(serie_cdi.index >= dt_a) & (serie_cdi.index < dt_b)]
+            if not sub.empty:
+                fator = float((1.0 + (sub / 100.0) * pct_cdi).prod())
+                dt_max_cdi = serie_cdi.index.max().normalize()
+                if cdi_aa and cdi_aa > 0 and dt_b > dt_max_cdi and (dt_b - dt_max_cdi).days > 5:
+                    du_rest = _dias_uteis_aprox_irpf(dt_max_cdi + timedelta(days=1), dt_b, None)
+                    if du_rest > 0:
+                        fator *= (1.0 + (cdi_aa / 100.0) * pct_cdi) ** (du_rest / 252.0)
+                return fator
+        if cdi_aa and cdi_aa > 0:
+            du = _dias_uteis_aprox_irpf(dt_a, dt_b, None)
+            return (1.0 + (cdi_aa / 100.0) * pct_cdi) ** (du / 252.0)
+        return 1.0
+    if idx_up == "CDI+":
+        spread_aa = max(0.0, float(taxa)) / 100.0
+        fator_dia_sp = (1.0 + spread_aa) ** (1.0 / 252.0)
+        if serie_cdi is not None and not serie_cdi.empty:
+            sub = serie_cdi[(serie_cdi.index >= dt_a) & (serie_cdi.index < dt_b)]
+            if not sub.empty:
+                fator = float(((1.0 + (sub / 100.0)) * fator_dia_sp).prod())
+                dt_max_cdi = serie_cdi.index.max().normalize()
+                if cdi_aa and cdi_aa > 0 and dt_b > dt_max_cdi and (dt_b - dt_max_cdi).days > 5:
+                    du_rest = _dias_uteis_aprox_irpf(dt_max_cdi + timedelta(days=1), dt_b, None)
+                    if du_rest > 0:
+                        fator *= ((1.0 + cdi_aa / 100.0) * (1.0 + spread_aa)) ** (du_rest / 252.0)
+                return fator
+        if cdi_aa and cdi_aa > 0:
+            du = _dias_uteis_aprox_irpf(dt_a, dt_b, None)
+            return ((1.0 + cdi_aa / 100.0) * (1.0 + spread_aa)) ** (du / 252.0)
+        return 1.0
+    if idx_up == "Prefixado":
+        du = _dias_uteis_aprox_irpf(dt_a, dt_b, serie_cdi)
+        return (1.0 + max(0.0, float(taxa)) / 100.0) ** (du / 252.0)
+    if idx_up == "IPCA+":
+        du = _dias_uteis_aprox_irpf(dt_a, dt_b, serie_cdi)
+        fator_juros = (1.0 + max(0.0, float(taxa)) / 100.0) ** (du / 252.0)
+        fator_ipca = 1.0
+        if serie_ipca is not None and not serie_ipca.empty:
+            ini_jan = pd.Timestamp(year=dt_a.year, month=dt_a.month, day=1)
+            sub_ipca = serie_ipca[(serie_ipca.index >= ini_jan) & (serie_ipca.index <= dt_b)]
+            for dt_m, val_m in sub_ipca.items():
+                ini_m = pd.Timestamp(year=dt_m.year, month=dt_m.month, day=1)
+                fim_m = ini_m + pd.offsets.MonthEnd(1) + pd.Timedelta(days=1)
+                ov_ini = max(dt_a, ini_m)
+                ov_fim = min(dt_b, fim_m)
+                if ov_fim > ov_ini:
+                    dias_tot_m = max(1, int((fim_m - ini_m).days))
+                    dias_ov = int((ov_fim - ov_ini).days)
+                    fator_ipca *= (1.0 + (float(val_m) / 100.0)) ** (dias_ov / dias_tot_m)
+        return fator_ipca * fator_juros
+    return 1.0
+
+
+def _apurar_resgates_rf_ano(
+    lancs_rf: list[dict],
+    ano_base: int,
+    serie_cdi: pd.Series | None = None,
+    cdi_aa: float | None = None,
+    serie_ipca: pd.Series | None = None,
+) -> tuple[list[dict], list[dict]]:
+    """Apura rendimentos de resgates/vendas de Renda Fixa no ano-base (Cód. 06 trib. / Cód. 12 isento)."""
+    itens = sorted(
+        (l for l in lancs_rf if not pd.isna(pd.to_datetime(l.get("data"), errors="coerce"))),
+        key=lambda x: (str(x.get("data") or "")[:10], 0 if str(x.get("tipo") or "C").upper() == "C" else 1),
+    )
+    if not any(str(l.get("tipo") or "C").upper() != "C" for l in itens):
+        return [], []
+
+    s_cdi_n = None
+    if serie_cdi is not None and not serie_cdi.empty:
+        s_cdi_n = serie_cdi.copy()
+        s_cdi_n.index = pd.to_datetime(s_cdi_n.index).normalize()
+    s_ipca_n = None
+    if serie_ipca is not None and not serie_ipca.empty:
+        s_ipca_n = serie_ipca.copy()
+        s_ipca_n.index = pd.to_datetime(s_ipca_n.index).normalize()
+
+    lotes_por_tk: dict[str, list[dict]] = {}
+    lotes_por_pid: dict[str, list[dict]] = {}
+    agrupado: dict[tuple[str, str, bool], dict[str, Any]] = {}
+
+    def _acumular(lt: dict, principal: float, dt_resgate: pd.Timestamp, l_venda: dict):
+        if principal <= 0.0 or dt_resgate.year != ano_base:
+            return
+        eh_isento = bool(lt.get("isento_ir", False)) or _grupo_codigo_rf(lt["tipo_ativo"], lt["ticker"])[3]
+        rend_b_exp = float(l_venda.get("rendimento_bruto") or 0.0)
+        rend_l_exp = float(l_venda.get("rendimento_liquido") or 0.0)
+        ir_exp = float(l_venda.get("irrf") or 0.0)
+        if rend_b_exp > 0.0 or rend_l_exp > 0.0:
+            gb = rend_b_exp if rend_b_exp > 0.0 else (rend_l_exp + ir_exp)
+            imp = ir_exp if ir_exp > 0.0 else max(0.0, gb - rend_l_exp) if rend_l_exp > 0.0 else 0.0
+            rl = max(0.0, gb - imp) if not eh_isento else gb
+        else:
+            dt_ini = lt["data"].normalize()
+            dias = int((dt_resgate - dt_ini).days)
+            if dias <= 0:
+                return
+            fator = _fator_curva_rf_irpf(lt["indexador"], lt["taxa"], dt_ini, dt_resgate, s_cdi_n, cdi_aa, s_ipca_n)
+            gb = max(0.0, principal * (fator - 1.0))
+            if gb <= 0.005:
+                return
+            if eh_isento:
+                imp = 0.0
+                rl = gb
+            else:
+                aliq_iof = float(_TABELA_IOF_RF[dias]) if 0 <= dias < 30 else 0.0
+                iof_v = gb * (aliq_iof / 100.0)
+                base_ir = max(0.0, gb - iof_v)
+                aliq_ir = 0.225 if dias <= 180 else (0.20 if dias <= 360 else (0.175 if dias <= 720 else 0.15))
+                ir_v = base_ir * aliq_ir
+                imp = iof_v + ir_v
+                rl = max(0.0, gb - imp)
+
+        inst = str(l_venda.get("instituicao") or lt.get("instituicao") or "").strip() or "Conferir no informe do banco/corretora"
+        tk = str(lt["ticker"]).strip()
+        ch = (tk.upper(), inst.upper(), eh_isento)
+        if ch not in agrupado:
+            agrupado[ch] = {
+                "ticker": tk,
+                "instituicao": inst,
+                "eh_isento": eh_isento,
+                "bruto": 0.0,
+                "imposto": 0.0,
+                "liquido": 0.0,
+            }
+        agrupado[ch]["bruto"] += gb
+        agrupado[ch]["imposto"] += imp
+        agrupado[ch]["liquido"] += rl
+
+    for l in itens:
+        dt_l = pd.to_datetime(l.get("data")).normalize()
+        tk = str(l.get("ticker") or "CDB").strip()
+        tk_up = tk.upper()
+        pid = str(l.get("pluggy_inv_id") or "").strip()
+        val_op = max(0.0, float(l.get("qtd") or 0.0) * float(l.get("preco") or 0.0))
+        if val_op <= 0.0:
+            continue
+        if str(l.get("tipo") or "C").upper() == "C":
+            tp_at = str(l.get("tipo_ativo") or "Renda Fixa (CDB)")
+            lt_obj = {
+                "ticker": tk,
+                "tipo_ativo": tp_at,
+                "instituicao": str(l.get("instituicao") or "").strip(),
+                "indexador": str(l.get("indexador") or "CDI").strip(),
+                "taxa": float(l.get("taxa") if l.get("taxa") is not None else 100.0),
+                "isento_ir": bool(l.get("isento_ir", _grupo_codigo_rf(tp_at, tk)[3])),
+                "data": dt_l,
+                "valor": val_op + max(0.0, float(l.get("custos") or 0.0)),
+            }
+            lotes_por_tk.setdefault(tk_up, []).append(lt_obj)
+            if pid:
+                lotes_por_pid.setdefault(pid, []).append(lt_obj)
+        else:
+            rest = val_op
+            if pid and pid in lotes_por_pid:
+                for lt in lotes_por_pid[pid]:
+                    if rest <= 1e-6:
+                        break
+                    if lt["valor"] <= 0.0:
+                        continue
+                    abat = min(lt["valor"], rest)
+                    _acumular(lt, abat, dt_l, l)
+                    lt["valor"] -= abat
+                    rest -= abat
+            for lt in lotes_por_tk.get(tk_up, []):
+                if rest <= 1e-6:
+                    break
+                if lt["valor"] <= 0.0:
+                    continue
+                abat = min(lt["valor"], rest)
+                _acumular(lt, abat, dt_l, l)
+                lt["valor"] -= abat
+                rest -= abat
+
+    isentos_rf: list[dict] = []
+    exclusiva_rf: list[dict] = []
+    for entry in sorted(agrupado.values(), key=lambda x: (x["instituicao"].upper(), x["ticker"].upper())):
+        if entry["liquido"] <= 0.005:
+            continue
+        if entry["eh_isento"]:
+            isentos_rf.append({
+                "codigo": "12",
+                "tipo": "Rendimentos de LCI/LCA/CRI/CRA (resgate — est.)",
+                "ticker": entry["ticker"],
+                "fonte_pagadora": entry["instituicao"],
+                "cnpj": "Conferir no informe",
+                "valor": round(entry["liquido"], 2),
+                "valor_bruto": round(entry["bruto"], 2),
+                "irrf": 0.0,
+            })
+        else:
+            exclusiva_rf.append({
+                "codigo": "06",
+                "tipo": "Rendimentos de aplicações financeiras (resgate RF — est.)",
+                "ticker": entry["ticker"],
+                "fonte_pagadora": entry["instituicao"],
+                "cnpj": "Conferir no informe",
+                "valor_liquido": round(entry["liquido"], 2),
+                "valor_bruto": round(entry["bruto"], 2),
+                "irrf": round(entry["imposto"], 2),
+            })
+    return isentos_rf, exclusiva_rf
+
+
 def _apurar_operacoes_ano(lancs_rv: list[dict], ano_base: int) -> tuple[list[dict], list[dict], dict[int, float], dict[int, float]]:
     ordenados = sorted(
         (l for l in lancs_rv if not pd.isna(pd.to_datetime(l.get("data"), errors="coerce"))),
@@ -293,6 +533,9 @@ def calcular_relatorio_irpf(
     pagamentos_map: dict[str, list],
     mapa_cnpj: dict[str, str],
     mapa_nomes: dict[str, str],
+    serie_cdi: pd.Series | None = None,
+    cdi_aa: float | None = None,
+    serie_ipca: pd.Series | None = None,
 ) -> dict[str, Any]:
     """Calcula todas as fichas do IRPF para um ano-base a partir dos lançamentos e proventos."""
     dt_ant = pd.Timestamp(year=ano_base - 1, month=12, day=31)
@@ -533,6 +776,12 @@ def calcular_relatorio_irpf(
                 "discriminacao": f"{txt_rec_lbl} creditados mas ainda não pagos em {ano_base} da empresa {nome_emp} (CNPJ: {cnpj_fmt}).",
             })
 
+    isentos_rf, exclusiva_rf = _apurar_resgates_rf_ano(lancs_rf, ano_base, serie_cdi, cdi_aa, serie_ipca)
+    if isentos_rf:
+        isentos.extend(isentos_rf)
+    if exclusiva_rf:
+        exclusiva.extend(exclusiva_rf)
+
     op_comuns, op_fiis, isento_ac_mes, isento_cr_mes = _apurar_operacoes_ano(lancs_rv, ano_base)
     tot_isento_ac = sum(isento_ac_mes.values())
     if tot_isento_ac > 0.005:
@@ -598,7 +847,7 @@ def gerar_texto_irpf_completo(rel: dict[str, Any]) -> str:
         f"- Bens e Direitos em 31/12/{ano}: {_fmt_brl(rel['totais']['bens_fim'])}",
         f"- JCP/Dividendos a Receber (Grupo 99) em 31/12/{ano}: {_fmt_brl(rel['totais'].get('prov_rec_fim', 0.0))}",
         f"- Rendimentos Isentos e Não Tributáveis: {_fmt_brl(rel['totais']['isentos'])}",
-        f"- Rendimentos Sujeitos à Tributação Exclusiva (JCP líq.): {_fmt_brl(rel['totais']['exclusiva'])}",
+        f"- Rendimentos Sujeitos à Tributação Exclusiva (JCP / RF líq.): {_fmt_brl(rel['totais']['exclusiva'])}",
         "",
         "1) BENS E DIREITOS",
         "-" * 72,
@@ -737,7 +986,7 @@ def gerar_excel_irpf_bytes(rel: dict[str, Any]) -> bytes:
             [f"Bens e Direitos em 31/12/{ano}", rel["totais"]["bens_fim"]],
             [f"JCP / Dividendos a Receber (Grupo 99) em 31/12/{ano}", rel["totais"].get("prov_rec_fim", 0.0)],
             ["Rendimentos Isentos e Não Tributáveis", rel["totais"]["isentos"]],
-            ["Tributação Exclusiva (JCP líquido)", rel["totais"]["exclusiva"]],
+            ["Tributação Exclusiva (JCP / RF líquido)", rel["totais"]["exclusiva"]],
             ["IR Estimado — Operações Comuns / Cripto", rel["totais"]["ir_comuns"]],
             ["IR Estimado — Operações em FIIs", rel["totais"]["ir_fiis"]],
         ],

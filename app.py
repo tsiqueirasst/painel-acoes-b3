@@ -1594,7 +1594,7 @@ _NEWS_POS_REGEX = (
     (re.compile(r"\b(?:receita\s+em\s+forte\s+expansao|margem\s+de\s+r\$)"), 1.4),
     (re.compile(r"\b(?:aposta\s+em|ve\s+alta|projeta\s+valorizacao\s+expressiva|dia\s+de\s+estrela|segura\s+ibov\w*\s+no\s+azul)\b"), 1.6),
     (re.compile(r"\b(?:projecao|potencial)\s+de\s+alta\s+de\s+\d+(?:[.,]\d+)?\s*%"), 1.8),
-    (re.compile(r"\b(?:guidance|preve|projeta)\s+.{0,35}\b(?:lucro|crescimento|geracao\s+de\s+caixa)\b"), 1.6),
+    (re.compile(r"\b(?:guidance|preve|projeta)\s+.{0,35}\b(?:lucro|crescimento|geracao\s+de\s+caixa|faturamento|receita|vendas)\b"), 1.6),
     (re.compile(r"\bconclui\s+(?:a\s+)?aquisicao\s+d[aeo]\b"), 1.3),
     (re.compile(r"\b(?:separa|provisiona|reserva)\s+(?:dividendos?|jcp|proventos?)\b"), 1.2),
     (re.compile(r"\b(?:dispara|salta|sobe|avanca)\s+(?:ate\s+)?(?:\d+(?:[.,]\d+)?\s*%|\bcom\s+alivio\b|\bna\s+bolsa\b)"), 1.5),
@@ -1631,6 +1631,8 @@ _NEWS_NEG_REGEX = (
     (re.compile(r"\b(?:risco\s+de\s+diluicao|aumento\s+de\s+capital\s+com\s+desconto)\b"), -2.0),
     (re.compile(r"\b(?:vendas|receitas|margens)\s+(?:esfriam|desaceleram|recuam|pressionam)\b"), -1.6),
     (re.compile(r"\b(?:rebaixa\w*|reduz\w*|corta\w*)\s+.{0,40}\bpara\s+neutr[ao]\b"), -1.8),
+    (re.compile(r"\bmeta\s+(?:\w+\s+){0,2}?improvave(?:l|is)\b"), -1.5),
+    (re.compile(r"\bfecha\s+acordo\s+de\s+r\$\s*[\d.,]+\s*(?:mi|bi|milh\w*|bilh\w*)\s+com\s+(?:minas|o\s+estado|o\s+governo|a\s+uniao)\b"), -0.8),
     (re.compile(r"\b(?:pagara|vai\s+pagar|fecha\w*\s+acordo\s+e\s+pagara)\s+r\$\s*[\d.,]+\s*(?:mi|bi|milh\w*|bilh\w*)\s+(?:ao\s+governo|ao\s+estado|para\s+encerrar|em\s+acordo|de\s+multa)\b"), -1.0),
     (re.compile(r"\b(?:pouco\s+valor|gerar?\s+pouco\s+valor|ponto\s+de\s+atencao|divida\s+exige\s+atencao)\b"), -1.2),
     (re.compile(r"\b(?:cai|recua|tomba|desaba|afunda|despenca|derrete)\s+(?:ate\s+)?(?:[5-9]|[1-9]\d+)(?:[.,]\d+)?\s*%"), -2.2),
@@ -1945,7 +1947,9 @@ def _classificar_sentimento_noticia(
         score *= 0.8
     if tem_interrogacao and not re.search(r"\b(?:alerta|alertas|eleva|corta|rebaixa|hora de vender)\b", t):
         score *= 0.6
-    if re.search(r"\b(?:pode|podem|poderia|poderiam|devera|deverao)\b", t_work):
+    if re.search(r"\b(?:pode|podem|poderia|poderiam|devera|deverao)\b", t_work) and not re.search(
+        r"\b(?:aprova|aprovou|autoriza|autorizou)\b.{0,45}\b(?:pode|podem)\b", t_work
+    ):
         score *= 0.6
     if re.search(r"efeito contabil|nao recorrente|sem efeito caixa|impacto tributario|poluido|ganho extraordinario", t_work):
         score *= 0.5
@@ -10025,11 +10029,18 @@ def gerar_justificativa_detalhada(r: dict, modo: str = "score_geral") -> str:
 
         _fq_lp = float(detalhes.get("fator_queda") or 1.0)
         _fa_lp = float(detalhes.get("fator_alerta") or 1.0)
+        _fc_lp = float(detalhes.get("fator_cobertura") or 1.0)
+        _teto_lp_d = detalhes.get("teto_lp_instavel")
         _lp_br_d = detalhes.get("lp_bruto")
-        if (_fq_lp <= 0.96 or _fa_lp < 0.999) and _lp_br_d is not None:
-            partes.append(
-                f"(Decomposição LP: bruto={fmt_num(float(_lp_br_d), 1)} → pós-fatores ×{fmt_num(_fq_lp * _fa_lp, 2)} = {fmt_num(score_lp, 1)}.)"
-            )
+        if (_fq_lp <= 0.96 or _fa_lp < 0.999 or _teto_lp_d is not None or _fc_lp < 0.99) and _lp_br_d is not None:
+            _parts_dec = [f"bruto={fmt_num(float(_lp_br_d), 1)}"]
+            if _fq_lp * _fa_lp < 0.999:
+                _parts_dec.append(f"×{fmt_num(_fq_lp * _fa_lp, 2)}")
+            if _teto_lp_d is not None:
+                _parts_dec.append(f"teto={fmt_num(float(_teto_lp_d), 1)}")
+            if _fc_lp < 0.99:
+                _parts_dec.append(f"×cob={fmt_num(_fc_lp, 2)}")
+            partes.append(f"(Decomposição LP: {' → '.join(_parts_dec)} = {fmt_num(score_lp, 1)}.)")
 
         texto_fundamentos = " ".join(partes)
         return f"📝 **Diagnóstico Técnico & Fundamentalista:** {texto_fundamentos}\n\n{bloco_news_linhas}"
@@ -10305,8 +10316,12 @@ def gerar_relatorio_auditoria_ia_v2(itens: list[dict], ctx: dict) -> str:
         if len(cots_cmp) >= 2 and ((max(cots_cmp) / min(cots_cmp)) - 1.0) > 0.05:
             out.append(("COT_FONTES", "YF=" + _rs(r.get("cot_yf")) + " / I10=" + _rs(r.get("cotacao_i10")) + " / Fund=" + _rs(r.get("cot_fund"))))
         dyf = r.get("dy_fund")
+        _dpa_yf_an = r.get("dpa_12m_yf")
+        _dy_yf_an = (_num(_dpa_yf_an) / cot * 100.0) if (_ok_n(_dpa_yf_an) and cot > 0.0) else None
         if _ok_n(dyf) and dy > 2.0 and abs(dy - _num(dyf)) / max(dy, 0.01) > 0.40:
             out.append(("DY_FONTES", "DY usado " + _f(dy, 2, "%") + " vs Fundamentus " + _f(dyf, 2, "%")))
+        elif _dy_yf_an is not None and _ok_n(dyf) and abs(_dy_yf_an - _num(dyf)) > 3.0 and abs(_dy_yf_an - _num(dyf)) / max(_dy_yf_an, _num(dyf), 0.01) > 0.50:
+            out.append(("DY_FONTES", "DY Fund " + _f(dyf, 2, "%") + " vs Yahoo " + _f(_dy_yf_an, 2, "%")))
         nq = int(r.get("news_qtd_30d") or 0)
         nt_itens = r.get("noticias_itens") or []
         teve_pontuada = any(abs(_num(nt.get("sentimento_pts"))) >= 0.1 for nt in nt_itens)
@@ -10327,7 +10342,11 @@ def gerar_relatorio_auditoria_ia_v2(itens: list[dict], ctx: dict) -> str:
         if _ok_n(r.get("score_cp")) and abs(_num(r.get("score_lp")) - _num(r.get("score_cp"))) >= 30.0:
             out.append(("GAP_LP_CP>=30", "LP " + _f(r.get("score_lp"), 1) + " vs CP " + _f(r.get("score_cp"), 1)))
         if r.get("split_suspeito"):
-            out.append(("SPLIT_SUSP", "salto/divergência entre fontes (P/L, P/VP e CP suspensos por segurança)"))
+            _cyf_s, _cfd_s = r.get("cot_yf"), r.get("cot_fund")
+            if r.get("evento_serie_nao_ajustada") and _ok_n(_cyf_s) and _ok_n(_cfd_s) and _num(_cfd_s) > 0 and 0.90 <= (_num(_cyf_s) / _num(_cfd_s)) <= 1.10:
+                out.append(("SPLIT_SUSP", "salto >45% na série do Yahoo (CP/IFR/MM suspensos)"))
+            else:
+                out.append(("SPLIT_SUSP", "divergência de cotação entre fontes (P/L, P/VP e CP suspensos)"))
         if r.get("_rankeado") and r.get("fonte_yf") != "completo":
             out.append(("SEM_YAHOO_COMPLETO", "ranqueado sem dados Yahoo completos"))
         if not r.get("setor_oficial"):
@@ -10458,8 +10477,10 @@ def gerar_relatorio_auditoria_ia_v2(itens: list[dict], ctx: dict) -> str:
         v_lbl = " ".join(str(r.get("veredito", "")).split()[:2]) or "N/D"
         ver_scores.setdefault(v_lbl, []).append(_num(r.get("score_geral")))
         tr_lbl = (r.get("detalhes_score") or {}).get("trilha") or r.get("trilha") or "N/D"
-        ts = trilha_stats.setdefault(tr_lbl, {"lp": [], "g": [], "cp": [], "top15": 0, "exc_bom": 0, "crit": 0})
+        ts = trilha_stats.setdefault(tr_lbl, {"lp": [], "lp_saud": [], "g": [], "cp": [], "top15": 0, "exc_bom": 0, "crit": 0})
         ts["lp"].append(_num(r.get("score_lp")))
+        if not r.get("eh_value_trap"):
+            ts["lp_saud"].append(_num(r.get("score_lp")))
         ts["g"].append(_num(r.get("score_geral")))
         ts["cp"].append(_num(r.get("score_cp")))
         if r["ticker"] in top15_set:
@@ -10507,9 +10528,11 @@ def gerar_relatorio_auditoria_ia_v2(itens: list[dict], ctx: dict) -> str:
         nt_t = len(ts["lp"])
         lp_s = sorted(ts["lp"])
         g_s = sorted(ts["g"])
+        _lp_sd_t = ts["lp_saud"]
+        _txt_saud = f"/saud={fmt_num(sum(_lp_sd_t) / len(_lp_sd_t), 1)}" if _lp_sd_t else ""
         trilhas_resumo.append(
             f"{k_t}: n={nt_t}, Top15={ts['top15']}, Exc/Bom={ts['exc_bom']}, Crít={ts['crit']}, "
-            f"LP(méd={fmt_num(sum(lp_s) / nt_t, 1)}/med={fmt_num(_quantil(lp_s, 0.5), 1)}), "
+            f"LP(méd={fmt_num(sum(lp_s) / nt_t, 1)}/med={fmt_num(_quantil(lp_s, 0.5), 1)}{_txt_saud}), "
             f"Geral(méd={fmt_num(sum(g_s) / nt_t, 1)}/med={fmt_num(_quantil(g_s, 0.5), 1)}), "
             f"CP(méd={fmt_num(sum(ts['cp']) / nt_t, 1)})"
         )

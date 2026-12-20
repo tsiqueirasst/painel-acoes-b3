@@ -143,6 +143,9 @@ from modules.data_fetcher import (
     _CACHE_MISS,
     _CACHE_YF,
     _CACHE_YF_LEVE,
+    obter_cotacoes_gs_cache,
+    invalidar_cache_google_sheets,
+    status_fontes_cotacoes,
     _CACHE_I10,
     _CACHE_NEWS,
     _CACHE_GF,
@@ -11169,10 +11172,22 @@ def render_grafico_e_tabela_ativo(
                             )
                             y_all_vals.extend(list(fator_ac.values))
                 cores_cmp = ["#a78bfa", "#38bdf8", "#f472b6", "#fb923c"]
-                for idx_c, tk_c in enumerate(comp_tks[:4]):
-                    s_cmp = buscar_serie_investidor10_chart(tk_c, periodo, ajustada) if (not usar_custom_range) else pd.Series(dtype=float)
+                _cmp_alvo_rx = tuple(comp_tks[:4])
+                _cmp_gf_falt_rx = tuple(t_c for t_c in _cmp_alvo_rx if _CACHE_GF.get(t_c) is _CACHE_MISS)
+                if _cmp_gf_falt_rx:
+                    buscar_google_finance_lote(_cmp_gf_falt_rx)
+                for idx_c, tk_c in enumerate(_cmp_alvo_rx):
+                    _d_gf_c = _CACHE_GF.get(tk_c)
+                    _d_gf_c = _d_gf_c if (_d_gf_c is not _CACHE_MISS and isinstance(_d_gf_c, dict)) else {}
+                    _cot_cmp_l = (
+                        _d_gf_c.get("cotacao_gs")
+                        or (_d_gf_c.get("cotacao_gf") if not _d_gf_c.get("_gf_stale") else None)
+                        or _d_gf_c.get("cotacao_tv")
+                        or _d_gf_c.get("cotacao_gf")
+                    )
+                    s_cmp = buscar_serie_investidor10_chart(tk_c, periodo, ajustada, cot_live=_cot_cmp_l) if (not usar_custom_range) else pd.Series(dtype=float)
                     if s_cmp.empty:
-                        s_cmp = buscar_historico_preco(tk_c, periodo if not usar_custom_range else "15 A", ajustada)
+                        s_cmp = buscar_historico_preco(tk_c, periodo if not usar_custom_range else "15 A", ajustada, cot_live=_cot_cmp_l)
                         if usar_custom_range and not s_cmp.empty:
                             s_cmp = s_cmp[(s_cmp.index.date >= dt_custom_ini) & (s_cmp.index.date <= dt_custom_fim)]
                     if not s_cmp.empty and float(s_cmp.iloc[0]) > 0:
@@ -19782,6 +19797,7 @@ with st.sidebar:
         else:
             for c_mem in (_CACHE_YF, _CACHE_YF_LEVE, _CACHE_I10, _CACHE_GF, _CACHE_FUND_DET, _CACHE_OHLCV, _CACHE_I10_CHART, _CACHE_DIVS_AT, _CACHE_DIVS_CART, _CACHE_SELIC):
                 c_mem.clear()
+        invalidar_cache_google_sheets()
         if st.session_state.get("_cob_setor_baixa"):
             _ESTADO["setores"]["proxima_tentativa"] = 0.0
         st.session_state["rankear_tickers"] = set()
@@ -19802,6 +19818,23 @@ with st.sidebar:
             st.session_state[_k_rst] = False
         gc.collect()
         st.rerun()
+
+    _st_fc = status_fontes_cotacoes()
+    if _st_fc.get("gs_configurado"):
+        if _st_fc.get("gs_ok"):
+            _age_gs = max(0, int(time.time() - float(_st_fc.get("gs_ts") or time.time())))
+            _lbl_fc = f"🟢 Sheets: {_st_fc['gs_qtd']} ativos (há {_age_gs}s)"
+            _tip_fc = "Cotações lidas da sua planilha Google Sheets (=GOOGLEFINANCE), com fallback automático em TradingView/Yahoo."
+        else:
+            _lbl_fc = "🟡 Sheets offline · usando TradingView"
+            _tip_fc = f"Falha temporária ao ler o CSV da planilha ({_st_fc.get('gs_erro') or 'erro'}). Usando fallback automático."
+    else:
+        _lbl_fc = "🟢 Cotações: TradingView / Google Finance"
+        _tip_fc = "Dica: configure GOOGLE_SHEETS_COTACOES_URL nos Secrets para usar sua planilha Google Sheets como fonte #1."
+    st.markdown(
+        f"<div title='{html.escape(_tip_fc, quote=True)}' style='font-size:11px; opacity:0.75; text-align:center; margin:4px 0 6px 0;'>{html.escape(_lbl_fc)}</div>",
+        unsafe_allow_html=True,
+    )
 
     slot_copiar_ia = st.empty()
 
@@ -20066,6 +20099,20 @@ _tks_gf_prio = list(dict.fromkeys(
 _falt_gf_prio = tuple(t for t in _tks_gf_prio if t not in dados_gf)
 if _falt_gf_prio:
     dados_gf.update(buscar_google_finance_lote(_falt_gf_prio))
+
+# Aplica o cache em memória da planilha Google Sheets em 100% dos ativos carregados da Aba 1 (custo ~0ms)
+_gs_all_t1 = obter_cotacoes_gs_cache()
+if _gs_all_t1:
+    _eh_fds_t1 = datetime.now(BRT).weekday() >= 5
+    for _t_gs_a in tks_cache_ler:
+        if _t_gs_a in dados_gf:
+            continue
+        _d_gs_a = _gs_all_t1.get(str(_t_gs_a).strip().upper().replace(".SA", ""))
+        if _d_gs_a and _d_gs_a.get("cotacao_gs"):
+            if _eh_fds_t1 and _d_gs_a.get("var_dia_gs") is not None and abs(float(_d_gs_a["var_dia_gs"])) < 1e-9:
+                dados_gf[_t_gs_a] = {**_d_gs_a, "var_dia_gs": None}
+            else:
+                dados_gf[_t_gs_a] = _d_gs_a
 
 if _tks_i10_prio:
     _refrescar_cotacoes_cache_lote(tuple(_tks_i10_prio), dados_yf, dados_i10, ttl_fresh=None, dados_gf_d=dados_gf)

@@ -3792,6 +3792,8 @@ def _buscar_serie_investidor10_chart_base(
                 **HEADERS,
                 "Accept": "application/json, text/plain, */*",
                 "Accept-Language": "pt-BR,pt;q=0.9,en-US;q=0.8",
+                "Cache-Control": "no-cache",
+                "Pragma": "no-cache",
                 "Referer": f"https://investidor10.com.br/acoes/{tk_lo_fp}/",
                 "X-Requested-With": "XMLHttpRequest",
             })
@@ -10776,14 +10778,21 @@ def render_grafico_e_tabela_ativo(
                 _CACHE_I10.set(ticker, i10_cache_rx, ttl=None if _tem_ind_rx else TTL_FALHA_YAHOO)
         cot_i10_rx = (i10_cache_rx if i10_cache_rx is not _CACHE_MISS and isinstance(i10_cache_rx, dict) else {}).get("cotacao_i10") or ((base_ativo or {}).get("cotacao_i10"))
         gf_cache_rx = _CACHE_GF.get(ticker)
-        if gf_cache_rx is _CACHE_MISS and not cot_i10_rx:
+        if gf_cache_rx is _CACHE_MISS:
             gf_cache_rx = buscar_google_finance_lote((ticker,)).get(ticker, {})
-        cot_gf_rx = (gf_cache_rx if gf_cache_rx is not _CACHE_MISS and isinstance(gf_cache_rx, dict) else {}).get("cotacao_gf") or ((base_ativo or {}).get("cotacao_gf"))
+        _gf_rx_d = gf_cache_rx if gf_cache_rx is not _CACHE_MISS and isinstance(gf_cache_rx, dict) else {}
+        cot_gf_rx = _gf_rx_d.get("cotacao_gf") or ((base_ativo or {}).get("cotacao_gf"))
+        cot_tv_rx = _gf_rx_d.get("cotacao_tv") or ((base_ativo or {}).get("cotacao_tv"))
+        gf_stale_rx = bool(_gf_rx_d.get("_gf_stale", False))
         cot_base_rx = float(base_ativo.get("cotacao") or 0.0) if base_ativo else None
-        if cot_i10_rx and float(cot_i10_rx) > 0:
-            cot_ref_live = float(cot_i10_rx)
-        elif cot_gf_rx and float(cot_gf_rx) > 0:
+        if cot_gf_rx and not gf_stale_rx and float(cot_gf_rx) > 0:
             cot_ref_live = float(cot_gf_rx)
+        elif cot_tv_rx and float(cot_tv_rx) > 0:
+            cot_ref_live = float(cot_tv_rx)
+        elif cot_base_rx and float(cot_base_rx) > 0:
+            cot_ref_live = float(cot_base_rx)
+        elif cot_i10_rx and float(cot_i10_rx) > 0:
+            cot_ref_live = float(cot_i10_rx)
         else:
             cot_ref_live = cot_base_rx
         chart_box = st.container(border=True)
@@ -10838,18 +10847,40 @@ def render_grafico_e_tabela_ativo(
         diag_i10_graf = ""
         ajustada_alt = not ajustada
         if usar_custom_range:
-            with ThreadPoolExecutor(max_workers=2) as ex_gc:
-                f_main = ex_gc.submit(buscar_ohlcv_preco, ticker, "15 A", ajustada, cot_ref_live)
-                f_alt = ex_gc.submit(buscar_ohlcv_preco, ticker, "15 A", ajustada_alt, cot_ref_live)
-                df_ohlcv = f_main.result()
-                df_alt = f_alt.result()
-            if df_ohlcv is not None and not df_ohlcv.empty:
-                df_ohlcv = df_ohlcv[(df_ohlcv.index.date >= dt_custom_ini) & (df_ohlcv.index.date <= dt_custom_fim)]
-            serie = df_ohlcv["Close"].dropna() if (df_ohlcv is not None and not df_ohlcv.empty and "Close" in df_ohlcv.columns) else pd.Series(dtype=float)
+            dias_rng = max(1, (datetime.now(BRT).date() - dt_custom_ini).days)
+            per_i10_rng = (
+                "30 D" if dias_rng <= 28
+                else ("6 M" if dias_rng <= 175 else ("1 A" if dias_rng <= 360 else ("5 A" if dias_rng <= 1810 else ("10 A" if dias_rng <= 3630 else "15 A"))))
+            )
+            serie = pd.Series(dtype=float)
             serie_alt = pd.Series(dtype=float)
-            if df_alt is not None and not df_alt.empty and "Close" in df_alt.columns:
-                df_alt = df_alt[(df_alt.index.date >= dt_custom_ini) & (df_alt.index.date <= dt_custom_fim)]
-                serie_alt = df_alt["Close"].dropna()
+            df_ohlcv = pd.DataFrame()
+            if not eh_candles_req:
+                with ThreadPoolExecutor(max_workers=2) as ex_gc:
+                    f_i10_m = ex_gc.submit(buscar_serie_investidor10_chart_com_info, ticker, per_i10_rng, ajustada)
+                    f_i10_a = ex_gc.submit(buscar_serie_investidor10_chart, ticker, per_i10_rng, ajustada_alt)
+                    s_m_raw, diag_rng = f_i10_m.result()
+                    s_a_raw = f_i10_a.result()
+                if not s_m_raw.empty:
+                    s_m_cut = s_m_raw[(s_m_raw.index.date >= dt_custom_ini) & (s_m_raw.index.date <= dt_custom_fim)]
+                    if len(s_m_cut) >= 2:
+                        serie = s_m_cut
+                        usou_i10_graf = True
+                        diag_i10_graf = diag_rng
+                        if not s_a_raw.empty:
+                            serie_alt = s_a_raw[(s_a_raw.index.date >= dt_custom_ini) & (s_a_raw.index.date <= dt_custom_fim)]
+            if not usou_i10_graf:
+                with ThreadPoolExecutor(max_workers=2) as ex_gc:
+                    f_main = ex_gc.submit(buscar_ohlcv_preco, ticker, "15 A", ajustada, cot_ref_live)
+                    f_alt = ex_gc.submit(buscar_ohlcv_preco, ticker, "15 A", ajustada_alt, cot_ref_live)
+                    df_ohlcv = f_main.result()
+                    df_alt = f_alt.result()
+                if df_ohlcv is not None and not df_ohlcv.empty:
+                    df_ohlcv = df_ohlcv[(df_ohlcv.index.date >= dt_custom_ini) & (df_ohlcv.index.date <= dt_custom_fim)]
+                serie = df_ohlcv["Close"].dropna() if (df_ohlcv is not None and not df_ohlcv.empty and "Close" in df_ohlcv.columns) else pd.Series(dtype=float)
+                if df_alt is not None and not df_alt.empty and "Close" in df_alt.columns:
+                    df_alt = df_alt[(df_alt.index.date >= dt_custom_ini) & (df_alt.index.date <= dt_custom_fim)]
+                    serie_alt = df_alt["Close"].dropna()
             lbl_per_exib = f"{dt_custom_ini.strftime('%d/%m/%y')}–{dt_custom_fim.strftime('%d/%m/%y')}"
         else:
             lbl_per_exib = periodo
@@ -10927,8 +10958,11 @@ def render_grafico_e_tabela_ativo(
             with chart_box:
                 st.warning(f"Não foi possível carregar o gráfico de {ticker} para o período {lbl_per_exib}.")
         else:
+            # Mantém a série oficial do Investidor10 intacta (inclusive o último ponto exato do gráfico).
+            # Só ajusta o último ponto com cot_ref_live quando a série vier do fallback (Yahoo Finance).
             if (
-                moeda_graf == "Real"
+                (not usou_i10_graf)
+                and moeda_graf == "Real"
                 and not usar_custom_range
                 and cot_ref_live and float(cot_ref_live) > 0.0
                 and abs(float(serie.iloc[-1]) - float(cot_ref_live)) > 0.001
@@ -11106,7 +11140,7 @@ def render_grafico_e_tabela_ativo(
                             y_all_vals.extend(list(fator_ac.values))
                 cores_cmp = ["#a78bfa", "#38bdf8", "#f472b6", "#fb923c"]
                 for idx_c, tk_c in enumerate(comp_tks[:4]):
-                    s_cmp = buscar_serie_investidor10_chart(tk_c, periodo, ajustada) if (not usar_custom_range and periodo != "1 D") else pd.Series(dtype=float)
+                    s_cmp = buscar_serie_investidor10_chart(tk_c, periodo, ajustada) if (not usar_custom_range) else pd.Series(dtype=float)
                     if s_cmp.empty:
                         s_cmp = buscar_historico_preco(tk_c, periodo if not usar_custom_range else "15 A", ajustada)
                         if usar_custom_range and not s_cmp.empty:
@@ -11369,7 +11403,7 @@ def render_grafico_e_tabela_ativo(
                     key=f"{key_prefix}_plot_{ticker}",
                 )
                 fonte_graf_lbl = (
-                    f"🟢 Fonte dos pontos: {diag_i10_graf or 'Investidor10'} · {len(serie)} pts · 1º {serie.index[0].strftime('%d/%m/%y %H:%M')} = {fmt_num(float(serie.iloc[0]))} · base da variação = {fmt_num(p_ref_var)}"
+                    f"🟢 Fonte dos pontos: {diag_i10_graf or 'Investidor10'} · {len(serie)} pts · 1º {serie.index[0].strftime('%d/%m/%y %H:%M')} = {fmt_num(float(serie.iloc[0]))} · últ {serie.index[-1].strftime('%d/%m/%y %H:%M')} = {fmt_num(float(serie.iloc[-1]))} · base da variação = {fmt_num(p_ref_var)}"
                     if usou_i10_graf
                     else (
                         f"🟡 Fonte dos pontos: Yahoo Finance (Investidor10: {diag_i10_graf})"
@@ -26075,14 +26109,13 @@ with tab2:
                         def _fetch_serie_comp(r_item: dict):
                             tk_s = r_item["ticker"]
                             cot_l = r_item.get("cotacao")
-                            s_out = pd.Series(dtype=float)
-                            if per_comp != "1 D":
-                                s_out = buscar_serie_investidor10_chart(tk_s, per_comp, eh_ajust_c, cot_live=cot_l)
+                            s_out = buscar_serie_investidor10_chart(tk_s, per_comp, eh_ajust_c, cot_live=cot_l)
                             if s_out.empty:
                                 s_out = buscar_historico_preco(tk_s, per_comp, eh_ajust_c, cot_live=cot_l)
                             if not s_out.empty:
                                 s_out = s_out.copy()
-                                s_out.index = s_out.index.normalize()
+                                if per_comp not in ("1 D", "7 D"):
+                                    s_out.index = s_out.index.normalize()
                                 s_out = s_out[~s_out.index.duplicated(keep="last")].sort_index()
                             return tk_s, s_out
 
@@ -26104,7 +26137,10 @@ with tab2:
                         eh_sim_px = (met_px_comp == "Simulação R$ 1.000")
                         pref_px = "" if eh_pct_px else "R$ "
                         suf_px = "%" if eh_pct_px else ""
-                        tick_fmt_x_g1 = "%d/%m/%y" if per_comp in ("30 D", "6 M", "YTD", "1 A") else "%m/%Y"
+                        tick_fmt_x_g1 = (
+                            "%H:%M" if per_comp == "1 D"
+                            else ("%d/%m %H:%M" if per_comp == "7 D" else ("%d/%m/%y" if per_comp in ("30 D", "6 M", "YTD", "1 A") else "%m/%Y"))
+                        )
 
                         if not series_px_map:
                             st.warning("Não foi possível carregar o histórico de cotações para os ativos selecionados.")

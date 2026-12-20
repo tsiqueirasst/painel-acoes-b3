@@ -1291,6 +1291,117 @@ def _fetch_google_finance_ativo(ticker: str) -> tuple[str, dict]:
 _GF_BLOCK_LOCK = threading.Lock()
 _GF_BLOCKED_UNTIL = 0.0
 
+_GS_LOCK = threading.Lock()
+_GS_CACHE_MAP: dict[str, dict] = {}
+_GS_CACHE_EXP = 0.0
+_GS_CACHE_URL = ""
+_GS_TTL_OK = 45.0
+_GS_TTL_ERR = 30.0
+
+
+def _obter_url_gs_cotacoes() -> str:
+    url = ""
+    try:
+        url = str(st.secrets.get("GOOGLE_SHEETS_COTACOES_URL", "") or "").strip()
+    except Exception:
+        url = ""
+    if not url:
+        url = str(os.environ.get("GOOGLE_SHEETS_COTACOES_URL", "") or "").strip()
+    return url
+
+
+def _parse_gs_num(val: str) -> float | None:
+    s = str(val or "").strip().replace("\u2212", "-").replace("\u2013", "-")
+    if not s or s.startswith("#") or s.lower() in ("n/a", "nan", "null", "none", "-"):
+        return None
+    s = re.sub(r"[^\d.,-]", "", s)
+    if not s or s in ("-", ".", ","):
+        return None
+    if "," in s and "." in s:
+        if s.rfind(",") > s.rfind("."):
+            s = s.replace(".", "").replace(",", ".")
+        else:
+            s = s.replace(",", "")
+    elif "," in s:
+        s = s.replace(",", ".")
+    try:
+        v = float(s)
+        return v if math.isfinite(v) else None
+    except ValueError:
+        return None
+
+
+def _carregar_google_sheets_cotacoes() -> dict[str, dict]:
+    """Lê cotações oficiais (=GOOGLEFINANCE) da planilha Google Sheets publicada em CSV (1 requisição HTTP em lote)."""
+    global _GS_CACHE_MAP, _GS_CACHE_EXP, _GS_CACHE_URL
+    url = _obter_url_gs_cotacoes()
+    if not url:
+        return {}
+    agora = time.monotonic()
+    with _GS_LOCK:
+        if url == _GS_CACHE_URL and agora < _GS_CACHE_EXP:
+            return _GS_CACHE_MAP
+
+    mapa: dict[str, dict] = {}
+    ttl_prox = _GS_TTL_ERR
+    try:
+        hdrs_gs = {
+            **HEADERS,
+            "Accept": "text/csv,text/plain,*/*",
+            "Cache-Control": "no-cache",
+            "Pragma": "no-cache",
+        }
+        with _get_http_session().get(url, headers=hdrs_gs, timeout=(4, 8)) as resp:
+            if resp.status_code == 200:
+                txt = resp.content.decode("utf-8-sig", errors="replace").strip()
+                if txt and not txt[:20].lower().startswith(("<!doctype", "<html")):
+                    primeira_linha = txt.splitlines()[0] if txt.splitlines() else ""
+                    delim = ";" if (";" in primeira_linha and "," not in primeira_linha) else ","
+                    leitor = list(csv.reader(io.StringIO(txt), delimiter=delim))
+                    if len(leitor) >= 2:
+                        hdr = [_norm_txt(c) for c in leitor[0]]
+                        i_tk = next((i for i, h in enumerate(hdr) if h in ("ticker", "ativo", "codigo", "papel", "symbol")), 0)
+                        i_px = next((i for i, h in enumerate(hdr) if h in ("price", "preco", "cotacao", "atual", "close")), 1)
+                        i_pc = next((i for i, h in enumerate(hdr) if h in ("closeyest", "prev_close", "fechamento anterior", "fech_ant")), 2 if len(hdr) > 2 else -1)
+                        i_ch = next((i for i, h in enumerate(hdr) if h in ("changepct", "var_dia", "variacao", "var", "change")), 3 if len(hdr) > 3 else -1)
+                        ts_now = time.time()
+                        for row in leitor[1:]:
+                            if i_tk >= len(row) or i_px >= len(row):
+                                continue
+                            tk_r = str(row[i_tk] or "").strip().upper().replace(".SA", "")
+                            if not tk_r:
+                                continue
+                            px = _parse_gs_num(row[i_px])
+                            if px is None or px <= 0.0:
+                                continue
+                            pc = _parse_gs_num(row[i_pc]) if (0 <= i_pc < len(row)) else None
+                            if pc is not None and pc <= 0.0:
+                                pc = None
+                            ch = _parse_gs_num(row[i_ch]) if (0 <= i_ch < len(row)) else None
+                            if ch is not None and abs(ch) >= 60.0:
+                                ch = None
+                            mapa[tk_r] = {
+                                "cotacao_gs": float(px),
+                                "prev_close_gs": float(pc) if pc is not None else None,
+                                "var_dia_gs": float(ch) if ch is not None else None,
+                                "_cot_ts": ts_now,
+                                "fonte_cot": "google_sheets",
+                            }
+                        if mapa:
+                            ttl_prox = _GS_TTL_OK
+    except Exception:
+        mapa = {}
+
+    with _GS_LOCK:
+        _GS_CACHE_URL = url
+        if mapa:
+            _GS_CACHE_MAP = mapa
+            _GS_CACHE_EXP = time.monotonic() + ttl_prox
+        else:
+            # Se falhou transitoriamente, mantém mapa anterior válido se houver por curto prazo
+            _GS_CACHE_EXP = time.monotonic() + _GS_TTL_ERR
+        return _GS_CACHE_MAP if _GS_CACHE_MAP else mapa
+
 
 def _gf_market_ts_eh_pre_fechamento(market_ts: float | None) -> bool:
     """Detecta se o timestamp oficial retornado pelo Google Finance ficou congelado antes do fechamento/leilão B3."""
@@ -1400,36 +1511,68 @@ def buscar_google_finance_lote(tickers_tuple: tuple[str, ...]) -> dict[str, dict
     if not faltantes:
         return resultados
 
-    agora = time.time()
-    with _GF_BLOCK_LOCK:
-        gf_em_cooldown = agora < _GF_BLOCKED_UNTIL
-
-    coletados_gf: dict[str, dict] = {}
+    # 1) Fonte #1 ultrarrápida: planilha Google Sheets publicada em CSV (=GOOGLEFINANCE)
+    gs_map = _carregar_google_sheets_cotacoes()
+    eh_fds_brt = datetime.now(BRT).weekday() >= 5
+    coletados_gs: dict[str, dict] = {}
+    faltam_gf: list[str] = []
     precisam_tv: list[str] = []
 
-    if not gf_em_cooldown:
-        with ThreadPoolExecutor(max_workers=min(10, len(faltantes))) as ex:
-            for tk_r, dados_r in ex.map(_fetch_google_finance_ativo, faltantes):
-                if dados_r and dados_r.get("cotacao_gf"):
-                    coletados_gf[tk_r] = dados_r
-                    if _gf_market_ts_eh_pre_fechamento(dados_r.get("_gf_market_ts")):
-                        dados_r["_gf_stale"] = True
-                        if "-" not in tk_r:
-                            precisam_tv.append(tk_r)
-                elif "-" not in tk_r:
-                    precisam_tv.append(tk_r)
-        if len(faltantes) >= 2 and not coletados_gf:
-            with _GF_BLOCK_LOCK:
-                _GF_BLOCKED_UNTIL = time.time() + 180.0
-    else:
-        precisam_tv.extend(tk_r for tk_r in faltantes if "-" not in tk_r)
+    for tk_r in faltantes:
+        tk_k = str(tk_r or "").strip().upper().replace(".SA", "")
+        d_gs = gs_map.get(tk_k)
+        if d_gs and d_gs.get("cotacao_gs"):
+            coletados_gs[tk_r] = dict(d_gs)
+            v_gs = d_gs.get("var_dia_gs")
+            # No fim de semana, GOOGLEFINANCE costuma zerar changepct; busca % oficial de sexta no TradingView
+            if "-" not in tk_r and (v_gs is None or (eh_fds_brt and abs(float(v_gs)) < 1e-9)):
+                precisam_tv.append(tk_r)
+        else:
+            faltam_gf.append(tk_r)
+
+    # 2) Para ativos fora da planilha (ex.: cripto ou ticker novo), usa Google Finance -> TradingView
+    coletados_gf: dict[str, dict] = {}
+    if faltam_gf:
+        agora = time.time()
+        with _GF_BLOCK_LOCK:
+            gf_em_cooldown = agora < _GF_BLOCKED_UNTIL
+
+        if not gf_em_cooldown:
+            with ThreadPoolExecutor(max_workers=min(10, len(faltam_gf))) as ex:
+                for tk_r, dados_r in ex.map(_fetch_google_finance_ativo, faltam_gf):
+                    if dados_r and dados_r.get("cotacao_gf"):
+                        coletados_gf[tk_r] = dados_r
+                        if _gf_market_ts_eh_pre_fechamento(dados_r.get("_gf_market_ts")):
+                            dados_r["_gf_stale"] = True
+                            if "-" not in tk_r:
+                                precisam_tv.append(tk_r)
+                    elif "-" not in tk_r:
+                        precisam_tv.append(tk_r)
+            if len(faltam_gf) >= 2 and not coletados_gf:
+                with _GF_BLOCK_LOCK:
+                    _GF_BLOCKED_UNTIL = time.time() + 180.0
+        else:
+            precisam_tv.extend(tk_r for tk_r in faltam_gf if "-" not in tk_r)
 
     tv_map = _fetch_tradingview_b3_lote(precisam_tv) if precisam_tv else {}
 
     for tk_r in faltantes:
+        d_gs = coletados_gs.get(tk_r) or {}
         d_gf = coletados_gf.get(tk_r) or {}
         d_tv = tv_map.get(tk_r) or {}
-        if d_gf and d_tv:
+        if d_gs:
+            mesclado = {**d_tv, **d_gs}
+            v_gs = d_gs.get("var_dia_gs")
+            v_tv = d_tv.get("var_dia_tv")
+            if (v_gs is None or (eh_fds_brt and abs(float(v_gs)) < 1e-9)) and v_tv is not None and abs(float(v_tv)) > 1e-9:
+                mesclado["var_dia_gs"] = float(v_tv)
+                if d_tv.get("prev_close_tv"):
+                    mesclado["prev_close_gs"] = float(d_tv["prev_close_tv"])
+            mesclado["fonte_cot"] = "google_sheets"
+            mesclado["_cot_ts"] = max(float(d_gs.get("_cot_ts") or 0.0), float(d_tv.get("_cot_ts") or 0.0))
+            _CACHE_GF.set(tk_r, mesclado)
+            resultados[tk_r] = mesclado
+        elif d_gf and d_tv:
             mesclado = {**d_gf, **d_tv, "_cot_ts": max(float(d_gf.get("_cot_ts") or 0.0), float(d_tv.get("_cot_ts") or 0.0))}
             if d_gf.get("_gf_stale"):
                 mesclado["fonte_cot"] = "tradingview"

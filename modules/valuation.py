@@ -170,11 +170,19 @@ def _dados_faixa_preco(r: dict) -> dict:
         k in setor_norm_fp for k in ("banco", "intermediarios financeiros", "seguro", "previdencia")
     )
     eh_ciclica_fp = bool(r.get("eh_ciclica", False))
-    regra_sp_lbl = (
-        "Preço Justo Consolidado: teto 75% / sobrepreço 105% (cíclica)"
-        if eh_ciclica_fp
-        else "Preço Justo Consolidado: teto 85% / sobrepreço 115%"
-    )
+    pj_ref_fp = r.get("pt_justo_consolidado")
+    pj_f_fp = float(pj_ref_fp) if (pj_ref_fp and float(pj_ref_fp) > 0.0) else None
+    if teto_f is not None and sobre_f is not None and pj_f_fp is not None:
+        pct_teto_fp = int(round((teto_f / pj_f_fp) * 100.0))
+        pct_sobre_fp = int(round((sobre_f / pj_f_fp) * 100.0))
+        suf_cic_fp = " (cíclica)" if eh_ciclica_fp else ""
+        regra_sp_lbl = f"Preço Justo Consolidado: teto {pct_teto_fp}% / sobrepreço {pct_sobre_fp}%{suf_cic_fp}"
+    else:
+        regra_sp_lbl = (
+            "Preço Justo Consolidado: teto 80% / sobrepreço 110% (cíclica)"
+            if eh_ciclica_fp
+            else "Preço Justo Consolidado: teto 85% / sobrepreço 115%"
+        )
 
     return {
         "tem_dados": (teto_f is not None or sobre_f is not None),

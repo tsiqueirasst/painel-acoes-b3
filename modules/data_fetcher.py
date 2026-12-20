@@ -1293,11 +1293,23 @@ _GF_BLOCKED_UNTIL = 0.0
 
 _GS_LOCK = threading.Lock()
 _GS_CACHE_MAP: dict[str, dict] = {}
+_GS_TICKERS_PLANILHA: set[str] = set()
 _GS_CACHE_EXP = 0.0
 _GS_CACHE_URL = ""
 _GS_META: dict = {"configurado": False, "ok": False, "qtd": 0, "ts": 0.0, "erro": ""}
 _GS_TTL_OK = 45.0
 _GS_TTL_ERR = 30.0
+
+_GS_SYNC_LOCK = threading.Lock()
+_GS_PENDENTES_SYNC: set[str] = set()
+_GS_ENVIADOS_SYNC: dict[str, float] = {}
+_GS_SYNC_WORKER_ATIVO = False
+_GS_SYNC_ULTIMO_ENVIO = 0.0
+_GS_SYNC_COOLDOWN_S = 15.0
+_GS_RETRY_TICKER_S = 6 * 3600.0
+_RE_TK_GS_VALIDO = re.compile(
+    r"^(?:[A-Z]{4}(?:3|4|5|6|11|12|13|31|32|33|34|35|39)|[A-Z0-9]{2,10}-BRL|IBOV)$"
+)
 
 
 def _obter_url_gs_cotacoes() -> str:
@@ -1309,6 +1321,110 @@ def _obter_url_gs_cotacoes() -> str:
     if not url:
         url = str(os.environ.get("GOOGLE_SHEETS_COTACOES_URL", "") or "").strip()
     return url
+
+
+def _obter_webhook_gs_cotacoes() -> tuple[str, str]:
+    url = ""
+    token = ""
+    try:
+        url = str(st.secrets.get("GOOGLE_SHEETS_WEBHOOK_URL", "") or "").strip()
+        token = str(st.secrets.get("GOOGLE_SHEETS_WEBHOOK_TOKEN", "") or "").strip()
+    except Exception:
+        pass
+    if not url:
+        url = str(os.environ.get("GOOGLE_SHEETS_WEBHOOK_URL", "") or "").strip()
+    if not token:
+        token = str(os.environ.get("GOOGLE_SHEETS_WEBHOOK_TOKEN", "") or "").strip()
+    return url, token
+
+
+def _worker_enviar_novos_gs() -> None:
+    global _GS_SYNC_WORKER_ATIVO, _GS_SYNC_ULTIMO_ENVIO
+    try:
+        while True:
+            time.sleep(4.0)
+            url, token = _obter_webhook_gs_cotacoes()
+            if not url:
+                with _GS_SYNC_LOCK:
+                    _GS_PENDENTES_SYNC.clear()
+                return
+            with _GS_SYNC_LOCK:
+                if not _GS_PENDENTES_SYNC:
+                    return
+                espera = _GS_SYNC_COOLDOWN_S - (time.monotonic() - _GS_SYNC_ULTIMO_ENVIO)
+            if espera > 0:
+                time.sleep(espera)
+            with _GS_SYNC_LOCK:
+                if not _GS_PENDENTES_SYNC:
+                    return
+                lote = sorted(_GS_PENDENTES_SYNC)[:100]
+                _GS_PENDENTES_SYNC.difference_update(lote)
+                agora_ts = time.time()
+                for tk in lote:
+                    _GS_ENVIADOS_SYNC[tk] = agora_ts
+                _GS_SYNC_ULTIMO_ENVIO = time.monotonic()
+
+            payload: dict = {"tickers": lote}
+            if token:
+                payload["token"] = token
+            ok_envio = False
+            try:
+                resp = requests.post(
+                    url,
+                    json=payload,
+                    headers={"Content-Type": "application/json", "Accept": "application/json"},
+                    timeout=(5, 25),
+                    allow_redirects=True,
+                )
+                if 200 <= resp.status_code < 300:
+                    ok_envio = True
+                    try:
+                        js = resp.json()
+                        if isinstance(js, dict) and js.get("ok") is False:
+                            ok_envio = False
+                        elif isinstance(js, dict) and int(js.get("adicionados") or 0) > 0:
+                            invalidar_cache_google_sheets()
+                    except ValueError:
+                        pass
+            except Exception:
+                ok_envio = False
+
+            if not ok_envio:
+                # Permite nova tentativa após 5 min em vez de esperar 6h
+                retry_ts = time.time() - _GS_RETRY_TICKER_S + 300.0
+                with _GS_SYNC_LOCK:
+                    for tk in lote:
+                        _GS_ENVIADOS_SYNC[tk] = retry_ts
+    finally:
+        with _GS_SYNC_LOCK:
+            _GS_SYNC_WORKER_ATIVO = False
+
+
+def _enfileirar_novos_tickers_gs(tickers: list[str]) -> None:
+    global _GS_SYNC_WORKER_ATIVO
+    if not tickers:
+        return
+    url, _ = _obter_webhook_gs_cotacoes()
+    if not url:
+        return
+    agora_ts = time.time()
+    iniciar = False
+    with _GS_SYNC_LOCK:
+        for raw in tickers:
+            tk = str(raw or "").strip().upper().replace(".SA", "")
+            if not tk or not _RE_TK_GS_VALIDO.match(tk):
+                continue
+            if tk in _GS_TICKERS_PLANILHA or tk in _GS_PENDENTES_SYNC:
+                continue
+            ult = _GS_ENVIADOS_SYNC.get(tk, 0.0)
+            if (agora_ts - ult) < _GS_RETRY_TICKER_S:
+                continue
+            _GS_PENDENTES_SYNC.add(tk)
+        if _GS_PENDENTES_SYNC and not _GS_SYNC_WORKER_ATIVO:
+            _GS_SYNC_WORKER_ATIVO = True
+            iniciar = True
+    if iniciar:
+        threading.Thread(target=_worker_enviar_novos_gs, daemon=True, name="gs-sync-tickers").start()
 
 
 def _parse_gs_num(val: str) -> float | None:
@@ -1346,6 +1462,7 @@ def _carregar_google_sheets_cotacoes() -> dict[str, dict]:
             return _GS_CACHE_MAP
 
     mapa: dict[str, dict] = {}
+    tickers_csv: set[str] = set()
     ttl_prox = _GS_TTL_ERR
     erro_msg = ""
     try:
@@ -1379,6 +1496,7 @@ def _carregar_google_sheets_cotacoes() -> dict[str, dict]:
                             tk_r = str(row[i_tk] or "").strip().upper().replace(".SA", "")
                             if not tk_r:
                                 continue
+                            tickers_csv.add(tk_r)
                             px = _parse_gs_num(row[i_px])
                             if px is None or px <= 0.0:
                                 continue
@@ -1409,6 +1527,8 @@ def _carregar_google_sheets_cotacoes() -> dict[str, dict]:
         _GS_CACHE_URL = url
         if mapa:
             _GS_CACHE_MAP = mapa
+            _GS_TICKERS_PLANILHA.clear()
+            _GS_TICKERS_PLANILHA.update(tickers_csv)
             _GS_CACHE_EXP = time.monotonic() + ttl_prox
             _GS_META.update({"configurado": True, "ok": True, "qtd": len(mapa), "ts": time.time(), "erro": ""})
         else:
@@ -1688,6 +1808,8 @@ def buscar_google_finance_lote(tickers_tuple: tuple[str, ...]) -> dict[str, dict
     if tv_cripto_map:
         tv_map.update(tv_cripto_map)
 
+    novos_para_gs: list[str] = []
+    gs_ok_agora = bool(gs_map)
     for tk_r in faltantes:
         d_gs = coletados_gs.get(tk_r) or {}
         d_gf = coletados_gf.get(tk_r) or {}
@@ -1710,13 +1832,21 @@ def buscar_google_finance_lote(tickers_tuple: tuple[str, ...]) -> dict[str, dict
                 mesclado["fonte_cot"] = "tradingview"
             _CACHE_GF.set(tk_r, mesclado)
             resultados[tk_r] = mesclado
+            if gs_ok_agora:
+                novos_para_gs.append(tk_r)
         elif d_gf:
             _CACHE_GF.set(tk_r, d_gf)
             resultados[tk_r] = d_gf
+            if gs_ok_agora:
+                novos_para_gs.append(tk_r)
         elif d_tv:
             _CACHE_GF.set(tk_r, d_tv)
             resultados[tk_r] = d_tv
+            if gs_ok_agora:
+                novos_para_gs.append(tk_r)
         else:
             _CACHE_GF.set(tk_r, {}, ttl=TTL_FALHA_GF)
             resultados[tk_r] = {}
+    if novos_para_gs:
+        _enfileirar_novos_tickers_gs(novos_para_gs)
     return resultados

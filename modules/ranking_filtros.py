@@ -782,6 +782,10 @@ def _calc_valuation_e_alertas_lp(d: dict, s: dict, al: dict, pt_bazin: float | N
     elif roe is not None and roe < 4.0:
         graham_no_tripe = None
         motivo_graham_excl = "lucro deprimido (ROE < 4%)"
+    elif s["eh_banco_seg"] and (not eh_fin_asset_light) and graham is not None and vpa is not None and float(vpa) > 0.0 and roe is not None:
+        # Em bancos tradicionais, Graham puro (22,5×LPA×VPA×f) explode acima de 3x P/VP quando ROE > 25%; limita ao teto patrimonial coerente
+        pvp_cap_bco = max(0.65, min(2.10, (float(roe) - 3.0) / 11.0))
+        graham_no_tripe = min(float(graham), float(vpa) * pvp_cap_bco)
     elif eh_real_estate and graham is not None and vpa is not None and float(vpa) > 0.0:
         if not s["eh_properties_shopping"]:
             graham_no_tripe = min(float(graham), max(float(vpa) * 1.45, float(graham) * 0.75))
@@ -1176,7 +1180,7 @@ def _calc_saude_e_trava_lp(s: dict, al: dict, vr: dict, val_r: dict) -> dict:
 
     if eh_banco_seg:
         pts_prov = _concava(float(anos_divs_consec), 6.5, 9.0) if anos_divs_consec > 0 else 0.0
-        cresc_b = cresc_lucro_5a if cresc_lucro_5a is not None else cresc_rec_5a
+        cresc_b = cresc_lucro_5a if cresc_lucro_5a is not None else (min(float(cresc_rec_5a), 25.0) if cresc_rec_5a is not None else None)
         pts_cresc = _concava(max(0.0, cresc_b + 5.0), 16.0, 9.0) if cresc_b is not None else 3.5
         if lpa is None:
             pts_solv = 4.5
@@ -1987,14 +1991,14 @@ def _calc_veredito_e_motivos(
         motivos.append(f"⚠️ Trava Anti-Armadilha (teto LP 30 / Geral 26): {', '.join(armadilha_motivos)}")
     if ms_consolidada is not None:
         if ms_consolidada >= 20:
-            motivos.append(f"forte desconto consolidado ({ms_consolidada:+.1f}%)")
+            motivos.append(f"forte desconto consolidado (+{fmt_num(ms_consolidada, 1)}%)")
         elif ms_consolidada > 0:
-            motivos.append(f"margem de segurança consolidada positiva ({ms_consolidada:+.1f}%)")
+            motivos.append(f"margem de segurança consolidada positiva (+{fmt_num(ms_consolidada, 1)}%)")
         elif pt_justo_consolidado and pt_justo_consolidado > 0 and cot > 0:
             premio_justo_pct = ((cot / float(pt_justo_consolidado)) - 1.0) * 100.0
             motivos.append(f"negociada {fmt_num(premio_justo_pct, 1)}% acima do preço justo consolidado")
         else:
-            motivos.append(f"negociada acima do preço justo consolidado ({ms_consolidada:+.1f}%)")
+            motivos.append(f"negociada acima do preço justo consolidado ({fmt_num(ms_consolidada, 1)}%)")
     if alertas_graves:
         motivos.append(f"⚠️ verificar antes de decidir: {'; '.join(alertas_graves)}")
     if 5.0 < dispersao <= 6.0:
@@ -2034,7 +2038,7 @@ def _calc_veredito_e_motivos(
     if ifr_14 is not None:
         if trava_ifr_mm200:
             motivos.append(f"IFR {fmt_num(ifr_14, 1)} travado (máx {fmt_num(teto_ifr_aplicado, 0)}/25 pts) abaixo da MM200")
-        elif 38.0 <= ifr_14 <= 52.0 and not trava_momento_cp and not trava_tendencia_cp:
+        elif 38.0 <= ifr_14 <= 52.0 and (not cp_indisponivel) and not trava_momento_cp and not trava_tendencia_cp:
             motivos.append(f"IFR em ponto técnico atrativo ({fmt_num(ifr_14, 1)})")
         elif ifr_14 >= 70.0:
             motivos.append(f"IFR sobrecomprado ({fmt_num(ifr_14, 1)})")
@@ -2456,6 +2460,10 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
         if set_ctrl:
             setor_oficial_t = set_ctrl
     _tk4_set = t[:4].upper()
+    if setor_oficial_t and ".." in setor_oficial_t:
+        setor_oficial_t = re.sub(r"\.{2,}", ". ", setor_oficial_t).strip()
+    if _tk4_set == "NATU":
+        setor_oficial_t = "Comércio"
     if (not setor_oficial_t) or (_norm_txt(setor_oficial_t) == "diversos"):
         if _tk4_set in _EDUCACAO_RAIZ:
             setor_oficial_t = "Educação"
@@ -2753,7 +2761,7 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
             pl_fal = max(8.5, min(16.0, 7.5 + 0.14 * min(float(roe or 15.0), 35.0) + 0.22 * max(-5.0, min(15.0, cresc_fal))))
             pt_mult_justo = float(lpa_val) * pl_fal
         elif (not eh_fin_asset_light) and vpa is not None and float(vpa) > 0:
-            pvp_justo_gordon = max(0.40, min(2.00, (float(roe) - 5.0) / 9.0)) if roe is not None else 1.0
+            pvp_justo_gordon = max(0.40, min(2.00, (float(roe) - 5.0) / 10.0)) if roe is not None else 1.0
             pt_mult_justo = float(vpa) * pvp_justo_gordon
     elif eh_holding_pura and vpa is not None and float(vpa) > 0:
         ctrl_a_h = todos_ativos_mapa.get(ctrl_tk_h) or {}

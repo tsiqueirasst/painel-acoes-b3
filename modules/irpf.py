@@ -400,7 +400,7 @@ def calcular_relatorio_irpf(
         classe_tk = _classe_normalizada(str(lancs_tk[0].get("tipo_ativo") or ""), tk)
         cnpj_fmt = _fmt_cnpj(mapa_cnpj.get(tk))
         nome_emp = str(mapa_nomes.get(tk) or tk).strip()
-        div_bruto, jcp_bruto, rend_bruto = 0.0, 0.0, 0.0
+        div_bruto, jcp_bruto, rend_bruto, rend_trib_bruto = 0.0, 0.0, 0.0, 0.0
         div_mes: dict[int, float] = {}
         jcp_rec_ant, jcp_rec_fim = 0.0, 0.0
         div_rec_ant, div_rec_fim = 0.0, 0.0
@@ -423,6 +423,11 @@ def calcular_relatorio_irpf(
                                 jcp_rec_ant += vb_ev * (1.0 - aliq_r)
                             else:
                                 jcp_rec_fim += vb_ev * (1.0 - aliq_r)
+                        elif tp_ev == "rend_trib":
+                            if flag_r == "ant":
+                                div_rec_ant += vb_ev * 0.775
+                            else:
+                                div_rec_fim += vb_ev * 0.775
                         else:
                             if flag_r == "ant":
                                 div_rec_ant += vb_ev
@@ -439,7 +444,9 @@ def calcular_relatorio_irpf(
             vb = float(qtd) * float(valor)
             if tp_ev == "jcp":
                 jcp_bruto += vb
-            elif tp_ev == "rend" or classe_tk == "FIIs":
+            elif tp_ev == "rend_trib":
+                rend_trib_bruto += vb
+            elif classe_tk == "FIIs":
                 rend_bruto += vb
             else:
                 div_bruto += vb
@@ -485,6 +492,18 @@ def calcular_relatorio_irpf(
                 "valor_liquido": round(jcp_bruto - irrf_jcp, 2),
                 "valor_bruto": round(jcp_bruto, 2),
                 "irrf": round(irrf_jcp, 2),
+            })
+        if rend_trib_bruto > 0.005:
+            irrf_rt = round(rend_trib_bruto * 0.225, 2)
+            exclusiva.append({
+                "codigo": "99",
+                "tipo": "Outros (Rendimento Tributado / Atualização)",
+                "ticker": tk,
+                "fonte_pagadora": nome_emp,
+                "cnpj": cnpj_fmt,
+                "valor_liquido": round(rend_trib_bruto - irrf_rt, 2),
+                "valor_bruto": round(rend_trib_bruto, 2),
+                "irrf": irrf_rt,
             })
         if jcp_rec_ant > 0.005 or jcp_rec_fim > 0.005:
             jcp_receber.append({

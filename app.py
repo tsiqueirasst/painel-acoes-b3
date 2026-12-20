@@ -8334,201 +8334,255 @@ def _idx_para_brt_naive(idx) -> pd.DatetimeIndex:
 
 
 def _fetch_google_finance_ibov() -> dict:
-    """Lê cotação e resumo oficiais do Ibovespa diretamente do Google Finance."""
+    """Lê cotação e resumo oficiais do Ibovespa (Google Finance + Google Sheets + TradingView BMFBOVESPA:IBOV)."""
     out: dict = {}
-    soup = None
-    try:
-        url_gf = "https://www.google.com/finance/quote/IBOV:INDEXBVMF?hl=pt"
-        hdrs_gf = {
-            **HEADERS,
-            "Accept-Language": "pt-BR,pt;q=0.9,en-US;q=0.8",
-        }
-        with _get_http_session().get(url_gf, headers=hdrs_gf, timeout=5) as resp:
-            if resp.status_code != 200:
-                return out
-            html_gf = resp.text
-        soup = BeautifulSoup(html_gf, "lxml")
 
-        def _parse_gf_num(s_val: str, min_val: float = 100.0) -> float | None:
-            s_c = (s_val or "").strip().replace("\u2212", "-").replace("\u2013", "-")
-            s_c = re.sub(r"[^\d.,-]", "", s_c)
-            if not s_c or s_c in ("-", ".", ","):
-                return None
-            if "," in s_c and "." in s_c:
-                if s_c.rfind(",") > s_c.rfind("."):
-                    s_c = s_c.replace(".", "").replace(",", ".")
-                else:
-                    s_c = s_c.replace(",", "")
-            elif "," in s_c:
+    def _parse_gf_num(s_val: str, min_val: float = 100.0, locale_en: bool | None = None) -> float | None:
+        s_c = (s_val or "").strip().replace("\u2212", "-").replace("\u2013", "-")
+        s_c = re.sub(r"[^\d.,-]", "", s_c)
+        if not s_c or s_c in ("-", ".", ","):
+            return None
+        if "," in s_c and "." in s_c:
+            if s_c.rfind(",") > s_c.rfind("."):
+                s_c = s_c.replace(".", "").replace(",", ".")
+            else:
+                s_c = s_c.replace(",", "")
+        elif "," in s_c:
+            if locale_en is True and re.fullmatch(r"-?\d{1,3}(?:,\d{3})+", s_c):
+                s_c = s_c.replace(",", "")
+            else:
                 s_c = s_c.replace(",", ".")
-            try:
-                v = float(s_c)
-                return v if abs(v) >= min_val else None
-            except ValueError:
-                return None
+        elif "." in s_c and locale_en is False and re.fullmatch(r"-?\d{1,3}(?:\.\d{3})+", s_c):
+            s_c = s_c.replace(".", "")
+        try:
+            v = float(s_c)
+            return v if abs(v) >= min_val else None
+        except ValueError:
+            return None
 
-        m_af = re.search(
-            r'\["IBOV"\s*,\s*"INDEXBVMF"\].{0,260}?\[(\d{5,7}(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)',
-            html_gf,
-        )
-        if m_af:
-            try:
-                lp_af = float(m_af.group(1))
-                chg_af = float(m_af.group(2))
-                if lp_af > 10000.0 and abs(chg_af) < lp_af * 0.25:
-                    out["last_price"] = lp_af
-                    out["prev_close"] = lp_af - chg_af
-            except (TypeError, ValueError):
-                pass
+    _hdr_en = {
+        **HEADERS,
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9,pt-BR;q=0.8,pt;q=0.7",
+        "Cache-Control": "no-cache",
+        "Pragma": "no-cache",
+        "Upgrade-Insecure-Requests": "1",
+        "Cookie": "CONSENT=YES+cb.20210328-17-p0.en+FX+299; SOCS=CAESHAgBEhJnd3NfMjAyNDA1MTQtMF9SQzIaAmVuIAEaBgiA_LyuBg",
+    }
+    _hdr_pt = {
+        **HEADERS,
+        "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+        "Accept-Language": "pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7",
+        "Cache-Control": "no-cache",
+        "Pragma": "no-cache",
+        "Upgrade-Insecure-Requests": "1",
+        "Cookie": "CONSENT=YES+cb.20210328-17-p0.pt-BR+FX+299; SOCS=CAESHAgBEhJnd3NfMjAyNDA1MTQtMF9SQzIaAmVuIAEaBgiA_LyuBg",
+    }
+    tentativas_ib = (
+        ("https://www.google.com/finance/quote/IBOV:INDEXBVMF?hl=en", _hdr_en, True),
+        ("https://www.google.com/finance/quote/IBOV:INDEXBVMF?gl=BR&hl=pt-BR", _hdr_pt, False),
+    )
 
-        el_px = soup.find(attrs={"data-source": "IBOV", "data-last-price": True}) or soup.find(attrs={"data-last-price": True})
-        if el_px:
-            if "last_price" not in out:
+    for url_gf, hdrs_gf, eh_en in tentativas_ib:
+        soup = None
+        try:
+            with requests.Session() as sess_ib:
+                with sess_ib.get(url_gf, headers=hdrs_gf, timeout=(4, 7)) as resp:
+                    u_r = str(resp.url or "").lower()
+                    if resp.status_code != 200 or "consent.google" in u_r or "/sorry/" in u_r:
+                        continue
+                    html_gf = resp.text or ""
+            low_head = html_gf[:8000].lower()
+            if not html_gf or "before you continue" in low_head or "antes de continuar" in low_head or "unusual traffic" in low_head:
+                continue
+
+            soup = BeautifulSoup(html_gf, "lxml")
+
+            el_px = (
+                soup.find(attrs={"data-source": "IBOV", "data-exchange": "INDEXBVMF", "data-last-price": True})
+                or soup.find(attrs={"data-source": "IBOV", "data-last-price": True})
+                or (soup.select_one("main") or soup).find(attrs={"data-last-price": True})
+            )
+            if el_px:
                 try:
                     lp = float(el_px["data-last-price"])
                     if lp > 10000.0:
                         out["last_price"] = lp
                 except (TypeError, ValueError):
                     pass
-            ts_raw = el_px.get("data-last-normal-market-timestamp") or el_px.get("data-last-timestamp")
-            if ts_raw:
-                try:
-                    dt_u = datetime.fromtimestamp(float(ts_raw), tz=timezone.utc).astimezone(BRT).replace(tzinfo=None)
-                    out["dt_ult"] = dt_u
-                except Exception:
-                    pass
-            pc_attr = el_px.get("data-previous-close")
-            if pc_attr and "prev_close" not in out:
-                try:
-                    pc_v = float(pc_attr)
-                    if pc_v > 10000.0:
-                        out["prev_close"] = pc_v
-                except (TypeError, ValueError):
-                    pass
+                pc_attr = el_px.get("data-previous-close")
+                if pc_attr:
+                    try:
+                        pc_v = float(pc_attr)
+                        if pc_v > 10000.0:
+                            out["prev_close"] = pc_v
+                    except (TypeError, ValueError):
+                        pass
+                ts_raw = el_px.get("data-last-normal-market-timestamp") or el_px.get("data-last-timestamp")
+                if ts_raw and "dt_ult" not in out:
+                    try:
+                        t_f = float(ts_raw)
+                        if t_f > 1e12:
+                            t_f /= 1000.0
+                        if t_f > 1e9:
+                            out["dt_ult"] = datetime.fromtimestamp(t_f, tz=timezone.utc).astimezone(BRT).replace(tzinfo=None)
+                    except Exception:
+                        pass
 
-        el_main_px = soup.select_one("main div.YMlKec.fxKbKc") or soup.select_one("div.YMlKec.fxKbKc")
-        if el_main_px and "last_price" not in out:
-            lp_txt = _parse_gf_num(el_main_px.get_text(" ", strip=True), min_val=10000.0)
-            if lp_txt:
-                out["last_price"] = lp_txt
+            if "last_price" not in out or "prev_close" not in out:
+                m_af = re.search(
+                    r'\["IBOV"\s*,\s*"INDEXBVMF"\].{0,260}?\[(\d{5,7}(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)',
+                    html_gf,
+                )
+                if m_af:
+                    try:
+                        lp_af = float(m_af.group(1))
+                        chg_af = float(m_af.group(2))
+                        if lp_af > 10000.0 and abs(chg_af) < lp_af * 0.25:
+                            out.setdefault("last_price", lp_af)
+                            out.setdefault("prev_close", lp_af - chg_af)
+                    except (TypeError, ValueError):
+                        pass
 
-        if "dt_ult" not in out:
-            el_dt = soup.select_one("div.ygUjEc")
-            if el_dt:
-                m_dt = re.search(r"(\d{1,2})\s+de\s+([a-zç.]+),\s+(\d{1,2}):(\d{2})", el_dt.get_text(" ", strip=True).lower())
-                if m_dt:
-                    meses_inv = {"jan": 1, "fev": 2, "mar": 3, "abr": 4, "mai": 5, "jun": 6, "jul": 7, "ago": 8, "set": 9, "out": 10, "nov": 11, "dez": 12}
-                    m_k = _norm_txt(m_dt.group(2)).strip(".")[:3]
-                    if m_k in meses_inv:
-                        ano_ref = datetime.now(BRT).year
-                        try:
-                            out["dt_ult"] = datetime(ano_ref, meses_inv[m_k], int(m_dt.group(1)), int(m_dt.group(3)), int(m_dt.group(4)))
-                        except ValueError:
-                            pass
+            el_main_px = soup.select_one("main div.YMlKec.fxKbKc") or soup.select_one("div.YMlKec.fxKbKc")
+            if el_main_px and "last_price" not in out:
+                lp_txt = _parse_gf_num(el_main_px.get_text(" ", strip=True), min_val=10000.0, locale_en=eh_en)
+                if lp_txt:
+                    out["last_price"] = lp_txt
 
-        def _aplicar_par_gf(lbl_raw: str, val_raw: str):
-            tn = _norm_txt(lbl_raw)
-            if any(k in tn for k in ("fechamento anterior", "fech. ant", "previous close", "prev close")) and "prev_close" not in out:
-                v = _parse_gf_num(val_raw, min_val=10000.0)
-                if v:
-                    out["prev_close"] = v
-            elif tn in ("abrir", "abertura", "open") and "abertura" not in out:
-                v = _parse_gf_num(val_raw, min_val=10000.0)
-                if v:
-                    out["abertura"] = v
-            elif tn in ("alta", "high") and "alta" not in out:
-                v = _parse_gf_num(val_raw, min_val=10000.0)
-                if v:
-                    out["alta"] = v
-            elif tn in ("baixa", "low") and "baixa" not in out:
-                v = _parse_gf_num(val_raw, min_val=10000.0)
-                if v:
-                    out["baixa"] = v
-            elif ("52" in tn and any(k in tn for k in ("alto", "alt", "high", "max"))) and ("intervalo" not in tn and "range" not in tn) and "alt_52s" not in out:
-                v = _parse_gf_num(val_raw, min_val=10000.0)
-                if v:
-                    out["alt_52s"] = v
-            elif ("52" in tn and any(k in tn for k in ("baixo", "bai", "low", "min"))) and ("intervalo" not in tn and "range" not in tn) and "bai_52s" not in out:
-                v = _parse_gf_num(val_raw, min_val=10000.0)
-                if v:
-                    out["bai_52s"] = v
-            elif any(k in tn for k in ("intervalo do dia", "day range")) and ("baixa" not in out or "alta" not in out):
-                partes = re.split(r"\s*[-–—]\s*", val_raw)
-                if len(partes) == 2:
-                    v_lo, v_hi = _parse_gf_num(partes[0], min_val=10000.0), _parse_gf_num(partes[1], min_val=10000.0)
-                    if v_lo and v_hi:
-                        out.setdefault("baixa", min(v_lo, v_hi))
-                        out.setdefault("alta", max(v_lo, v_hi))
-            elif ("52" in tn or "year range" in tn) and any(k in tn for k in ("intervalo", "range")) and ("bai_52s" not in out or "alt_52s" not in out):
-                partes = re.split(r"\s*[-–—]\s*", val_raw)
-                if len(partes) == 2:
-                    v_lo, v_hi = _parse_gf_num(partes[0], min_val=10000.0), _parse_gf_num(partes[1], min_val=10000.0)
-                    if v_lo and v_hi:
-                        out.setdefault("bai_52s", min(v_lo, v_hi))
-                        out.setdefault("alt_52s", max(v_lo, v_hi))
+            if "dt_ult" not in out:
+                el_dt = soup.select_one("div.ygUjEc")
+                if el_dt:
+                    m_dt = re.search(r"(\d{1,2})\s+de\s+([a-zç.]+),\s+(\d{1,2}):(\d{2})", el_dt.get_text(" ", strip=True).lower())
+                    if m_dt:
+                        meses_inv = {"jan": 1, "fev": 2, "mar": 3, "abr": 4, "mai": 5, "jun": 6, "jul": 7, "ago": 8, "set": 9, "out": 10, "nov": 11, "dez": 12}
+                        m_k = _norm_txt(m_dt.group(2)).strip(".")[:3]
+                        if m_k in meses_inv:
+                            ano_ref = datetime.now(BRT).year
+                            try:
+                                out["dt_ult"] = datetime(ano_ref, meses_inv[m_k], int(m_dt.group(1)), int(m_dt.group(3)), int(m_dt.group(4)))
+                            except ValueError:
+                                pass
 
-        for row_gf in soup.select("div.gyFHrc"):
-            lbl_el = row_gf.select_one("div.mfs7Fc")
-            val_el = row_gf.select_one("div.P6K39c")
-            if lbl_el and val_el:
-                _aplicar_par_gf(lbl_el.get_text(" ", strip=True), val_el.get_text(" ", strip=True))
+            def _aplicar_par_gf(lbl_raw: str, val_raw: str):
+                tn = _norm_txt(lbl_raw)
+                if any(k in tn for k in ("fechamento anterior", "fech. ant", "previous close", "prev close")) and "prev_close" not in out:
+                    v = _parse_gf_num(val_raw, min_val=10000.0, locale_en=eh_en)
+                    if v:
+                        out["prev_close"] = v
+                elif tn in ("abrir", "abertura", "open") and "abertura" not in out:
+                    v = _parse_gf_num(val_raw, min_val=10000.0, locale_en=eh_en)
+                    if v:
+                        out["abertura"] = v
+                elif tn in ("alta", "high") and "alta" not in out:
+                    v = _parse_gf_num(val_raw, min_val=10000.0, locale_en=eh_en)
+                    if v:
+                        out["alta"] = v
+                elif tn in ("baixa", "low") and "baixa" not in out:
+                    v = _parse_gf_num(val_raw, min_val=10000.0, locale_en=eh_en)
+                    if v:
+                        out["baixa"] = v
+                elif ("52" in tn and any(k in tn for k in ("alto", "alt", "high", "max"))) and ("intervalo" not in tn and "range" not in tn) and "alt_52s" not in out:
+                    v = _parse_gf_num(val_raw, min_val=10000.0, locale_en=eh_en)
+                    if v:
+                        out["alt_52s"] = v
+                elif ("52" in tn and any(k in tn for k in ("baixo", "bai", "low", "min"))) and ("intervalo" not in tn and "range" not in tn) and "bai_52s" not in out:
+                    v = _parse_gf_num(val_raw, min_val=10000.0, locale_en=eh_en)
+                    if v:
+                        out["bai_52s"] = v
+                elif any(k in tn for k in ("intervalo do dia", "day range")) and ("baixa" not in out or "alta" not in out):
+                    partes = re.split(r"\s*[-–—]\s*", val_raw)
+                    if len(partes) == 2:
+                        v_lo = _parse_gf_num(partes[0], min_val=10000.0, locale_en=eh_en)
+                        v_hi = _parse_gf_num(partes[1], min_val=10000.0, locale_en=eh_en)
+                        if v_lo and v_hi:
+                            out.setdefault("baixa", min(v_lo, v_hi))
+                            out.setdefault("alta", max(v_lo, v_hi))
+                elif ("52" in tn or "year range" in tn) and any(k in tn for k in ("intervalo", "range")) and ("bai_52s" not in out or "alt_52s" not in out):
+                    partes = re.split(r"\s*[-–—]\s*", val_raw)
+                    if len(partes) == 2:
+                        v_lo = _parse_gf_num(partes[0], min_val=10000.0, locale_en=eh_en)
+                        v_hi = _parse_gf_num(partes[1], min_val=10000.0, locale_en=eh_en)
+                        if v_lo and v_hi:
+                            out.setdefault("bai_52s", min(v_lo, v_hi))
+                            out.setdefault("alt_52s", max(v_lo, v_hi))
 
-        txts = [" ".join(s.split()) for s in soup.stripped_strings]
-        txts = [t for t in txts if t]
-        if "last_price" not in out or "prev_close" not in out:
-            for idx, t in enumerate(txts):
-                if _norm_txt(t) == "ibovespa" and idx + 4 < len(txts):
-                    jan = txts[idx + 1 : idx + 8]
-                    cand_lp = next((_parse_gf_num(x, min_val=50000.0) for x in jan if re.search(r"\d{2,3}\.\d{3},\d{2}", x)), None)
-                    cand_chg = next((_parse_gf_num(x, min_val=0.01) for x in jan if "(" in x and "," in x and "%" not in x), None)
-                    cand_pct = next((_parse_gf_num(x, min_val=0.001) for x in jan if "%" in x), None)
-                    if cand_lp:
-                        out.setdefault("last_price", cand_lp)
-                        if cand_chg is not None and abs(cand_chg) < cand_lp * 0.25:
-                            if cand_pct is not None and cand_pct < 0 and cand_chg > 0:
-                                cand_chg = -cand_chg
-                            out.setdefault("prev_close", cand_lp - cand_chg)
-                        break
+            for row_gf in soup.select("div.gyFHrc"):
+                lbl_el = row_gf.select_one("div.mfs7Fc")
+                val_el = row_gf.select_one("div.P6K39c")
+                if lbl_el and val_el:
+                    _aplicar_par_gf(lbl_el.get_text(" ", strip=True), val_el.get_text(" ", strip=True))
 
-        for idx, t in enumerate(txts):
-            if len(t) > 45 or idx + 1 >= len(txts):
-                continue
-            cand_1 = txts[idx + 1]
-            if re.search(r"[A-Za-zÀ-ÿ]{3,}", cand_1):
-                continue
-            if idx + 3 < len(txts) and txts[idx + 2] in ("-", "–", "—") and re.search(r"\d", cand_1) and re.search(r"\d", txts[idx + 3]):
-                _aplicar_par_gf(t, f"{cand_1} - {txts[idx + 3]}")
-            elif re.search(r"\d", cand_1):
-                _aplicar_par_gf(t, cand_1)
+            if out.get("last_price"):
+                break
+        except Exception:
+            continue
+        finally:
+            if soup is not None:
+                soup.decompose()
 
-        if "last_price" in out and "prev_close" not in out:
-            el_chg_pts = soup.select_one("span.P2Luy.Ez2Ioe") or soup.select_one("span.P2Luy")
-            if el_chg_pts:
-                chg_v = _parse_gf_num(el_chg_pts.get_text(" ", strip=True), min_val=0.01)
-                if chg_v is not None and abs(chg_v) < out["last_price"] * 0.25:
-                    out["prev_close"] = out["last_price"] - chg_v
-            if "prev_close" not in out:
-                el_pct = soup.select_one("[jsname='Fe7oBc']") or soup.select_one("div.JwB6zf")
-                if el_pct:
-                    aria_p = _norm_txt(el_pct.get("aria-label") or "")
-                    pct_v = _parse_gf_num(el_pct.get_text(" ", strip=True), min_val=0.001)
-                    if pct_v is not None:
-                        if any(k in aria_p for k in ("baixa", "queda", "down", "caiu", "menos")):
-                            pct_v = -abs(pct_v)
-                        elif any(k in aria_p for k in ("alta", "subiu", "up", "mais")):
-                            pct_v = abs(pct_v)
-                        if (1.0 + pct_v / 100.0) > 0:
-                            out["prev_close"] = out["last_price"] / (1.0 + pct_v / 100.0)
+    # Complementa com planilha Google Sheets (se IBOV estiver nela)
+    try:
+        gs_ib = obter_cotacoes_gs_cache().get("IBOV")
+        if gs_ib and gs_ib.get("cotacao_gs") and float(gs_ib["cotacao_gs"]) > 10000.0:
+            out.setdefault("last_price", float(gs_ib["cotacao_gs"]))
+            if gs_ib.get("prev_close_gs") and float(gs_ib["prev_close_gs"]) > 10000.0:
+                out.setdefault("prev_close", float(gs_ib["prev_close_gs"]))
     except Exception:
         pass
-    finally:
-        if soup is not None:
-            soup.decompose()
+
+    # Fallback oficial JSON sem bloqueio via TradingView (BMFBOVESPA:IBOV — mantém 2 casas decimais e Fech. ant. exato)
+    if any(k not in out for k in ("last_price", "prev_close", "abertura", "alta", "baixa", "alt_52s", "bai_52s")):
+        try:
+            payload_ib = {
+                "symbols": {"tickers": ["BMFBOVESPA:IBOV"]},
+                "columns": ["close", "change", "change_abs", "open", "high", "low", "price_52_week_high", "price_52_week_low"],
+            }
+            hdrs_tv_ib = {
+                **HEADERS,
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+                "Origin": "https://www.tradingview.com",
+                "Referer": "https://www.tradingview.com/",
+            }
+            with _get_http_session().post(
+                "https://scanner.tradingview.com/brazil/scan",
+                json=payload_ib,
+                headers=hdrs_tv_ib,
+                timeout=(4, 6),
+            ) as r_tv_ib:
+                if r_tv_ib.status_code == 200:
+                    js_ib = r_tv_ib.json()
+                    rows_ib = js_ib.get("data") if isinstance(js_ib, dict) else None
+                    if rows_ib and isinstance(rows_ib[0], dict):
+                        vals_ib = rows_ib[0].get("d") or []
+                        if len(vals_ib) >= 1 and vals_ib[0] and float(vals_ib[0]) > 10000.0:
+                            px_ib = float(vals_ib[0])
+                            out.setdefault("last_price", px_ib)
+                            chg_abs_ib = float(vals_ib[2]) if (len(vals_ib) > 2 and vals_ib[2] is not None) else None
+                            chg_pct_ib = float(vals_ib[1]) if (len(vals_ib) > 1 and vals_ib[1] is not None) else None
+                            if chg_abs_ib is not None and (px_ib - chg_abs_ib) > 10000.0:
+                                out.setdefault("prev_close", px_ib - chg_abs_ib)
+                            elif chg_pct_ib is not None and (1.0 + chg_pct_ib / 100.0) > 0:
+                                out.setdefault("prev_close", px_ib / (1.0 + chg_pct_ib / 100.0))
+                        if len(vals_ib) > 3 and vals_ib[3] and float(vals_ib[3]) > 10000.0:
+                            out.setdefault("abertura", float(vals_ib[3]))
+                        if len(vals_ib) > 4 and vals_ib[4] and float(vals_ib[4]) > 10000.0:
+                            out.setdefault("alta", float(vals_ib[4]))
+                        if len(vals_ib) > 5 and vals_ib[5] and float(vals_ib[5]) > 10000.0:
+                            out.setdefault("baixa", float(vals_ib[5]))
+                        if len(vals_ib) > 6 and vals_ib[6] and float(vals_ib[6]) > 10000.0:
+                            out.setdefault("alt_52s", float(vals_ib[6]))
+                        if len(vals_ib) > 7 and vals_ib[7] and float(vals_ib[7]) > 10000.0:
+                            out.setdefault("bai_52s", float(vals_ib[7]))
+        except Exception:
+            pass
+
     return out
 
 
 @st.cache_data(ttl=120, show_spinner=False, max_entries=10)
-def buscar_dados_ibov_google(periodo: str, _v: int = 4) -> dict:
+def buscar_dados_ibov_google(periodo: str, _v: int = 5) -> dict:
     tk = yf.Ticker("^BVSP")
     gf = _fetch_google_finance_ibov()
     last_price = gf.get("last_price")
@@ -8796,7 +8850,7 @@ def render_widget_ibov_google():
             f"<span style='font-size:24px; font-weight:800; color:#f8fafc; line-height:1.1;'>{fmt_num(p_fim)}</span>"
             "<span style='font-size:11px; opacity:0.70;'>pts</span>"
             f"<span style='padding:2px 9px; border-radius:999px; font-size:11.5px; font-weight:700; "
-            f"background:{pill_bg}; color:{pill_fg}; border:1px solid {pill_bd};'>{seta_txt}{fmt_num(abs(diff_pct) if diff_pct < 0 else diff_pct)}%</span>"
+            f"background:{pill_bg}; color:{pill_fg}; border:1px solid {pill_bd};'>{seta_txt}{fmt_num(abs(diff_pct), 3 if abs(diff_pct) < 0.1 else 2)}%</span>"
             f"<span style='font-size:12px; font-weight:700; color:{pill_fg};'>{sinal_abs}{fmt_num(diff_val)} {lbl_jan}</span>"
             "</div>"
             "</div>"

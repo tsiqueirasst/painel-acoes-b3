@@ -242,13 +242,15 @@ def _escolher_cotacao(
     yf_ts=None,
     tv_p=None,
     gf_stale: bool = False,
+    gs_p=None,
 ) -> tuple[float | None, bool]:
-    """Prioridade de cotação oficial B3 (idêntica a =GOOGLEFINANCE("BVMF:TICKER";"price")):
-    1. Google Finance (BVMF — mesma fonte do Google Sheets, se disponível e não pré-fechamento stale)
-    2. TradingView Scanner (BMFBOVESPA — fechamento/pregão oficial via API JSON em lote)
-    3. Yahoo Finance (v8/finance/chart)
-    4. Fundamentus (fechamento oficial B3)
-    5. Investidor10 (último fallback — pode congelar em preço intraday antigo)
+    """Prioridade de cotação oficial B3:
+    1. Google Sheets CSV (=GOOGLEFINANCE("BVMF:TICKER";"price")) — fonte oficial da sua planilha
+    2. Google Finance (BVMF, se disponível e não pré-fechamento stale)
+    3. TradingView Scanner (BMFBOVESPA — fechamento/pregão oficial via API JSON em lote)
+    4. Yahoo Finance (v8/finance/chart)
+    5. Fundamentus (fechamento oficial B3)
+    6. Investidor10 (último fallback — pode congelar em preço intraday antigo)
     Retorna (cotação, consenso_br_substituiu_yahoo)."""
     def _v(x):
         try:
@@ -257,9 +259,14 @@ def _escolher_cotacao(
         except (TypeError, ValueError):
             return None
 
-    yf_p, i10_p, fund_p, gf_p, tv_p = _v(yf_p), _v(i10_p), _v(fund_p), _v(gf_p), _v(tv_p)
+    yf_p, i10_p, fund_p, gf_p, tv_p, gs_p = _v(yf_p), _v(i10_p), _v(fund_p), _v(gf_p), _v(tv_p), _v(gs_p)
 
-    # 1) Google Finance (BVMF) fresco
+    # 1) Planilha Google Sheets (=GOOGLEFINANCE)
+    if gs_p:
+        consenso_br = bool(yf_p and not (0.85 <= (gs_p / yf_p) <= 1.15))
+        return gs_p, consenso_br
+
+    # 2) Google Finance (BVMF) fresco
     if gf_p and not gf_stale:
         outros = [x for x in (tv_p, yf_p, fund_p) if x]
         if len(outros) >= 2 and all(not (0.65 <= (gf_p / x) <= 1.35) for x in outros):
@@ -270,24 +277,24 @@ def _escolher_cotacao(
         consenso_br = bool(yf_p and not (0.85 <= (gf_p / yf_p) <= 1.15))
         return gf_p, consenso_br
 
-    # 2) TradingView Scanner (BMFBOVESPA oficial)
+    # 3) TradingView Scanner (BMFBOVESPA oficial)
     if tv_p:
         consenso_br = bool(yf_p and not (0.85 <= (tv_p / yf_p) <= 1.15))
         return tv_p, consenso_br
 
-    # 3) Yahoo Finance
+    # 4) Yahoo Finance
     if yf_p:
         return yf_p, False
 
-    # 4) Fundamentus (fechamento oficial B3)
+    # 5) Fundamentus (fechamento oficial B3)
     if fund_p:
         return fund_p, False
 
-    # 5) Se Google Finance existia mas estava marcado pré-fechamento e não houve TV/YF/Fundamentus
+    # 6) Se Google Finance existia mas estava marcado pré-fechamento e não houve TV/YF/Fundamentus
     if gf_p:
         return gf_p, False
 
-    # 6) Investidor10 (último fallback)
+    # 7) Investidor10 (último fallback)
     if i10_p:
         return i10_p, False
 
@@ -2161,6 +2168,7 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
         usar_i10_no_score = True
     i10_info = i10_raw_info if usar_i10_no_score else {}
 
+    _gs_p_raw = gf_info.get("cotacao_gs")
     _gf_p_raw = gf_info.get("cotacao_gf") or yf_info.get("cotacao_gf")
     _tv_p_raw = gf_info.get("cotacao_tv")
     _gf_stale_f = bool(gf_info.get("_gf_stale", False))
@@ -2174,10 +2182,13 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
         yf_ts=yf_info.get("_cot_ts"),
         tv_p=_tv_p_raw,
         gf_stale=_gf_stale_f,
+        gs_p=_gs_p_raw,
     )
     cot = cot or 0.0
     if cot > 0:
-        if _gf_p_raw and not _gf_stale_f and abs(float(_gf_p_raw) - cot) < 1e-6:
+        if _gs_p_raw and abs(float(_gs_p_raw) - cot) < 1e-6:
+            _fonte_cot_lbl = "Google Sheets (=GOOGLEFINANCE)"
+        elif _gf_p_raw and not _gf_stale_f and abs(float(_gf_p_raw) - cot) < 1e-6:
             _fonte_cot_lbl = "Google Finance (BVMF)"
         elif _tv_p_raw and abs(float(_tv_p_raw) - cot) < 1e-6:
             _fonte_cot_lbl = "TradingView (BMFBOVESPA)"
@@ -2839,24 +2850,32 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
         "yield_exigido_bazin": yield_bazin_eff * 100.0,
         "logo_i10": i10_raw_info.get("logo_i10", ""),
         "var_dia_pct": (
-            gf_info.get("var_dia_gf")
-            if (not _gf_stale_f and gf_info.get("var_dia_gf") is not None and gf_info.get("cotacao_gf") and abs(float(gf_info["cotacao_gf"]) - cot) <= 0.02)
+            gf_info.get("var_dia_gs")
+            if (gf_info.get("var_dia_gs") is not None and gf_info.get("cotacao_gs") and abs(float(gf_info["cotacao_gs"]) - cot) <= 0.02)
             else (
-                gf_info.get("var_dia_tv")
-                if (gf_info.get("var_dia_tv") is not None and gf_info.get("cotacao_tv") and abs(float(gf_info["cotacao_tv"]) - cot) <= 0.02)
+                gf_info.get("var_dia_gf")
+                if (not _gf_stale_f and gf_info.get("var_dia_gf") is not None and gf_info.get("cotacao_gf") and abs(float(gf_info["cotacao_gf"]) - cot) <= 0.02)
                 else (
-                    yf_info.get("var_dia_pct")
-                    if (yf_info.get("var_dia_pct") is not None and yf_info.get("cotacao_yf") and abs(float(yf_info["cotacao_yf"]) - cot) <= 0.02)
+                    gf_info.get("var_dia_tv")
+                    if (gf_info.get("var_dia_tv") is not None and gf_info.get("cotacao_tv") and abs(float(gf_info["cotacao_tv"]) - cot) <= 0.02)
                     else (
-                        gf_info.get("var_dia_tv")
-                        if gf_info.get("var_dia_tv") is not None
+                        yf_info.get("var_dia_pct")
+                        if (yf_info.get("var_dia_pct") is not None and yf_info.get("cotacao_yf") and abs(float(yf_info["cotacao_yf"]) - cot) <= 0.02)
                         else (
-                            gf_info.get("var_dia_gf")
-                            if gf_info.get("var_dia_gf") is not None
+                            gf_info.get("var_dia_gs")
+                            if gf_info.get("var_dia_gs") is not None
                             else (
-                                yf_info.get("var_dia_pct")
-                                if yf_info.get("var_dia_pct") is not None
-                                else _var_i10_valida(i10_raw_info.get("var_dia_i10"), yf_info.get("var_dia_pct"))
+                                gf_info.get("var_dia_tv")
+                                if gf_info.get("var_dia_tv") is not None
+                                else (
+                                    gf_info.get("var_dia_gf")
+                                    if gf_info.get("var_dia_gf") is not None
+                                    else (
+                                        yf_info.get("var_dia_pct")
+                                        if yf_info.get("var_dia_pct") is not None
+                                        else _var_i10_valida(i10_raw_info.get("var_dia_i10"), yf_info.get("var_dia_pct"))
+                                    )
+                                )
                             )
                         )
                     )
@@ -2864,6 +2883,7 @@ def montar_item_completo(a: dict, ctx: dict) -> dict:
             )
         ),
         "var_dia_i10": _var_i10_valida(i10_raw_info.get("var_dia_i10"), yf_info.get("var_dia_pct")),
+        "cotacao_gs": gf_info.get("cotacao_gs"),
         "cotacao_i10": i10_raw_info.get("cotacao_i10"),
         "cotacao_gf": gf_info.get("cotacao_gf"),
         "cotacao_tv": gf_info.get("cotacao_tv"),

@@ -991,7 +991,10 @@ def get_secret(key: str, default=None):
 
 
 def gist_configurado() -> bool:
-    return bool(get_secret("GITHUB_TOKEN") and get_secret("GIST_ID"))
+    return bool(
+        str(get_secret("GITHUB_TOKEN") or "").strip()
+        and str(get_secret("GIST_ID") or "").strip()
+    )
 
 
 def sso_configurado() -> bool:
@@ -999,14 +1002,32 @@ def sso_configurado() -> bool:
 
 
 def _gist_headers() -> dict:
+    token = str(get_secret("GITHUB_TOKEN") or "").strip()
     return {
-        "Authorization": f"Bearer {get_secret('GITHUB_TOKEN')}",
+        "Authorization": f"Bearer {token}",
         "Accept": "application/vnd.github+json",
     }
 
 
+def _descrever_erro_gist(exc: Exception) -> str:
+    if isinstance(exc, requests.HTTPError) and exc.response is not None:
+        code = exc.response.status_code
+        if code == 401:
+            return "HTTP 401 — GITHUB_TOKEN inválido, revogado ou expirado."
+        if code == 403:
+            return "HTTP 403 — sem permissão no Gist (escopo 'gist') ou limite da API do GitHub atingido."
+        if code == 404:
+            return "HTTP 404 — GIST_ID não encontrado ou token sem acesso ao Gist."
+        return f"HTTP {code} ao acessar o GitHub Gist."
+    if isinstance(exc, requests.Timeout):
+        return "tempo esgotado (timeout) ao conectar ao GitHub."
+    if isinstance(exc, requests.RequestException):
+        return f"falha de conexão com o GitHub ({type(exc).__name__})."
+    return f"{type(exc).__name__}: {exc}"
+
+
 def ler_db_gist() -> tuple[dict, str]:
-    gist_id = get_secret("GIST_ID")
+    gist_id = str(get_secret("GIST_ID") or "").strip()
     url = f"https://api.github.com/gists/{gist_id}"
     resp = requests.get(url, headers=_gist_headers(), timeout=15)
     resp.raise_for_status()
@@ -1030,7 +1051,7 @@ def ler_db_gist() -> tuple[dict, str]:
 
 
 def salvar_db_gist(db: dict, filename: str):
-    gist_id = get_secret("GIST_ID")
+    gist_id = str(get_secret("GIST_ID") or "").strip()
     url = f"https://api.github.com/gists/{gist_id}"
     payload = {"files": {filename: {"content": json.dumps(db, ensure_ascii=False, indent=2)}}}
     resp = requests.patch(url, headers=_gist_headers(), json=payload, timeout=15)
@@ -1281,8 +1302,8 @@ def carregar_dados_usuario_nuvem(email: str):
             if cdb_cfg.get("ref_id"):
                 st.session_state["cdb_cmp_ref_id"] = str(cdb_cfg["ref_id"])
         st.session_state["nuvem_carregada_para"] = email.lower()
-    except Exception:
-        st.warning("Não foi possível carregar dados da nuvem. Confira seu GITHUB_TOKEN e GIST_ID nos Secrets.")
+    except Exception as exc:
+        st.warning(f"Não foi possível carregar dados da nuvem: {_descrever_erro_gist(exc)}")
 
 
 def salvar_dados_usuario_nuvem():
@@ -1316,8 +1337,8 @@ def salvar_dados_usuario_nuvem():
             }
         db["usuarios"][em] = u
         salvar_db_gist(db, filename)
-    except Exception:
-        st.error("Erro ao salvar na nuvem. Confira suas credenciais nos Secrets.")
+    except Exception as exc:
+        st.error(f"Erro ao salvar na nuvem: {_descrever_erro_gist(exc)}")
 
 
 # --- NOTÍCIAS (GOOGLE NEWS RSS PT-BR) & SENTIMENTO ---

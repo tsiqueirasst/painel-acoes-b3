@@ -16546,22 +16546,28 @@ def _obter_credenciais_pluggy() -> tuple[str, str]:
     cid = str(get_secret("PLUGGY_CLIENT_ID", "") or "").strip()
     csec = str(get_secret("PLUGGY_CLIENT_SECRET", "") or "").strip()
     if cid and csec:
+        st.session_state.pop("_pluggy_erro_nuvem", None)
         return cid, csec
     em = st.session_state.get("usuario_email", "").lower()
     if em and gist_configurado():
         try:
             db, _ = ler_db_gist()
+            st.session_state.pop("_pluggy_erro_nuvem", None)
             u_cfg = db.get("usuarios", {}).get(em, {}).get("pluggy", {})
             if u_cfg.get("client_id") and u_cfg.get("client_secret"):
-                return str(u_cfg["client_id"]).strip(), str(u_cfg["client_secret"]).strip()
-        except Exception:
-            pass
+                cid_db = str(u_cfg["client_id"]).strip()
+                csec_db = str(u_cfg["client_secret"]).strip()
+                st.session_state["pluggy_client_id"] = cid_db
+                st.session_state["pluggy_client_secret"] = csec_db
+                return cid_db, csec_db
+        except Exception as exc:
+            st.session_state["_pluggy_erro_nuvem"] = _descrever_erro_gist(exc)
     cid_ss = str(st.session_state.get("pluggy_client_id", "") or "").strip()
     csec_ss = str(st.session_state.get("pluggy_client_secret", "") or "").strip()
     return cid_ss, csec_ss
 
 
-def _salvar_credenciais_pluggy(client_id: str, client_secret: str, salvar_nuvem: bool = True):
+def _salvar_credenciais_pluggy(client_id: str, client_secret: str, salvar_nuvem: bool = True) -> bool:
     cid = str(client_id or "").strip()
     csec = str(client_secret or "").strip()
     st.session_state["pluggy_client_id"] = cid
@@ -16574,8 +16580,12 @@ def _salvar_credenciais_pluggy(client_id: str, client_secret: str, salvar_nuvem:
             pluggy_cur = u.get("pluggy") if isinstance(u.get("pluggy"), dict) else {}
             u["pluggy"] = {**pluggy_cur, "client_id": cid, "client_secret": csec}
             salvar_db_gist(db, filename)
-        except Exception:
-            pass
+            st.session_state.pop("_pluggy_erro_nuvem", None)
+            return True
+        except Exception as exc:
+            st.session_state["_pluggy_erro_nuvem"] = _descrever_erro_gist(exc)
+            return False
+    return True
 
 
 def _obter_item_ids_pluggy() -> list[str]:
@@ -16593,6 +16603,7 @@ def _obter_item_ids_pluggy() -> list[str]:
     if em and gist_configurado() and not st.session_state.get("_pluggy_items_carregados"):
         try:
             db, _ = ler_db_gist()
+            st.session_state.pop("_pluggy_erro_nuvem", None)
             u_cfg = db.get("usuarios", {}).get(em, {}).get("pluggy", {})
             for uid in (u_cfg.get("item_ids") or []):
                 u_low = str(uid).strip().lower()
@@ -16609,8 +16620,8 @@ def _obter_item_ids_pluggy() -> list[str]:
                 st.session_state["pluggy_item_labels"] = cur_lbls
             st.session_state["pluggy_item_ids"] = list(itens)
             st.session_state["_pluggy_items_carregados"] = True
-        except Exception:
-            pass
+        except Exception as exc:
+            st.session_state["_pluggy_erro_nuvem"] = _descrever_erro_gist(exc)
     return itens
 
 
@@ -16630,8 +16641,9 @@ def _salvar_item_ids_pluggy(item_ids: list[str]):
             pluggy_cur = u.get("pluggy") if isinstance(u.get("pluggy"), dict) else {}
             u["pluggy"] = {**pluggy_cur, "item_ids": limpos}
             salvar_db_gist(db, filename)
-        except Exception:
-            pass
+            st.session_state.pop("_pluggy_erro_nuvem", None)
+        except Exception as exc:
+            st.session_state["_pluggy_erro_nuvem"] = _descrever_erro_gist(exc)
 
 
 def _obter_apelidos_items_pluggy() -> dict[str, str]:
@@ -18225,10 +18237,20 @@ def modal_sincronizar_pluggy(tickers_acoes: list[str]):
     msg_item_ok = st.session_state.pop("_pluggy_msg_item_ok", None)
     if msg_item_ok:
         st.success(msg_item_ok)
+    msg_aviso_salvar = st.session_state.pop("_pluggy_msg_aviso_salvar", None)
+    if msg_aviso_salvar:
+        st.warning(msg_aviso_salvar)
 
     client_id, client_secret = _obter_credenciais_pluggy()
 
     if not client_id or not client_secret:
+        erro_nuvem = st.session_state.get("_pluggy_erro_nuvem")
+        if erro_nuvem:
+            st.warning(
+                f"Não foi possível ler suas configurações do Open Finance na nuvem ({erro_nuvem}). "
+                "Seus dados **não foram apagados** — corrija o `GITHUB_TOKEN`/`GIST_ID` nos Secrets "
+                "para recuperá-los automaticamente (ou cadastre `PLUGGY_CLIENT_ID` e `PLUGGY_CLIENT_SECRET` nos Secrets)."
+            )
         st.markdown(
             "<div style='background:rgba(59,130,246,0.12); border:1px solid rgba(59,130,246,0.35); border-radius:10px; padding:12px 14px; margin-bottom:12px; font-size:13px; line-height:1.45;'>"
             "<strong>🔑 Como obter suas chaves gratuitas em 2 minutos:</strong><br>"
@@ -18246,8 +18268,14 @@ def modal_sincronizar_pluggy(tickers_acoes: list[str]):
                 if not cid_in or not csec_in:
                     st.error("Preencha Client ID e Client Secret.")
                 else:
-                    _salvar_credenciais_pluggy(cid_in, csec_in, salvar_nuvem=salvar_nuvem)
-                    st.success("Credenciais salvas!")
+                    salvou_ok = _salvar_credenciais_pluggy(cid_in, csec_in, salvar_nuvem=salvar_nuvem)
+                    if salvar_nuvem and not salvou_ok:
+                        err_s = st.session_state.get("_pluggy_erro_nuvem", "erro ao acessar o GitHub Gist")
+                        st.session_state["_pluggy_msg_aviso_salvar"] = (
+                            f"Credenciais usadas apenas nesta sessão — não foi possível salvar na nuvem ({err_s})."
+                        )
+                    else:
+                        st.success("Credenciais salvas!")
                     st.rerun()
         return
 

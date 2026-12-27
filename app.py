@@ -19349,6 +19349,9 @@ def modal_atualizar_tudo_carteira(
         "errs_items": [],
         "errs_inv": [],
         "resgates_conta": [],
+        "cartao_total": 0.0,
+        "cartao_det": [],
+        "cartao_erro": None,
         "todos_item_ids": list(item_ids_salvos),
     }
     lock_job = threading.Lock()
@@ -19403,8 +19406,15 @@ def modal_atualizar_tudo_carteira(
             _set_job(14.0, f"Capturando investimentos de {len(todos_ids)} conexão(ões)...", "Buscando posições de Renda Fixa e Renda Variável.")
             raw_invs, errs_inv = _pluggy_listar_investimentos(api_key, todos_ids, nomes_por_item, on_progress=_on_prog)
 
-            _set_job(74.0, "Conferindo resgates em conta corrente...", "Verificando movimentações recentes de RDB/CDB.")
+            _set_job(73.0, "Conferindo resgates em conta corrente...", "Verificando movimentações recentes de RDB/CDB.")
             resgates_of = _pluggy_listar_resgates_conta(api_key, todos_ids) if raw_invs else []
+
+            _set_job(77.0, "Buscando fatura do cartão de crédito...", "Consultando faturas em aberto via Open Finance.")
+            try:
+                tot_cc_w, det_cc_w = _pluggy_buscar_faturas_cartao(api_key, todos_ids)
+                err_cc_w = None
+            except Exception as exc_cc:
+                tot_cc_w, det_cc_w, err_cc_w = 0.0, [], str(exc_cc)
 
             with lock_job:
                 estado_job["items_pluggy"] = items_p
@@ -19413,6 +19423,9 @@ def modal_atualizar_tudo_carteira(
                 estado_job["raw_invs"] = raw_invs
                 estado_job["errs_inv"] = errs_inv
                 estado_job["resgates_conta"] = resgates_of
+                estado_job["cartao_total"] = float(tot_cc_w)
+                estado_job["cartao_det"] = list(det_cc_w)
+                estado_job["cartao_erro"] = err_cc_w
         except Exception as exc_w:
             with lock_job:
                 estado_job["erro"] = f"Falha durante a captura: {exc_w}"
@@ -19559,9 +19572,17 @@ def modal_atualizar_tudo_carteira(
             pass
 
     ph_prog.markdown(
-        _render_card_upd_tudo(97.0, time.monotonic() - t_ini, "Salvando carteira na nuvem...", "Gravando lançamentos e proventos atualizados com segurança."),
+        _render_card_upd_tudo(97.0, time.monotonic() - t_ini, "Salvando carteira na nuvem...", "Gravando lançamentos, proventos e fatura do cartão com segurança."),
         unsafe_allow_html=True,
     )
+    tot_cc_of = float(snap.get("cartao_total") or 0.0)
+    det_cc_of = list(snap.get("cartao_det") or [])
+    err_cc_of = snap.get("cartao_erro")
+    if tot_cc_of > 0.0:
+        st.session_state["cart_valor_cartao"] = tot_cc_of
+        st.session_state["_sync_input_cc_of"] = tot_cc_of
+        st.session_state["_cc_of_feedback"] = f"Faturas encontradas: R$ {fmt_num(tot_cc_of)} ({', '.join(det_cc_of)})"
+
     st.session_state["lancamentos"] = novos_lancs
     atuais_p = list(st.session_state.get("proventos_open_finance", []))
     vistos_p = {(str(p.get("ticker") or ""), str(p.get("data") or ""), round(float(p.get("valor") or 0.0), 2)) for p in atuais_p}
@@ -19576,6 +19597,8 @@ def modal_atualizar_tudo_carteira(
     elapsed_tot = time.monotonic() - t_ini
     n_rf_conc = len(consolidar_lotes_rf(novos_lancs))
     n_rv_conc = len(pos_rv_novas)
+    cc_det_txt = f" · Fatura cartão: R$ {fmt_num(tot_cc_of)}" if tot_cc_of > 0.0 else ""
+    errs_all = errs_items + errs_inv + ([f"Fatura do cartão: {err_cc_of}"] if err_cc_of else [])
     res_ok = {
         "erro": False,
         "pct": 100.0,
@@ -19583,9 +19606,9 @@ def modal_atualizar_tudo_carteira(
         "etapa": "Carteira 100% atualizada e salva!",
         "detalhe": (
             f"{len(todos_ids)} banco(s) sincronizado(s) · {n_rf_conc} título(s) de Renda Fixa · "
-            f"{n_rv_conc} ativo(s) de Renda Variável · {len(resumo_rf_ops) + len(resumo_rv_ops)} ajuste(s) detectado(s)."
+            f"{n_rv_conc} ativo(s) de Renda Variável{cc_det_txt} · {len(resumo_rf_ops) + len(resumo_rv_ops)} ajuste(s) detectado(s)."
         ),
-        "erros": errs_items + errs_inv,
+        "erros": errs_all,
         "resumo_rf": resumo_rf_ops,
         "resumo_rv": resumo_rv_ops,
         "diag_rf": [x["_raw_diag_rf"] for x in itens_rf if isinstance(x.get("_raw_diag_rf"), dict)],
@@ -28370,7 +28393,7 @@ with tab3:
         c_btn_upd_all, c_btn_sync, c_btn_top = st.columns(3, gap="medium")
         with c_btn_upd_all:
             st.markdown("<span class='cart-act-btns-host' style='display:none;'></span>", unsafe_allow_html=True)
-            if st.button("⚡ Atualizar Tudo (RF + Ações)", use_container_width=True, key="btn_upd_all_top", help="Atualiza em 1 clique Renda Fixa, Ações/FIIs, datas de compra/venda, proventos e cotações com barra de progresso e cronômetro."):
+            if st.button("⚡ Atualizar Tudo (RF + Ações)", use_container_width=True, key="btn_upd_all_top", help="Atualiza em 1 clique Renda Fixa, Ações/FIIs, datas de compra/venda, proventos, fatura do cartão de crédito e cotações com barra de progresso e cronômetro."):
                 st.session_state.pop("_upd_all_done", None)
                 st.session_state.pop("_upd_all_started", None)
                 modal_atualizar_tudo_carteira(tickers_b3, dados_yf, dados_i10, dados_gf)

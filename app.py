@@ -7246,10 +7246,12 @@ def _nome_agrupado_rf_grafico(lt: dict) -> str:
 #   "credito_dia_noturno": se True, inclui o rendimento do dia útil já fechado (após 18h BRT) antes
 #                          da publicação do CDI oficial pelo BCB na manhã seguinte.
 # Modos: "round" (meio para cima), "floor" (trunca). Títulos de outras instituições seguem o padrão.
-# Calibrado com os saldos reais: Nubank = trunca IR/IOF; PicPay = trunca bruto, curva regressiva e D0 noturno.
+# Calibrado com os saldos reais: Nubank = trunca IR/IOF; PicPay = trunca bruto, curva regressiva e D0 noturno; Banco BV = trunca bruto.
 _REGRA_ARRED_RF_BANCO: dict[str, dict[str, object]] = {
     "nubank": {"impostos": "floor"},
     "picpay": {"bruto": "floor", "ignorar_liq_ext": True, "credito_dia_noturno": True},
+    "bancobv": {"bruto": "floor"},
+    "bv": {"bruto": "floor"},
 }
 
 
@@ -7371,6 +7373,8 @@ def _valorizar_lote_rf(
     _regra_bk = _REGRA_ARRED_RF_BANCO.get(_inst_key, {})
     if not _regra_bk and "picpay" in _inst_key:
         _regra_bk = _REGRA_ARRED_RF_BANCO["picpay"]
+    elif not _regra_bk and "bancobv" in _inst_key:
+        _regra_bk = _REGRA_ARRED_RF_BANCO["bancobv"]
 
     # Ancoragem oficial do Open Finance: garante exatidão no dia do sync sem duplicar o último CDI já incorporado
     ancora_ativa = False
@@ -7404,11 +7408,14 @@ def _valorizar_lote_rf(
         agora_brt_rf = datetime.now(BRT)
         hoje_brt_d = agora_brt_rf.date()
         if dt_fim >= pd.Timestamp(hoje_brt_d) and valor_bruto > 0.0:
-            if _eh_dia_util_b3(hoje_brt_d) and agora_brt_rf.hour >= 18:
+            def _dia_credito_noturno_ok(d_chk: date) -> bool:
+                return _eh_dia_util_b3(d_chk) and (d_chk.month, d_chk.day) not in ((12, 24), (12, 31))
+
+            if _dia_credito_noturno_ok(hoje_brt_d) and agora_brt_rf.hour >= 18:
                 ult_util_fechado = hoje_brt_d
             else:
                 ult_util_fechado = hoje_brt_d - timedelta(days=1)
-                while not _eh_dia_util_b3(ult_util_fechado):
+                while not _dia_credito_noturno_ok(ult_util_fechado):
                     ult_util_fechado -= timedelta(days=1)
             max_dt_cdi = serie_cdi.index.max().date() if (serie_cdi is not None and not serie_cdi.empty) else None
             base_dt_cdi = max_dt_cdi

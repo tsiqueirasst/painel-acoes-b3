@@ -7247,11 +7247,11 @@ def _nome_agrupado_rf_grafico(lt: dict) -> str:
 #                          da publicação do CDI oficial pelo BCB na manhã seguinte.
 # Modos: "round" (meio para cima), "floor" (trunca). Títulos de outras instituições seguem o padrão.
 # Calibrado com os saldos reais:
-#   Nubank   = trunca IR/IOF, ignora IOF/líquido defasado da Pluggy e usa valor_orig_ref no imposto quando íntegro.
+#   Nubank   = bruto round, trunca IR/IOF, ignora IOF/líquido defasado da Pluggy, usa valor_orig_ref quando íntegro e prefere curva BCB quando coberta.
 #   PicPay   = trunca bruto, arredonda impostos p/ cima (ceil), curva regressiva e D0 noturno (exceto 24/12 e 31/12).
 #   Banco BV = trunca bruto e prefere curva oficial BCB assim que o BCB cobre os dias úteis até o sync.
 _REGRA_ARRED_RF_BANCO: dict[str, dict[str, object]] = {
-    "nubank": {"impostos": "floor", "ignorar_liq_ext": True, "usar_orig_ref_imp": True},
+    "nubank": {"impostos": "floor", "ignorar_liq_ext": True, "usar_orig_ref_imp": True, "usar_curva_se_coberta": True},
     "picpay": {"bruto": "floor", "impostos": "ceil", "ignorar_liq_ext": True, "credito_dia_noturno": True},
     "bancobv": {"bruto": "floor", "usar_curva_se_coberta": True},
     "bv": {"bruto": "floor", "usar_curva_se_coberta": True},
@@ -7411,7 +7411,12 @@ def _valorizar_lote_rf(
             _passos_chk += 1
         _preferir_curva_cdi = not _falta_du_cdi
 
-    if (not _preferir_curva_cdi) and val_ref_ext > 0.0 and pd.notna(dt_sync_ts) and dt_fim >= dt_sync_ts.normalize():
+    if _preferir_curva_cdi:
+        if _regra_bk.get("usar_orig_ref_imp"):
+            _orig_ref_br = float(lote.get("valor_orig_ref") or 0.0)
+            if _orig_ref_br > 0.0 and abs(val_ap - _orig_ref_br) <= max(0.05, _orig_ref_br * 0.002):
+                valor_bruto = _orig_ref_br * fator
+    elif val_ref_ext > 0.0 and pd.notna(dt_sync_ts) and dt_fim >= dt_sync_ts.normalize():
         dt_sync_n = dt_sync_ts.normalize()
         ancora_ativa = True
         if dt_fim <= dt_sync_n:

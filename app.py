@@ -1029,7 +1029,7 @@ def _descrever_erro_gist(exc: Exception) -> str:
 def ler_db_gist() -> tuple[dict, str]:
     gist_id = str(get_secret("GIST_ID") or "").strip()
     url = f"https://api.github.com/gists/{gist_id}"
-    resp = requests.get(url, headers=_gist_headers(), timeout=15)
+    resp = requests.get(url, headers=_gist_headers(), timeout=20)
     resp.raise_for_status()
     data = resp.json()
     files = data.get("files", {})
@@ -1040,10 +1040,21 @@ def ler_db_gist() -> tuple[dict, str]:
         if "dados_painel.json" in files
         else next((f for f in files.keys() if f != "macro_global_ia.json"), "dados_painel.json")
     )
-    conteudo = files[filename].get("content", "{}").strip() or "{}"
+    f_info = files[filename] or {}
+    conteudo = f_info.get("content")
+    if (f_info.get("truncated") or conteudo is None) and f_info.get("raw_url"):
+        resp_raw = requests.get(f_info["raw_url"], headers=_gist_headers(), timeout=25)
+        resp_raw.raise_for_status()
+        conteudo = resp_raw.text
+    conteudo = str(conteudo if conteudo is not None else "{}").strip() or "{}"
     try:
         db = json.loads(conteudo)
-    except json.JSONDecodeError:
+    except json.JSONDecodeError as exc:
+        raise ValueError(
+            f"O arquivo '{filename}' no GitHub Gist está com JSON inválido/corrompido (linha {exc.lineno}). "
+            "Verifique o histórico 'Revisions' no Gist."
+        ) from exc
+    if not isinstance(db, dict):
         db = {}
     if "usuarios" not in db or not isinstance(db["usuarios"], dict):
         db["usuarios"] = {}
@@ -1054,7 +1065,7 @@ def salvar_db_gist(db: dict, filename: str):
     gist_id = str(get_secret("GIST_ID") or "").strip()
     url = f"https://api.github.com/gists/{gist_id}"
     payload = {"files": {filename: {"content": json.dumps(db, ensure_ascii=False, indent=2)}}}
-    resp = requests.patch(url, headers=_gist_headers(), json=payload, timeout=15)
+    resp = requests.patch(url, headers=_gist_headers(), json=payload, timeout=25)
     resp.raise_for_status()
 
 

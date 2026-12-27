@@ -3,7 +3,7 @@ import gc
 import hashlib
 import hmac
 import html
-from decimal import Decimal, ROUND_FLOOR, ROUND_HALF_UP
+from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP
 import inspect
 import io
 import json
@@ -7246,19 +7246,28 @@ def _nome_agrupado_rf_grafico(lt: dict) -> str:
 #   "credito_dia_noturno": se True, inclui o rendimento do dia útil já fechado (após 18h BRT) antes
 #                          da publicação do CDI oficial pelo BCB na manhã seguinte.
 # Modos: "round" (meio para cima), "floor" (trunca). Títulos de outras instituições seguem o padrão.
-# Calibrado com os saldos reais: Nubank = trunca IR/IOF; PicPay = trunca bruto, curva regressiva e D0 noturno; Banco BV = trunca bruto.
+# Calibrado com os saldos reais:
+#   Nubank   = trunca IR/IOF, ignora IOF/líquido defasado da Pluggy e usa valor_orig_ref no imposto quando íntegro.
+#   PicPay   = trunca bruto, arredonda impostos p/ cima (ceil), curva regressiva e D0 noturno (exceto 24/12 e 31/12).
+#   Banco BV = trunca bruto e prefere curva oficial BCB assim que o BCB cobre os dias úteis até o sync.
 _REGRA_ARRED_RF_BANCO: dict[str, dict[str, object]] = {
-    "nubank": {"impostos": "floor"},
-    "picpay": {"bruto": "floor", "ignorar_liq_ext": True, "credito_dia_noturno": True},
-    "bancobv": {"bruto": "floor"},
-    "bv": {"bruto": "floor"},
+    "nubank": {"impostos": "floor", "ignorar_liq_ext": True, "usar_orig_ref_imp": True},
+    "picpay": {"bruto": "floor", "impostos": "ceil", "ignorar_liq_ext": True, "credito_dia_noturno": True},
+    "bancobv": {"bruto": "floor", "usar_curva_se_coberta": True},
+    "bv": {"bruto": "floor", "usar_curva_se_coberta": True},
 }
 
 
 def _arred_cent(x: float, modo: str = "round") -> float:
-    """Arredonda para centavos de forma determinística (meio para cima ou truncando)."""
+    """Arredonda para centavos de forma determinística (meio para cima, truncando ou teto)."""
     d = Decimal(str(round(float(x), 8)))
-    return float(d.quantize(Decimal("0.01"), rounding=ROUND_FLOOR if modo == "floor" else ROUND_HALF_UP))
+    if modo == "floor":
+        r_mode = ROUND_FLOOR
+    elif modo == "ceil":
+        r_mode = ROUND_CEILING
+    else:
+        r_mode = ROUND_HALF_UP
+    return float(d.quantize(Decimal("0.01"), rounding=r_mode))
 
 
 def _fator_curva_rf(
@@ -7381,7 +7390,28 @@ def _valorizar_lote_rf(
     fator_pos_sync = 1.0
     cdi_ult_raw = str(lote.get("cdi_ult_dt_sync") or "").strip()
     cdi_ult_ts = pd.to_datetime(cdi_ult_raw, errors="coerce") if cdi_ult_raw else pd.NaT
-    if val_ref_ext > 0.0 and pd.notna(dt_sync_ts) and dt_fim >= dt_sync_ts.normalize():
+    _preferir_curva_cdi = False
+    if (
+        _regra_bk.get("usar_curva_se_coberta")
+        and idx_code in ("CDI", "CDI+")
+        and pd.notna(dt_sync_ts)
+        and serie_cdi is not None
+        and not serie_cdi.empty
+    ):
+        _max_d_cdi = serie_cdi.index.max().date()
+        _lim_d_chk = min(dt_fim.date(), dt_sync_ts.normalize().date())
+        _d_chk = _max_d_cdi + timedelta(days=1)
+        _falta_du_cdi = False
+        _passos_chk = 0
+        while _d_chk < _lim_d_chk and _passos_chk < 20:
+            if _eh_dia_util_b3(_d_chk):
+                _falta_du_cdi = True
+                break
+            _d_chk += timedelta(days=1)
+            _passos_chk += 1
+        _preferir_curva_cdi = not _falta_du_cdi
+
+    if (not _preferir_curva_cdi) and val_ref_ext > 0.0 and pd.notna(dt_sync_ts) and dt_fim >= dt_sync_ts.normalize():
         dt_sync_n = dt_sync_ts.normalize()
         ancora_ativa = True
         if dt_fim <= dt_sync_n:
@@ -7448,12 +7478,17 @@ def _valorizar_lote_rf(
                     valor_bruto = _arred_cent(valor_bruto * fator_extra, str(_regra_bk.get("bruto") or "round"))
 
     ganho_bruto = max(0.0, valor_bruto - val_ap)
+    ganho_bruto_imp = ganho_bruto
+    if _regra_bk.get("usar_orig_ref_imp"):
+        _orig_ref_imp = float(lote.get("valor_orig_ref") or 0.0)
+        if _orig_ref_imp > 0.0 and abs(val_ap - _orig_ref_imp) <= max(0.05, _orig_ref_imp * 0.002):
+            ganho_bruto_imp = max(0.0, valor_bruto - _orig_ref_imp)
 
     if isento:
         iof_v, ir_v, al_iof, al_ir, imp_tot = 0.0, 0.0, 0.0, 0.0, 0.0
         valor_liq = valor_bruto
     elif ancora_ativa and val_liq_ext > 0.0 and not _regra_bk.get("ignorar_liq_ext"):
-        _, _, al_iof, al_ir, imp_calc_tot = _calc_impostos_renda_fixa(ganho_bruto, dias_corridos)
+        _, _, al_iof, al_ir, imp_calc_tot = _calc_impostos_renda_fixa(ganho_bruto_imp, dias_corridos)
         if fator_pos_sync <= 1.0 + 1e-12:
             valor_liq = _arred_cent(min(valor_bruto, val_liq_ext))
             imp_tot = round(max(0.0, valor_bruto - valor_liq), 2)
@@ -7467,7 +7502,7 @@ def _valorizar_lote_rf(
                 iof_v = 0.0
                 ir_v = imp_tot
         else:
-            iof_c, ir_c, al_iof, al_ir, imp_c = _calc_impostos_renda_fixa(ganho_bruto, dias_corridos)
+            iof_c, ir_c, al_iof, al_ir, imp_c = _calc_impostos_renda_fixa(ganho_bruto_imp, dias_corridos)
             dias_sync = max(0, int((dt_sync_ts.normalize() - dt_ini).days))
             _, _, _, _, imp_teor_sync = _calc_impostos_renda_fixa(max(0.0, val_ref_ext - val_ap), dias_sync)
             imp_ref_base = max(0.0, val_ref_ext - val_liq_ext)
@@ -7479,7 +7514,7 @@ def _valorizar_lote_rf(
             ir_v = round(max(0.0, imp_tot - iof_v), 2)
             valor_liq = round(max(0.0, valor_bruto - imp_tot), 2)
     else:
-        iof_v, ir_v, al_iof, al_ir, imp_tot = _calc_impostos_renda_fixa(ganho_bruto, dias_corridos)
+        iof_v, ir_v, al_iof, al_ir, imp_tot = _calc_impostos_renda_fixa(ganho_bruto_imp, dias_corridos)
         if _regra_bk:
             _m_imp = str(_regra_bk.get("impostos") or "round")
             iof_v, ir_v = _arred_cent(iof_v, _m_imp), _arred_cent(ir_v, _m_imp)

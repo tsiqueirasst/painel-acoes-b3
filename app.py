@@ -30543,6 +30543,43 @@ with tab3:
                 unsafe_allow_html=True,
             )
 
+            if itens_tabela_rf:
+                with st.expander("🔎 Diagnóstico Renda Fixa (Copiar p/ Calibração)", expanded=False):
+                    _cdi_s_dg, _cdi_aa_dg = buscar_historico_cdi_bcb()
+                    _ipca_s_dg = buscar_historico_ipca_bcb()
+                    _cdi_max_dg = _cdi_s_dg.index.max().strftime("%Y-%m-%d") if (_cdi_s_dg is not None and not _cdi_s_dg.empty) else "N/D"
+                    _linhas_dg = [
+                        f"HOJE={hoje_norm_dt.strftime('%Y-%m-%d')} | CDI_MAX={_cdi_max_dg} | CDI_AA={_cdi_aa_dg}",
+                        "inst | taxa | idx | dt_ap | dias | val_ap | orig_ref | bruto_app | liq_app | ir_app | iof_app | ref_br | ref_liq | ref_ir | ref_iof | dt_sync | cdi_ult | f_curva | br_cv_rnd | br_cv_flr | ir_cv | iof_cv | ticker",
+                    ]
+                    _lancs_dg = st.session_state.get("lancamentos") or []
+                    for _rf_dg in itens_tabela_rf:
+                        _li_dg = _rf_dg.get("lanc_idx")
+                        _lr_dg = _lancs_dg[_li_dg] if (_li_dg is not None and 0 <= int(_li_dg) < len(_lancs_dg)) else {}
+                        _idx_dg = str(_rf_dg.get("indexador") or "CDI").strip()
+                        _tx_dg = float(_rf_dg.get("taxa") or 0.0)
+                        _dt_dg = pd.to_datetime(_rf_dg.get("data"), errors="coerce")
+                        _vap_dg = float(_rf_dg.get("valor_aplicado") or 0.0)
+                        _f_cv = _fator_curva_rf(_idx_dg, _tx_dg, _dt_dg.normalize(), hoje_norm_dt.normalize(), _cdi_s_dg, _cdi_aa_dg, _ipca_s_dg) if pd.notna(_dt_dg) else 1.0
+                        _br_cv_raw = _vap_dg * _f_cv
+                        _br_cv_rnd = _arred_cent(_br_cv_raw, "round")
+                        _br_cv_flr = _arred_cent(_br_cv_raw, "floor")
+                        _iof_cv, _ir_cv, _, _, _ = _calc_impostos_renda_fixa(max(0.0, _br_cv_flr - _vap_dg), int(_rf_dg.get("dias_corridos") or 0)) if not _rf_dg.get("isento_ir") else (0.0, 0.0, 0.0, 0.0, 0.0)
+                        _linhas_dg.append(
+                            f"{_rf_dg.get('instituicao') or ''} | {_tx_dg:g} | {_idx_dg} | "
+                            f"{_dt_dg.strftime('%Y-%m-%d') if pd.notna(_dt_dg) else ''} | {int(_rf_dg.get('dias_corridos') or 0)} | "
+                            f"{_vap_dg:.2f} | {float(_lr_dg.get('valor_orig_ref') or 0.0):.2f} | "
+                            f"{float(_rf_dg.get('valor_bruto') or 0.0):.2f} | {float(_rf_dg.get('valor_liquido') or 0.0):.2f} | "
+                            f"{float(_rf_dg.get('ir') or 0.0):.2f} | {float(_rf_dg.get('iof') or 0.0):.2f} | "
+                            f"{float(_lr_dg.get('valor_atual_ref') or 0.0):.2f} | {float(_lr_dg.get('valor_liq_ref') or 0.0):.2f} | "
+                            f"{float(_lr_dg.get('ir_ref') or 0.0):.2f} | {float(_lr_dg.get('iof_ref') or 0.0):.2f} | "
+                            f"{_lr_dg.get('dt_sync_rf') or ''} | {_lr_dg.get('cdi_ult_dt_sync') or ''} | "
+                            f"{_f_cv:.8f} | {_br_cv_rnd:.2f} | {_br_cv_flr:.2f} | {_ir_cv:.4f} | {_iof_cv:.4f} | "
+                            f"{_rf_dg.get('ticker') or ''}"
+                        )
+                    st.caption("Sem tokens ou credenciais — apenas valores numéricos para calibração exata dos bancos.")
+                    st.code("\n".join(_linhas_dg), language="text")
+
             if itens_cripto:
                 corpo_cr_html = _tabela_ativos_leve(itens_cripto, "painel_b3_cart_cripto_col_widths_v1", False, "cripto")
             else:

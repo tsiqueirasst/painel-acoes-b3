@@ -128,6 +128,11 @@ from modules.irpf import (
     gerar_excel_irpf_bytes,
     gerar_texto_irpf_completo,
 )
+from modules.gastos_cartao import (
+    normalizar_lista_recorrentes,
+    normalizar_lista_transacoes,
+)
+from modules.gastos_cartao_ui import render_aba_gastos_cartao
 
 st.set_page_config(page_title="Painel Valuation B3", page_icon="📈", layout="wide")
 st.session_state["_run_t0"] = time.time()  # início desta execução (usado para validar o "abrir ranking")
@@ -1233,6 +1238,10 @@ def _salvar_fgts_cartao_local():
             "valor_fgts": float(st.session_state.get("cart_valor_fgts", 0.0) or 0.0),
             "fgts_historico": _normalizar_fgts_historico(st.session_state.get("fgts_historico")),
             "valor_cartao": float(st.session_state.get("cart_valor_cartao", 0.0) or 0.0),
+            "gastos_transacoes": normalizar_lista_transacoes(st.session_state.get("gastos_transacoes") or []),
+            "gastos_recorrentes": normalizar_lista_recorrentes(st.session_state.get("gastos_recorrentes") or []),
+            "gastos_metas_cat": dict(st.session_state.get("gastos_metas_cat") or {}),
+            "gastos_regras_cat": dict(st.session_state.get("gastos_regras_cat") or {}),
         }
         tmp = _ARQ_FGTS_CARTAO_LOCAL + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f_loc:
@@ -1260,6 +1269,10 @@ def _carregar_fgts_cartao_local():
     st.session_state["cart_valor_cartao"] = cartao
     st.session_state["input_fgts_manual"] = val_eff
     st.session_state["input_cc_manual"] = cartao
+    st.session_state["gastos_transacoes"] = normalizar_lista_transacoes(dados.get("gastos_transacoes") or [])
+    st.session_state["gastos_recorrentes"] = normalizar_lista_recorrentes(dados.get("gastos_recorrentes") or [])
+    st.session_state["gastos_metas_cat"] = dict(dados.get("gastos_metas_cat") or {}) if isinstance(dados.get("gastos_metas_cat"), dict) else {}
+    st.session_state["gastos_regras_cat"] = dict(dados.get("gastos_regras_cat") or {}) if isinstance(dados.get("gastos_regras_cat"), dict) else {}
 
 
 def carregar_dados_usuario_nuvem(email: str):
@@ -1287,6 +1300,11 @@ def carregar_dados_usuario_nuvem(email: str):
         st.session_state["input_fgts_manual"] = val_fgts_eff
         st.session_state["input_cc_manual"] = st.session_state["cart_valor_cartao"]
         st.session_state["_fgts_ed_nonce"] = int(st.session_state.get("_fgts_ed_nonce", 0)) + 1
+        st.session_state["gastos_transacoes"] = normalizar_lista_transacoes(u.get("gastos_transacoes") or [])
+        st.session_state["gastos_recorrentes"] = normalizar_lista_recorrentes(u.get("gastos_recorrentes") or [])
+        st.session_state["gastos_metas_cat"] = dict(u.get("gastos_metas_cat") or {}) if isinstance(u.get("gastos_metas_cat"), dict) else {}
+        st.session_state["gastos_regras_cat"] = dict(u.get("gastos_regras_cat") or {}) if isinstance(u.get("gastos_regras_cat"), dict) else {}
+        st.session_state["_gc_ed_nonce"] = int(st.session_state.get("_gc_ed_nonce", 0)) + 1
         for k_old in [k for k in st.session_state.keys() if k.startswith("cdb_cmp_")]:
             st.session_state.pop(k_old, None)
         cdb_salvos = _desserializar_cdb_cmp_lista(u.get("cdb_comparador") or [])
@@ -1334,6 +1352,14 @@ def salvar_dados_usuario_nuvem():
         u["valor_fgts"] = float(st.session_state.get("cart_valor_fgts", 0.0) or 0.0)
         u["fgts_historico"] = _normalizar_fgts_historico(st.session_state.get("fgts_historico"))
         u["valor_cartao"] = float(st.session_state.get("cart_valor_cartao", 0.0) or 0.0)
+        if "gastos_transacoes" in st.session_state:
+            u["gastos_transacoes"] = normalizar_lista_transacoes(st.session_state.get("gastos_transacoes") or [])
+        if "gastos_recorrentes" in st.session_state:
+            u["gastos_recorrentes"] = normalizar_lista_recorrentes(st.session_state.get("gastos_recorrentes") or [])
+        if "gastos_metas_cat" in st.session_state:
+            u["gastos_metas_cat"] = {str(k): round(float(v), 2) for k, v in (st.session_state.get("gastos_metas_cat") or {}).items() if float(v or 0.0) > 0.0}
+        if "gastos_regras_cat" in st.session_state:
+            u["gastos_regras_cat"] = {str(k): str(v) for k, v in (st.session_state.get("gastos_regras_cat") or {}).items() if str(k).strip() and str(v).strip()}
         if "cdb_cmp_lista" in st.session_state:
             u["cdb_comparador"] = _serializar_cdb_cmp_lista(st.session_state["cdb_cmp_lista"])
             u["cdb_comparador_cfg"] = {
@@ -19652,6 +19678,14 @@ if "cart_valor_fgts" not in st.session_state:
     st.session_state["cart_valor_fgts"] = 0.0
 if "cart_valor_cartao" not in st.session_state:
     st.session_state["cart_valor_cartao"] = 0.0
+if "gastos_transacoes" not in st.session_state:
+    st.session_state["gastos_transacoes"] = []
+if "gastos_recorrentes" not in st.session_state:
+    st.session_state["gastos_recorrentes"] = []
+if "gastos_metas_cat" not in st.session_state:
+    st.session_state["gastos_metas_cat"] = {}
+if "gastos_regras_cat" not in st.session_state:
+    st.session_state["gastos_regras_cat"] = {}
 
 try:
     if getattr(st.user, "is_logged_in", False) and getattr(st.user, "email", None):
@@ -24015,11 +24049,12 @@ def _emitir_js_tabela_raiox():
 with slot_topo_abas:
     st.markdown("<span class='topo-abas-anchor' style='display:none;'></span>", unsafe_allow_html=True)
     _lbl_carteira_tab = f"{len(posicoes_carteira)}" if usuario_atual else "Login"
-    tab1, tab2, tab3, tab4 = st.tabs([
+    tab1, tab2, tab3, tab4, tab5 = st.tabs([
         f"📊 Tabela & Raio-X :blue-background[({len(resultados)} ativos)]",
         "⚖️ Comparar Ativos",
         f"🔒 Minha Carteira :red-background[({_lbl_carteira_tab})]",
         "🧾 IRPF",
+        "💳 Gastos & Despesas",
     ])
 
 
@@ -28152,6 +28187,7 @@ with tab3:
                 _cc_fb_msg = st.session_state.pop("_cc_of_feedback", None)
                 if _cc_fb_msg:
                     st.success(_cc_fb_msg)
+                st.caption("💡 Quer detalhar cada compra do cartão por categoria, ver gráficos (%) e incluir despesas no Pix? Acesse a aba **💳 Gastos & Despesas**.")
 
                 if novo_fgts != val_fgts_atual or novo_cc != val_cartao_atual:
                     if novo_fgts != val_fgts_atual:
@@ -33077,6 +33113,24 @@ with tab4:
                 )
 
         _frag_irpf()
+
+
+# ==================== ABA 5: GASTOS & DESPESAS (CARTÃO + PIX) ====================
+with tab5:
+    if not usuario_atual:
+        render_tela_login(key_prefix="tab_gastos")
+    else:
+        @st.fragment
+        def _frag_gastos_cartao():
+            render_aba_gastos_cartao(
+                obter_credenciais_fn=_obter_credenciais_pluggy,
+                obter_item_ids_fn=_obter_item_ids_pluggy,
+                obter_apelidos_fn=_obter_apelidos_items_pluggy,
+                autenticar_fn=_pluggy_autenticar,
+                salvar_fn=salvar_dados_usuario_nuvem,
+            )
+
+        _frag_gastos_cartao()
 
 
 

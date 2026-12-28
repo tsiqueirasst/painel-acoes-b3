@@ -381,25 +381,54 @@ def _paginar_transacoes_pluggy(
     acc_id: str,
     dt_from: str,
     dt_to: str,
-    max_pages: int = 5,
+    max_pages: int = 10,
 ) -> list[dict]:
+    """Lista transações via Pluggy GET /v2/transactions (paginação por cursor `next`)."""
     itens: list[dict] = []
+    url_cur: str | None = (
+        f"https://api.pluggy.ai/v2/transactions?accountId={acc_id}"
+        f"&dateFrom={dt_from}&dateTo={dt_to}"
+    )
+    usou_legado = False
     for pg in range(1, max_pages + 1):
-        url = (
-            f"https://api.pluggy.ai/transactions?accountId={acc_id}"
-            f"&from={dt_from}&to={dt_to}&pageSize=500&page={pg}"
-        )
-        r = requests.get(url, headers=headers, timeout=18)
-        if r.status_code != 200:
+        if not url_cur:
             break
+        r = requests.get(url_cur, headers=headers, timeout=20)
+        if r.status_code != 200:
+            if pg == 1 and not usou_legado and r.status_code in (404, 405):
+                # Fallback para apps legados caso /v2 não esteja disponível
+                usou_legado = True
+                for pg_l in range(1, max_pages + 1):
+                    url_l = (
+                        f"https://api.pluggy.ai/transactions?accountId={acc_id}"
+                        f"&from={dt_from}&to={dt_to}&pageSize=500&page={pg_l}"
+                    )
+                    r_l = requests.get(url_l, headers=headers, timeout=20)
+                    if r_l.status_code != 200:
+                        raise RuntimeError(f"HTTP {r_l.status_code}: {(r_l.text or '')[:200]}")
+                    js_l = r_l.json() or {}
+                    res_l = js_l.get("results") or []
+                    if not res_l:
+                        break
+                    itens.extend(res_l)
+                    if pg_l >= int(js_l.get("totalPages") or 1):
+                        break
+                return itens
+            raise RuntimeError(f"HTTP {r.status_code}: {(r.text or '')[:220]}")
         js = r.json() or {}
         res = js.get("results") or []
-        if not res:
+        if res:
+            itens.extend(res)
+        nxt = js.get("next")
+        if not nxt or not res:
             break
-        itens.extend(res)
-        total_pages = int(js.get("totalPages") or 1)
-        if pg >= total_pages:
-            break
+        nxt_s = str(nxt).strip()
+        if nxt_s.startswith("http"):
+            url_cur = nxt_s
+        elif nxt_s.startswith("?"):
+            url_cur = f"https://api.pluggy.ai/v2/transactions{nxt_s}"
+        else:
+            url_cur = f"https://api.pluggy.ai/v2/transactions?{nxt_s}"
     return itens
 
 

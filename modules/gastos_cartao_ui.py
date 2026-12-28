@@ -1,0 +1,508 @@
+"""Interface Streamlit para a aba de Gastos & Despesas (Cartão via Open Finance + Pix/Manuais)."""
+
+from __future__ import annotations
+
+import hashlib
+from datetime import date, datetime, timedelta
+
+import pandas as pd
+import streamlit as st
+
+from modules.gastos_cartao import (
+    BRT,
+    CATEGORIAS_GASTOS,
+    CORES_CATEGORIAS,
+    FORMAS_PAGAMENTO,
+    ICONES_CATEGORIAS,
+    aplicar_recorrentes_no_mes,
+    buscar_transacoes_cartao_pluggy,
+    categorizar_gasto,
+    criar_fig_categorias_barras,
+    criar_fig_categorias_pizza,
+    criar_fig_evolucao_mensal,
+    criar_fig_formas_pagamento,
+    criar_fig_orcamento,
+    criar_fig_por_dia,
+    criar_fig_top_estabelecimentos,
+    criar_fig_treemap,
+    fmt_brl,
+    mesclar_transacoes_of,
+    normalizar_lista_recorrentes,
+    normalizar_lista_transacoes,
+    normalizar_recorrente,
+    normalizar_transacao,
+)
+
+_ORIGEM_LABEL = {
+    "of_credit": "Cartão (OF)",
+    "of_bank": "Conta/Pix (OF)",
+    "manual": "Manual",
+    "recorrente": "Fixa/Pix",
+}
+
+
+def _garantir_estado_gastos() -> None:
+    if "gastos_transacoes" not in st.session_state:
+        st.session_state["gastos_transacoes"] = []
+    if "gastos_recorrentes" not in st.session_state:
+        st.session_state["gastos_recorrentes"] = []
+    if "gastos_metas_cat" not in st.session_state:
+        st.session_state["gastos_metas_cat"] = {}
+    if "gastos_regras_cat" not in st.session_state:
+        st.session_state["gastos_regras_cat"] = {}
+
+
+def _card_kpi(titulo: str, valor: str, sub: str, cor_borda: str, cor_txt: str) -> str:
+    return (
+        f"<div style='background:linear-gradient(145deg, rgba(15,23,42,0.92), rgba(10,16,30,0.98));"
+        f"border:1px solid {cor_borda};border-radius:12px;padding:13px 15px;'>"
+        f"<div style='font-size:12px;color:{cor_txt};font-weight:600;'>{titulo}</div>"
+        f"<div style='font-size:21px;font-weight:800;color:#f8fafc;margin:4px 0;white-space:nowrap;'>{valor}</div>"
+        f"<div style='font-size:11.5px;color:#94a3b8;'>{sub}</div></div>"
+    )
+
+
+def _filtrar_df(
+    transacoes: list[dict],
+    periodo: str,
+    mes_sel: str,
+    origem_f: str,
+    cats_f: list[str],
+    incluir_ign: bool,
+) -> pd.DataFrame:
+    if not transacoes:
+        return pd.DataFrame()
+    df = pd.DataFrame(transacoes)
+    if df.empty:
+        return df
+    hoje = datetime.now(BRT).date()
+    if not incluir_ign:
+        df = df[~df["ignorar"].fillna(False).astype(bool)]
+    if periodo == "Mês específico" and mes_sel:
+        df = df[df["data"].astype(str).str.slice(0, 7) == mes_sel]
+    elif periodo == "Últimos 3 meses":
+        dt_cut = (hoje - timedelta(days=90)).strftime("%Y-%m-%d")
+        df = df[df["data"].astype(str) >= dt_cut]
+    elif periodo == "Últimos 6 meses":
+        dt_cut = (hoje - timedelta(days=180)).strftime("%Y-%m-%d")
+        df = df[df["data"].astype(str) >= dt_cut]
+    elif periodo == "Últimos 12 meses":
+        dt_cut = (hoje - timedelta(days=365)).strftime("%Y-%m-%d")
+        df = df[df["data"].astype(str) >= dt_cut]
+    if origem_f == "Cartão (Open Finance)":
+        df = df[df["origem"] == "of_credit"]
+    elif origem_f == "Pix / Conta (OF)":
+        df = df[df["origem"] == "of_bank"]
+    elif origem_f == "Manuais & Fixas":
+        df = df[df["origem"].isin(["manual", "recorrente"])]
+    if cats_f:
+        df = df[df["categoria"].isin(cats_f)]
+    return df.copy()
+
+
+def _render_sync_of(
+    obter_credenciais_fn,
+    obter_item_ids_fn,
+    obter_apelidos_fn,
+    autenticar_fn,
+    salvar_fn,
+) -> None:
+    with st.expander("🔄 **Sincronizar Cartão & Conta via Open Finance (Pluggy)**", expanded=False):
+        st.caption(
+            "Puxa o extrato detalhado dos seus cartões de crédito conectados no Open Finance (estabelecimento, data, parcela e categoria). "
+            "Pagamentos de fatura e estornos são marcados automaticamente como **ignorados** para não duplicar gastos. "
+            "Suas **edições manuais nunca são sobrescritas** ao sincronizar novamente."
+        )
+        c1, c2, c3 = st.columns([1.0, 1.4, 1.1], vertical_alignment="bottom")
+        with c1:
+            dias = st.selectbox("Buscar últimos:", [30, 60, 90, 180, 365], index=3, format_func=lambda d: f"{d} dias", key="gc_sync_dias")
+        with c2:
+            inc_bank = st.checkbox(
+                "Incluir saídas da conta corrente (Pix / Boleto / Débito)",
+                value=False,
+                key="gc_sync_bank",
+                help="Opcional: ignora pagamentos de fatura e aplicações/resgates de investimento.",
+            )
+        with c3:
+            atualizar_fat = st.checkbox("Atualizar fatura na Carteira", value=True, key="gc_sync_upd_fat")
+        if st.button("⚡ Puxar Gastos do Open Finance", type="primary", use_container_width=True, key="gc_btn_sync"):
+            cid, csec = obter_credenciais_fn()
+            i_ids = obter_item_ids_fn()
+            if not cid or not csec or not i_ids:
+                st.warning("Conecte seus bancos primeiro na aba **Minha Carteira → 🔄 Sincronizar (Open Finance)**.")
+            else:
+                with st.spinner("Buscando transações detalhadas no Open Finance..."):
+                    ak, err_ak = autenticar_fn(cid, csec)
+                    if not ak:
+                        st.error(f"Erro ao autenticar no Pluggy: {err_ak or 'credenciais inválidas'}")
+                    else:
+                        regras = st.session_state.get("gastos_regras_cat") or {}
+                        apelidos = obter_apelidos_fn() if callable(obter_apelidos_fn) else {}
+                        res = buscar_transacoes_cartao_pluggy(
+                            ak, i_ids, dias_atras=int(dias), incluir_bank_saidas=bool(inc_bank),
+                            apelidos_por_item=apelidos, regras_custom=regras,
+                        )
+                        atuais = st.session_state.get("gastos_transacoes") or []
+                        mescladas, n_add, n_upd = mesclar_transacoes_of(atuais, res["transacoes"], regras_custom=regras)
+                        st.session_state["gastos_transacoes"] = mescladas
+                        if atualizar_fat and float(res.get("total_faturas") or 0.0) > 0.0:
+                            st.session_state["cart_valor_cartao"] = float(res["total_faturas"])
+                            st.session_state["_sync_input_cc_of"] = float(res["total_faturas"])
+                        st.session_state["_gc_sync_msg"] = (
+                            f"Sincronização concluída: **{n_add}** nova(s) transação(ões), **{n_upd}** atualizada(s), "
+                            f"**{len(res['contas'])}** conta(s) lida(s)."
+                        )
+                        st.session_state["_gc_sync_contas"] = res["contas"]
+                        st.session_state["_gc_sync_erros"] = res["erros"]
+                        salvar_fn()
+                        st.rerun()
+        msg = st.session_state.pop("_gc_sync_msg", None)
+        if msg:
+            st.success(msg)
+        contas_fb = st.session_state.get("_gc_sync_contas") or []
+        if contas_fb:
+            resumo_c = " · ".join(
+                f"**{c['nome']}** ({c['qtd_tx']} tx" + (f", fatura R$ {fmt_brl(c['balance'])})" if c["tipo"] == "CREDIT" and c["balance"] > 0 else ")")
+                for c in contas_fb
+            )
+            st.caption(f"Contas lidas no último sync: {resumo_c}")
+        for err_s in (st.session_state.pop("_gc_sync_erros", None) or [])[:5]:
+            st.caption(f"⚠️ {err_s}")
+
+
+def _render_subtab_graficos(df: pd.DataFrame, df_periodo_base: pd.DataFrame, metas_cat: dict[str, float]) -> None:
+    if df.empty:
+        st.info("Sem gastos neste filtro. Sincronize seu cartão via Open Finance ou adicione uma despesa manual/Pix na aba **➕ Adicionar & Pix Fixos**.")
+        return
+    g1, g2 = st.columns([1.05, 1.15], gap="medium")
+    with g1:
+        modo_pz = st.radio("Formato:", ["Rosca", "Pizza"], horizontal=True, key="gc_modo_pizza", label_visibility="collapsed")
+        st.plotly_chart(criar_fig_categorias_pizza(df, modo=modo_pz.lower()), use_container_width=True, key="gc_fig_pz")
+    with g2:
+        st.plotly_chart(criar_fig_categorias_barras(df), use_container_width=True, key="gc_fig_bar_cat")
+
+    g3, g4 = st.columns([1.35, 0.95], gap="medium")
+    with g3:
+        ag_ev = st.radio("Empilhar por:", ["Categoria", "Forma de Pagamento"], horizontal=True, key="gc_ev_agr", label_visibility="collapsed")
+        base_ev = df_periodo_base if not df_periodo_base.empty else df
+        st.plotly_chart(
+            criar_fig_evolucao_mensal(base_ev, agrupar_por="categoria" if ag_ev == "Categoria" else "forma"),
+            use_container_width=True, key="gc_fig_ev",
+        )
+    with g4:
+        st.plotly_chart(criar_fig_formas_pagamento(df), use_container_width=True, key="gc_fig_formas")
+
+    g5, g6 = st.columns(2, gap="medium")
+    with g5:
+        modo_dia = st.radio("Visão diária:", ["Dia do mês", "Dia da semana"], horizontal=True, key="gc_modo_dia", label_visibility="collapsed")
+        st.plotly_chart(
+            criar_fig_por_dia(df, modo="dia_mes" if modo_dia == "Dia do mês" else "dia_semana"),
+            use_container_width=True, key="gc_fig_dia",
+        )
+    with g6:
+        st.plotly_chart(criar_fig_top_estabelecimentos(df, top_n=12), use_container_width=True, key="gc_fig_top_est")
+
+    st.plotly_chart(criar_fig_treemap(df), use_container_width=True, key="gc_fig_tree")
+    if any(float(v or 0.0) > 0.0 for v in metas_cat.values()):
+        gastos_cat = df.groupby("categoria")["valor"].sum().to_dict()
+        st.plotly_chart(criar_fig_orcamento(gastos_cat, metas_cat), use_container_width=True, key="gc_fig_orc_g")
+
+
+def _render_subtab_adicionar(mes_ref: str, salvar_fn) -> None:
+    st.markdown("##### ➕ Registrar Despesa Manual (Pix, Débito, Boleto, Dinheiro ou Cartão)")
+    with st.form("gc_form_add_manual", clear_on_submit=True):
+        c1, c2, c3 = st.columns([0.9, 1.8, 0.9])
+        with c1:
+            dt_in = st.date_input("Data:", value=datetime.now(BRT).date(), format="DD/MM/YYYY", key="gc_add_dt")
+        with c2:
+            desc_in = st.text_input("Descrição / Estabelecimento:", placeholder="Ex: Aluguel, Mercado, Pix Internet...", key="gc_add_desc")
+        with c3:
+            val_in = st.number_input("Valor (R$):", min_value=0.01, step=10.0, format="%.2f", key="gc_add_val")
+        c4, c5, c6 = st.columns([1.2, 1.1, 1.1])
+        with c4:
+            cat_in = st.selectbox("Categoria:", CATEGORIAS_GASTOS, format_func=lambda c: f"{ICONES_CATEGORIAS.get(c, '')} {c}", key="gc_add_cat")
+        with c5:
+            forma_in = st.selectbox("Forma de Pagamento:", FORMAS_PAGAMENTO, index=1, key="gc_add_forma")
+        with c6:
+            conta_in = st.text_input("Banco / Conta (opcional):", placeholder="Ex: Nubank, Itaú", key="gc_add_conta")
+        c7, c8 = st.columns([1.8, 1.2], vertical_alignment="center")
+        with c7:
+            obs_in = st.text_input("Observação (opcional):", key="gc_add_obs")
+        with c8:
+            salvar_fixa = st.checkbox("Salvar também como fixa mensal (Pix automático)", value=False, key="gc_add_fixa")
+        if st.form_submit_button("💾 Adicionar Despesa", type="primary", use_container_width=True):
+            if not str(desc_in).strip():
+                st.warning("Informe a descrição da despesa.")
+            else:
+                tx_id = "man_" + hashlib.md5(f"{dt_in}|{desc_in}|{val_in}|{datetime.now().timestamp()}".encode()).hexdigest()[:12]
+                tx = normalizar_transacao({
+                    "id": tx_id, "data": dt_in.strftime("%Y-%m-%d"), "descricao": desc_in.strip(),
+                    "valor": float(val_in), "categoria": cat_in, "forma_pagamento": forma_in,
+                    "conta": conta_in.strip() or "Manual", "origem": "manual", "obs": obs_in.strip(),
+                })
+                if tx:
+                    lista = list(st.session_state.get("gastos_transacoes") or [])
+                    lista.append(tx)
+                    st.session_state["gastos_transacoes"] = normalizar_lista_transacoes(lista)
+                if salvar_fixa:
+                    rec = normalizar_recorrente({
+                        "descricao": desc_in.strip(), "valor": float(val_in), "categoria": cat_in,
+                        "forma_pagamento": forma_in, "dia_venc": min(28, int(dt_in.day)),
+                        "conta": conta_in.strip() or "Fixa Mensal", "ativa": True,
+                    })
+                    if rec:
+                        recs = list(st.session_state.get("gastos_recorrentes") or [])
+                        recs.append(rec)
+                        st.session_state["gastos_recorrentes"] = normalizar_lista_recorrentes(recs)
+                salvar_fn()
+                st.success(f"Despesa **{desc_in.strip()}** (R$ {fmt_brl(val_in)}) adicionada!")
+                st.rerun()
+
+    st.markdown("---")
+    st.markdown("##### 🔁 Despesas Fixas / Recorrentes (Pix automático, Aluguel, Internet...)")
+    recs = normalizar_lista_recorrentes(st.session_state.get("gastos_recorrentes") or [])
+    c_r1, c_r2 = st.columns([2.2, 1.0], vertical_alignment="center")
+    with c_r1:
+        st.caption(f"Cadastre contas que você paga todo mês fora do cartão. Você pode lançá-las no mês **{mes_ref[5:7]}/{mes_ref[:4]}** com 1 clique.")
+    with c_r2:
+        if st.button(f"⚡ Lançar fixas em {mes_ref[5:7]}/{mes_ref[:4]}", disabled=not recs, use_container_width=True, key="gc_btn_lancar_rec"):
+            novas, n_add = aplicar_recorrentes_no_mes(st.session_state.get("gastos_transacoes") or [], recs, mes_ref)
+            st.session_state["gastos_transacoes"] = novas
+            salvar_fn()
+            if n_add:
+                st.success(f"{n_add} despesa(s) fixa(s) lançada(s) em {mes_ref[5:7]}/{mes_ref[:4]}!")
+            else:
+                st.info(f"Todas as despesas fixas ativas já estavam lançadas em {mes_ref[5:7]}/{mes_ref[:4]}.")
+            st.rerun()
+
+    if recs:
+        for i, r in enumerate(recs):
+            rc1, rc2, rc3, rc4, rc5 = st.columns([2.2, 1.0, 1.1, 0.7, 0.4], vertical_alignment="center")
+            rc1.markdown(f"**{r['descricao']}** · _{r['forma_pagamento']}_ · dia {r['dia_venc']:02d}")
+            rc2.markdown(f"{ICONES_CATEGORIAS.get(r['categoria'], '')} {r['categoria']}")
+            rc3.markdown(f"**R$ {fmt_brl(r['valor'])}**")
+            ativa = rc4.toggle("Ativa", value=bool(r.get("ativa", True)), key=f"gc_rec_at_{r['id']}_{i}")
+            if ativa != bool(r.get("ativa", True)):
+                recs[i]["ativa"] = ativa
+                st.session_state["gastos_recorrentes"] = normalizar_lista_recorrentes(recs)
+                salvar_fn()
+                st.rerun()
+            if rc5.button("🗑️", key=f"gc_rec_del_{r['id']}_{i}", help="Excluir despesa fixa"):
+                st.session_state["gastos_recorrentes"] = [x for x in recs if x["id"] != r["id"]]
+                salvar_fn()
+                st.rerun()
+    else:
+        st.info("Nenhuma despesa fixa cadastrada ainda. Use o formulário acima marcando **Salvar também como fixa mensal**.")
+
+
+def _render_subtab_editar(df_view: pd.DataFrame, salvar_fn) -> None:
+    if df_view.empty:
+        st.info("Nenhum lançamento no filtro atual para editar.")
+        return
+    st.caption(
+        "Edite **Descrição, Valor, Categoria, Forma de Pagamento, Data** ou marque **Ignorar** / **Excluir**. "
+        "Lançamentos vindos do Open Finance preservam suas edições nos próximos syncs."
+    )
+    df_ed = df_view.copy()
+    df_ed["data_dt"] = pd.to_datetime(df_ed["data"], errors="coerce").dt.date
+    df_ed["origem_lbl"] = df_ed["origem"].map(lambda o: _ORIGEM_LABEL.get(o, o))
+    df_ed["excluir"] = False
+    if "parcela" not in df_ed.columns:
+        df_ed["parcela"] = ""
+    cols_show = ["id", "ignorar", "data_dt", "descricao", "valor", "categoria", "forma_pagamento", "conta", "parcela", "origem_lbl", "excluir"]
+    df_ed = df_ed[cols_show].reset_index(drop=True)
+    nonce = int(st.session_state.get("_gc_ed_nonce", 0))
+    editado_df = st.data_editor(
+        df_ed,
+        hide_index=True,
+        use_container_width=True,
+        num_rows="fixed",
+        key=f"gc_editor_{nonce}",
+        column_config={
+            "id": None,
+            "ignorar": st.column_config.CheckboxColumn("Ignorar", width="small", help="Oculta dos totais e gráficos (ex: estorno/pagamento fatura)"),
+            "data_dt": st.column_config.DateColumn("Data", format="DD/MM/YYYY", width="small"),
+            "descricao": st.column_config.TextColumn("Descrição", width="medium"),
+            "valor": st.column_config.NumberColumn("Valor (R$)", format="R$ %.2f", min_value=0.01, step=1.0, width="small"),
+            "categoria": st.column_config.SelectboxColumn("Categoria", options=CATEGORIAS_GASTOS, width="medium", required=True),
+            "forma_pagamento": st.column_config.SelectboxColumn("Forma", options=FORMAS_PAGAMENTO, width="small", required=True),
+            "conta": st.column_config.TextColumn("Conta/Cartão", width="small"),
+            "parcela": st.column_config.TextColumn("Parc.", disabled=True, width="small"),
+            "origem_lbl": st.column_config.TextColumn("Origem", disabled=True, width="small"),
+            "excluir": st.column_config.CheckboxColumn("Excluir", width="small"),
+        },
+    )
+    c_ap, c_sv, c_dl = st.columns([1.6, 1.2, 0.9], vertical_alignment="center")
+    aprender = c_ap.checkbox("Aprender regra de categoria ao mudar categoria", value=True, key="gc_aprender_regra")
+    if c_sv.button("💾 Salvar alterações da tabela", type="primary", use_container_width=True, key="gc_btn_save_ed"):
+        mapa = {t["id"]: dict(t) for t in (st.session_state.get("gastos_transacoes") or [])}
+        regras = dict(st.session_state.get("gastos_regras_cat") or {})
+        n_alt = n_del = 0
+        for _, row in editado_df.iterrows():
+            tid = str(row["id"])
+            if tid not in mapa:
+                continue
+            if bool(row.get("excluir")):
+                mapa.pop(tid, None)
+                n_del += 1
+                continue
+            orig = mapa[tid]
+            dt_v = row["data_dt"]
+            dt_s = dt_v.strftime("%Y-%m-%d") if isinstance(dt_v, (date, datetime)) else orig["data"]
+            desc_n = str(row["descricao"] or orig["descricao"]).strip()[:120]
+            val_n = round(abs(float(row["valor"] or orig["valor"])), 2)
+            cat_n = str(row["categoria"] or orig["categoria"])
+            forma_n = str(row["forma_pagamento"] or orig["forma_pagamento"])
+            conta_n = str(row["conta"] or "").strip()[:60]
+            ign_n = bool(row["ignorar"])
+            mudou = (
+                dt_s != orig["data"] or desc_n != orig["descricao"] or abs(val_n - float(orig["valor"])) > 0.004
+                or cat_n != orig["categoria"] or forma_n != orig["forma_pagamento"]
+                or conta_n != str(orig.get("conta") or "") or ign_n != bool(orig.get("ignorar"))
+            )
+            if mudou:
+                if aprender and cat_n != orig["categoria"] and len(desc_n) >= 4:
+                    regras[desc_n[:28].upper()] = cat_n
+                orig.update({
+                    "data": dt_s, "descricao": desc_n, "valor": val_n, "categoria": cat_n,
+                    "forma_pagamento": forma_n, "conta": conta_n, "ignorar": ign_n, "editado": True,
+                })
+                mapa[tid] = orig
+                n_alt += 1
+        st.session_state["gastos_transacoes"] = normalizar_lista_transacoes(list(mapa.values()))
+        st.session_state["gastos_regras_cat"] = regras
+        st.session_state["_gc_ed_nonce"] = nonce + 1
+        salvar_fn()
+        st.success(f"Salvo! **{n_alt}** alterado(s) e **{n_del}** excluído(s).")
+        st.rerun()
+    csv_bytes = df_view.to_csv(index=False).encode("utf-8")
+    c_dl.download_button("📥 CSV", data=csv_bytes, file_name="gastos_detalhados.csv", mime="text/csv", use_container_width=True)
+
+    regras_cur = st.session_state.get("gastos_regras_cat") or {}
+    if regras_cur:
+        with st.expander(f"🧠 Regras de categoria aprendidas ({len(regras_cur)})", expanded=False):
+            for pad, cat_r in list(regras_cur.items()):
+                rc1, rc2, rc3 = st.columns([2.2, 1.4, 0.4], vertical_alignment="center")
+                rc1.markdown(f"`{pad}`")
+                rc2.markdown(f"→ **{cat_r}**")
+                if rc3.button("🗑️", key=f"gc_reg_del_{hashlib.md5(pad.encode()).hexdigest()[:8]}"):
+                    regras_cur.pop(pad, None)
+                    st.session_state["gastos_regras_cat"] = regras_cur
+                    salvar_fn()
+                    st.rerun()
+
+
+def _render_subtab_metas(df: pd.DataFrame, salvar_fn) -> None:
+    metas = dict(st.session_state.get("gastos_metas_cat") or {})
+    gastos_cat = df.groupby("categoria")["valor"].sum().to_dict() if not df.empty else {}
+    st.caption("Defina um limite mensal em R$ por categoria para acompanhar seu orçamento e receber alertas visuais.")
+    novas_metas: dict[str, float] = {}
+    cols = st.columns(3, gap="medium")
+    for i, cat in enumerate(CATEGORIAS_GASTOS):
+        with cols[i % 3]:
+            val_m = st.number_input(
+                f"{ICONES_CATEGORIAS.get(cat, '')} {cat}",
+                min_value=0.0, value=float(metas.get(cat) or 0.0), step=50.0, format="%.2f",
+                key=f"gc_meta_{i}",
+            )
+            if val_m > 0:
+                novas_metas[cat] = round(val_m, 2)
+                gasto_c = float(gastos_cat.get(cat) or 0.0)
+                pct = gasto_c / val_m * 100.0
+                st.progress(min(1.0, gasto_c / val_m))
+                cor = "#ef4444" if pct > 100 else ("#fbbf24" if pct >= 80 else "#4ade80")
+                st.markdown(f"<div style='font-size:11.5px;margin-top:-10px;margin-bottom:8px;color:{cor};'>R$ {fmt_brl(gasto_c)} / R$ {fmt_brl(val_m)} ({fmt_brl(pct, 0)}%)</div>", unsafe_allow_html=True)
+    if st.button("💾 Salvar Metas de Orçamento", type="primary", use_container_width=True, key="gc_btn_save_metas"):
+        st.session_state["gastos_metas_cat"] = novas_metas
+        salvar_fn()
+        st.success("Metas de orçamento salvas!")
+        st.rerun()
+    if any(v > 0 for v in metas.values()):
+        st.plotly_chart(criar_fig_orcamento(gastos_cat, metas), use_container_width=True, key="gc_fig_orc_m")
+
+
+def render_aba_gastos_cartao(
+    obter_credenciais_fn,
+    obter_item_ids_fn,
+    obter_apelidos_fn,
+    autenticar_fn,
+    salvar_fn,
+) -> None:
+    _garantir_estado_gastos()
+    st.markdown(
+        "<div style='display:flex;align-items:center;gap:12px;margin:4px 0 12px 0;'>"
+        "<div style='width:42px;height:42px;border-radius:50%;background:rgba(30,41,59,0.95);"
+        "border:1px solid rgba(59,130,246,0.35);display:flex;align-items:center;justify-content:center;font-size:20px;'>💳</div>"
+        "<div><div style='font-size:21px;font-weight:800;color:#f8fafc;line-height:1.15;'>Gastos & Despesas — Cartão, Pix e Orçamento</div>"
+        "<div style='font-size:12.5px;color:#94a3b8;'>Detalhe suas compras do cartão via Open Finance, adicione Pix/despesas fixas e acompanhe tudo em gráficos.</div></div></div>",
+        unsafe_allow_html=True,
+    )
+    _render_sync_of(obter_credenciais_fn, obter_item_ids_fn, obter_apelidos_fn, autenticar_fn, salvar_fn)
+
+    transacoes = normalizar_lista_transacoes(st.session_state.get("gastos_transacoes") or [])
+    mes_atual = datetime.now(BRT).strftime("%Y-%m")
+    meses_disp = sorted({t["data"][:7] for t in transacoes} | {mes_atual}, reverse=True)
+
+    f1, f2, f3, f4, f5 = st.columns([1.05, 0.9, 1.15, 1.35, 0.85], vertical_alignment="bottom")
+    with f1:
+        periodo = st.selectbox(
+            "Período:", ["Mês específico", "Últimos 3 meses", "Últimos 6 meses", "Últimos 12 meses", "Todo o período"],
+            index=0, key="gc_filt_per",
+        )
+    with f2:
+        mes_sel = st.selectbox(
+            "Mês:", meses_disp, format_func=lambda m: f"{m[5:7]}/{m[:4]}",
+            disabled=(periodo != "Mês específico"), key="gc_filt_mes",
+        )
+    with f3:
+        origem_f = st.selectbox(
+            "Origem:", ["Todas", "Cartão (Open Finance)", "Pix / Conta (OF)", "Manuais & Fixas"],
+            key="gc_filt_orig",
+        )
+    with f4:
+        cats_f = st.multiselect("Categorias:", CATEGORIAS_GASTOS, placeholder="Todas", key="gc_filt_cats")
+    with f5:
+        inc_ign = st.checkbox("Ver ignoradas", value=False, key="gc_filt_ign", help="Mostra pagamentos de fatura, estornos e itens marcados como ignorados.")
+
+    df = _filtrar_df(transacoes, periodo, mes_sel, origem_f, cats_f, inc_ign)
+    df_ev_base = _filtrar_df(transacoes, "Todo o período" if periodo == "Mês específico" else periodo, mes_sel, origem_f, cats_f, False)
+
+    tot = float(df["valor"].sum()) if not df.empty else 0.0
+    tot_cc = float(df[df["forma_pagamento"] == "Cartão de Crédito"]["valor"].sum()) if not df.empty else 0.0
+    tot_out = max(0.0, tot - tot_cc)
+    n_tx = len(df)
+    ticket = (tot / n_tx) if n_tx else 0.0
+    if not df.empty:
+        n_dias = max(1, (pd.to_datetime(df["data"]).max() - pd.to_datetime(df["data"]).min()).days + 1)
+        grp_top = df.groupby("categoria")["valor"].sum().sort_values(ascending=False)
+        top_cat = grp_top.index[0]
+        top_val = float(grp_top.iloc[0])
+        top_pct = (top_val / tot * 100.0) if tot > 0 else 0.0
+    else:
+        n_dias, top_cat, top_val, top_pct = 1, "—", 0.0, 0.0
+
+    st.markdown(
+        "<div style='display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px;margin:8px 0 14px 0;'>"
+        + _card_kpi("💸 Total de Gastos", f"R$ {fmt_brl(tot)}", f"{n_tx} lançamento(s)", "rgba(59,130,246,0.42)", "#93c5fd")
+        + _card_kpi("💳 Cartão de Crédito", f"R$ {fmt_brl(tot_cc)}", f"{fmt_brl(tot_cc / tot * 100.0 if tot else 0.0, 1)}% do total", "rgba(99,102,241,0.42)", "#a5b4fc")
+        + _card_kpi("⚡ Pix & Outras Formas", f"R$ {fmt_brl(tot_out)}", f"{fmt_brl(tot_out / tot * 100.0 if tot else 0.0, 1)}% do total", "rgba(34,197,94,0.42)", "#86efac")
+        + _card_kpi(f"{ICONES_CATEGORIAS.get(top_cat, '🏆')} Maior Categoria", f"{fmt_brl(top_pct, 1)}%" if tot else "—", f"{top_cat} · R$ {fmt_brl(top_val)}", "rgba(249,115,22,0.42)", "#fdba74")
+        + _card_kpi("📅 Média / Ticket", f"R$ {fmt_brl(tot / n_dias)}/dia", f"Ticket médio: R$ {fmt_brl(ticket)}", "rgba(168,85,247,0.42)", "#d8b4fe")
+        + "</div>",
+        unsafe_allow_html=True,
+    )
+
+    st1, st2, st3, st4 = st.tabs([
+        "📊 Gráficos & Análises",
+        "➕ Adicionar & Pix Fixos",
+        f"✏️ Editar Lançamentos ({n_tx})",
+        "🎯 Metas & Orçamento",
+    ])
+    with st1:
+        _render_subtab_graficos(df, df_ev_base, st.session_state.get("gastos_metas_cat") or {})
+    with st2:
+        _render_subtab_adicionar(mes_sel if periodo == "Mês específico" else mes_atual, salvar_fn)
+    with st3:
+        _render_subtab_editar(df, salvar_fn)
+    with st4:
+        _render_subtab_metas(df, salvar_fn)

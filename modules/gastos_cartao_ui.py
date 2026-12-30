@@ -359,6 +359,13 @@ def _render_sync_of(
                             atuais, res["transacoes"], regras_custom=regras, cats_extra=cats_extra_sync,
                         )
                         st.session_state["gastos_transacoes"] = mescladas
+                        saldos_cc = {
+                            str(c["nome"]): round(float(c.get("balance") or 0.0), 2)
+                            for c in (res.get("contas") or [])
+                            if c.get("tipo") == "CREDIT"
+                        }
+                        if saldos_cc:
+                            st.session_state["gastos_saldos_cc_of"] = saldos_cc
                         if atualizar_fat and float(res.get("total_faturas") or 0.0) > 0.0:
                             st.session_state["cart_valor_cartao"] = float(res["total_faturas"])
                             st.session_state["_sync_input_cc_of"] = float(res["total_faturas"])
@@ -695,12 +702,22 @@ def _render_subtab_editar(
         else "—"
         for r in df_ed.to_dict("records")
     ]
-    if "status" in df_ed.columns:
-        df_ed["status_lbl"] = df_ed["status"].fillna("").astype(str).map(
-            lambda s: "Pendente" if s.upper() == "PENDING" else "Confirmado"
-        )
-    else:
-        df_ed["status_lbl"] = "Confirmado"
+    def _fmt_status_row(r: dict) -> str:
+        st_s = str(r.get("status") or "").upper().strip()
+        if st_s in ("NAN", "NONE"):
+            st_s = ""
+        base_s = "Pendente" if st_s == "PENDING" else "Confirmado"
+        eh_cc_r = (r.get("origem") == "of_credit") or (r.get("forma_pagamento") == "Cartão de Crédito")
+        if not eh_cc_r:
+            return base_s
+        fo = str(r.get("fatura_orig") or "").lower().strip()
+        if fo == "bill":
+            return f"{base_s} · Fatura OF"
+        if fo == "forecast":
+            return f"{base_s} · Prev. OF"
+        return f"{base_s} · Virada"
+
+    df_ed["status_lbl"] = [_fmt_status_row(r) for r in df_ed.to_dict("records")]
     if "sinal" in df_ed.columns:
         df_ed["tipo_lbl"] = pd.to_numeric(df_ed["sinal"], errors="coerce").fillna(1).map(
             lambda s: "Crédito (−)" if s < 0 else "Compra (+)"
@@ -1109,6 +1126,21 @@ def render_aba_gastos_cartao(
                 info_cc_partes.append(
                     f"<span style='color:#fbbf24;'>Oficial banco: <b>R$ {fmt_brl(of_tot)}</b> (Δ {sinal}R$ {fmt_brl(abs(dif))})</span>"
                 )
+        elif eh_fat_parcial and fatura_sel == fat_atual_calc:
+            saldos_cc_map = st.session_state.get("gastos_saldos_cc_of") or {}
+            if cartao_sel != "Todos":
+                saldo_ab = float(saldos_cc_map.get(cartao_sel) or 0.0)
+            else:
+                saldo_ab = sum(float(v or 0.0) for v in saldos_cc_map.values())
+            if saldo_ab > 0.0:
+                dif_ab = tot - saldo_ab
+                if abs(dif_ab) <= 0.50:
+                    info_cc_partes.append(f"<span style='color:#4ade80;'>Saldo aberto banco: <b>R$ {fmt_brl(saldo_ab)}</b> ✓</span>")
+                else:
+                    sinal_ab = "+" if dif_ab > 0 else "−"
+                    info_cc_partes.append(
+                        f"<span style='color:#fbbf24;'>Saldo aberto banco: <b>R$ {fmt_brl(saldo_ab)}</b> (Δ {sinal_ab}R$ {fmt_brl(abs(dif_ab))} — confira pré-autorizações/ajustes em Editar)</span>"
+                    )
         if stats_filt["n_pend"] > 0:
             verb = "Ocultos" if (ign_pendentes and not eh_fat_parcial) else "Incluídos"
             info_cc_partes.append(

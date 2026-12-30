@@ -39,6 +39,7 @@ from modules.gastos_cartao import (
     normalizar_lista_transacoes,
     normalizar_recorrente,
     normalizar_transacao,
+    valor_efetivo_tx,
 )
 
 _GC_PLOT_CFG = {"displayModeBar": False}
@@ -323,6 +324,9 @@ def _render_sync_of(
                         fats_of = res.get("faturas_of") or []
                         if fats_of:
                             st.session_state["gastos_faturas_of"] = fats_of
+                            # Prefere automaticamente o agrupamento oficial do Open Finance quando /bills existe
+                            st.session_state["gastos_cc_modo_fatura"] = "auto"
+                            st.session_state.pop("gc_cc_modo_sel", None)
                             # Auto-preenche dia de fechamento e vencimento se ainda não configurados
                             fats_ord = sorted(fats_of, key=lambda b: str(b.get("fatura_venc") or ""), reverse=True)
                             if int(st.session_state.get("gastos_cc_dia_virada") or 0) == 0:
@@ -343,9 +347,10 @@ def _render_sync_of(
                         if atualizar_fat and float(res.get("total_faturas") or 0.0) > 0.0:
                             st.session_state["cart_valor_cartao"] = float(res["total_faturas"])
                             st.session_state["_sync_input_cc_of"] = float(res["total_faturas"])
+                        extra_of = " Modo ajustado para **Open Finance (/bills)**." if fats_of else ""
                         st.session_state["_gc_sync_msg"] = (
                             f"Sincronização concluída: **{n_add}** nova(s) transação(ões), **{n_upd}** atualizada(s), "
-                            f"**{len(res['contas'])}** conta(s) lida(s), **{len(fats_of)}** fatura(s) oficial(is)."
+                            f"**{len(res['contas'])}** conta(s) lida(s), **{len(fats_of)}** fatura(s) oficial(is).{extra_of}"
                         )
                         st.session_state["_gc_sync_contas"] = res["contas"]
                         st.session_state["_gc_sync_erros"] = res["erros"]
@@ -374,6 +379,11 @@ def _render_subtab_graficos(
     dia_venc: int = 0,
     modo_fatura: str = "virada",
 ) -> None:
+    # Para gráficos de distribuição/ranking usa apenas compras/débitos (estornos aparecem nos KPIs/conciliação)
+    if not df.empty and "sinal" in df.columns:
+        df = df[df["sinal"].fillna(1).astype(int) >= 0].copy()
+    if not df_periodo_base.empty and "sinal" in df_periodo_base.columns:
+        df_periodo_base = df_periodo_base[df_periodo_base["sinal"].fillna(1).astype(int) >= 0].copy()
     if df.empty:
         st.info("Sem gastos neste filtro. Sincronize seu cartão via Open Finance ou adicione uma despesa manual/Pix na aba **➕ Adicionar & Pix Fixos**.")
         return
@@ -603,7 +613,11 @@ def _render_subtab_editar(
         )
     else:
         df_ed["status_lbl"] = "Confirmado"
-    cols_show = ["id", "ignorar", "data_dt", "fatura_lbl", "descricao", "valor", "categoria", "forma_pagamento", "conta", "parcela", "status_lbl", "origem_lbl", "excluir"]
+    if "sinal" in df_ed.columns:
+        df_ed["tipo_lbl"] = df_ed["sinal"].fillna(1).astype(int).map(lambda s: "Crédito (−)" if s < 0 else "Compra (+)")
+    else:
+        df_ed["tipo_lbl"] = "Compra (+)"
+    cols_show = ["id", "ignorar", "data_dt", "fatura_lbl", "tipo_lbl", "descricao", "valor", "categoria", "forma_pagamento", "conta", "parcela", "status_lbl", "origem_lbl", "excluir"]
     df_ed = df_ed[cols_show].reset_index(drop=True)
     nonce = int(st.session_state.get("_gc_ed_nonce", 0))
     editado_df = st.data_editor(
@@ -614,9 +628,10 @@ def _render_subtab_editar(
         key=f"gc_editor_{nonce}",
         column_config={
             "id": None,
-            "ignorar": st.column_config.CheckboxColumn("Ignorar", width="small", help="Oculta dos totais e gráficos (ex: estorno/pagamento fatura)"),
+            "ignorar": st.column_config.CheckboxColumn("Ignorar", width="small", help="Oculta dos totais e gráficos (ex: pagamento fatura)"),
             "data_dt": st.column_config.DateColumn("Data", format="DD/MM/YYYY", width="small"),
             "fatura_lbl": st.column_config.TextColumn("Fatura", disabled=True, width="small"),
+            "tipo_lbl": st.column_config.TextColumn("Tipo", disabled=True, width="small", help="Crédito (−) abate o valor da fatura (estorno/desconto)."),
             "descricao": st.column_config.TextColumn("Descrição", width="medium"),
             "valor": st.column_config.NumberColumn("Valor (R$)", format="R$ %.2f", min_value=0.01, step=1.0, width="small"),
             "categoria": st.column_config.SelectboxColumn("Categoria", options=CATEGORIAS_GASTOS, width="medium", required=True),
@@ -834,10 +849,11 @@ def render_aba_gastos_cartao(
                     salvar_fn()
                     st.toast("Configuração da fatura salva!")
 
-    # Recalcula faturas com o dia_virada / dia_venc / modo atual
+    # Recalcula faturas com o dia_virada / dia_venc / modo atual (valor líquido = compras - estornos/créditos)
     tot_por_fatura: dict[str, float] = {}
     venc_por_fatura: dict[str, str] = {}
     oficial_por_fatura: dict[str, float] = {}
+    encargos_por_fatura: dict[str, float] = {}
     tem_fatura_real = False
     for b in faturas_of_lista:
         if cartao_sel != "Todos" and str(b.get("conta") or "") != cartao_sel:
@@ -845,6 +861,7 @@ def render_aba_gastos_cartao(
         fk_b = str(b.get("fatura") or "").strip()
         if fk_b:
             oficial_por_fatura[fk_b] = round(oficial_por_fatura.get(fk_b, 0.0) + float(b.get("total") or 0.0), 2)
+            encargos_por_fatura[fk_b] = round(encargos_por_fatura.get(fk_b, 0.0) + float(b.get("encargos") or 0.0), 2)
             if b.get("fatura_venc") and fk_b not in venc_por_fatura:
                 venc_por_fatura[fk_b] = str(b["fatura_venc"])
     for t in txs_cc_validas:
@@ -856,7 +873,7 @@ def render_aba_gastos_cartao(
             tem_fatura_real = True
         fk = chave_fatura_tx(t, dia_virada=dia_virada, dia_venc=dia_venc, modo=modo_fatura)
         if fk:
-            tot_por_fatura[fk] = tot_por_fatura.get(fk, 0.0) + float(t.get("valor") or 0.0)
+            tot_por_fatura[fk] = round(tot_por_fatura.get(fk, 0.0) + valor_efetivo_tx(t), 2)
             if modo_fatura == "auto" and t.get("fatura_venc") and fk not in venc_por_fatura:
                 venc_por_fatura[fk] = str(t["fatura_venc"])
     hoje_iso = datetime.now(BRT).strftime("%Y-%m-%d")
@@ -951,7 +968,12 @@ def render_aba_gastos_cartao(
         ign_pendentes=ign_pendentes,
     )
 
-    tot = float(df["valor"].sum()) if not df.empty else 0.0
+    recs_df = df.to_dict("records") if not df.empty else []
+    tot_debitos = round(sum(float(r.get("valor") or 0.0) for r in recs_df if int(r.get("sinal") or 1) >= 0), 2)
+    tot_creditos = round(sum(float(r.get("valor") or 0.0) for r in recs_df if int(r.get("sinal") or 1) < 0), 2)
+    n_creditos = sum(1 for r in recs_df if int(r.get("sinal") or 1) < 0)
+    n_debitos = len(recs_df) - n_creditos
+    tot = round(tot_debitos - tot_creditos, 2)
 
     if eh_so_cartao and periodo == "Mês específico" and fatura_sel:
         lbl_f = f"{fatura_sel[5:7]}/{fatura_sel[:4]}"
@@ -969,13 +991,18 @@ def render_aba_gastos_cartao(
             info_cc_partes.append(
                 "<span style='color:#94a3b8;'>Defina o Dia de virada (ex.: 7) e Dia de vencimento (ex.: 14) acima ou re-sincronize o Open Finance.</span>"
             )
+        if tot_creditos > 0.0:
+            info_cc_partes.append(f"<span style='color:#4ade80;'>Estornos/créditos: <b>−R$ {fmt_brl(tot_creditos)}</b></span>")
+        enc_tot = float(encargos_por_fatura.get(fatura_sel) or 0.0)
+        if enc_tot > 0.0:
+            info_cc_partes.append(f"<span style='color:#94a3b8;'>Encargos/IOF (/bills): R$ {fmt_brl(enc_tot)}</span>")
         of_tot = float(oficial_por_fatura.get(fatura_sel) or 0.0)
         if of_tot > 0.0:
             dif = tot - of_tot
-            if abs(dif) <= 2.0:
+            if abs(dif) <= 0.50:
                 info_cc_partes.append(f"<span style='color:#4ade80;'>Oficial banco: <b>R$ {fmt_brl(of_tot)}</b> ✓</span>")
             else:
-                sinal = "+" if dif > 0 else "-"
+                sinal = "+" if dif > 0 else "−"
                 info_cc_partes.append(
                     f"<span style='color:#fbbf24;'>Oficial banco: <b>R$ {fmt_brl(of_tot)}</b> (Δ {sinal}R$ {fmt_brl(abs(dif))})</span>"
                 )
@@ -1002,40 +1029,61 @@ def render_aba_gastos_cartao(
             unsafe_allow_html=True,
         )
 
+    n_tx = len(df)
     if eh_so_pix and not df.empty:
-        mask_pix_cc = [eh_pix_cartao_transacao(r) for r in df.to_dict("records")]
-        tot_cc = float(df.iloc[[i for i, m in enumerate(mask_pix_cc) if m]]["valor"].sum()) if any(mask_pix_cc) else 0.0
-        tot_out = max(0.0, tot - tot_cc)
+        mask_pix_cc = [eh_pix_cartao_transacao(r) for r in recs_df]
+        tot_k2 = float(sum(valor_efetivo_tx(r) for r, m in zip(recs_df, mask_pix_cc) if m))
+        tot_k3 = round(tot - tot_k2, 2)
         lbl_k1 = "⚡ Total em Pix"
+        sub_k1 = f"{n_tx} lançamento(s)"
         lbl_k2 = "💳 Pix no Crédito"
+        sub_k2 = f"{fmt_brl(tot_k2 / tot * 100.0 if tot else 0.0, 1)}% do total"
         lbl_k3 = "🏦 Pix Direto (Conta)"
-    else:
-        tot_cc = float(df[df["forma_pagamento"] == "Cartão de Crédito"]["valor"].sum()) if not df.empty else 0.0
-        tot_out = max(0.0, tot - tot_cc)
+        sub_k3 = f"{fmt_brl(tot_k3 / tot * 100.0 if tot else 0.0, 1)}% do total"
+        val_k2_txt = f"R$ {fmt_brl(tot_k2)}"
+        val_k3_txt = f"R$ {fmt_brl(tot_k3)}"
+    elif eh_so_cartao:
         lbl_k1 = (
             f"💳 Fatura {fatura_sel[5:7]}/{fatura_sel[:4]}"
-            if (eh_so_cartao and periodo == "Mês específico" and fatura_sel)
-            else ("💳 Total no Cartão" if eh_so_cartao else "💸 Total de Gastos")
+            if (periodo == "Mês específico" and fatura_sel)
+            else "💳 Total no Cartão"
         )
+        sub_k1 = f"{n_debitos} compra(s)" + (f" · {n_creditos} crédito(s)" if n_creditos else "")
+        lbl_k2 = "🛍️ Compras (Débitos)"
+        sub_k2 = f"{n_debitos} lançamento(s)"
+        lbl_k3 = "↩️ Estornos / Créditos"
+        sub_k3 = f"{n_creditos} abatimento(s)" if n_creditos else "Sem abatimentos"
+        val_k2_txt = f"R$ {fmt_brl(tot_debitos)}"
+        val_k3_txt = f"−R$ {fmt_brl(tot_creditos)}" if tot_creditos > 0 else "R$ 0,00"
+    else:
+        tot_k2 = float(sum(valor_efetivo_tx(r) for r in recs_df if r.get("forma_pagamento") == "Cartão de Crédito"))
+        tot_k3 = round(tot - tot_k2, 2)
+        lbl_k1 = "💸 Total de Gastos"
+        sub_k1 = f"{n_tx} lançamento(s)"
         lbl_k2 = "💳 Cartão de Crédito"
+        sub_k2 = f"{fmt_brl(tot_k2 / tot * 100.0 if tot else 0.0, 1)}% do total"
         lbl_k3 = "⚡ Pix & Outras Formas"
-    n_tx = len(df)
-    ticket = (tot / n_tx) if n_tx else 0.0
-    if not df.empty:
-        n_dias = max(1, (pd.to_datetime(df["data"]).max() - pd.to_datetime(df["data"]).min()).days + 1)
-        grp_top = df.groupby("categoria")["valor"].sum().sort_values(ascending=False)
+        sub_k3 = f"{fmt_brl(tot_k3 / tot * 100.0 if tot else 0.0, 1)}% do total"
+        val_k2_txt = f"R$ {fmt_brl(tot_k2)}"
+        val_k3_txt = f"R$ {fmt_brl(tot_k3)}"
+
+    df_pos = df[df["sinal"].fillna(1).astype(int) >= 0] if (not df.empty and "sinal" in df.columns) else df
+    ticket = (tot_debitos / n_debitos) if n_debitos else 0.0
+    if not df_pos.empty:
+        n_dias = max(1, (pd.to_datetime(df_pos["data"]).max() - pd.to_datetime(df_pos["data"]).min()).days + 1)
+        grp_top = df_pos.groupby("categoria")["valor"].sum().sort_values(ascending=False)
         top_cat = grp_top.index[0]
         top_val = float(grp_top.iloc[0])
-        top_pct = (top_val / tot * 100.0) if tot > 0 else 0.0
+        top_pct = (top_val / tot_debitos * 100.0) if tot_debitos > 0 else 0.0
     else:
         n_dias, top_cat, top_val, top_pct = 1, "—", 0.0, 0.0
 
     st.markdown(
         "<div style='display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px;margin:8px 0 14px 0;'>"
-        + _card_kpi(lbl_k1, f"R$ {fmt_brl(tot)}", f"{n_tx} lançamento(s)", "rgba(59,130,246,0.42)", "#93c5fd")
-        + _card_kpi(lbl_k2, f"R$ {fmt_brl(tot_cc)}", f"{fmt_brl(tot_cc / tot * 100.0 if tot else 0.0, 1)}% do total", "rgba(99,102,241,0.42)", "#a5b4fc")
-        + _card_kpi(lbl_k3, f"R$ {fmt_brl(tot_out)}", f"{fmt_brl(tot_out / tot * 100.0 if tot else 0.0, 1)}% do total", "rgba(34,197,94,0.42)", "#86efac")
-        + _card_kpi(f"{ICONES_CATEGORIAS.get(top_cat, '🏆')} Maior Categoria", f"{fmt_brl(top_pct, 1)}%" if tot else "—", f"{top_cat} · R$ {fmt_brl(top_val)}", "rgba(249,115,22,0.42)", "#fdba74")
+        + _card_kpi(lbl_k1, f"R$ {fmt_brl(tot)}", sub_k1, "rgba(59,130,246,0.42)", "#93c5fd")
+        + _card_kpi(lbl_k2, val_k2_txt, sub_k2, "rgba(99,102,241,0.42)", "#a5b4fc")
+        + _card_kpi(lbl_k3, val_k3_txt, sub_k3, "rgba(34,197,94,0.42)", "#86efac")
+        + _card_kpi(f"{ICONES_CATEGORIAS.get(top_cat, '🏆')} Maior Categoria", f"{fmt_brl(top_pct, 1)}%" if tot_debitos else "—", f"{top_cat} · R$ {fmt_brl(top_val)}", "rgba(249,115,22,0.42)", "#fdba74")
         + _card_kpi("📅 Média / Ticket", f"R$ {fmt_brl(tot / n_dias)}/dia", f"Ticket médio: R$ {fmt_brl(ticket)}", "rgba(168,85,247,0.42)", "#d8b4fe")
         + "</div>",
         unsafe_allow_html=True,

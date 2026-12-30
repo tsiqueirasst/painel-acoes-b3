@@ -397,6 +397,11 @@ _RE_BOLETO_DESC = re.compile(
     r"|debito\s+automatico|deb\s+autom|deb\s+aut)\b"
 )
 _RE_BOLETO_CAT = re.compile(r"\b(?:boleto|boletos|bank\s+slip|bill\s+payment|pagamento\s+de\s+conta)\b")
+_PALAVRAS_PAG_FATURA_BANK = (
+    "pagamento de fatura", "pagamento fatura", "pagto fatura", "pagto de fatura",
+    "debito automatico fatura", "credit card payment", "fatura paga",
+    "pagamento cartao", "fatura cartao", "cartao de credito",
+)
 
 
 def eh_boleto_transacao(tx: dict) -> bool:
@@ -408,7 +413,7 @@ def eh_boleto_transacao(tx: dict) -> bool:
     if str(tx.get("origem") or "") == "of_credit" or forma == "Cartão de Crédito":
         return False
     desc_n = _norm(f"{tx.get('descricao', '')} {tx.get('obs', '')}")
-    if any(p in desc_n for p in _PALAVRAS_PAG_FATURA):
+    if any(p in desc_n for p in _PALAVRAS_PAG_FATURA_BANK):
         return False
     cat_n = _norm(tx.get("pluggy_cat", ""))
     return bool(_RE_BOLETO_DESC.search(desc_n) or _RE_BOLETO_CAT.search(cat_n))
@@ -1107,7 +1112,7 @@ def buscar_transacoes_cartao_pluggy(
                     eh_boleto_api = (
                         op_type != "PAGAMENTO_FATURA"
                         and "FATURA" not in op_type
-                        and not any(p in desc_n for p in _PALAVRAS_PAG_FATURA)
+                        and not any(p in desc_n for p in _PALAVRAS_PAG_FATURA_BANK)
                         and (
                             ("BOLETO" in op_type)
                             or ("BOLETO" in pay_method)
@@ -1190,7 +1195,7 @@ def buscar_transacoes_cartao_pluggy(
                         if eh_pix_api or eh_pix_cc_bank:
                             forma = "Pix"
                         elif eh_boleto_api or (
-                            not any(p in desc_n for p in _PALAVRAS_PAG_FATURA)
+                            not any(p in desc_n for p in _PALAVRAS_PAG_FATURA_BANK)
                             and bool(_RE_BOLETO_DESC.search(desc_n) or _RE_BOLETO_CAT.search(_norm(pluggy_cat)))
                         ):
                             forma = "Boleto"

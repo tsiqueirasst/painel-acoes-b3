@@ -354,7 +354,7 @@ def eh_pix_proprio_transacao(tx: dict, meu_nome_cpf: str = "") -> bool:
 
     cfg_raw = str(meu_nome_cpf or "").strip()
     if cfg_raw:
-        trecho_alvo = _extrair_destinatario_pix(desc_full)
+        trecho_alvo = _extrair_trecho_destinatario_pix(desc_full)
         desc_digs = _limpar_digitos(trecho_alvo)
         for parte in re.split(r"[,;|\n]+", cfg_raw):
             p = parte.strip()
@@ -955,7 +955,7 @@ def _detectar_pix_proprio_raw(raw: dict, desc_n: str, owner_nome: str, owner_doc
 
     # Na descrição textual, avalia apenas o trecho do destinatário (evita falso-positivo com o nome do pagador)
     if owner_nome:
-        trecho_dest = _extrair_destinatario_pix(desc_n)
+        trecho_dest = _extrair_trecho_destinatario_pix(desc_n)
         if _nomes_parecem_mesma_pessoa(owner_nome, trecho_dest):
             m_de = re.search(r"\bde\s+([a-z\s]{3,30})", desc_n)
             if m_de and _nomes_parecem_mesma_pessoa(owner_nome, m_de.group(1)):

@@ -389,6 +389,18 @@ def eh_pix_transacao(tx: dict) -> bool:
     return bool(re.search(r"\bpix\b", desc_n)) and forma not in ("Boleto", "Cartão de Crédito")
 
 
+def eh_boleto_transacao(tx: dict) -> bool:
+    if eh_pix_transacao(tx):
+        return False
+    forma = str(tx.get("forma_pagamento") or "")
+    if forma == "Boleto":
+        return True
+    if str(tx.get("origem") or "") == "of_credit" or forma == "Cartão de Crédito":
+        return False
+    desc_n = _norm(f"{tx.get('descricao', '')} {tx.get('obs', '')} {tx.get('pluggy_cat', '')}")
+    return bool(re.search(r"\b(?:boleto|boletos|titulo|titulos|darf|das|fgts|iptu|ipva|gru|convenio)\b", desc_n))
+
+
 def fmt_brl(val: float, casas: int = 2) -> str:
     s = f"{float(val or 0.0):,.{casas}f}"
     return s.replace(",", "X").replace(".", ",").replace("X", ".")
@@ -1146,7 +1158,7 @@ def buscar_transacoes_cartao_pluggy(
                             continue
                         if eh_pix_api or eh_pix_cc_bank:
                             forma = "Pix"
-                        elif "boleto" in desc_n or "titulo" in desc_n or "darf" in desc_n:
+                        elif re.search(r"\b(?:boleto|boletos|titulo|titulos|darf|das|fgts|iptu|ipva|gru|convenio)\b", desc_n):
                             forma = "Boleto"
                         else:
                             forma = "Débito"

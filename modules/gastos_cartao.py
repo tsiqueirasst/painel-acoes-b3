@@ -327,27 +327,52 @@ def eh_pix_cartao_transacao(tx: dict) -> bool:
     return False
 
 
+def _extrair_trecho_destinatario_pix(texto: str) -> str:
+    """Extrai apenas a parte da descrição referente ao favorecido/destinatário do Pix."""
+    s = _norm(texto)
+    # Se contiver ' de ... para ...', o favorecido é quem vem após 'para'
+    m_para = re.search(r"\bpara\s+([^|\n]+)", s)
+    if m_para:
+        return m_para.group(1).strip()
+    m_fav = re.search(r"\b(?:favorecido|destinatario|beneficiario)\s*[:\-]?\s*([^|\n]+)", s)
+    if m_fav:
+        return m_fav.group(1).strip()
+    # Se contiver 'enviad[oa] por [nome]' ou 'de [nome]', remove esse trecho do pagador
+    s_sem_pagador = re.sub(r"\b(?:enviad[oa]\s+por|remetente|pagador|de)\s+[a-z0-9\s]{3,35}?(?=\s+(?:para|a|em|-)\b|$)", " ", s)
+    return s_sem_pagador.strip() or s
+
+
 def eh_pix_proprio_transacao(tx: dict, meu_nome_cpf: str = "") -> bool:
-    if bool(tx.get("pix_proprio")):
-        return True
-    desc_n = _norm(f"{tx.get('descricao', '')} {tx.get('obs', '')}")
+    desc_full = f"{tx.get('descricao', '')} {tx.get('obs', '')}"
+    desc_n = _norm(desc_full)
     if any(k in desc_n for k in _PALAVRAS_PIX_PROPRIO):
         return True
+
+    # Se a descrição indicar pagamento ou outro destinatário explícito (ex.: IVAN, Mart Minas, etc.), não é próprio
+    if re.search(r"\b(?:pagamento efetuado|boleto|fatura|compra|mercado)\b", desc_n):
+        return False
+
     cfg_raw = str(meu_nome_cpf or "").strip()
     if cfg_raw:
-        # Aceita múltiplos nomes/CPFs separados por vírgula ou ponto-e-vírgula
+        trecho_alvo = _extrair_destinatario_pix(desc_full)
+        desc_digs = _limpar_digitos(trecho_alvo)
         for parte in re.split(r"[,;|\n]+", cfg_raw):
             p = parte.strip()
             if not p:
                 continue
             digs = _limpar_digitos(p)
-            if len(digs) >= 6:
-                desc_digs = _limpar_digitos(f"{tx.get('descricao', '')} {tx.get('obs', '')}")
-                if digs in desc_digs:
-                    return True
-            if _nomes_parecem_mesma_pessoa(p, f"{tx.get('descricao', '')} {tx.get('obs', '')}"):
+            if len(digs) >= 6 and digs in desc_digs:
                 return True
-    return False
+            # Só considera match se o nome do titular aparecer como DESTINATÁRIO (e não remetente da conta)
+            if _nomes_parecem_mesma_pessoa(p, trecho_alvo):
+                # Se na string houver ' de [meu_nome]' e nenhum 'para [meu_nome]', foi apenas você quem enviou
+                m_de = re.search(r"\bde\s+([a-z\s]{3,30})", desc_n)
+                if m_de and _nomes_parecem_mesma_pessoa(p, m_de.group(1)):
+                    m_para = re.search(r"\bpara\s+([a-z\s]{3,30})", desc_n)
+                    if m_para and not _nomes_parecem_mesma_pessoa(p, m_para.group(1)):
+                        return False
+                return True
+    return bool(tx.get("pix_proprio"))
 
 
 def eh_pix_transacao(tx: dict) -> bool:
@@ -918,17 +943,25 @@ def _detectar_pix_proprio_raw(raw: dict, desc_n: str, owner_nome: str, owner_doc
     p_nome = str(payer.get("name") or "").strip()
     r_nome = str(receiver.get("name") or "").strip()
 
-    # Comparação exata por CPF/CNPJ entre pagador, recebedor e titular da conta
+    # Comparação exata por CPF/CNPJ entre pagador e recebedor da transferência
     if p_doc and r_doc and p_doc == r_doc:
         return True
     if owner_doc and r_doc and len(owner_doc) >= 11 and owner_doc == r_doc:
         return True
     if p_nome and r_nome and _nomes_parecem_mesma_pessoa(p_nome, r_nome):
         return True
+    if owner_nome and r_nome and _nomes_parecem_mesma_pessoa(owner_nome, r_nome):
+        return True
+
+    # Na descrição textual, avalia apenas o trecho do destinatário (evita falso-positivo com o nome do pagador)
     if owner_nome:
-        if r_nome and _nomes_parecem_mesma_pessoa(owner_nome, r_nome):
-            return True
-        if _nomes_parecem_mesma_pessoa(owner_nome, desc_n):
+        trecho_dest = _extrair_destinatario_pix(desc_n)
+        if _nomes_parecem_mesma_pessoa(owner_nome, trecho_dest):
+            m_de = re.search(r"\bde\s+([a-z\s]{3,30})", desc_n)
+            if m_de and _nomes_parecem_mesma_pessoa(owner_nome, m_de.group(1)):
+                m_para = re.search(r"\bpara\s+([a-z\s]{3,30})", desc_n)
+                if m_para and not _nomes_parecem_mesma_pessoa(owner_nome, m_para.group(1)):
+                    return False
             return True
     return False
 

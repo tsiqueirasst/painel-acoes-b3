@@ -354,7 +354,10 @@ def _render_sync_of(
                                         st.session_state["gastos_cc_dia_venc"] = int(vf[8:10])
                                         break
                         atuais = st.session_state.get("gastos_transacoes") or []
-                        mescladas, n_add, n_upd = mesclar_transacoes_of(atuais, res["transacoes"], regras_custom=regras)
+                        cats_extra_sync = st.session_state.get("gastos_categorias_custom") or []
+                        mescladas, n_add, n_upd = mesclar_transacoes_of(
+                            atuais, res["transacoes"], regras_custom=regras, cats_extra=cats_extra_sync,
+                        )
                         st.session_state["gastos_transacoes"] = mescladas
                         if atualizar_fat and float(res.get("total_faturas") or 0.0) > 0.0:
                             st.session_state["cart_valor_cartao"] = float(res["total_faturas"])
@@ -1052,7 +1055,7 @@ def render_aba_gastos_cartao(
         pix_ign_proprio=pix_ign_proprio, pix_ign_cartao=pix_ign_cartao,
         meu_nome_cpf=meu_nome_cpf, retornar_stats=True,
         dia_virada=dia_virada, dia_venc=dia_venc, modo_fatura=modo_fatura,
-        ign_pendentes=ign_pendentes,
+        ign_pendentes=ign_pendentes, faturas_fechadas=faturas_fechadas,
     )
     df_ev_base = _filtrar_df(
         transacoes, "Todo o período" if periodo == "Mês específico" else periodo,
@@ -1061,7 +1064,7 @@ def render_aba_gastos_cartao(
         pix_ign_proprio=pix_ign_proprio, pix_ign_cartao=pix_ign_cartao,
         meu_nome_cpf=meu_nome_cpf,
         dia_virada=dia_virada, dia_venc=dia_venc, modo_fatura=modo_fatura,
-        ign_pendentes=ign_pendentes,
+        ign_pendentes=ign_pendentes, faturas_fechadas=faturas_fechadas,
     )
 
     recs_df = df.to_dict("records") if not df.empty else []
@@ -1074,7 +1077,8 @@ def render_aba_gastos_cartao(
 
     if eh_so_cartao and periodo == "Mês específico" and fatura_sel:
         lbl_f = f"{fatura_sel[5:7]}/{fatura_sel[:4]}"
-        info_cc_partes: list[str] = [f"<b>Fatura {lbl_f}</b>"]
+        eh_fat_parcial = bool(faturas_fechadas) and (fatura_sel not in faturas_fechadas)
+        info_cc_partes: list[str] = [f"<b>Fatura {lbl_f}{' (parcial/aberta)' if eh_fat_parcial else ''}</b>"]
         if modo_fatura == "virada" and dia_virada > 0:
             ciclo_txt, venc_txt = ciclo_fatura_texto(fatura_sel, dia_virada, dia_venc)
             if ciclo_txt:
@@ -1084,6 +1088,8 @@ def render_aba_gastos_cartao(
         elif fatura_sel in venc_por_fatura:
             vf = venc_por_fatura[fatura_sel]
             info_cc_partes.append(f"Venc.: <b>{vf[8:10]}/{vf[5:7]}/{vf[:4]}</b>")
+        elif eh_fat_parcial and dia_venc > 0:
+            info_cc_partes.append(f"Prev. venc.: <b>{dia_venc:02d}/{fatura_sel[5:7]}/{fatura_sel[:4]}</b>")
         elif not tem_fatura_real:
             info_cc_partes.append(
                 "<span style='color:#94a3b8;'>Defina o Dia de virada (ex.: 7) e Dia de vencimento (ex.: 14) acima ou re-sincronize o Open Finance.</span>"
@@ -1104,7 +1110,7 @@ def render_aba_gastos_cartao(
                     f"<span style='color:#fbbf24;'>Oficial banco: <b>R$ {fmt_brl(of_tot)}</b> (Δ {sinal}R$ {fmt_brl(abs(dif))})</span>"
                 )
         if stats_filt["n_pend"] > 0:
-            verb = "Ocultos" if ign_pendentes else "Incluídos"
+            verb = "Ocultos" if (ign_pendentes and not eh_fat_parcial) else "Incluídos"
             info_cc_partes.append(
                 f"<span style='color:#94a3b8;'>{verb}: {stats_filt['n_pend']} pendente(s) (R$ {fmt_brl(stats_filt['val_pend'])})</span>"
             )
@@ -1141,7 +1147,7 @@ def render_aba_gastos_cartao(
         val_k3_txt = f"R$ {fmt_brl(tot_k3)}"
     elif eh_so_cartao:
         lbl_k1 = (
-            f"💳 Fatura {fatura_sel[5:7]}/{fatura_sel[:4]}"
+            f"💳 Fatura {fatura_sel[5:7]}/{fatura_sel[:4]}{' (parcial)' if (bool(faturas_fechadas) and fatura_sel not in faturas_fechadas) else ''}"
             if (periodo == "Mês específico" and fatura_sel)
             else "💳 Total no Cartão"
         )
@@ -1184,7 +1190,7 @@ def render_aba_gastos_cartao(
         + _card_kpi(lbl_k1, f"R$ {fmt_brl(tot)}", sub_k1, "rgba(59,130,246,0.42)", "#93c5fd")
         + _card_kpi(lbl_k2, val_k2_txt, sub_k2, "rgba(99,102,241,0.42)", "#a5b4fc")
         + _card_kpi(lbl_k3, val_k3_txt, sub_k3, "rgba(34,197,94,0.42)", "#86efac")
-        + _card_kpi(f"{ICONES_CATEGORIAS.get(top_cat, '🏆')} Maior Categoria", f"{fmt_brl(top_pct, 1)}%" if tot_debitos else "—", f"{top_cat} · R$ {fmt_brl(top_val)}", "rgba(249,115,22,0.42)", "#fdba74")
+        + _card_kpi(f"{icones_map.get(top_cat, '🏆')} Maior Categoria", f"{fmt_brl(top_pct, 1)}%" if tot_debitos else "—", f"{top_cat} · R$ {fmt_brl(top_val)}", "rgba(249,115,22,0.42)", "#fdba74")
         + _card_kpi("📅 Média / Ticket", f"R$ {fmt_brl(tot / n_dias)}/dia", f"Ticket médio: R$ {fmt_brl(ticket)}", "rgba(168,85,247,0.42)", "#d8b4fe")
         + "</div>",
         unsafe_allow_html=True,

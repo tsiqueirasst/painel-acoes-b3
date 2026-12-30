@@ -486,16 +486,22 @@ def normalizar_transacao(tx: dict) -> dict | None:
 
 
 def valor_efetivo_tx(tx: dict) -> float:
-    """Retorna valor com sinal: débitos positivos e estornos/créditos na fatura negativos."""
+    """Retorna valor com sinal: débitos positivos e estornos/créditos na fatura negativos (seguro contra NaN)."""
     try:
-        v = abs(float(tx.get("valor") or 0.0))
+        v_raw = float(tx.get("valor"))
+        v = 0.0 if v_raw != v_raw else abs(v_raw)
     except (TypeError, ValueError):
         v = 0.0
+    s_raw = tx.get("sinal")
+    if s_raw is None or (isinstance(s_raw, float) and s_raw != s_raw):
+        return v
     try:
-        s = int(tx.get("sinal") or 1)
+        s_num = float(s_raw)
+        if s_num != s_num:
+            return v
+        return -v if s_num < 0 else v
     except (TypeError, ValueError):
-        s = 1
-    return -v if s < 0 else v
+        return v
 
 
 def normalizar_lista_transacoes(raw) -> list[dict]:

@@ -1320,6 +1320,8 @@ def carregar_dados_usuario_nuvem(email: str):
                 st.session_state["gastos_cc_modo_fatura"] = str(gc_cfg["cc_modo_fatura"])
             if gc_cfg.get("cc_ign_pendentes") is not None:
                 st.session_state["gastos_cc_ign_pendentes"] = bool(gc_cfg.get("cc_ign_pendentes"))
+            if gc_cfg.get("usar_ciclo_cc") is not None:
+                st.session_state["gastos_usar_ciclo_cc"] = bool(gc_cfg.get("usar_ciclo_cc"))
         st.session_state["gastos_faturas_of"] = list(u.get("gastos_faturas_of") or []) if isinstance(u.get("gastos_faturas_of"), list) else []
         st.session_state["gastos_saldos_cc_of"] = dict(u.get("gastos_saldos_cc_of") or {}) if isinstance(u.get("gastos_saldos_cc_of"), dict) else {}
         st.session_state["_gc_ed_nonce"] = int(st.session_state.get("_gc_ed_nonce", 0)) + 1
@@ -1386,6 +1388,7 @@ def salvar_dados_usuario_nuvem():
             for k in (
                 "gastos_meu_nome_pix", "gastos_pix_ign_proprio", "gastos_pix_ign_cartao",
                 "gastos_cc_dia_virada", "gastos_cc_dia_venc", "gastos_cc_modo_fatura", "gastos_cc_ign_pendentes",
+                "gastos_usar_ciclo_cc",
             )
         ):
             u["gastos_filtros_cfg"] = {
@@ -1396,6 +1399,7 @@ def salvar_dados_usuario_nuvem():
                 "cc_dia_venc": max(0, min(31, int(st.session_state.get("gastos_cc_dia_venc") or 0))),
                 "cc_modo_fatura": str(st.session_state.get("gastos_cc_modo_fatura") or "virada"),
                 "cc_ign_pendentes": bool(st.session_state.get("gastos_cc_ign_pendentes", False)),
+                "usar_ciclo_cc": bool(st.session_state.get("gastos_usar_ciclo_cc", False)),
             }
         if "gastos_faturas_of" in st.session_state:
             u["gastos_faturas_of"] = list(st.session_state.get("gastos_faturas_of") or [])

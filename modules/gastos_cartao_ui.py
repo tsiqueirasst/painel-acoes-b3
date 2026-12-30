@@ -202,6 +202,7 @@ def _filtrar_df(
     modo_fatura: str = "virada",
     ign_pendentes: bool = False,
     faturas_fechadas: set[str] | None = None,
+    usar_ciclo_cc: bool = False,
 ):
     stats = {"n_proprio": 0, "val_proprio": 0.0, "n_cartao": 0, "val_cartao": 0.0, "n_pend": 0, "val_pend": 0.0}
     if not transacoes:
@@ -279,10 +280,17 @@ def _filtrar_df(
                     continue
             else:
                 dt_r = str(r.get("data") or "")
-                if periodo == "Mês específico" and mes_sel and dt_r[:7] != mes_sel:
-                    continue
-                if dt_cut and dt_r < dt_cut:
-                    continue
+                if usar_ciclo_cc and dia_virada > 0:
+                    comp_r = calcular_competencia_fatura(dt_r, dia_virada, dia_venc)[0]
+                    if periodo == "Mês específico" and mes_sel and comp_r != mes_sel:
+                        continue
+                    if ym_cut and comp_r < ym_cut:
+                        continue
+                else:
+                    if periodo == "Mês específico" and mes_sel and dt_r[:7] != mes_sel:
+                        continue
+                    if dt_cut and dt_r < dt_cut:
+                        continue
             if eh_pix_r:
                 if pix_ign_proprio and eh_pix_proprio_transacao(r, meu_nome_cpf):
                     stats["n_proprio"] += 1
@@ -302,17 +310,36 @@ def _filtrar_df(
             keep_idx.append(i)
         df = df.iloc[keep_idx].copy()
     else:
-        if periodo == "Mês específico" and mes_sel:
-            df = df[df["data"].astype(str).str.slice(0, 7) == mes_sel]
-        elif periodo == "Últimos 3 meses":
-            dt_cut = (hoje - timedelta(days=90)).strftime("%Y-%m-%d")
-            df = df[df["data"].astype(str) >= dt_cut]
-        elif periodo == "Últimos 6 meses":
-            dt_cut = (hoje - timedelta(days=180)).strftime("%Y-%m-%d")
-            df = df[df["data"].astype(str) >= dt_cut]
-        elif periodo == "Últimos 12 meses":
-            dt_cut = (hoje - timedelta(days=365)).strftime("%Y-%m-%d")
-            df = df[df["data"].astype(str) >= dt_cut]
+        if usar_ciclo_cc and dia_virada > 0 and not df.empty:
+            df = df.copy()
+            df["_comp_cic"] = [
+                calcular_competencia_fatura(str(d or ""), dia_virada, dia_venc)[0]
+                for d in df["data"].tolist()
+            ]
+            if periodo == "Mês específico" and mes_sel:
+                df = df[df["_comp_cic"] == mes_sel]
+            elif periodo == "Últimos 3 meses":
+                ym_cut = (hoje - timedelta(days=90)).strftime("%Y-%m")
+                df = df[df["_comp_cic"] >= ym_cut]
+            elif periodo == "Últimos 6 meses":
+                ym_cut = (hoje - timedelta(days=180)).strftime("%Y-%m")
+                df = df[df["_comp_cic"] >= ym_cut]
+            elif periodo == "Últimos 12 meses":
+                ym_cut = (hoje - timedelta(days=365)).strftime("%Y-%m")
+                df = df[df["_comp_cic"] >= ym_cut]
+            df = df.drop(columns=["_comp_cic"], errors="ignore")
+        else:
+            if periodo == "Mês específico" and mes_sel:
+                df = df[df["data"].astype(str).str.slice(0, 7) == mes_sel]
+            elif periodo == "Últimos 3 meses":
+                dt_cut = (hoje - timedelta(days=90)).strftime("%Y-%m-%d")
+                df = df[df["data"].astype(str) >= dt_cut]
+            elif periodo == "Últimos 6 meses":
+                dt_cut = (hoje - timedelta(days=180)).strftime("%Y-%m-%d")
+                df = df[df["data"].astype(str) >= dt_cut]
+            elif periodo == "Últimos 12 meses":
+                dt_cut = (hoje - timedelta(days=365)).strftime("%Y-%m-%d")
+                df = df[df["data"].astype(str) >= dt_cut]
 
         if origem_f == _MODO_SO_PIX:
             recs = df.to_dict("records")
@@ -1244,6 +1271,18 @@ def render_aba_gastos_cartao(
 
     fatura_sel = ""
     mes_sel = mes_atual
+    usar_ciclo_cc = bool(st.session_state.get("gastos_usar_ciclo_cc", False))
+    eh_ciclo_ativo = bool(usar_ciclo_cc and dia_virada > 0 and (eh_so_pix or eh_so_boleto or eh_todas))
+    if eh_ciclo_ativo:
+        ciclos_disp = sorted(
+            {calcular_competencia_fatura(t["data"], dia_virada, dia_venc)[0] for t in transacoes}
+            | set(tot_por_fatura.keys())
+            | {fat_atual_calc, mes_atual},
+            reverse=True,
+        )
+    else:
+        ciclos_disp = meses_disp
+
     with f3:
         if eh_so_cartao:
             def _fmt_fat(fk: str) -> str:
@@ -1259,14 +1298,64 @@ def render_aba_gastos_cartao(
             )
             mes_sel = fatura_sel
         else:
+            def _fmt_mes_cic(m: str) -> str:
+                base_lbl = f"{m[5:7]}/{m[:4]}" if len(m) >= 7 else m
+                if eh_ciclo_ativo:
+                    c_txt, _ = ciclo_fatura_texto(m, dia_virada, dia_venc)
+                    return f"{base_lbl} ({c_txt})" if c_txt else base_lbl
+                return base_lbl
+
+            lbl_mes_sel = "Ciclo (virada cartão):" if eh_ciclo_ativo else "Mês:"
             mes_sel = st.selectbox(
-                "Mês:", meses_disp, format_func=lambda m: f"{m[5:7]}/{m[:4]}",
+                lbl_mes_sel, ciclos_disp, format_func=_fmt_mes_cic,
                 disabled=(periodo != "Mês específico"), key="gc_filt_mes",
             )
     with f4:
         cats_f = st.multiselect("Categorias:", cats_todas, placeholder="Todas", key="gc_filt_cats")
     with f5:
         inc_ign = st.checkbox("Ver ignoradas", value=False, key="gc_filt_ign", help="Mostra pagamentos de fatura e itens marcados como ignorados.")
+
+    if eh_so_pix or eh_so_boleto or eh_todas:
+        st.markdown(
+            "<style>"
+            "div[class*='st-key-gc_barra_ciclo_cc']{"
+            "background:rgba(15,32,60,0.72);border:1px solid rgba(56,189,248,0.34);"
+            "border-radius:12px;padding:8px 14px 6px 14px;margin:2px 0 8px 0;"
+            "}"
+            "</style>",
+            unsafe_allow_html=True,
+        )
+        with st.container(key="gc_barra_ciclo_cc"):
+            if eh_todas:
+                cc1, cc2 = st.columns([2.2, 0.55], vertical_alignment="bottom")
+            else:
+                cc1, cc_v, cc2 = st.columns([1.8, 0.72, 0.55], vertical_alignment="bottom")
+            with cc1:
+                lbl_chk_cic = (
+                    f"Usar ciclo de virada do cartão (dia {dia_virada})"
+                    if dia_virada > 0
+                    else "Usar ciclo de virada do cartão (defina o dia ao lado)"
+                )
+                usar_ciclo_cc = st.checkbox(
+                    lbl_chk_cic,
+                    value=usar_ciclo_cc,
+                    key="gc_chk_usar_ciclo_cc",
+                    help="Alinha Pix, Boletos e Fixos à mesma janela de virada da fatura (ex.: dia 7 → 07/11 a 06/12 para o ciclo 12/2026), fechando o ciclo completo junto com o cartão.",
+                )
+                st.session_state["gastos_usar_ciclo_cc"] = usar_ciclo_cc
+            if not eh_todas:
+                with cc_v:
+                    dia_virada = int(st.number_input(
+                        "Dia virada:", min_value=0, max_value=31, value=dia_virada, step=1,
+                        key="gc_inp_cic_virada",
+                        help="Dia em que a fatura do cartão vira (ex.: 7). Sincronizado com o modo Cartão.",
+                    ))
+                    st.session_state["gastos_cc_dia_virada"] = dia_virada
+            with cc2:
+                if st.button("💾 Salvar", use_container_width=True, key="gc_btn_save_cic_cfg"):
+                    salvar_fn()
+                    st.toast("Configuração de ciclo salva!")
+        eh_ciclo_ativo = bool(usar_ciclo_cc and dia_virada > 0)
 
     pix_ign_proprio = bool(st.session_state.get("gastos_pix_ign_proprio", True))
     pix_ign_cartao = bool(st.session_state.get("gastos_pix_ign_cartao", True))
@@ -1321,6 +1410,7 @@ def render_aba_gastos_cartao(
         meu_nome_cpf=meu_nome_cpf, retornar_stats=True,
         dia_virada=dia_virada, dia_venc=dia_venc, modo_fatura=modo_fatura,
         ign_pendentes=ign_pendentes, faturas_fechadas=faturas_fechadas,
+        usar_ciclo_cc=eh_ciclo_ativo,
     )
     df_ev_base = _filtrar_df(
         transacoes, "Todo o período" if periodo == "Mês específico" else periodo,
@@ -1330,6 +1420,7 @@ def render_aba_gastos_cartao(
         meu_nome_cpf=meu_nome_cpf,
         dia_virada=dia_virada, dia_venc=dia_venc, modo_fatura=modo_fatura,
         ign_pendentes=ign_pendentes, faturas_fechadas=faturas_fechadas,
+        usar_ciclo_cc=eh_ciclo_ativo,
     )
     df = consolidar_antecipacoes_df(df, dia_virada=dia_virada, dia_venc=dia_venc, modo_fatura=modo_fatura)
     df_ev_base = consolidar_antecipacoes_df(df_ev_base, dia_virada=dia_virada, dia_venc=dia_venc, modo_fatura=modo_fatura)
@@ -1399,6 +1490,19 @@ def render_aba_gastos_cartao(
         st.markdown(
             "<div style='font-size:12px;color:#e2e8f0;margin:-4px 0 8px 4px;'>"
             "📅 " + " · ".join(info_cc_partes) + "</div>",
+            unsafe_allow_html=True,
+        )
+
+    if eh_ciclo_ativo and periodo == "Mês específico" and mes_sel:
+        cic_txt_info, venc_txt_info = ciclo_fatura_texto(mes_sel, dia_virada, dia_venc)
+        partes_cic = [f"<b>Ciclo {mes_sel[5:7]}/{mes_sel[:4]}</b>"]
+        if cic_txt_info:
+            partes_cic.append(f"Período: <b>{cic_txt_info}</b> (virada dia {dia_virada})")
+        if venc_txt_info:
+            partes_cic.append(f"Venc.: <b>{venc_txt_info}</b>")
+        st.markdown(
+            "<div style='font-size:12px;color:#e2e8f0;margin:-4px 0 8px 4px;'>"
+            "🔄 " + " · ".join(partes_cic) + "</div>",
             unsafe_allow_html=True,
         )
 

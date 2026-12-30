@@ -29,18 +29,18 @@ CATEGORIAS_GASTOS: list[str] = [
 ]
 
 CORES_CATEGORIAS: dict[str, str] = {
-    "Alimentação & Mercado": "#22c55e",
-    "Restaurantes & Delivery": "#f97316",
-    "Transporte & Combustível": "#38bdf8",
-    "Lazer & Entretenimento": "#a855f7",
-    "Assinaturas & Streaming": "#ec4899",
-    "Saúde & Farmácia": "#ef4444",
-    "Moradia & Contas": "#eab308",
-    "Compras & Vestuário": "#6366f1",
-    "Educação": "#14b8a6",
-    "Viagens & Hospedagem": "#06b6d4",
-    "Serviços & Taxas": "#64748b",
-    "Outros": "#94a3b8",
+    "Alimentação & Mercado": "#2ee86c",
+    "Restaurantes & Delivery": "#fb923c",
+    "Transporte & Combustível": "#28c4ff",
+    "Lazer & Entretenimento": "#b366ff",
+    "Assinaturas & Streaming": "#f472b6",
+    "Saúde & Farmácia": "#f87171",
+    "Moradia & Contas": "#facc15",
+    "Compras & Vestuário": "#7c83ff",
+    "Educação": "#14cbb8",
+    "Viagens & Hospedagem": "#22d3ee",
+    "Serviços & Taxas": "#7c90a6",
+    "Outros": "#9fb3c8",
 }
 
 ICONES_CATEGORIAS: dict[str, str] = {
@@ -69,11 +69,11 @@ FORMAS_PAGAMENTO: list[str] = [
 
 _CORES_FORMAS: dict[str, str] = {
     "Cartão de Crédito": "#3b82f6",
-    "Pix": "#22c55e",
-    "Débito": "#06b6d4",
-    "Boleto": "#f59e0b",
+    "Pix": "#2ee86c",
+    "Débito": "#0ec5f2",
+    "Boleto": "#fbbf24",
     "Dinheiro": "#a855f7",
-    "Outro": "#94a3b8",
+    "Outro": "#9fb3c8",
 }
 
 _REGRAS_KEYWORDS: list[tuple[str, tuple[str, ...]]] = [
@@ -606,101 +606,260 @@ def mesclar_transacoes_of(
     return normalizar_lista_transacoes(list(mapa.values())), n_add, n_upd
 
 
-def _layout_escuro(titulo: str = "", altura: int = 360) -> dict:
-    return dict(
-        title=dict(text=titulo, font=dict(size=14, color="#f8fafc"), x=0.02, y=0.97) if titulo else None,
-        paper_bgcolor="rgba(0,0,0,0)",
-        plot_bgcolor="rgba(0,0,0,0)",
-        font=dict(color="#e2e8f0", size=12),
-        height=altura,
-        margin=dict(l=16, r=16, t=44 if titulo else 18, b=28),
-        legend=dict(
-            font=dict(size=11.5, color="#cbd5e1"),
-            bgcolor="rgba(0,0,0,0)",
-        ),
-        hoverlabel=dict(bgcolor="#0f172a", bordercolor="#334155", font=dict(color="#f8fafc", size=12)),
+_CARD_DIVIDER_COR = "rgba(74, 144, 226, 0.36)"
+_CARD_SLICE_BORDA = "rgba(10, 23, 44, 0.92)"
+
+
+def _tem_bar_cornerradius() -> bool:
+    cached = getattr(_tem_bar_cornerradius, "_val", None)
+    if cached is not None:
+        return cached
+    try:
+        go.Bar(marker=dict(cornerradius=4))
+        ok = True
+    except Exception:
+        ok = False
+    _tem_bar_cornerradius._val = ok
+    return ok
+
+
+def _tem_layout_barcornerradius() -> bool:
+    cached = getattr(_tem_layout_barcornerradius, "_val", None)
+    if cached is not None:
+        return cached
+    try:
+        go.Layout(barcornerradius=4)
+        ok = True
+    except Exception:
+        ok = False
+    _tem_layout_barcornerradius._val = ok
+    return ok
+
+
+def _tem_treemap_cornerradius() -> bool:
+    cached = getattr(_tem_treemap_cornerradius, "_val", None)
+    if cached is not None:
+        return cached
+    try:
+        go.Treemap(marker=dict(cornerradius=6))
+        ok = True
+    except Exception:
+        ok = False
+    _tem_treemap_cornerradius._val = ok
+    return ok
+
+
+def _cor_texto_contraste(hex_cor: str) -> str:
+    h = str(hex_cor or "").strip().lstrip("#")
+    if len(h) != 6:
+        return "#f8fafc"
+    try:
+        r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+    except ValueError:
+        return "#f8fafc"
+    lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0
+    return "#081426" if lum >= 0.50 else "#f8fafc"
+
+
+def _fmt_pct_compacto(p: float) -> str:
+    if p >= 10.0:
+        return f"{fmt_brl(p, 1)}%"
+    if p >= 1.0:
+        return f"{fmt_brl(p, 2)}%"
+    return f"{fmt_brl(p, 1)}%"
+
+
+def html_legenda_resumo_donut(
+    labels: list[str],
+    vals: list[float],
+    cores: list[str] | None = None,
+    max_com_pct: int = 2,
+    max_itens: int = 5,
+    mostrar_todos_pct: bool = False,
+) -> str:
+    total = sum(float(v or 0.0) for v in vals) or 1.0
+    partes: list[str] = []
+    for idx, (lbl, v) in enumerate(zip(labels[:max_itens], vals[:max_itens])):
+        pct = float(v or 0.0) / total * 100.0
+        txt = f"{lbl} {_fmt_pct_compacto(pct)}" if (mostrar_todos_pct or idx < max_com_pct) else str(lbl)
+        if cores and idx < len(cores):
+            dot = f"<span style='display:inline-block;width:7px;height:7px;border-radius:50%;background:{cores[idx]};margin-right:5px;vertical-align:middle;transform:translateY(-1px);'></span>"
+        else:
+            dot = ""
+        partes.append(f"<span style='white-space:nowrap;'>{dot}{txt}</span>")
+    sep = " <span style='color:#64748b;margin:0 4px;'>·</span> "
+    return (
+        "<div style='text-align:center;font-size:12.5px;line-height:1.55;color:#cbd5e1;"
+        "padding:4px 8px 2px 8px;display:flex;flex-wrap:wrap;justify-content:center;align-items:center;'>"
+        + sep.join(partes)
+        + "</div>"
     )
 
 
-def criar_fig_categorias_pizza(df: pd.DataFrame, modo: str = "rosca") -> go.Figure:
+def _layout_escuro(titulo: str = "", altura: int = 360) -> dict:
+    return dict(
+        title=dict(text=titulo, font=dict(size=16, color="#f8fafc"), x=0.01, y=0.97) if titulo else None,
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        font=dict(color="#cbd5e1", size=12, family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif"),
+        height=altura,
+        margin=dict(l=12, r=12, t=42 if titulo else 10, b=16),
+        legend=dict(
+            font=dict(size=11, color="#cbd5e1"),
+            bgcolor="rgba(0,0,0,0)",
+        ),
+        hoverlabel=dict(
+            bgcolor="#0b182c",
+            bordercolor="rgba(74, 144, 226, 0.55)",
+            font=dict(color="#f8fafc", size=12),
+        ),
+    )
+
+
+def criar_fig_categorias_pizza(
+    df: pd.DataFrame,
+    modo: str = "rosca",
+    mostrar_titulo: bool = True,
+    mostrar_legenda: bool = True,
+    altura: int = 315,
+) -> go.Figure:
     grp = df.groupby("categoria", as_index=False)["valor"].sum().sort_values("valor", ascending=False)
     labels = grp["categoria"].tolist()
     vals = grp["valor"].tolist()
-    cores = [CORES_CATEGORIAS.get(c, "#94a3b8") for c in labels]
-    hole = 0.56 if modo == "rosca" else 0.0
+    cores = [CORES_CATEGORIAS.get(c, "#9fb3c8") for c in labels]
+    hole = 0.58 if modo == "rosca" else 0.0
     total = sum(vals)
     fig = go.Figure(go.Pie(
         labels=labels,
         values=vals,
         hole=hole,
-        marker=dict(colors=cores, line=dict(color="#0b1120", width=1.6)),
-        textinfo="percent",
+        marker=dict(colors=cores, line=dict(color=_CARD_SLICE_BORDA, width=1.4)),
+        textinfo="none" if modo == "rosca" else "percent",
         textposition="inside",
-        insidetextfont=dict(color="#f8fafc", size=12),
+        insidetextfont=dict(color="#081426", size=11),
         hovertemplate="<b>%{label}</b><br>R$ %{value:,.2f} (%{percent})<extra></extra>",
         sort=False,
+        direction="clockwise",
+        rotation=0,
     ))
-    lay = _layout_escuro("Distribuição por Categoria (%)", 370)
-    lay["legend"] = dict(orientation="v", x=1.02, y=0.5, font=dict(size=11, color="#cbd5e1"))
+    lay = _layout_escuro("Distribuição por Categoria (%)" if mostrar_titulo else "", altura)
+    lay["showlegend"] = bool(mostrar_legenda)
+    if mostrar_legenda:
+        lay["legend"] = dict(orientation="h", x=0.5, xanchor="center", y=-0.04, font=dict(size=11, color="#cbd5e1"))
+    lay["margin"] = dict(l=12, r=12, t=42 if mostrar_titulo else 8, b=34 if mostrar_legenda else 8)
     if modo == "rosca":
         lay["annotations"] = [dict(
-            text=f"<b>Total</b><br>R$ {fmt_brl(total)}",
-            x=0.5, y=0.5, font=dict(size=14, color="#f8fafc"), showarrow=False,
+            text=f"<span style='font-size:13px;color:#cbd5e1;'>Total</span><br><b style='font-size:17px;color:#f8fafc;'>R$ {fmt_brl(total)}</b>",
+            x=0.5, y=0.5, align="center", font=dict(size=14, color="#f8fafc"), showarrow=False,
         )]
     fig.update_layout(**lay)
     fig.update_layout(separators=",.")
     return fig
 
 
-def criar_fig_categorias_barras(df: pd.DataFrame) -> go.Figure:
+def criar_fig_categorias_barras(
+    df: pd.DataFrame,
+    mostrar_titulo: bool = True,
+    altura_min: int = 360,
+) -> go.Figure:
     grp = df.groupby("categoria", as_index=False)["valor"].sum().sort_values("valor", ascending=True)
     total = float(grp["valor"].sum()) or 1.0
+    max_v = float(grp["valor"].max()) if not grp.empty else 1.0
     pcts = (grp["valor"] / total * 100.0).tolist()
-    cores = [CORES_CATEGORIAS.get(c, "#94a3b8") for c in grp["categoria"]]
-    textos = [f"R$ {fmt_brl(v)} ({fmt_brl(p, 1)}%)" for v, p in zip(grp["valor"], pcts)]
+    cores = [CORES_CATEGORIAS.get(c, "#9fb3c8") for c in grp["categoria"]]
+    textos = [f" R$ {fmt_brl(v)} ({fmt_brl(p, 1)}%)" for v, p in zip(grp["valor"], pcts)]
+    marker_kw: dict = dict(color=cores, line=dict(width=0))
+    if _tem_bar_cornerradius():
+        marker_kw["cornerradius"] = 5
     fig = go.Figure(go.Bar(
         x=grp["valor"],
-        y=[f"{ICONES_CATEGORIAS.get(c, '•')} {c}" for c in grp["categoria"]],
+        y=grp["categoria"].tolist(),
         orientation="h",
-        marker=dict(color=cores, line=dict(width=0)),
+        marker=marker_kw,
         text=textos,
         textposition="outside",
-        textfont=dict(color="#e2e8f0", size=11),
+        cliponaxis=False,
+        textfont=dict(color="#cbd5e1", size=11.5),
         hovertemplate="<b>%{y}</b><br>R$ %{x:,.2f}<extra></extra>",
     ))
-    lay = _layout_escuro("Ranking de Categorias (R$ e %)", max(320, 34 * len(grp) + 80))
-    lay["margin"] = dict(l=10, r=135, t=44, b=28)
-    lay["xaxis"] = dict(showgrid=True, gridcolor="rgba(148,163,184,0.14)", tickprefix="R$ ", zeroline=False)
-    lay["yaxis"] = dict(showgrid=False)
+    altura = max(altura_min, 30 * len(grp) + (58 if mostrar_titulo else 28))
+    lay = _layout_escuro("Ranking de Categorias (R$ e %)" if mostrar_titulo else "", altura)
+    lay["bargap"] = 0.30
+    lay["margin"] = dict(l=12, r=24, t=42 if mostrar_titulo else 8, b=8)
+    lay["xaxis"] = dict(visible=False, range=[0, max_v * 1.54], zeroline=False, fixedrange=True)
+    lay["yaxis"] = dict(
+        showgrid=False,
+        showline=False,
+        zeroline=False,
+        automargin=True,
+        tickfont=dict(color="#cbd5e1", size=12),
+        fixedrange=True,
+    )
     fig.update_layout(**lay)
     fig.update_layout(separators=",.")
     return fig
 
 
-def criar_fig_top_estabelecimentos(df: pd.DataFrame, top_n: int = 12) -> go.Figure:
+def criar_fig_top_estabelecimentos(
+    df: pd.DataFrame,
+    top_n: int = 12,
+    mostrar_titulo: bool = True,
+    altura_min: int = 330,
+) -> go.Figure:
     grp = df.groupby("descricao", as_index=False)["valor"].sum().sort_values("valor", ascending=False).head(top_n)
-    grp = grp.iloc[::-1]
-    nomes = [s if len(s) <= 28 else s[:26] + "…" for s in grp["descricao"]]
+    grp = grp.iloc[::-1].reset_index(drop=True)
+    max_v = float(grp["valor"].max()) if not grp.empty else 1.0
+    vistos: dict[str, int] = {}
+    nomes_unicos: list[str] = []
+    for s in grp["descricao"].astype(str):
+        base = s if len(s) <= 28 else s[:26] + "…"
+        if base in vistos:
+            vistos[base] += 1
+            nomes_unicos.append(f"{base} ({vistos[base]})")
+        else:
+            vistos[base] = 1
+            nomes_unicos.append(base)
+    marker_kw: dict = dict(color="#28c4ff", line=dict(width=0))
+    if _tem_bar_cornerradius():
+        marker_kw["cornerradius"] = 5
     fig = go.Figure(go.Bar(
         x=grp["valor"],
-        y=nomes,
+        y=nomes_unicos,
         orientation="h",
-        marker=dict(color="#38bdf8"),
-        text=[f"R$ {fmt_brl(v)}" for v in grp["valor"]],
+        marker=marker_kw,
+        text=[f" R$ {fmt_brl(v)}" for v in grp["valor"]],
         textposition="outside",
-        textfont=dict(color="#e2e8f0", size=11),
+        cliponaxis=False,
+        textfont=dict(color="#cbd5e1", size=11.5),
         customdata=grp["descricao"],
         hovertemplate="<b>%{customdata}</b><br>R$ %{x:,.2f}<extra></extra>",
     ))
-    lay = _layout_escuro(f"Top {len(grp)} Estabelecimentos / Despesas", max(320, 30 * len(grp) + 80))
-    lay["margin"] = dict(l=10, r=105, t=44, b=28)
-    lay["xaxis"] = dict(showgrid=True, gridcolor="rgba(148,163,184,0.14)", tickprefix="R$ ")
+    altura = max(altura_min, 27 * len(grp) + (56 if mostrar_titulo else 24))
+    lay = _layout_escuro(f"Top {len(grp)} Estabelecimentos / Despesas" if mostrar_titulo else "", altura)
+    lay["bargap"] = 0.30
+    lay["margin"] = dict(l=12, r=24, t=42 if mostrar_titulo else 8, b=8)
+    lay["xaxis"] = dict(visible=False, range=[0, max_v * 1.40], zeroline=False, fixedrange=True)
+    lay["yaxis"] = dict(
+        showgrid=False,
+        showline=False,
+        zeroline=False,
+        categoryorder="array",
+        categoryarray=nomes_unicos,
+        automargin=True,
+        tickfont=dict(color="#cbd5e1", size=11.5),
+        fixedrange=True,
+    )
     fig.update_layout(**lay)
     fig.update_layout(separators=",.")
     return fig
 
 
-def criar_fig_evolucao_mensal(df: pd.DataFrame, agrupar_por: str = "categoria") -> go.Figure:
+def criar_fig_evolucao_mensal(
+    df: pd.DataFrame,
+    agrupar_por: str = "categoria",
+    mostrar_titulo: bool = True,
+    altura: int = 320,
+) -> go.Figure:
     tmp = df.copy()
     tmp["mes"] = tmp["data"].astype(str).str.slice(0, 7)
     col = "categoria" if agrupar_por == "categoria" else "forma_pagamento"
@@ -713,32 +872,61 @@ def criar_fig_evolucao_mensal(df: pd.DataFrame, agrupar_por: str = "categoria") 
             name=nome,
             x=meses_lbl,
             y=piv[nome].tolist(),
-            marker=dict(color=pal.get(nome, "#94a3b8")),
+            marker=dict(color=pal.get(nome, "#9fb3c8"), line=dict(width=0)),
             hovertemplate=f"<b>{nome}</b><br>%{{x}}: R$ %{{y:,.2f}}<extra></extra>",
         ))
     totais = piv.sum(axis=1).tolist()
+    max_tot = max(totais) if totais else 1.0
+    txt_tot = [
+        f"R$ {fmt_brl(t / 1000.0, 1)}k" if len(meses_lbl) > 13 and t >= 1000.0 else f"R$ {fmt_brl(t, 0)}"
+        for t in totais
+    ]
     fig.add_trace(go.Scatter(
         x=meses_lbl,
         y=totais,
         mode="text",
-        text=[f"R$ {fmt_brl(t, 0)}" for t in totais],
+        text=txt_tot,
         textposition="top center",
-        textfont=dict(size=10.5, color="#f8fafc"),
+        textfont=dict(size=9.5 if len(meses_lbl) >= 10 else 10.5, color="#e2e8f0"),
+        cliponaxis=False,
         showlegend=False,
         hoverinfo="skip",
     ))
     titulo = "Evolução Mensal por Categoria" if col == "categoria" else "Evolução Mensal: Cartão vs Pix / Outros"
-    lay = _layout_escuro(titulo, 380)
+    lay = _layout_escuro(titulo if mostrar_titulo else "", altura)
     lay["barmode"] = "stack"
-    lay["legend"] = dict(orientation="h", y=-0.22, font=dict(size=10.5, color="#cbd5e1"))
-    lay["margin"] = dict(l=16, r=16, t=46, b=72)
-    lay["yaxis"] = dict(showgrid=True, gridcolor="rgba(148,163,184,0.14)", tickprefix="R$ ")
+    lay["bargap"] = 0.28
+    if _tem_layout_barcornerradius():
+        lay["barcornerradius"] = 5
+    lay["legend"] = dict(
+        orientation="h",
+        x=0.5,
+        xanchor="center",
+        y=-0.16,
+        font=dict(size=10, color="#94a3b8"),
+        bgcolor="rgba(0,0,0,0)",
+    )
+    lay["margin"] = dict(l=6, r=6, t=44 if mostrar_titulo else 18, b=58)
+    lay["xaxis"] = dict(
+        showgrid=False,
+        showline=True,
+        linecolor=_CARD_DIVIDER_COR,
+        linewidth=1,
+        tickfont=dict(color="#94a3b8", size=11),
+        fixedrange=True,
+    )
+    lay["yaxis"] = dict(visible=False, range=[0, max_tot * 1.24], zeroline=False, fixedrange=True)
     fig.update_layout(**lay)
     fig.update_layout(separators=",.")
     return fig
 
 
-def criar_fig_por_dia(df: pd.DataFrame, modo: str = "dia_mes") -> go.Figure:
+def criar_fig_por_dia(
+    df: pd.DataFrame,
+    modo: str = "dia_mes",
+    mostrar_titulo: bool = True,
+    altura: int = 310,
+) -> go.Figure:
     dts = pd.to_datetime(df["data"], errors="coerce")
     tmp = df.copy()
     if modo == "dia_semana":
@@ -749,96 +937,190 @@ def criar_fig_por_dia(df: pd.DataFrame, modo: str = "dia_mes") -> go.Figure:
         ys = grp["valor"].tolist()
         cor = "#a855f7"
         titulo = "Gastos por Dia da Semana"
+        xaxis_cfg = dict(
+            showgrid=False,
+            showline=True,
+            linecolor=_CARD_DIVIDER_COR,
+            linewidth=1,
+            tickfont=dict(color="#94a3b8", size=11.5),
+            fixedrange=True,
+        )
+        bargap = 0.36
     else:
         tmp["k"] = dts.dt.day
-        grp = tmp.groupby("k", as_index=False)["valor"].sum().sort_values("k")
-        xs = [f"{int(d):02d}" for d in grp["k"]]
+        max_dia = int(max(25, min(31, int(tmp["k"].dropna().max()) if tmp["k"].notna().any() else 28)))
+        grp = tmp.groupby("k", as_index=False)["valor"].sum().set_index("k").reindex(range(1, max_dia + 1), fill_value=0.0)
+        xs = list(range(1, max_dia + 1))
         ys = grp["valor"].tolist()
-        cor = "#22c55e"
+        cor = "#2ee86c"
         titulo = "Gastos por Dia do Mês"
+        ticks = [d for d in (5, 10, 15, 20, 25, 30) if d <= max_dia]
+        xaxis_cfg = dict(
+            showgrid=False,
+            showline=True,
+            linecolor=_CARD_DIVIDER_COR,
+            linewidth=1,
+            tickmode="array",
+            tickvals=ticks,
+            ticktext=[str(d) for d in ticks],
+            tickfont=dict(color="#94a3b8", size=11.5),
+            fixedrange=True,
+        )
+        bargap = 0.32
+    max_y = max(ys) if ys else 1.0
+    marker_kw: dict = dict(color=cor, line=dict(width=0))
+    if _tem_bar_cornerradius():
+        marker_kw["cornerradius"] = 5
     fig = go.Figure(go.Bar(
         x=xs,
         y=ys,
-        marker=dict(color=cor),
-        hovertemplate="<b>%{x}</b><br>R$ %{y:,.2f}<extra></extra>",
+        marker=marker_kw,
+        hovertemplate="<b>Dia %{x}</b><br>R$ %{y:,.2f}<extra></extra>" if modo != "dia_semana" else "<b>%{x}</b><br>R$ %{y:,.2f}<extra></extra>",
     ))
-    lay = _layout_escuro(titulo, 330)
-    lay["yaxis"] = dict(showgrid=True, gridcolor="rgba(148,163,184,0.14)", tickprefix="R$ ")
+    lay = _layout_escuro(titulo if mostrar_titulo else "", altura)
+    lay["bargap"] = bargap
+    lay["margin"] = dict(l=6, r=6, t=42 if mostrar_titulo else 12, b=30)
+    lay["xaxis"] = xaxis_cfg
+    lay["yaxis"] = dict(visible=False, range=[0, max_y * 1.12], zeroline=False, fixedrange=True)
     fig.update_layout(**lay)
     fig.update_layout(separators=",.")
     return fig
 
 
-def criar_fig_treemap(df: pd.DataFrame) -> go.Figure:
+def criar_fig_treemap(
+    df: pd.DataFrame,
+    mostrar_titulo: bool = True,
+    altura: int = 315,
+) -> go.Figure:
     grp = df.groupby(["categoria", "descricao"], as_index=False)["valor"].sum()
-    cats = grp["categoria"].unique().tolist()
-    labels: list[str] = ["Total"]
-    parents: list[str] = [""]
-    values: list[float] = [float(grp["valor"].sum())]
-    colors: list[str] = ["#1e293b"]
-    for c in cats:
-        sub = grp[grp["categoria"] == c]
+    total_geral = float(grp["valor"].sum()) or 1.0
+    cats_ord = grp.groupby("categoria")["valor"].sum().sort_values(ascending=False).index.tolist()
+    labels: list[str] = []
+    parents: list[str] = []
+    values: list[float] = []
+    colors: list[str] = []
+    textos: list[str] = []
+    text_colors: list[str] = []
+
+    for c in cats_ord:
+        sub = grp[grp["categoria"] == c].sort_values("valor", ascending=False)
+        soma_cat = float(sub["valor"].sum())
+        cor_cat = CORES_CATEGORIAS.get(c, "#9fb3c8")
+        cor_txt = _cor_texto_contraste(cor_cat)
         labels.append(c)
-        parents.append("Total")
-        values.append(float(sub["valor"].sum()))
-        colors.append(CORES_CATEGORIAS.get(c, "#94a3b8"))
-        for _, row in sub.iterrows():
-            nm = str(row["descricao"])
-            labels.append(f"{nm} ({c})" if nm in labels else nm)
+        parents.append("")
+        values.append(soma_cat)
+        colors.append(cor_cat)
+        textos.append(f"<b>{c}</b>")
+        text_colors.append(cor_txt)
+
+        # Agrupa itens muito pequenos para manter o mapa limpo e legível
+        top_sub = sub.head(5)
+        rest_sub = sub.iloc[5:]
+        itens_show: list[tuple[str, float]] = [(str(r["descricao"]), float(r["valor"])) for _, r in top_sub.iterrows()]
+        if not rest_sub.empty:
+            soma_rest = float(rest_sub["valor"].sum())
+            if soma_rest > 0.0:
+                itens_show.append((f"Outros ({len(rest_sub)})", soma_rest))
+
+        for nm, v in itens_show:
+            nm_curto = nm if len(nm) <= 22 else nm[:20] + "…"
+            pct_cat = (v / soma_cat * 100.0) if soma_cat > 0.0 else 0.0
+            lbl_u = f"{nm_curto} ({c})" if nm_curto in labels else nm_curto
+            labels.append(lbl_u)
             parents.append(c)
-            values.append(float(row["valor"]))
-            colors.append(CORES_CATEGORIAS.get(c, "#94a3b8"))
+            values.append(v)
+            colors.append(cor_cat)
+            val_fmt = fmt_brl(v, 0) if v >= 100.0 else fmt_brl(v, 2)
+            textos.append(f"<b>{nm_curto}</b><br>{val_fmt}<br>{pct_cat:.0f}%")
+            text_colors.append(cor_txt)
+
+    marker_kw: dict = dict(
+        colors=colors,
+        line=dict(color="#0a172c", width=3),
+        pad=dict(t=22, l=5, r=5, b=5),
+    )
+    if _tem_treemap_cornerradius():
+        marker_kw["cornerradius"] = 8
+
     fig = go.Figure(go.Treemap(
         labels=labels,
         parents=parents,
         values=values,
         branchvalues="total",
-        marker=dict(colors=colors, line=dict(color="#0f172a", width=1.4)),
-        textinfo="label+value+percent parent",
+        marker=marker_kw,
+        text=textos,
+        texttemplate="%{text}",
+        textposition="top left",
+        textfont=dict(size=12, color=text_colors),
+        pathbar=dict(visible=False),
         hovertemplate="<b>%{label}</b><br>R$ %{value:,.2f}<br>%{percentParent:.1%} da categoria<extra></extra>",
+        tiling=dict(packing="squarify", pad=4),
     ))
-    lay = _layout_escuro("Mapa de Gastos (Categoria → Estabelecimento)", 420)
-    lay["margin"] = dict(l=8, r=8, t=42, b=10)
+    lay = _layout_escuro("Mapa de Gastos (Categoria → Estabelecimento)" if mostrar_titulo else "", altura)
+    lay["uniformtext"] = dict(minsize=9, mode="hide")
+    lay["margin"] = dict(l=2, r=2, t=42 if mostrar_titulo else 4, b=4)
     fig.update_layout(**lay)
     fig.update_layout(separators=",.")
     return fig
 
 
-def criar_fig_formas_pagamento(df: pd.DataFrame) -> go.Figure:
+def criar_fig_formas_pagamento(
+    df: pd.DataFrame,
+    mostrar_titulo: bool = True,
+    mostrar_legenda: bool = True,
+    altura: int = 300,
+) -> go.Figure:
     grp = df.groupby("forma_pagamento", as_index=False)["valor"].sum().sort_values("valor", ascending=False)
-    cores = [_CORES_FORMAS.get(f, "#94a3b8") for f in grp["forma_pagamento"]]
+    cores = [_CORES_FORMAS.get(f, "#9fb3c8") for f in grp["forma_pagamento"]]
     total = float(grp["valor"].sum()) or 1.0
     fig = go.Figure(go.Pie(
         labels=grp["forma_pagamento"],
         values=grp["valor"],
-        hole=0.55,
-        marker=dict(colors=cores, line=dict(color="#0b1120", width=1.6)),
-        textinfo="label+percent",
+        hole=0.58,
+        marker=dict(colors=cores, line=dict(color=_CARD_SLICE_BORDA, width=1.4)),
+        textinfo="none",
         hovertemplate="<b>%{label}</b><br>R$ %{value:,.2f} (%{percent})<extra></extra>",
+        sort=False,
+        direction="clockwise",
+        rotation=0,
     ))
-    lay = _layout_escuro("Cartão vs Pix / Outras Formas", 340)
+    lay = _layout_escuro("Cartão vs Pix / Outras Formas" if mostrar_titulo else "", altura)
+    lay["showlegend"] = bool(mostrar_legenda)
+    if mostrar_legenda:
+        lay["legend"] = dict(orientation="h", x=0.5, xanchor="center", y=-0.04, font=dict(size=11, color="#cbd5e1"))
+    lay["margin"] = dict(l=12, r=12, t=42 if mostrar_titulo else 8, b=34 if mostrar_legenda else 8)
     lay["annotations"] = [dict(
-        text=f"<b>Total</b><br>R$ {fmt_brl(total)}",
-        x=0.5, y=0.5, font=dict(size=13, color="#f8fafc"), showarrow=False,
+        text=f"<span style='font-size:13px;color:#cbd5e1;'>Total</span><br><b style='font-size:17px;color:#f8fafc;'>R$ {fmt_brl(total)}</b>",
+        x=0.5, y=0.5, align="center", font=dict(size=14, color="#f8fafc"), showarrow=False,
     )]
     fig.update_layout(**lay)
     fig.update_layout(separators=",.")
     return fig
 
 
-def criar_fig_orcamento(gastos_por_cat: dict[str, float], metas_cat: dict[str, float]) -> go.Figure:
+def criar_fig_orcamento(
+    gastos_por_cat: dict[str, float],
+    metas_cat: dict[str, float],
+    mostrar_titulo: bool = True,
+) -> go.Figure:
     cats = [c for c in CATEGORIAS_GASTOS if float(metas_cat.get(c) or 0.0) > 0.0]
     cats.reverse()
     reais = [float(gastos_por_cat.get(c) or 0.0) for c in cats]
     metas = [float(metas_cat.get(c) or 0.0) for c in cats]
-    cores_real = ["#ef4444" if r > m else "#22c55e" for r, m in zip(reais, metas)]
+    cores_real = ["#f87171" if r > m else "#2ee86c" for r, m in zip(reais, metas)]
+    mk_meta: dict = dict(color="rgba(148,163,184,0.34)", line=dict(width=0))
+    mk_real: dict = dict(color=cores_real, line=dict(width=0))
+    if _tem_bar_cornerradius():
+        mk_meta["cornerradius"] = 5
+        mk_real["cornerradius"] = 5
     fig = go.Figure()
     fig.add_trace(go.Bar(
         name="Meta Mensal",
         y=cats,
         x=metas,
         orientation="h",
-        marker=dict(color="rgba(148,163,184,0.38)"),
+        marker=mk_meta,
         hovertemplate="<b>%{y}</b><br>Meta: R$ %{x:,.2f}<extra></extra>",
     ))
     fig.add_trace(go.Bar(
@@ -846,14 +1128,15 @@ def criar_fig_orcamento(gastos_por_cat: dict[str, float], metas_cat: dict[str, f
         y=cats,
         x=reais,
         orientation="h",
-        marker=dict(color=cores_real),
+        marker=mk_real,
         hovertemplate="<b>%{y}</b><br>Real: R$ %{x:,.2f}<extra></extra>",
     ))
-    lay = _layout_escuro("Orçamento Mensal: Gasto Real vs Meta", max(300, 42 * len(cats) + 90))
+    lay = _layout_escuro("Orçamento Mensal: Gasto Real vs Meta" if mostrar_titulo else "", max(300, 42 * len(cats) + 76))
     lay["barmode"] = "group"
-    lay["margin"] = dict(l=10, r=24, t=44, b=40)
-    lay["xaxis"] = dict(showgrid=True, gridcolor="rgba(148,163,184,0.14)", tickprefix="R$ ")
-    lay["legend"] = dict(orientation="h", y=-0.18, font=dict(size=11, color="#cbd5e1"))
+    lay["margin"] = dict(l=12, r=24, t=42 if mostrar_titulo else 10, b=40)
+    lay["xaxis"] = dict(showgrid=False, showline=True, linecolor=_CARD_DIVIDER_COR, tickprefix="R$ ", tickfont=dict(color="#94a3b8"))
+    lay["yaxis"] = dict(showgrid=False, automargin=True, tickfont=dict(color="#cbd5e1", size=12))
+    lay["legend"] = dict(orientation="h", x=0.5, xanchor="center", y=-0.16, font=dict(size=11, color="#cbd5e1"))
     fig.update_layout(**lay)
     fig.update_layout(separators=",.")
     return fig

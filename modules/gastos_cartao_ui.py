@@ -840,7 +840,7 @@ def render_aba_gastos_cartao(
             with c_list[idx_c]:
                 ign_pendentes = st.checkbox(
                     "Ocultar pendentes", value=ign_pendentes, key="gc_chk_cc_pend",
-                    help="Oculta lançamentos com status PENDING do Open Finance (útil para conferir faturas fechadas).",
+                    help="Atenção: a fatura aberta atual (ex: 01/2027) tem lançamentos PENDING no Nubank. Deixe desmarcado para ver a fatura aberta.",
                 )
                 st.session_state["gastos_cc_ign_pendentes"] = ign_pendentes
             idx_c += 1
@@ -969,9 +969,10 @@ def render_aba_gastos_cartao(
     )
 
     recs_df = df.to_dict("records") if not df.empty else []
-    tot_debitos = round(sum(float(r.get("valor") or 0.0) for r in recs_df if int(r.get("sinal") or 1) >= 0), 2)
-    tot_creditos = round(sum(float(r.get("valor") or 0.0) for r in recs_df if int(r.get("sinal") or 1) < 0), 2)
-    n_creditos = sum(1 for r in recs_df if int(r.get("sinal") or 1) < 0)
+    vals_eff = [valor_efetivo_tx(r) for r in recs_df]
+    tot_debitos = round(sum(v for v in vals_eff if v >= 0.0), 2)
+    tot_creditos = round(sum(-v for v in vals_eff if v < 0.0), 2)
+    n_creditos = sum(1 for v in vals_eff if v < 0.0)
     n_debitos = len(recs_df) - n_creditos
     tot = round(tot_debitos - tot_creditos, 2)
 
@@ -1067,7 +1068,11 @@ def render_aba_gastos_cartao(
         val_k2_txt = f"R$ {fmt_brl(tot_k2)}"
         val_k3_txt = f"R$ {fmt_brl(tot_k3)}"
 
-    df_pos = df[df["sinal"].fillna(1).astype(int) >= 0] if (not df.empty and "sinal" in df.columns) else df
+    df_pos = (
+        df[pd.to_numeric(df["sinal"], errors="coerce").fillna(1) >= 0]
+        if (not df.empty and "sinal" in df.columns)
+        else df
+    )
     ticket = (tot_debitos / n_debitos) if n_debitos else 0.0
     if not df_pos.empty:
         n_dias = max(1, (pd.to_datetime(df_pos["data"]).max() - pd.to_datetime(df_pos["data"]).min()).days + 1)

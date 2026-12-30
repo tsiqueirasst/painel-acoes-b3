@@ -316,7 +316,8 @@ def chave_fatura_tx(
 
 
 def eh_pix_cartao_transacao(tx: dict) -> bool:
-    if bool(tx.get("pix_cartao")):
+    pc_raw = tx.get("pix_cartao")
+    if pc_raw is not None and pd.notna(pc_raw) and bool(pc_raw):
         return True
     desc_n = _norm(f"{tx.get('descricao', '')} {tx.get('obs', '')} {tx.get('pluggy_cat', '')}")
     if any(k in desc_n for k in _PALAVRAS_PIX_CARTAO):
@@ -376,7 +377,15 @@ def eh_pix_proprio_transacao(tx: dict, meu_nome_cpf: str = "") -> bool:
                     if m_para and not _nomes_parecem_mesma_pessoa(p, m_para.group(1)):
                         return False
                 return True
-    return bool(tx.get("pix_proprio")) and int(tx.get("pix_proprio_v") or 0) >= 2
+    pp_flag = tx.get("pix_proprio")
+    if pp_flag is None or not pd.notna(pp_flag) or not bool(pp_flag):
+        return False
+    pp_raw = tx.get("pix_proprio_v")
+    try:
+        pp_v = int(float(pp_raw)) if (pp_raw is not None and pd.notna(pp_raw)) else 0
+    except (TypeError, ValueError):
+        pp_v = 0
+    return pp_v >= 2
 
 
 def eh_pix_transacao(tx: dict) -> bool:

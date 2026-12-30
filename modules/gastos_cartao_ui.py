@@ -18,6 +18,7 @@ from modules.gastos_cartao import (
     aplicar_recorrentes_no_mes,
     buscar_transacoes_cartao_pluggy,
     categorizar_gasto,
+    chave_fatura_tx,
     criar_fig_categorias_barras,
     criar_fig_categorias_pizza,
     criar_fig_evolucao_mensal,
@@ -26,6 +27,9 @@ from modules.gastos_cartao import (
     criar_fig_por_dia,
     criar_fig_top_estabelecimentos,
     criar_fig_treemap,
+    eh_pix_cartao_transacao,
+    eh_pix_proprio_transacao,
+    eh_pix_transacao,
     fmt_brl,
     html_legenda_resumo_donut,
     mesclar_transacoes_of,
@@ -126,6 +130,10 @@ _ORIGEM_LABEL = {
 }
 
 
+_MODO_SO_CARTAO = "💳 Só Cartão de Crédito (Fatura)"
+_MODO_SO_PIX = "⚡ Só Pix"
+
+
 def _garantir_estado_gastos() -> None:
     if "gastos_transacoes" not in st.session_state:
         st.session_state["gastos_transacoes"] = []
@@ -135,6 +143,12 @@ def _garantir_estado_gastos() -> None:
         st.session_state["gastos_metas_cat"] = {}
     if "gastos_regras_cat" not in st.session_state:
         st.session_state["gastos_regras_cat"] = {}
+    if "gastos_meu_nome_pix" not in st.session_state:
+        st.session_state["gastos_meu_nome_pix"] = ""
+    if "gastos_pix_ign_proprio" not in st.session_state:
+        st.session_state["gastos_pix_ign_proprio"] = True
+    if "gastos_pix_ign_cartao" not in st.session_state:
+        st.session_state["gastos_pix_ign_cartao"] = True
 
 
 def _card_kpi(titulo: str, valor: str, sub: str, cor_borda: str, cor_txt: str) -> str:
@@ -154,35 +168,85 @@ def _filtrar_df(
     origem_f: str,
     cats_f: list[str],
     incluir_ign: bool,
-) -> pd.DataFrame:
+    fatura_sel: str = "",
+    cartao_sel: str = "Todos",
+    pix_ign_proprio: bool = True,
+    pix_ign_cartao: bool = True,
+    meu_nome_cpf: str = "",
+    retornar_stats: bool = False,
+):
+    stats = {"n_proprio": 0, "val_proprio": 0.0, "n_cartao": 0, "val_cartao": 0.0}
     if not transacoes:
-        return pd.DataFrame()
+        return (pd.DataFrame(), stats) if retornar_stats else pd.DataFrame()
     df = pd.DataFrame(transacoes)
     if df.empty:
-        return df
+        return (df, stats) if retornar_stats else df
     hoje = datetime.now(BRT).date()
     if not incluir_ign:
         df = df[~df["ignorar"].fillna(False).astype(bool)]
-    if periodo == "Mês específico" and mes_sel:
-        df = df[df["data"].astype(str).str.slice(0, 7) == mes_sel]
-    elif periodo == "Últimos 3 meses":
-        dt_cut = (hoje - timedelta(days=90)).strftime("%Y-%m-%d")
-        df = df[df["data"].astype(str) >= dt_cut]
-    elif periodo == "Últimos 6 meses":
-        dt_cut = (hoje - timedelta(days=180)).strftime("%Y-%m-%d")
-        df = df[df["data"].astype(str) >= dt_cut]
-    elif periodo == "Últimos 12 meses":
-        dt_cut = (hoje - timedelta(days=365)).strftime("%Y-%m-%d")
-        df = df[df["data"].astype(str) >= dt_cut]
-    if origem_f == "Cartão (Open Finance)":
-        df = df[df["origem"] == "of_credit"]
-    elif origem_f == "Pix / Conta (OF)":
-        df = df[df["origem"] == "of_bank"]
-    elif origem_f == "Manuais & Fixas":
-        df = df[df["origem"].isin(["manual", "recorrente"])]
-    if cats_f:
+
+    if origem_f == _MODO_SO_CARTAO:
+        mask_cc = (df["origem"] == "of_credit") | (df["forma_pagamento"] == "Cartão de Crédito")
+        df = df[mask_cc].copy()
+        if cartao_sel and cartao_sel != "Todos":
+            df = df[df["conta"].fillna("").astype(str) == cartao_sel]
+        if not df.empty:
+            df["_fatura_k"] = [chave_fatura_tx(r) for r in df.to_dict("records")]
+            if periodo == "Mês específico" and fatura_sel and fatura_sel != "Todas":
+                df = df[df["_fatura_k"] == fatura_sel]
+            elif periodo == "Últimos 3 meses":
+                ym_cut = (hoje - timedelta(days=90)).strftime("%Y-%m")
+                df = df[df["_fatura_k"] >= ym_cut]
+            elif periodo == "Últimos 6 meses":
+                ym_cut = (hoje - timedelta(days=180)).strftime("%Y-%m")
+                df = df[df["_fatura_k"] >= ym_cut]
+            elif periodo == "Últimos 12 meses":
+                ym_cut = (hoje - timedelta(days=365)).strftime("%Y-%m")
+                df = df[df["_fatura_k"] >= ym_cut]
+            df = df.drop(columns=["_fatura_k"], errors="ignore")
+    else:
+        if periodo == "Mês específico" and mes_sel:
+            df = df[df["data"].astype(str).str.slice(0, 7) == mes_sel]
+        elif periodo == "Últimos 3 meses":
+            dt_cut = (hoje - timedelta(days=90)).strftime("%Y-%m-%d")
+            df = df[df["data"].astype(str) >= dt_cut]
+        elif periodo == "Últimos 6 meses":
+            dt_cut = (hoje - timedelta(days=180)).strftime("%Y-%m-%d")
+            df = df[df["data"].astype(str) >= dt_cut]
+        elif periodo == "Últimos 12 meses":
+            dt_cut = (hoje - timedelta(days=365)).strftime("%Y-%m-%d")
+            df = df[df["data"].astype(str) >= dt_cut]
+
+        if origem_f == _MODO_SO_PIX:
+            recs = df.to_dict("records")
+            keep_idx = []
+            for i, r in enumerate(recs):
+                if not eh_pix_transacao(r):
+                    continue
+                eh_self = eh_pix_proprio_transacao(r, meu_nome_cpf)
+                eh_cc_pix = eh_pix_cartao_transacao(r)
+                val_r = float(r.get("valor") or 0.0)
+                if pix_ign_proprio and eh_self:
+                    stats["n_proprio"] += 1
+                    stats["val_proprio"] += val_r
+                    continue
+                if pix_ign_cartao and eh_cc_pix:
+                    stats["n_cartao"] += 1
+                    stats["val_cartao"] += val_r
+                    continue
+                keep_idx.append(i)
+            df = df.iloc[keep_idx].copy()
+        elif origem_f == "Cartão (Open Finance)":
+            df = df[df["origem"] == "of_credit"]
+        elif origem_f == "Pix / Conta (OF)":
+            df = df[df["origem"] == "of_bank"]
+        elif origem_f == "Manuais & Fixas":
+            df = df[df["origem"].isin(["manual", "recorrente"])]
+
+    if cats_f and not df.empty:
         df = df[df["categoria"].isin(cats_f)]
-    return df.copy()
+    df_out = df.copy()
+    return (df_out, stats) if retornar_stats else df_out
 
 
 def _render_sync_of(
@@ -226,7 +290,11 @@ def _render_sync_of(
                         res = buscar_transacoes_cartao_pluggy(
                             ak, i_ids, dias_atras=int(dias), incluir_bank_saidas=bool(inc_bank),
                             apelidos_por_item=apelidos, regras_custom=regras,
+                            meu_nome_cpf=str(st.session_state.get("gastos_meu_nome_pix") or ""),
                         )
+                        tit_of = str(res.get("titular_nome") or "").strip()
+                        if tit_of and not str(st.session_state.get("gastos_meu_nome_pix") or "").strip():
+                            st.session_state["gastos_meu_nome_pix"] = tit_of
                         atuais = st.session_state.get("gastos_transacoes") or []
                         mescladas, n_add, n_upd = mesclar_transacoes_of(atuais, res["transacoes"], regras_custom=regras)
                         st.session_state["gastos_transacoes"] = mescladas
@@ -255,7 +323,12 @@ def _render_sync_of(
             st.caption(f"⚠️ {err_s}")
 
 
-def _render_subtab_graficos(df: pd.DataFrame, df_periodo_base: pd.DataFrame, metas_cat: dict[str, float]) -> None:
+def _render_subtab_graficos(
+    df: pd.DataFrame,
+    df_periodo_base: pd.DataFrame,
+    metas_cat: dict[str, float],
+    coluna_tempo: str = "data",
+) -> None:
     if df.empty:
         st.info("Sem gastos neste filtro. Sincronize seu cartão via Open Finance ou adicione uma despesa manual/Pix na aba **➕ Adicionar & Pix Fixos**.")
         return
@@ -297,11 +370,20 @@ def _render_subtab_graficos(df: pd.DataFrame, df_periodo_base: pd.DataFrame, met
     with g3:
         with st.container(key="gc_card_ev"):
             ag_ev = st.radio("Empilhar por:", ["Categoria", "Forma de Pagamento"], horizontal=True, key="gc_ev_agr", label_visibility="collapsed")
-            titulo_ev = "Evolução Mensal por Categoria" if ag_ev == "Categoria" else "Evolução Mensal: Cartão vs Pix / Outros"
+            if coluna_tempo == "fatura":
+                titulo_ev = "Evolução por Fatura" if ag_ev == "Categoria" else "Evolução por Fatura: Forma de Pagamento"
+            else:
+                titulo_ev = "Evolução Mensal por Categoria" if ag_ev == "Categoria" else "Evolução Mensal: Cartão vs Pix / Outros"
             st.markdown(f"<div class='gc-card-title'>{titulo_ev}</div>", unsafe_allow_html=True)
             base_ev = df_periodo_base if not df_periodo_base.empty else df
             st.plotly_chart(
-                criar_fig_evolucao_mensal(base_ev, agrupar_por="categoria" if ag_ev == "Categoria" else "forma", mostrar_titulo=False, altura=312),
+                criar_fig_evolucao_mensal(
+                    base_ev,
+                    agrupar_por="categoria" if ag_ev == "Categoria" else "forma",
+                    mostrar_titulo=False,
+                    altura=312,
+                    coluna_tempo=coluna_tempo,
+                ),
                 use_container_width=True, key="gc_fig_ev", config=_GC_PLOT_CFG,
             )
     with g4:
@@ -587,33 +669,194 @@ def render_aba_gastos_cartao(
     mes_atual = datetime.now(BRT).strftime("%Y-%m")
     meses_disp = sorted({t["data"][:7] for t in transacoes} | {mes_atual}, reverse=True)
 
-    f1, f2, f3, f4, f5 = st.columns([1.05, 0.9, 1.15, 1.35, 0.85], vertical_alignment="bottom")
+    _opcoes_modo = [
+        "Todas",
+        _MODO_SO_CARTAO,
+        _MODO_SO_PIX,
+        "Cartão (Open Finance)",
+        "Pix / Conta (OF)",
+        "Manuais & Fixas",
+    ]
+    modo_atual = st.session_state.get("gc_filt_orig", "Todas")
+    if modo_atual not in _opcoes_modo:
+        st.session_state["gc_filt_orig"] = "Todas"
+        modo_atual = "Todas"
+
+    # Pré-calcula faturas disponíveis para o modo Só Cartão (Fatura por Fatura)
+    txs_cc_validas = [
+        t for t in transacoes
+        if (t.get("origem") == "of_credit" or t.get("forma_pagamento") == "Cartão de Crédito")
+        and not bool(t.get("ignorar"))
+    ]
+    cartoes_disp = sorted({str(t.get("conta") or "").strip() for t in txs_cc_validas if str(t.get("conta") or "").strip()})
+    tot_por_fatura: dict[str, float] = {}
+    venc_por_fatura: dict[str, str] = {}
+    tem_fatura_real = False
+    for t in txs_cc_validas:
+        if t.get("fatura"):
+            tem_fatura_real = True
+        fk = chave_fatura_tx(t)
+        if fk:
+            tot_por_fatura[fk] = tot_por_fatura.get(fk, 0.0) + float(t.get("valor") or 0.0)
+            if t.get("fatura_venc") and fk not in venc_por_fatura:
+                venc_por_fatura[fk] = str(t["fatura_venc"])
+    faturas_disp = sorted(set(tot_por_fatura.keys()) | {mes_atual}, reverse=True)
+
+    f1, f2, f3, f4, f5 = st.columns([1.0, 1.05, 1.35, 1.25, 0.8], vertical_alignment="bottom")
     with f1:
         periodo = st.selectbox(
             "Período:", ["Mês específico", "Últimos 3 meses", "Últimos 6 meses", "Últimos 12 meses", "Todo o período"],
             index=0, key="gc_filt_per",
         )
-    with f2:
-        mes_sel = st.selectbox(
-            "Mês:", meses_disp, format_func=lambda m: f"{m[5:7]}/{m[:4]}",
-            disabled=(periodo != "Mês específico"), key="gc_filt_mes",
-        )
     with f3:
-        origem_f = st.selectbox(
-            "Origem:", ["Todas", "Cartão (Open Finance)", "Pix / Conta (OF)", "Manuais & Fixas"],
-            key="gc_filt_orig",
-        )
+        origem_f = st.selectbox("Analisar:", _opcoes_modo, key="gc_filt_orig")
+    eh_so_cartao = (origem_f == _MODO_SO_CARTAO)
+    eh_so_pix = (origem_f == _MODO_SO_PIX)
+
+    fatura_sel = ""
+    mes_sel = mes_atual
+    with f2:
+        if eh_so_cartao:
+            def _fmt_fat(fk: str) -> str:
+                lbl_m = f"{fk[5:7]}/{fk[:4]}" if len(fk) >= 7 else fk
+                vl = tot_por_fatura.get(fk, 0.0)
+                return f"{lbl_m} · R$ {fmt_brl(vl)}" if vl > 0 else lbl_m
+
+            fatura_sel = st.selectbox(
+                "Fatura:", faturas_disp, format_func=_fmt_fat,
+                disabled=(periodo != "Mês específico"), key="gc_filt_fatura",
+            )
+            mes_sel = fatura_sel
+        else:
+            mes_sel = st.selectbox(
+                "Mês:", meses_disp, format_func=lambda m: f"{m[5:7]}/{m[:4]}",
+                disabled=(periodo != "Mês específico"), key="gc_filt_mes",
+            )
     with f4:
         cats_f = st.multiselect("Categorias:", CATEGORIAS_GASTOS, placeholder="Todas", key="gc_filt_cats")
     with f5:
         inc_ign = st.checkbox("Ver ignoradas", value=False, key="gc_filt_ign", help="Mostra pagamentos de fatura, estornos e itens marcados como ignorados.")
 
-    df = _filtrar_df(transacoes, periodo, mes_sel, origem_f, cats_f, inc_ign)
-    df_ev_base = _filtrar_df(transacoes, "Todo o período" if periodo == "Mês específico" else periodo, mes_sel, origem_f, cats_f, False)
+    cartao_sel = "Todos"
+    if eh_so_cartao:
+        with st.container(key="gc_barra_extra_cc"):
+            if len(cartoes_disp) > 1:
+                cc_c1, cc_c2 = st.columns([1.2, 2.2], vertical_alignment="center")
+                with cc_c1:
+                    cartao_sel = st.selectbox("Cartão:", ["Todos"] + cartoes_disp, key="gc_filt_cartao_nm")
+                with cc_c2:
+                    info_alvo = cc_c2
+            else:
+                info_alvo = st
+            partes_info_cc: list[str] = []
+            if periodo == "Mês específico" and fatura_sel:
+                lbl_f = f"{fatura_sel[5:7]}/{fatura_sel[:4]}"
+                venc_f = venc_por_fatura.get(fatura_sel, "")
+                venc_txt = f" · venc. {venc_f[8:10]}/{venc_f[5:7]}/{venc_f[:4]}" if len(venc_f) == 10 else ""
+                partes_info_cc.append(f"<b>Fatura {lbl_f}</b>{venc_txt}")
+            if not tem_fatura_real:
+                partes_info_cc.append(
+                    "<span style='color:#94a3b8;'>Agrupando pelo mês da compra — re-sincronize o Open Finance para usar o vencimento real de cada fatura (/bills).</span>"
+                )
+            if partes_info_cc:
+                info_alvo.markdown(
+                    "<div style='background:rgba(15,32,60,0.82);border:1px solid rgba(72,138,218,0.35);"
+                    "border-radius:10px;padding:7px 12px;font-size:12px;color:#e2e8f0;margin:2px 0 8px 0;'>"
+                    + " · ".join(partes_info_cc)
+                    + "</div>",
+                    unsafe_allow_html=True,
+                )
+
+    pix_ign_proprio = bool(st.session_state.get("gastos_pix_ign_proprio", True))
+    pix_ign_cartao = bool(st.session_state.get("gastos_pix_ign_cartao", True))
+    meu_nome_cpf = str(st.session_state.get("gastos_meu_nome_pix") or "")
+
+    if eh_so_pix:
+        st.markdown(
+            "<style>"
+            "div[class*='st-key-gc_barra_extra_pix']{"
+            "background:rgba(15,32,60,0.85);border:1px solid rgba(46,232,108,0.32);"
+            "border-radius:12px;padding:10px 14px 6px 14px;margin:2px 0 10px 0;"
+            "}"
+            "</style>",
+            unsafe_allow_html=True,
+        )
+        with st.container(key="gc_barra_extra_pix"):
+            px1, px2, px3, px4 = st.columns([1.15, 1.25, 1.35, 0.55], vertical_alignment="bottom")
+            with px1:
+                pix_ign_proprio = st.checkbox(
+                    "Desconsiderar Pix para mim mesmo",
+                    value=pix_ign_proprio,
+                    key="gc_chk_pix_proprio",
+                    help="Oculta Pix enviados para sua própria titularidade (CPF/nome via Open Finance, palavras-chave ou o campo ao lado).",
+                )
+                st.session_state["gastos_pix_ign_proprio"] = pix_ign_proprio
+            with px2:
+                pix_ign_cartao = st.checkbox(
+                    "Desconsiderar Pix com cartão de crédito",
+                    value=pix_ign_cartao,
+                    key="gc_chk_pix_cartao",
+                    help="Oculta Pix no crédito / Pix parcelado cobrados na fatura do cartão.",
+                )
+                st.session_state["gastos_pix_ign_cartao"] = pix_ign_cartao
+            with px3:
+                meu_nome_cpf = st.text_input(
+                    "Seu nome ou CPF (detectar Pix próprio):",
+                    value=meu_nome_cpf,
+                    placeholder="Ex: Maria Silva ou 12345678900",
+                    key="gc_inp_meu_nome_pix",
+                    help="Separe múltiplos nomes/CPFs por vírgula. Também é preenchido automaticamente ao sincronizar Open Finance.",
+                )
+                st.session_state["gastos_meu_nome_pix"] = meu_nome_cpf
+            with px4:
+                if st.button("💾 Salvar", use_container_width=True, key="gc_btn_save_pix_cfg"):
+                    salvar_fn()
+                    st.toast("Preferências do filtro Pix salvas!")
+
+    df, stats_pix = _filtrar_df(
+        transacoes, periodo, mes_sel, origem_f, cats_f, inc_ign,
+        fatura_sel=fatura_sel, cartao_sel=cartao_sel,
+        pix_ign_proprio=pix_ign_proprio, pix_ign_cartao=pix_ign_cartao,
+        meu_nome_cpf=meu_nome_cpf, retornar_stats=True,
+    )
+    df_ev_base = _filtrar_df(
+        transacoes, "Todo o período" if periodo == "Mês específico" else periodo,
+        mes_sel, origem_f, cats_f, False,
+        fatura_sel=fatura_sel, cartao_sel=cartao_sel,
+        pix_ign_proprio=pix_ign_proprio, pix_ign_cartao=pix_ign_cartao,
+        meu_nome_cpf=meu_nome_cpf,
+    )
+
+    if eh_so_pix and (stats_pix["n_proprio"] > 0 or stats_pix["n_cartao"] > 0):
+        ocult_partes: list[str] = []
+        if stats_pix["n_proprio"] > 0:
+            ocult_partes.append(f"<b>{stats_pix['n_proprio']}</b> Pix para você mesmo (<b>R$ {fmt_brl(stats_pix['val_proprio'])}</b>)")
+        if stats_pix["n_cartao"] > 0:
+            ocult_partes.append(f"<b>{stats_pix['n_cartao']}</b> Pix no cartão de crédito (<b>R$ {fmt_brl(stats_pix['val_cartao'])}</b>)")
+        st.markdown(
+            "<div style='font-size:12px;color:#cbd5e1;margin:-4px 0 8px 4px;'>"
+            "🚫 Desconsiderados neste filtro: " + " · ".join(ocult_partes) + "</div>",
+            unsafe_allow_html=True,
+        )
 
     tot = float(df["valor"].sum()) if not df.empty else 0.0
-    tot_cc = float(df[df["forma_pagamento"] == "Cartão de Crédito"]["valor"].sum()) if not df.empty else 0.0
-    tot_out = max(0.0, tot - tot_cc)
+    if eh_so_pix and not df.empty:
+        mask_pix_cc = [eh_pix_cartao_transacao(r) for r in df.to_dict("records")]
+        tot_cc = float(df.iloc[[i for i, m in enumerate(mask_pix_cc) if m]]["valor"].sum()) if any(mask_pix_cc) else 0.0
+        tot_out = max(0.0, tot - tot_cc)
+        lbl_k1 = "⚡ Total em Pix"
+        lbl_k2 = "💳 Pix no Crédito"
+        lbl_k3 = "🏦 Pix Direto (Conta)"
+    else:
+        tot_cc = float(df[df["forma_pagamento"] == "Cartão de Crédito"]["valor"].sum()) if not df.empty else 0.0
+        tot_out = max(0.0, tot - tot_cc)
+        lbl_k1 = (
+            f"💳 Fatura {fatura_sel[5:7]}/{fatura_sel[:4]}"
+            if (eh_so_cartao and periodo == "Mês específico" and fatura_sel)
+            else ("💳 Total no Cartão" if eh_so_cartao else "💸 Total de Gastos")
+        )
+        lbl_k2 = "💳 Cartão de Crédito"
+        lbl_k3 = "⚡ Pix & Outras Formas"
     n_tx = len(df)
     ticket = (tot / n_tx) if n_tx else 0.0
     if not df.empty:
@@ -627,9 +870,9 @@ def render_aba_gastos_cartao(
 
     st.markdown(
         "<div style='display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px;margin:8px 0 14px 0;'>"
-        + _card_kpi("💸 Total de Gastos", f"R$ {fmt_brl(tot)}", f"{n_tx} lançamento(s)", "rgba(59,130,246,0.42)", "#93c5fd")
-        + _card_kpi("💳 Cartão de Crédito", f"R$ {fmt_brl(tot_cc)}", f"{fmt_brl(tot_cc / tot * 100.0 if tot else 0.0, 1)}% do total", "rgba(99,102,241,0.42)", "#a5b4fc")
-        + _card_kpi("⚡ Pix & Outras Formas", f"R$ {fmt_brl(tot_out)}", f"{fmt_brl(tot_out / tot * 100.0 if tot else 0.0, 1)}% do total", "rgba(34,197,94,0.42)", "#86efac")
+        + _card_kpi(lbl_k1, f"R$ {fmt_brl(tot)}", f"{n_tx} lançamento(s)", "rgba(59,130,246,0.42)", "#93c5fd")
+        + _card_kpi(lbl_k2, f"R$ {fmt_brl(tot_cc)}", f"{fmt_brl(tot_cc / tot * 100.0 if tot else 0.0, 1)}% do total", "rgba(99,102,241,0.42)", "#a5b4fc")
+        + _card_kpi(lbl_k3, f"R$ {fmt_brl(tot_out)}", f"{fmt_brl(tot_out / tot * 100.0 if tot else 0.0, 1)}% do total", "rgba(34,197,94,0.42)", "#86efac")
         + _card_kpi(f"{ICONES_CATEGORIAS.get(top_cat, '🏆')} Maior Categoria", f"{fmt_brl(top_pct, 1)}%" if tot else "—", f"{top_cat} · R$ {fmt_brl(top_val)}", "rgba(249,115,22,0.42)", "#fdba74")
         + _card_kpi("📅 Média / Ticket", f"R$ {fmt_brl(tot / n_dias)}/dia", f"Ticket médio: R$ {fmt_brl(ticket)}", "rgba(168,85,247,0.42)", "#d8b4fe")
         + "</div>",
@@ -643,7 +886,10 @@ def render_aba_gastos_cartao(
         "🎯 Metas & Orçamento",
     ])
     with st1:
-        _render_subtab_graficos(df, df_ev_base, st.session_state.get("gastos_metas_cat") or {})
+        _render_subtab_graficos(
+            df, df_ev_base, st.session_state.get("gastos_metas_cat") or {},
+            coluna_tempo="fatura" if eh_so_cartao else "data",
+        )
     with st2:
         _render_subtab_adicionar(mes_sel if periodo == "Mês específico" else mes_atual, salvar_fn)
     with st3:

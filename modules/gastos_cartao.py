@@ -571,6 +571,107 @@ def valor_efetivo_tx(tx: dict) -> float:
         return v
 
 
+_RE_PARC_ONLY = re.compile(r"^\s*(\d{1,2})\s*/\s*(\d{1,2})\s*$")
+_RE_DESC_PARC_TRAIL = re.compile(r"(?:\s*[-–·]?\s*(?:parc(?:ela)?\.?\s*)?)(\d{1,2})\s*/\s*(\d{1,2})\s*$", re.IGNORECASE)
+
+
+def consolidar_antecipacoes_df(
+    df: pd.DataFrame,
+    dia_virada: int = 0,
+    dia_venc: int = 0,
+    modo_fatura: str = "auto",
+) -> pd.DataFrame:
+    """Agrupa 2+ parcelas do mesmo estabelecimento/cartão na mesma fatura (antecipação) em 1 linha."""
+    if df is None or df.empty or len(df) < 2:
+        return df
+    recs = df.to_dict("records")
+    grupos: dict[tuple, list[tuple[int, int, int, str, dict]]] = {}
+    for idx, r in enumerate(recs):
+        eh_cc = (r.get("origem") == "of_credit") or (r.get("forma_pagamento") == "Cartão de Crédito")
+        if not eh_cc:
+            continue
+        desc_s = str(r.get("descricao") or "").strip()
+        parc_s = str(r.get("parcela") or "").strip()
+        if parc_s in ("None", "nan"):
+            parc_s = ""
+        m_p = _RE_PARC_ONLY.match(parc_s)
+        m_d = _RE_DESC_PARC_TRAIL.search(desc_s)
+        if m_p:
+            p_num, p_tot = int(m_p.group(1)), int(m_p.group(2))
+        elif m_d:
+            p_num, p_tot = int(m_d.group(1)), int(m_d.group(2))
+        else:
+            continue
+        if p_tot < 2 or p_num < 1 or p_num > p_tot:
+            continue
+        base_desc = _RE_DESC_PARC_TRAIL.sub("", desc_s).strip(" -–·") or desc_s
+        base_norm = _norm(base_desc)
+        if not base_norm:
+            continue
+        fk = chave_fatura_tx(r, dia_virada=dia_virada, dia_venc=dia_venc, modo=modo_fatura)
+        sinal_k = -1 if valor_efetivo_tx(r) < 0 else 1
+        conta_k = str(r.get("conta") or "").strip()
+        gk = (fk, conta_k, sinal_k, base_norm, p_tot)
+        grupos.setdefault(gk, []).append((idx, p_num, p_tot, base_desc, r))
+
+    grupos_validos: dict[int, tuple[tuple, list[tuple[int, int, int, str, dict]]]] = {}
+    indices_remover: set[int] = set()
+    for gk, itens in grupos.items():
+        if len(itens) < 2:
+            continue
+        nums_dist = sorted({it[1] for it in itens})
+        if len(nums_dist) < 2:
+            continue
+        first_idx = min(it[0] for it in itens)
+        grupos_validos[first_idx] = (gk, itens)
+        for it in itens:
+            if it[0] != first_idx:
+                indices_remover.add(it[0])
+
+    if not grupos_validos:
+        return df
+
+    novos_recs: list[dict] = []
+    for idx, r in enumerate(recs):
+        if idx in indices_remover:
+            continue
+        row_out = dict(r)
+        if idx in grupos_validos:
+            gk, itens = grupos_validos[idx]
+            p_tot = gk[4]
+            base_desc = itens[0][3]
+            nums_ord = sorted({it[1] for it in itens})
+            qtd_p = len(itens)
+            if nums_ord == list(range(nums_ord[0], nums_ord[-1] + 1)):
+                faixa_txt = f"{nums_ord[0]} a {nums_ord[-1]}/{p_tot}"
+                parc_lbl = f"Antec. {qtd_p}x ({nums_ord[0]}–{nums_ord[-1]}/{p_tot})"
+            else:
+                amostra = ", ".join(str(x) for x in nums_ord[:4]) + ("…" if len(nums_ord) > 4 else "")
+                faixa_txt = f"{amostra}/{p_tot}"
+                parc_lbl = f"Antec. {qtd_p}x (/{p_tot})"
+            sub_rows = [it[4] for it in itens]
+            # Categoria predominante (por valor)
+            soma_por_cat: dict[str, float] = {}
+            for sr in sub_rows:
+                c_sr = str(sr.get("categoria") or "Outros")
+                soma_por_cat[c_sr] = soma_por_cat.get(c_sr, 0.0) + float(sr.get("valor") or 0.0)
+            cat_dom = max(soma_por_cat.items(), key=lambda kv: kv[1])[0]
+            row_out["descricao"] = f"{base_desc} (Antecipação · {qtd_p} parcelas: {faixa_txt})"
+            row_out["valor"] = round(sum(float(sr.get("valor") or 0.0) for sr in sub_rows), 2)
+            row_out["parcela"] = parc_lbl
+            row_out["categoria"] = cat_dom
+            row_out["data"] = max(str(sr.get("data") or "") for sr in sub_rows)
+            row_out["ignorar"] = all(bool(sr.get("ignorar")) for sr in sub_rows)
+            row_out["obs"] = f"Antecipação de {qtd_p} parcelas ({faixa_txt})"
+            if any(str(sr.get("status") or "").upper() == "PENDING" for sr in sub_rows):
+                row_out["status"] = "PENDING"
+            row_out["_ids_grupo"] = [str(sr["id"]) for sr in sub_rows]
+            row_out["_antecipacao_qtd"] = qtd_p
+        novos_recs.append(row_out)
+
+    return pd.DataFrame(novos_recs)
+
+
 def normalizar_lista_transacoes(raw, cats_extra=None) -> list[dict]:
     if not isinstance(raw, list):
         return []

@@ -338,7 +338,11 @@ def _extrair_trecho_destinatario_pix(texto: str) -> str:
     if m_fav:
         return m_fav.group(1).strip()
     # Se contiver 'enviad[oa] por [nome]' ou 'de [nome]', remove esse trecho do pagador
-    s_sem_pagador = re.sub(r"\b(?:enviad[oa]\s+por|remetente|pagador|de)\s+[a-z0-9\s]{3,35}?(?=\s+(?:para|a|em|-)\b|$)", " ", s)
+    s_sem_pagador = re.sub(
+        r"\b(?:enviad[oa]\s+por|remetente|pagador|de)\s*[:\-]?\s*[a-z0-9\s.*]{3,60}?(?=\s*(?:[|\-–—]|\b(?:para|a|em)\b)|$)",
+        " ",
+        s,
+    )
     return s_sem_pagador.strip() or s
 
 
@@ -366,13 +370,13 @@ def eh_pix_proprio_transacao(tx: dict, meu_nome_cpf: str = "") -> bool:
             # Só considera match se o nome do titular aparecer como DESTINATÁRIO (e não remetente da conta)
             if _nomes_parecem_mesma_pessoa(p, trecho_alvo):
                 # Se na string houver ' de [meu_nome]' e nenhum 'para [meu_nome]', foi apenas você quem enviou
-                m_de = re.search(r"\bde\s+([a-z\s]{3,30})", desc_n)
+                m_de = re.search(r"\bde\s+([a-z\s]{3,60})", desc_n)
                 if m_de and _nomes_parecem_mesma_pessoa(p, m_de.group(1)):
-                    m_para = re.search(r"\bpara\s+([a-z\s]{3,30})", desc_n)
+                    m_para = re.search(r"\bpara\s+([a-z\s]{3,60})", desc_n)
                     if m_para and not _nomes_parecem_mesma_pessoa(p, m_para.group(1)):
                         return False
                 return True
-    return bool(tx.get("pix_proprio"))
+    return bool(tx.get("pix_proprio")) and int(tx.get("pix_proprio_v") or 0) >= 2
 
 
 def eh_pix_transacao(tx: dict) -> bool:
@@ -572,6 +576,12 @@ def normalizar_transacao(tx: dict, cats_extra=None) -> dict | None:
         out["sinal"] = -1
     if bool(tx.get("pix_proprio")):
         out["pix_proprio"] = True
+        try:
+            pp_v = int(tx.get("pix_proprio_v") or 0)
+        except (TypeError, ValueError):
+            pp_v = 0
+        if pp_v >= 2:
+            out["pix_proprio_v"] = pp_v
     if bool(tx.get("pix_cartao")):
         out["pix_cartao"] = True
     return out
@@ -943,10 +953,10 @@ def _detectar_pix_proprio_raw(raw: dict, desc_n: str, owner_nome: str, owner_doc
     p_nome = str(payer.get("name") or "").strip()
     r_nome = str(receiver.get("name") or "").strip()
 
-    # Comparação exata por CPF/CNPJ entre pagador e recebedor da transferência
-    if p_doc and r_doc and p_doc == r_doc:
+    # Comparação exata por CPF/CNPJ entre pagador e recebedor (ignora mascarados/fictícios)
+    if len(p_doc) >= 11 and len(set(p_doc)) > 1 and p_doc == r_doc:
         return True
-    if owner_doc and r_doc and len(owner_doc) >= 11 and owner_doc == r_doc:
+    if len(owner_doc) >= 11 and len(set(owner_doc)) > 1 and owner_doc == r_doc:
         return True
     if p_nome and r_nome and _nomes_parecem_mesma_pessoa(p_nome, r_nome):
         return True
@@ -957,9 +967,9 @@ def _detectar_pix_proprio_raw(raw: dict, desc_n: str, owner_nome: str, owner_doc
     if owner_nome:
         trecho_dest = _extrair_trecho_destinatario_pix(desc_n)
         if _nomes_parecem_mesma_pessoa(owner_nome, trecho_dest):
-            m_de = re.search(r"\bde\s+([a-z\s]{3,30})", desc_n)
+            m_de = re.search(r"\bde\s+([a-z\s]{3,60})", desc_n)
             if m_de and _nomes_parecem_mesma_pessoa(owner_nome, m_de.group(1)):
-                m_para = re.search(r"\bpara\s+([a-z\s]{3,30})", desc_n)
+                m_para = re.search(r"\bpara\s+([a-z\s]{3,60})", desc_n)
                 if m_para and not _nomes_parecem_mesma_pessoa(owner_nome, m_para.group(1)):
                     return False
             return True
@@ -1123,6 +1133,7 @@ def buscar_transacoes_cartao_pluggy(
                             "fatura_orig": fat_orig,
                             "pix_cartao": eh_pix_cc,
                             "pix_proprio": eh_pix_self,
+                            "pix_proprio_v": 2 if eh_pix_self else 0,
                         })
                         if tx_norm:
                             transacoes.append(tx_norm)
@@ -1152,6 +1163,7 @@ def buscar_transacoes_cartao_pluggy(
                             "ignorar": False,
                             "pluggy_cat": pluggy_cat,
                             "pix_proprio": eh_pix_self,
+                            "pix_proprio_v": 2 if eh_pix_self else 0,
                             "pix_cartao": eh_pix_cc_bank,
                         })
                         if tx_norm:
@@ -1196,8 +1208,17 @@ def mesclar_transacoes_of(
                 ex.pop("sinal", None)
             if tn.get("pix_proprio"):
                 ex["pix_proprio"] = True
+                if int(tn.get("pix_proprio_v") or 0) >= 2:
+                    ex["pix_proprio_v"] = int(tn["pix_proprio_v"])
+                else:
+                    ex.pop("pix_proprio_v", None)
+            else:
+                ex.pop("pix_proprio", None)
+                ex.pop("pix_proprio_v", None)
             if tn.get("pix_cartao"):
                 ex["pix_cartao"] = True
+            else:
+                ex.pop("pix_cartao", None)
             if ex.get("editado"):
                 # Preserva edição do usuário, atualiza apenas metadados auxiliares
                 if tn.get("parcela") and not ex.get("parcela"):

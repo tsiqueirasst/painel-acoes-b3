@@ -14,6 +14,7 @@ from modules.gastos_cartao import (
     CORES_CATEGORIAS,
     FORMAS_PAGAMENTO,
     ICONES_CATEGORIAS,
+    _CORES_FORMAS,
     aplicar_recorrentes_no_mes,
     buscar_transacoes_cartao_pluggy,
     categorizar_gasto,
@@ -26,12 +27,96 @@ from modules.gastos_cartao import (
     criar_fig_top_estabelecimentos,
     criar_fig_treemap,
     fmt_brl,
+    html_legenda_resumo_donut,
     mesclar_transacoes_of,
     normalizar_lista_recorrentes,
     normalizar_lista_transacoes,
     normalizar_recorrente,
     normalizar_transacao,
 )
+
+_GC_PLOT_CFG = {"displayModeBar": False}
+
+_GC_GRAFICOS_CSS = """<style>
+div[class*="st-key-gc_card_"] {
+    background: radial-gradient(125% 110% at 50% 0%, rgba(16, 39, 71, 0.94) 0%, rgba(9, 21, 41, 0.98) 100%) !important;
+    border: 1px solid rgba(72, 138, 218, 0.45) !important;
+    border-radius: 16px !important;
+    padding: 16px 20px 14px 20px !important;
+    box-shadow: 0 8px 28px rgba(2, 8, 20, 0.48), inset 0 1px 0 rgba(147, 197, 253, 0.12) !important;
+    margin-bottom: 14px !important;
+    box-sizing: border-box !important;
+    overflow: hidden !important;
+}
+div[class*="st-key-gc_card_"] > div[data-testid="stVerticalBlock"],
+div[class*="st-key-gc_card_"] div[data-testid="stVerticalBlock"] {
+    gap: 0.30rem !important;
+}
+div[class*="st-key-gc_card_"] .modebar-container,
+div[class*="st-key-gc_card_"] .modebar,
+div[class*="st-key-gc_card_"] .tv-measure-pill-btn {
+    display: none !important;
+    visibility: hidden !important;
+    pointer-events: none !important;
+}
+div[class*="st-key-gc_card_"] div[data-testid="stRadio"] {
+    margin: 0 0 2px 0 !important;
+}
+div[class*="st-key-gc_card_"] div[data-testid="stRadio"] > div[role="radiogroup"] {
+    gap: 14px !important;
+    flex-wrap: wrap !important;
+}
+div[class*="st-key-gc_card_"] div[data-testid="stRadio"] label {
+    padding: 0 !important;
+    margin: 0 !important;
+    gap: 6px !important;
+    align-items: center !important;
+}
+div[class*="st-key-gc_card_"] div[data-testid="stRadio"] label p {
+    font-size: 13px !important;
+    color: #cbd5e1 !important;
+    font-weight: 500 !important;
+    line-height: 1.2 !important;
+}
+div[class*="st-key-gc_card_"] div[data-testid="stRadio"] label > div:first-child {
+    width: 11px !important;
+    height: 11px !important;
+    min-width: 11px !important;
+}
+div[class*="st-key-gc_card_pz"],
+div[class*="st-key-gc_card_bar_cat"] {
+    min-height: 416px !important;
+}
+div[class*="st-key-gc_card_ev"],
+div[class*="st-key-gc_card_formas"] {
+    min-height: 406px !important;
+}
+div[class*="st-key-gc_card_dia"],
+div[class*="st-key-gc_card_top_est"] {
+    min-height: 402px !important;
+}
+div[class*="st-key-gc_card_pz"] div[data-testid="stVerticalBlock"],
+div[class*="st-key-gc_card_formas"] div[data-testid="stVerticalBlock"] {
+    justify-content: space-between !important;
+}
+.gc-card-title {
+    font-size: 17px;
+    font-weight: 700;
+    color: #f8fafc;
+    letter-spacing: -0.01em;
+    line-height: 1.25;
+    margin: 2px 0 6px 0;
+}
+@media (max-width: 820px) {
+    div[class*="st-key-gc_card_"] {
+        min-height: auto !important;
+        padding: 13px 14px 12px 14px !important;
+    }
+    .gc-card-title {
+        font-size: 15.5px;
+    }
+}
+</style>"""
 
 _ORIGEM_LABEL = {
     "of_credit": "Cartão (OF)",
@@ -174,38 +259,97 @@ def _render_subtab_graficos(df: pd.DataFrame, df_periodo_base: pd.DataFrame, met
     if df.empty:
         st.info("Sem gastos neste filtro. Sincronize seu cartão via Open Finance ou adicione uma despesa manual/Pix na aba **➕ Adicionar & Pix Fixos**.")
         return
-    g1, g2 = st.columns([1.05, 1.15], gap="medium")
+
+    st.markdown(_GC_GRAFICOS_CSS, unsafe_allow_html=True)
+
+    grp_cat = df.groupby("categoria", as_index=False)["valor"].sum().sort_values("valor", ascending=False)
+    labels_cat = grp_cat["categoria"].tolist()
+    vals_cat = grp_cat["valor"].tolist()
+    cores_cat = [CORES_CATEGORIAS.get(c, "#9fb3c8") for c in labels_cat]
+
+    grp_fp = df.groupby("forma_pagamento", as_index=False)["valor"].sum().sort_values("valor", ascending=False)
+    labels_fp = grp_fp["forma_pagamento"].tolist()
+    vals_fp = grp_fp["valor"].tolist()
+    cores_fp = [_CORES_FORMAS.get(f, "#9fb3c8") for f in labels_fp]
+
+    g1, g2 = st.columns([1.0, 1.0], gap="medium")
     with g1:
-        modo_pz = st.radio("Formato:", ["Rosca", "Pizza"], horizontal=True, key="gc_modo_pizza", label_visibility="collapsed")
-        st.plotly_chart(criar_fig_categorias_pizza(df, modo=modo_pz.lower()), use_container_width=True, key="gc_fig_pz")
+        with st.container(key="gc_card_pz"):
+            modo_pz = st.radio("Formato:", ["Rosca", "Pizza"], horizontal=True, key="gc_modo_pizza", label_visibility="collapsed")
+            st.markdown("<div class='gc-card-title'>Distribuição por Categoria (%)</div>", unsafe_allow_html=True)
+            st.plotly_chart(
+                criar_fig_categorias_pizza(df, modo=modo_pz.lower(), mostrar_titulo=False, mostrar_legenda=False, altura=292),
+                use_container_width=True, key="gc_fig_pz", config=_GC_PLOT_CFG,
+            )
+            st.markdown(
+                html_legenda_resumo_donut(labels_cat, vals_cat, cores_cat, max_com_pct=2, max_itens=5),
+                unsafe_allow_html=True,
+            )
     with g2:
-        st.plotly_chart(criar_fig_categorias_barras(df), use_container_width=True, key="gc_fig_bar_cat")
+        with st.container(key="gc_card_bar_cat"):
+            st.markdown("<div class='gc-card-title'>Ranking de Categorias (R$ e %)</div>", unsafe_allow_html=True)
+            st.plotly_chart(
+                criar_fig_categorias_barras(df, mostrar_titulo=False, altura_min=340),
+                use_container_width=True, key="gc_fig_bar_cat", config=_GC_PLOT_CFG,
+            )
 
-    g3, g4 = st.columns([1.35, 0.95], gap="medium")
+    g3, g4 = st.columns([1.0, 1.0], gap="medium")
     with g3:
-        ag_ev = st.radio("Empilhar por:", ["Categoria", "Forma de Pagamento"], horizontal=True, key="gc_ev_agr", label_visibility="collapsed")
-        base_ev = df_periodo_base if not df_periodo_base.empty else df
-        st.plotly_chart(
-            criar_fig_evolucao_mensal(base_ev, agrupar_por="categoria" if ag_ev == "Categoria" else "forma"),
-            use_container_width=True, key="gc_fig_ev",
-        )
+        with st.container(key="gc_card_ev"):
+            ag_ev = st.radio("Empilhar por:", ["Categoria", "Forma de Pagamento"], horizontal=True, key="gc_ev_agr", label_visibility="collapsed")
+            titulo_ev = "Evolução Mensal por Categoria" if ag_ev == "Categoria" else "Evolução Mensal: Cartão vs Pix / Outros"
+            st.markdown(f"<div class='gc-card-title'>{titulo_ev}</div>", unsafe_allow_html=True)
+            base_ev = df_periodo_base if not df_periodo_base.empty else df
+            st.plotly_chart(
+                criar_fig_evolucao_mensal(base_ev, agrupar_por="categoria" if ag_ev == "Categoria" else "forma", mostrar_titulo=False, altura=312),
+                use_container_width=True, key="gc_fig_ev", config=_GC_PLOT_CFG,
+            )
     with g4:
-        st.plotly_chart(criar_fig_formas_pagamento(df), use_container_width=True, key="gc_fig_formas")
+        with st.container(key="gc_card_formas"):
+            st.markdown("<div class='gc-card-title'>Cartão vs Pix / Outras Formas</div>", unsafe_allow_html=True)
+            st.plotly_chart(
+                criar_fig_formas_pagamento(df, mostrar_titulo=False, mostrar_legenda=False, altura=296),
+                use_container_width=True, key="gc_fig_formas", config=_GC_PLOT_CFG,
+            )
+            st.markdown(
+                html_legenda_resumo_donut(labels_fp, vals_fp, cores_fp, max_com_pct=3, max_itens=6, mostrar_todos_pct=True),
+                unsafe_allow_html=True,
+            )
 
-    g5, g6 = st.columns(2, gap="medium")
+    g5, g6 = st.columns([1.0, 1.0], gap="medium")
     with g5:
-        modo_dia = st.radio("Visão diária:", ["Dia do mês", "Dia da semana"], horizontal=True, key="gc_modo_dia", label_visibility="collapsed")
-        st.plotly_chart(
-            criar_fig_por_dia(df, modo="dia_mes" if modo_dia == "Dia do mês" else "dia_semana"),
-            use_container_width=True, key="gc_fig_dia",
-        )
+        with st.container(key="gc_card_dia"):
+            modo_dia = st.radio("Visão diária:", ["Dia do mês", "Dia da semana"], horizontal=True, key="gc_modo_dia", label_visibility="collapsed")
+            titulo_dia = "Gastos por Dia do Mês" if modo_dia == "Dia do mês" else "Gastos por Dia da Semana"
+            st.markdown(f"<div class='gc-card-title'>{titulo_dia}</div>", unsafe_allow_html=True)
+            st.plotly_chart(
+                criar_fig_por_dia(df, modo="dia_mes" if modo_dia == "Dia do mês" else "dia_semana", mostrar_titulo=False, altura=306),
+                use_container_width=True, key="gc_fig_dia", config=_GC_PLOT_CFG,
+            )
     with g6:
-        st.plotly_chart(criar_fig_top_estabelecimentos(df, top_n=12), use_container_width=True, key="gc_fig_top_est")
+        with st.container(key="gc_card_top_est"):
+            n_est = min(12, int(df["descricao"].nunique()))
+            st.markdown(f"<div class='gc-card-title'>Top {n_est} Estabelecimentos / Despesas</div>", unsafe_allow_html=True)
+            st.plotly_chart(
+                criar_fig_top_estabelecimentos(df, top_n=12, mostrar_titulo=False, altura_min=332),
+                use_container_width=True, key="gc_fig_top_est", config=_GC_PLOT_CFG,
+            )
 
-    st.plotly_chart(criar_fig_treemap(df), use_container_width=True, key="gc_fig_tree")
+    with st.container(key="gc_card_tree"):
+        st.markdown("<div class='gc-card-title'>Mapa de Gastos (Categoria → Estabelecimento)</div>", unsafe_allow_html=True)
+        st.plotly_chart(
+            criar_fig_treemap(df, mostrar_titulo=False, altura=310),
+            use_container_width=True, key="gc_fig_tree", config=_GC_PLOT_CFG,
+        )
+
     if any(float(v or 0.0) > 0.0 for v in metas_cat.values()):
         gastos_cat = df.groupby("categoria")["valor"].sum().to_dict()
-        st.plotly_chart(criar_fig_orcamento(gastos_cat, metas_cat), use_container_width=True, key="gc_fig_orc_g")
+        with st.container(key="gc_card_orc"):
+            st.markdown("<div class='gc-card-title'>Orçamento Mensal: Gasto Real vs Meta</div>", unsafe_allow_html=True)
+            st.plotly_chart(
+                criar_fig_orcamento(gastos_cat, metas_cat, mostrar_titulo=False),
+                use_container_width=True, key="gc_fig_orc_g", config=_GC_PLOT_CFG,
+            )
 
 
 def _render_subtab_adicionar(mes_ref: str, salvar_fn) -> None:

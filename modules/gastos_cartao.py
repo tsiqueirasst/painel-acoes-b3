@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import calendar
 import hashlib
 import re
 import unicodedata
@@ -226,11 +227,91 @@ def _nomes_parecem_mesma_pessoa(nome_ref: str, texto_alvo: str) -> bool:
     return False
 
 
-def chave_fatura_tx(tx: dict) -> str:
-    """Retorna a competência da fatura (YYYY-MM), usando a fatura real do Pluggy quando disponível."""
+def _somar_meses(ano: int, mes: int, delta: int) -> tuple[int, int]:
+    total = (ano * 12 + (mes - 1)) + int(delta)
+    return total // 12, (total % 12) + 1
+
+
+def calcular_competencia_fatura(
+    data_iso: str,
+    dia_virada: int,
+    dia_venc: int = 0,
+) -> tuple[str, str]:
+    """Calcula (YYYY-MM, YYYY-MM-DD vencimento) da fatura dado o dia de virada e vencimento.
+
+    Exemplo: virada=7, venc=14:
+      - 07/11/2026 .. 06/12/2026 -> ('2026-12', '2026-12-14')
+      - 07/12/2026 .. 06/01/2027 -> ('2027-01', '2027-01-14')
+    Exemplo: virada=28, venc=5 (vence no mês seguinte ao fechamento):
+      - 28/10/2026 .. 27/11/2026 -> ('2026-12', '2026-12-05')
+    """
+    s = str(data_iso or "").strip()[:10]
+    if not re.match(r"^\d{4}-\d{2}-\d{2}$", s):
+        return s[:7], ""
+    dv = int(dia_virada or 0)
+    if dv <= 0:
+        return s[:7], ""
+    dv = max(1, min(31, dv))
+    dvenc = max(0, min(31, int(dia_venc or 0)))
+    ano, mes, dia = int(s[:4]), int(s[5:7]), int(s[8:10])
+    # Se o vencimento é maior que a virada, vence no mesmo mês do fechamento (ex.: fecha 7, vence 14).
+    # Caso contrário, vence no mês seguinte ao fechamento (ex.: fecha 28, vence 5).
+    base_offset = 0 if (dvenc == 0 or dv < dvenc) else 1
+    offset = base_offset + (1 if dia >= dv else 0)
+    fa, fm = _somar_meses(ano, mes, offset)
+    fat_ym = f"{fa:04d}-{fm:02d}"
+    venc_s = ""
+    if dvenc > 0:
+        ult_dia = calendar.monthrange(fa, fm)[1]
+        venc_s = f"{fa:04d}-{fm:02d}-{min(dvenc, ult_dia):02d}"
+    return fat_ym, venc_s
+
+
+def ciclo_fatura_texto(fat_ym: str, dia_virada: int, dia_venc: int = 0) -> tuple[str, str]:
+    """Retorna (texto_ciclo 'DD/MM/AAAA a DD/MM/AAAA', data_venc 'DD/MM/AAAA') para a fatura YYYY-MM."""
+    s = str(fat_ym or "").strip()
+    dv = int(dia_virada or 0)
+    if not re.match(r"^\d{4}-\d{2}$", s) or dv <= 0:
+        return "", ""
+    dv = max(1, min(31, dv))
+    dvenc = max(0, min(31, int(dia_venc or 0)))
+    fa, fm = int(s[:4]), int(s[5:7])
+    # Mês de fechamento da fatura
+    fech_off = 0 if (dvenc == 0 or dv < dvenc) else -1
+    ca, cm = _somar_meses(fa, fm, fech_off)
+    ia, im = _somar_meses(ca, cm, -1)
+    d_ini = min(dv, calendar.monthrange(ia, im)[1])
+    if dv <= 1:
+        # Virada no dia 1: ciclo é o mês anterior inteiro
+        d_fim = calendar.monthrange(ia, im)[1]
+        fa_fim, fm_fim = ia, im
+    else:
+        d_fim = min(dv - 1, calendar.monthrange(ca, cm)[1])
+        fa_fim, fm_fim = ca, cm
+    ciclo = f"{d_ini:02d}/{im:02d}/{ia:04d} a {d_fim:02d}/{fm_fim:02d}/{fa_fim:04d}"
+    venc_txt = ""
+    if dvenc > 0:
+        d_v = min(dvenc, calendar.monthrange(fa, fm)[1])
+        venc_txt = f"{d_v:02d}/{fm:02d}/{fa:04d}"
+    return ciclo, venc_txt
+
+
+def chave_fatura_tx(
+    tx: dict,
+    dia_virada: int = 0,
+    dia_venc: int = 0,
+    modo: str = "auto",
+) -> str:
+    """Retorna a competência da fatura (YYYY-MM) respeitando virada manual ou Open Finance."""
+    dv = int(dia_virada or 0)
+    dt_ref = str(tx.get("bill_post_date") or tx.get("data") or "").strip()
+    if modo == "virada" and dv > 0:
+        return calcular_competencia_fatura(dt_ref, dv, dia_venc)[0]
     fat = str(tx.get("fatura") or "").strip()
     if re.match(r"^\d{4}-\d{2}$", fat):
         return fat
+    if dv > 0:
+        return calcular_competencia_fatura(dt_ref, dv, dia_venc)[0]
     return str(tx.get("data") or "")[:7]
 
 
@@ -288,6 +369,14 @@ def _parse_data_iso(val) -> str:
     s = str(val or "").strip()
     if not s:
         return datetime.now(BRT).strftime("%Y-%m-%d")
+    # Timestamps ISO com fuso (ex.: UTC 'Z' do Pluggy) devem ser convertidos para BRT (GMT-3)
+    if re.match(r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}", s) and (s.endswith("Z") or re.search(r"[+-]\d{2}:?\d{2}$", s)):
+        try:
+            iso_norm = s[:-1] + "+00:00" if s.endswith("Z") else s
+            dt_tz = datetime.fromisoformat(iso_norm)
+            return dt_tz.astimezone(BRT).strftime("%Y-%m-%d")
+        except Exception:
+            pass
     if re.match(r"^\d{4}-\d{2}-\d{2}", s):
         return s[:10]
     try:
@@ -375,6 +464,14 @@ def normalizar_transacao(tx: dict) -> dict | None:
         out["fatura_venc"] = fat_v
     if tx.get("fatura_id"):
         out["fatura_id"] = str(tx["fatura_id"]).strip()[:40]
+    bpd = str(tx.get("bill_post_date") or "").strip()
+    if re.match(r"^\d{4}-\d{2}-\d{2}$", bpd):
+        out["bill_post_date"] = bpd
+    if str(tx.get("status") or "").upper().strip() == "PENDING":
+        out["status"] = "PENDING"
+    fat_orig = str(tx.get("fatura_orig") or "").strip().lower()
+    if fat_orig in ("bill", "forecast"):
+        out["fatura_orig"] = fat_orig
     if bool(tx.get("pix_proprio")):
         out["pix_proprio"] = True
     if bool(tx.get("pix_cartao")):
@@ -553,22 +650,43 @@ def _buscar_identidade_item_pluggy(headers: dict, item_id: str) -> tuple[str, st
         return "", ""
 
 
-def _buscar_faturas_conta_pluggy(headers: dict, acc_id: str) -> dict[str, tuple[str, str]]:
-    """Retorna mapa billId -> (YYYY-MM, YYYY-MM-DD vencimento) via Pluggy /bills (best-effort)."""
+def _buscar_faturas_conta_pluggy(
+    headers: dict,
+    acc_id: str,
+    nm_conta: str = "",
+) -> tuple[dict[str, tuple[str, str]], list[dict]]:
+    """Retorna (mapa billId -> (YYYY-MM, YYYY-MM-DD vencimento), lista oficial de faturas)."""
     mapa: dict[str, tuple[str, str]] = {}
+    lista: list[dict] = []
     try:
         r = requests.get(f"https://api.pluggy.ai/bills?accountId={acc_id}", headers=headers, timeout=12)
         if r.status_code != 200:
-            return mapa
+            return mapa, lista
         res = (r.json() or {}).get("results") or []
         for b in res:
             bid = str(b.get("id") or "").strip()
             due_raw = str(b.get("dueDate") or "").strip()
-            if bid and re.match(r"^\d{4}-\d{2}-\d{2}", due_raw):
-                mapa[bid] = (due_raw[:7], due_raw[:10])
+            close_raw = str(b.get("billClosingDate") or "").strip()
+            due_s = _parse_data_iso(due_raw) if re.match(r"^\d{4}-\d{2}-\d{2}", due_raw) else ""
+            close_s = _parse_data_iso(close_raw) if re.match(r"^\d{4}-\d{2}-\d{2}", close_raw) else ""
+            if bid and due_s:
+                mapa[bid] = (due_s[:7], due_s)
+            try:
+                tot_b = round(float(b.get("totalAmount") or 0.0), 2)
+            except (TypeError, ValueError):
+                tot_b = 0.0
+            if due_s:
+                lista.append({
+                    "id": bid[:40],
+                    "fatura": due_s[:7],
+                    "fatura_venc": due_s,
+                    "fatura_fech": close_s,
+                    "total": tot_b,
+                    "conta": nm_conta[:60],
+                })
     except Exception:
         pass
-    return mapa
+    return mapa, lista
 
 
 def _detectar_pix_proprio_raw(raw: dict, desc_n: str, owner_nome: str, owner_doc: str) -> bool:
@@ -615,6 +733,7 @@ def buscar_transacoes_cartao_pluggy(
 
     transacoes: list[dict] = []
     contas_resumo: list[dict] = []
+    faturas_of: list[dict] = []
     erros: list[str] = []
     total_faturas = 0.0
     titular_detectado = ""
@@ -658,7 +777,12 @@ def buscar_transacoes_cartao_pluggy(
                 bal = float(acc.get("balance") or 0.0)
                 if acc_type == "CREDIT" and bal > 0.0:
                     total_faturas += bal
-                bills_map = _buscar_faturas_conta_pluggy(headers, acc_id) if acc_type == "CREDIT" else {}
+                if acc_type == "CREDIT":
+                    bills_map, bills_lista = _buscar_faturas_conta_pluggy(headers, acc_id, nm_conta)
+                    if bills_lista:
+                        faturas_of.extend(bills_lista)
+                else:
+                    bills_map = {}
                 try:
                     txs_raw = _paginar_transacoes_pluggy(headers, acc_id, dt_from, dt_to)
                 except Exception as exc:
@@ -702,12 +826,24 @@ def buscar_transacoes_cartao_pluggy(
                         parcela_s = f"{int(inst_n)}/{int(inst_t)}" if (inst_n and inst_t and int(inst_t) > 1) else ""
                         bill_id = str(meta_cc.get("billId") or "").strip()
                         bill_ym, bill_due = bills_map.get(bill_id, ("", ""))
+                        fat_orig = "bill" if bill_ym else ""
+                        if not bill_ym:
+                            bf_raw = str(meta_cc.get("billForecastDate") or "").strip()
+                            if re.match(r"^\d{4}-\d{2}", bf_raw):
+                                bill_ym = bf_raw[:7]
+                                fat_orig = "forecast"
+                                if re.match(r"^\d{4}-\d{2}-\d{2}", bf_raw):
+                                    bill_due = _parse_data_iso(bf_raw)
                         if not bill_ym:
                             bill_date_raw = str(meta_cc.get("billDate") or "").strip()
                             if re.match(r"^\d{4}-\d{2}", bill_date_raw):
                                 bill_ym = bill_date_raw[:7]
+                                fat_orig = "forecast"
                                 if re.match(r"^\d{4}-\d{2}-\d{2}", bill_date_raw):
-                                    bill_due = bill_date_raw[:10]
+                                    bill_due = _parse_data_iso(bill_date_raw)
+                        bpd_raw = str(meta_cc.get("billPostDate") or "").strip()
+                        bill_post_date = _parse_data_iso(bpd_raw) if re.match(r"^\d{4}-\d{2}-\d{2}", bpd_raw) else ""
+                        tx_status = str(raw.get("status") or "").upper().strip()
                         eh_pix_cc = bool(eh_pix_api or any(k in desc_n for k in _PALAVRAS_PIX_CARTAO))
                         eh_pix_self = bool(eh_pix_cc and _detectar_pix_proprio_raw(raw, desc_n, owner_nome, owner_doc))
                         tx_norm = normalizar_transacao({
@@ -726,6 +862,9 @@ def buscar_transacoes_cartao_pluggy(
                             "fatura": bill_ym,
                             "fatura_venc": bill_due,
                             "fatura_id": bill_id,
+                            "bill_post_date": bill_post_date,
+                            "status": tx_status,
+                            "fatura_orig": fat_orig,
                             "pix_cartao": eh_pix_cc,
                             "pix_proprio": eh_pix_self,
                         })
@@ -765,6 +904,7 @@ def buscar_transacoes_cartao_pluggy(
     return {
         "transacoes": transacoes,
         "contas": contas_resumo,
+        "faturas_of": faturas_of,
         "total_faturas": round(total_faturas, 2),
         "titular_nome": titular_detectado,
         "erros": erros,
@@ -786,9 +926,13 @@ def mesclar_transacoes_of(
             continue
         if tn["id"] in mapa:
             ex = mapa[tn["id"]]
-            for campo_meta in ("fatura", "fatura_venc", "fatura_id"):
+            for campo_meta in ("fatura", "fatura_venc", "fatura_id", "bill_post_date", "fatura_orig"):
                 if tn.get(campo_meta):
                     ex[campo_meta] = tn[campo_meta]
+            if tn.get("status") == "PENDING":
+                ex["status"] = "PENDING"
+            else:
+                ex.pop("status", None)
             if tn.get("pix_proprio"):
                 ex["pix_proprio"] = True
             if tn.get("pix_cartao"):
@@ -801,6 +945,9 @@ def mesclar_transacoes_of(
                     ex["pluggy_cat"] = tn["pluggy_cat"]
                 continue
             ex["conta"] = tn["conta"] or ex.get("conta", "")
+            # Atualiza data caso antes estivesse em UTC (diferença de 1 dia)
+            if tn.get("data") and tn["data"] != ex.get("data"):
+                ex["data"] = tn["data"]
             if tn.get("parcela"):
                 ex["parcela"] = tn["parcela"]
             if tn.get("pluggy_cat"):
@@ -1068,11 +1215,16 @@ def criar_fig_evolucao_mensal(
     mostrar_titulo: bool = True,
     altura: int = 320,
     coluna_tempo: str = "data",
+    dia_virada: int = 0,
+    dia_venc: int = 0,
+    modo_fatura: str = "auto",
 ) -> go.Figure:
     tmp = df.copy()
-    if coluna_tempo == "fatura" and "fatura" in tmp.columns:
-        fat_s = tmp["fatura"].fillna("").astype(str).str.strip()
-        tmp["mes"] = fat_s.where(fat_s.str.match(r"^\d{4}-\d{2}$"), tmp["data"].astype(str).str.slice(0, 7))
+    if coluna_tempo == "fatura":
+        tmp["mes"] = [
+            chave_fatura_tx(r, dia_virada=dia_virada, dia_venc=dia_venc, modo=modo_fatura)
+            for r in tmp.to_dict("records")
+        ]
     else:
         tmp["mes"] = tmp["data"].astype(str).str.slice(0, 7)
     col = "categoria" if agrupar_por == "categoria" else "forma_pagamento"

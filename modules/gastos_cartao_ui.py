@@ -1089,17 +1089,17 @@ def render_aba_gastos_cartao(
     ign_pendentes = bool(st.session_state.get("gastos_cc_ign_pendentes", False))
     faturas_of_lista = list(st.session_state.get("gastos_faturas_of") or [])
 
-    f1, f2, f3, f4, f5 = st.columns([1.0, 1.05, 1.35, 1.25, 0.8], vertical_alignment="bottom")
+    f1, f2, f3, f4, f5 = st.columns([1.35, 1.0, 1.05, 1.25, 0.8], vertical_alignment="bottom")
     with f1:
-        periodo = st.selectbox(
-            "Período:", ["Mês específico", "Últimos 3 meses", "Últimos 6 meses", "Últimos 12 meses", "Todo o período"],
-            index=0, key="gc_filt_per",
-        )
-    with f3:
         origem_f = st.selectbox("Analisar:", _opcoes_modo, key="gc_filt_orig")
     eh_so_cartao = (origem_f == _MODO_SO_CARTAO)
     eh_so_pix = (origem_f == _MODO_SO_PIX)
     eh_so_boleto = (origem_f == _MODO_SO_BOLETO)
+    with f2:
+        periodo = st.selectbox(
+            "Período:", ["Mês específico", "Últimos 3 meses", "Últimos 6 meses", "Últimos 12 meses", "Todo o período"],
+            index=0, key="gc_filt_per",
+        )
 
     # Barra de configuração da fatura (dia de virada / vencimento / pendentes / cartão)
     cartao_sel = "Todos"
@@ -1201,7 +1201,7 @@ def render_aba_gastos_cartao(
 
     fatura_sel = ""
     mes_sel = mes_atual
-    with f2:
+    with f3:
         if eh_so_cartao:
             def _fmt_fat(fk: str) -> str:
                 lbl_m = f"{fk[5:7]}/{fk[:4]}" if len(fk) >= 7 else fk
@@ -1443,6 +1443,30 @@ def render_aba_gastos_cartao(
     )
 
     st1, st2, st3, st4 = st.tabs([
+
+    if eh_so_boleto and df.empty:
+        outros_bank = [
+            t for t in transacoes
+            if t.get("origem") == "of_bank" and not eh_pix_transacao(t)
+        ]
+        if outros_bank:
+            outros_bank.sort(key=lambda x: str(x.get("data") or ""), reverse=True)
+            with st.expander(f"🔎 Diagnóstico: ver {len(outros_bank)} saída(s) da conta (OF) não classificadas como Pix/Boleto", expanded=False):
+                df_diag = pd.DataFrame([
+                    {
+                        "Data": str(x.get("data") or ""),
+                        "Valor (R$)": float(x.get("valor") or 0.0),
+                        "Forma": str(x.get("forma_pagamento") or ""),
+                        "Descrição": str(x.get("descricao") or ""),
+                        "Cat. Pluggy": str(x.get("pluggy_cat") or ""),
+                        "Op. Type / Obs": str(x.get("obs") or ""),
+                        "Conta": str(x.get("conta") or ""),
+                    }
+                    for x in outros_bank[:80]
+                ])
+                st.dataframe(df_diag, hide_index=True, use_container_width=True)
+        else:
+            st.caption("ℹ️ Nenhuma saída bancária (OF) além de Pix foi encontrada nos dados salvos. Clique em **⚡ Puxar Gastos do Open Finance** (com *Incluir saídas da conta corrente* marcado).")
         "📊 Gráficos & Análises",
         "➕ Adicionar & Pix Fixos",
         f"✏️ Editar Lançamentos ({n_tx})",

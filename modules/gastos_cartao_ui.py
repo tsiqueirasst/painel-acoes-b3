@@ -31,6 +31,7 @@ from modules.gastos_cartao import (
     criar_fig_por_dia,
     criar_fig_top_estabelecimentos,
     criar_fig_treemap,
+    eh_boleto_transacao,
     eh_pix_cartao_transacao,
     eh_pix_proprio_transacao,
     eh_pix_transacao,
@@ -141,6 +142,7 @@ _ORIGEM_LABEL = {
 
 _MODO_SO_CARTAO = "💳 Só Cartão de Crédito (Fatura)"
 _MODO_SO_PIX = "⚡ Só Pix"
+_MODO_SO_BOLETO = "📄 Só Boletos"
 
 
 def _garantir_estado_gastos() -> None:
@@ -276,12 +278,23 @@ def _filtrar_df(
                     continue
                 keep_idx.append(i)
             df = df.iloc[keep_idx].copy()
-        elif origem_f == "Cartão (Open Finance)":
-            df = df[df["origem"] == "of_credit"]
-        elif origem_f == "Pix / Conta (OF)":
-            df = df[df["origem"] == "of_bank"]
-        elif origem_f == "Manuais & Fixas":
-            df = df[df["origem"].isin(["manual", "recorrente"])]
+        elif origem_f == _MODO_SO_BOLETO:
+            recs = df.to_dict("records")
+            keep_idx = [i for i, r in enumerate(recs) if eh_boleto_transacao(r)]
+            df = df.iloc[keep_idx].copy()
+        elif origem_f == "Todas":
+            recs = df.to_dict("records")
+            keep_idx = [
+                i for i, r in enumerate(recs)
+                if (
+                    r.get("origem") == "of_credit"
+                    or r.get("forma_pagamento") == "Cartão de Crédito"
+                    or r.get("origem") == "recorrente"
+                    or eh_pix_transacao(r)
+                    or eh_boleto_transacao(r)
+                )
+            ]
+            df = df.iloc[keep_idx].copy()
 
     if cats_f and not df.empty:
         df = df[df["categoria"].isin(cats_f)]
@@ -1063,9 +1076,7 @@ def render_aba_gastos_cartao(
         "Todas",
         _MODO_SO_CARTAO,
         _MODO_SO_PIX,
-        "Cartão (Open Finance)",
-        "Pix / Conta (OF)",
-        "Manuais & Fixas",
+        _MODO_SO_BOLETO,
     ]
     modo_atual = st.session_state.get("gc_filt_orig", "Todas")
     if modo_atual not in _opcoes_modo:
@@ -1088,6 +1099,7 @@ def render_aba_gastos_cartao(
         origem_f = st.selectbox("Analisar:", _opcoes_modo, key="gc_filt_orig")
     eh_so_cartao = (origem_f == _MODO_SO_CARTAO)
     eh_so_pix = (origem_f == _MODO_SO_PIX)
+    eh_so_boleto = (origem_f == _MODO_SO_BOLETO)
 
     # Barra de configuração da fatura (dia de virada / vencimento / pendentes / cartão)
     cartao_sel = "Todos"
@@ -1385,6 +1397,17 @@ def render_aba_gastos_cartao(
         sub_k3 = f"Bruto R$ {fmt_brl(tot_debitos)} − R$ {fmt_brl(tot_creditos)}" if tot_creditos > 0 else "Sem abatimentos"
         val_k2_txt = f"R$ {fmt_brl(tot)}"
         val_k3_txt = f"−R$ {fmt_brl(tot_creditos)}" if tot_creditos > 0 else "R$ 0,00"
+    elif eh_so_boleto:
+        tot_k2 = float(sum(valor_efetivo_tx(r) for r in recs_df if r.get("origem") == "of_bank"))
+        tot_k3 = round(tot - tot_k2, 2)
+        lbl_k1 = "📄 Total em Boletos"
+        sub_k1 = f"{n_tx} lançamento(s)"
+        lbl_k2 = "🏦 Boletos (Conta / OF)"
+        sub_k2 = f"{fmt_brl(tot_k2 / tot * 100.0 if tot else 0.0, 1)}% do total"
+        lbl_k3 = "🧾 Manuais / Fixos"
+        sub_k3 = f"{fmt_brl(tot_k3 / tot * 100.0 if tot else 0.0, 1)}% do total"
+        val_k2_txt = f"R$ {fmt_brl(tot_k2)}"
+        val_k3_txt = f"R$ {fmt_brl(tot_k3)}"
     else:
         tot_k2 = float(sum(valor_efetivo_tx(r) for r in recs_df if r.get("forma_pagamento") == "Cartão de Crédito"))
         tot_k3 = round(tot - tot_k2, 2)
@@ -1392,7 +1415,7 @@ def render_aba_gastos_cartao(
         sub_k1 = f"{n_tx} lançamento(s)"
         lbl_k2 = "💳 Cartão de Crédito"
         sub_k2 = f"{fmt_brl(tot_k2 / tot * 100.0 if tot else 0.0, 1)}% do total"
-        lbl_k3 = "⚡ Pix & Outras Formas"
+        lbl_k3 = "⚡ Pix, Fixos & Boletos"
         sub_k3 = f"{fmt_brl(tot_k3 / tot * 100.0 if tot else 0.0, 1)}% do total"
         val_k2_txt = f"R$ {fmt_brl(tot_k2)}"
         val_k3_txt = f"R$ {fmt_brl(tot_k3)}"

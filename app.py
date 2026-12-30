@@ -129,6 +129,7 @@ from modules.irpf import (
     gerar_texto_irpf_completo,
 )
 from modules.gastos_cartao import (
+    normalizar_categorias_custom,
     normalizar_lista_recorrentes,
     normalizar_lista_transacoes,
 )
@@ -1300,8 +1301,10 @@ def carregar_dados_usuario_nuvem(email: str):
         st.session_state["input_fgts_manual"] = val_fgts_eff
         st.session_state["input_cc_manual"] = st.session_state["cart_valor_cartao"]
         st.session_state["_fgts_ed_nonce"] = int(st.session_state.get("_fgts_ed_nonce", 0)) + 1
-        st.session_state["gastos_transacoes"] = normalizar_lista_transacoes(u.get("gastos_transacoes") or [])
-        st.session_state["gastos_recorrentes"] = normalizar_lista_recorrentes(u.get("gastos_recorrentes") or [])
+        cats_custom_u = normalizar_categorias_custom(u.get("gastos_categorias_custom") or [])
+        st.session_state["gastos_categorias_custom"] = cats_custom_u
+        st.session_state["gastos_transacoes"] = normalizar_lista_transacoes(u.get("gastos_transacoes") or [], cats_extra=cats_custom_u)
+        st.session_state["gastos_recorrentes"] = normalizar_lista_recorrentes(u.get("gastos_recorrentes") or [], cats_extra=cats_custom_u)
         st.session_state["gastos_metas_cat"] = dict(u.get("gastos_metas_cat") or {}) if isinstance(u.get("gastos_metas_cat"), dict) else {}
         st.session_state["gastos_regras_cat"] = dict(u.get("gastos_regras_cat") or {}) if isinstance(u.get("gastos_regras_cat"), dict) else {}
         gc_cfg = u.get("gastos_filtros_cfg")
@@ -1366,10 +1369,13 @@ def salvar_dados_usuario_nuvem():
         u["valor_fgts"] = float(st.session_state.get("cart_valor_fgts", 0.0) or 0.0)
         u["fgts_historico"] = _normalizar_fgts_historico(st.session_state.get("fgts_historico"))
         u["valor_cartao"] = float(st.session_state.get("cart_valor_cartao", 0.0) or 0.0)
+        cats_custom_s = normalizar_categorias_custom(st.session_state.get("gastos_categorias_custom") or [])
+        if "gastos_categorias_custom" in st.session_state:
+            u["gastos_categorias_custom"] = cats_custom_s
         if "gastos_transacoes" in st.session_state:
-            u["gastos_transacoes"] = normalizar_lista_transacoes(st.session_state.get("gastos_transacoes") or [])
+            u["gastos_transacoes"] = normalizar_lista_transacoes(st.session_state.get("gastos_transacoes") or [], cats_extra=cats_custom_s)
         if "gastos_recorrentes" in st.session_state:
-            u["gastos_recorrentes"] = normalizar_lista_recorrentes(st.session_state.get("gastos_recorrentes") or [])
+            u["gastos_recorrentes"] = normalizar_lista_recorrentes(st.session_state.get("gastos_recorrentes") or [], cats_extra=cats_custom_s)
         if "gastos_metas_cat" in st.session_state:
             u["gastos_metas_cat"] = {str(k): round(float(v), 2) for k, v in (st.session_state.get("gastos_metas_cat") or {}).items() if float(v or 0.0) > 0.0}
         if "gastos_regras_cat" in st.session_state:

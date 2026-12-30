@@ -34,11 +34,15 @@ from modules.gastos_cartao import (
     eh_pix_transacao,
     fmt_brl,
     html_legenda_resumo_donut,
+    mapa_cores_categorias,
+    mapa_icones_categorias,
     mesclar_transacoes_of,
+    normalizar_categorias_custom,
     normalizar_lista_recorrentes,
     normalizar_lista_transacoes,
     normalizar_recorrente,
     normalizar_transacao,
+    todas_categorias,
     valor_efetivo_tx,
 )
 
@@ -160,6 +164,8 @@ def _garantir_estado_gastos() -> None:
         st.session_state["gastos_cc_modo_fatura"] = "virada"
     if "gastos_cc_ign_pendentes" not in st.session_state:
         st.session_state["gastos_cc_ign_pendentes"] = False
+    if "gastos_categorias_custom" not in st.session_state:
+        st.session_state["gastos_categorias_custom"] = []
     if "gastos_faturas_of" not in st.session_state:
         st.session_state["gastos_faturas_of"] = []
 
@@ -191,6 +197,7 @@ def _filtrar_df(
     dia_venc: int = 0,
     modo_fatura: str = "virada",
     ign_pendentes: bool = False,
+    faturas_fechadas: set[str] | None = None,
 ):
     stats = {"n_proprio": 0, "val_proprio": 0.0, "n_cartao": 0, "val_cartao": 0.0, "n_pend": 0, "val_pend": 0.0}
     if not transacoes:
@@ -228,7 +235,12 @@ def _filtrar_df(
                 stats["n_pend"] = int(mask_p.sum())
                 stats["val_pend"] = float(df.loc[mask_p, "valor"].sum()) if stats["n_pend"] > 0 else 0.0
                 if ign_pendentes and stats["n_pend"] > 0:
-                    df = df[~mask_p]
+                    # Nunca oculta pendentes de faturas abertas/parciais (sem fechamento oficial em /bills)
+                    if faturas_fechadas is not None:
+                        mask_fech = df["_fatura_k"].isin(faturas_fechadas)
+                        df = df[~(mask_p & mask_fech)]
+                    else:
+                        df = df[~mask_p]
             df = df.drop(columns=["_fatura_k"], errors="ignore")
     else:
         if periodo == "Mês específico" and mes_sel:
@@ -381,19 +393,21 @@ def _render_subtab_graficos(
 ) -> None:
     # Para gráficos de distribuição/ranking usa apenas compras/débitos (estornos aparecem nos KPIs/conciliação)
     if not df.empty and "sinal" in df.columns:
-        df = df[df["sinal"].fillna(1).astype(int) >= 0].copy()
+        df = df[pd.to_numeric(df["sinal"], errors="coerce").fillna(1) >= 0].copy()
     if not df_periodo_base.empty and "sinal" in df_periodo_base.columns:
-        df_periodo_base = df_periodo_base[df_periodo_base["sinal"].fillna(1).astype(int) >= 0].copy()
+        df_periodo_base = df_periodo_base[pd.to_numeric(df_periodo_base["sinal"], errors="coerce").fillna(1) >= 0].copy()
     if df.empty:
         st.info("Sem gastos neste filtro. Sincronize seu cartão via Open Finance ou adicione uma despesa manual/Pix na aba **➕ Adicionar & Pix Fixos**.")
         return
 
     st.markdown(_GC_GRAFICOS_CSS, unsafe_allow_html=True)
+    cats_custom = st.session_state.get("gastos_categorias_custom") or []
+    cores_map = mapa_cores_categorias(cats_custom)
 
     grp_cat = df.groupby("categoria", as_index=False)["valor"].sum().sort_values("valor", ascending=False)
     labels_cat = grp_cat["categoria"].tolist()
     vals_cat = grp_cat["valor"].tolist()
-    cores_cat = [CORES_CATEGORIAS.get(c, "#9fb3c8") for c in labels_cat]
+    cores_cat = [cores_map.get(c, "#9fb3c8") for c in labels_cat]
 
     grp_fp = df.groupby("forma_pagamento", as_index=False)["valor"].sum().sort_values("valor", ascending=False)
     labels_fp = grp_fp["forma_pagamento"].tolist()
@@ -406,7 +420,7 @@ def _render_subtab_graficos(
             modo_pz = st.radio("Formato:", ["Rosca", "Pizza"], horizontal=True, key="gc_modo_pizza", label_visibility="collapsed")
             st.markdown("<div class='gc-card-title'>Distribuição por Categoria (%)</div>", unsafe_allow_html=True)
             st.plotly_chart(
-                criar_fig_categorias_pizza(df, modo=modo_pz.lower(), mostrar_titulo=False, mostrar_legenda=False, altura=292),
+                criar_fig_categorias_pizza(df, modo=modo_pz.lower(), mostrar_titulo=False, mostrar_legenda=False, altura=276, cores_extra=cores_map),
                 use_container_width=True, key="gc_fig_pz", config=_GC_PLOT_CFG,
             )
             st.markdown(
@@ -417,7 +431,7 @@ def _render_subtab_graficos(
         with st.container(key="gc_card_bar_cat"):
             st.markdown("<div class='gc-card-title'>Ranking de Categorias (R$ e %)</div>", unsafe_allow_html=True)
             st.plotly_chart(
-                criar_fig_categorias_barras(df, mostrar_titulo=False, altura_min=340),
+                criar_fig_categorias_barras(df, mostrar_titulo=False, altura_min=340, cores_extra=cores_map),
                 use_container_width=True, key="gc_fig_bar_cat", config=_GC_PLOT_CFG,
             )
 
@@ -441,6 +455,7 @@ def _render_subtab_graficos(
                     dia_virada=dia_virada,
                     dia_venc=dia_venc,
                     modo_fatura=modo_fatura,
+                    cores_extra=cores_map,
                 ),
                 use_container_width=True, key="gc_fig_ev", config=_GC_PLOT_CFG,
             )
@@ -448,7 +463,7 @@ def _render_subtab_graficos(
         with st.container(key="gc_card_formas"):
             st.markdown("<div class='gc-card-title'>Cartão vs Pix / Outras Formas</div>", unsafe_allow_html=True)
             st.plotly_chart(
-                criar_fig_formas_pagamento(df, mostrar_titulo=False, mostrar_legenda=False, altura=296),
+                criar_fig_formas_pagamento(df, mostrar_titulo=False, mostrar_legenda=False, altura=282),
                 use_container_width=True, key="gc_fig_formas", config=_GC_PLOT_CFG,
             )
             st.markdown(
@@ -478,7 +493,7 @@ def _render_subtab_graficos(
     with st.container(key="gc_card_tree"):
         st.markdown("<div class='gc-card-title'>Mapa de Gastos (Categoria → Estabelecimento)</div>", unsafe_allow_html=True)
         st.plotly_chart(
-            criar_fig_treemap(df, mostrar_titulo=False, altura=310),
+            criar_fig_treemap(df, mostrar_titulo=False, altura=310, cores_extra=cores_map),
             use_container_width=True, key="gc_fig_tree", config=_GC_PLOT_CFG,
         )
 
@@ -487,12 +502,15 @@ def _render_subtab_graficos(
         with st.container(key="gc_card_orc"):
             st.markdown("<div class='gc-card-title'>Orçamento Mensal: Gasto Real vs Meta</div>", unsafe_allow_html=True)
             st.plotly_chart(
-                criar_fig_orcamento(gastos_cat, metas_cat, mostrar_titulo=False),
+                criar_fig_orcamento(gastos_cat, metas_cat, mostrar_titulo=False, cats_extra=cats_custom),
                 use_container_width=True, key="gc_fig_orc_g", config=_GC_PLOT_CFG,
             )
 
 
 def _render_subtab_adicionar(mes_ref: str, salvar_fn) -> None:
+    cats_custom = normalizar_categorias_custom(st.session_state.get("gastos_categorias_custom") or [])
+    cats_todas = todas_categorias(cats_custom)
+    icones_map = mapa_icones_categorias(cats_custom)
     st.markdown("##### ➕ Registrar Despesa Manual (Pix, Débito, Boleto, Dinheiro ou Cartão)")
     with st.form("gc_form_add_manual", clear_on_submit=True):
         c1, c2, c3 = st.columns([0.9, 1.8, 0.9])
@@ -504,7 +522,7 @@ def _render_subtab_adicionar(mes_ref: str, salvar_fn) -> None:
             val_in = st.number_input("Valor (R$):", min_value=0.01, step=10.0, format="%.2f", key="gc_add_val")
         c4, c5, c6 = st.columns([1.2, 1.1, 1.1])
         with c4:
-            cat_in = st.selectbox("Categoria:", CATEGORIAS_GASTOS, format_func=lambda c: f"{ICONES_CATEGORIAS.get(c, '')} {c}", key="gc_add_cat")
+            cat_in = st.selectbox("Categoria:", cats_todas, format_func=lambda c: f"{icones_map.get(c, '🏷️')} {c}", key="gc_add_cat")
         with c5:
             forma_in = st.selectbox("Forma de Pagamento:", FORMAS_PAGAMENTO, index=1, key="gc_add_forma")
         with c6:
@@ -523,34 +541,34 @@ def _render_subtab_adicionar(mes_ref: str, salvar_fn) -> None:
                     "id": tx_id, "data": dt_in.strftime("%Y-%m-%d"), "descricao": desc_in.strip(),
                     "valor": float(val_in), "categoria": cat_in, "forma_pagamento": forma_in,
                     "conta": conta_in.strip() or "Manual", "origem": "manual", "obs": obs_in.strip(),
-                })
+                }, cats_extra=cats_custom)
                 if tx:
                     lista = list(st.session_state.get("gastos_transacoes") or [])
                     lista.append(tx)
-                    st.session_state["gastos_transacoes"] = normalizar_lista_transacoes(lista)
+                    st.session_state["gastos_transacoes"] = normalizar_lista_transacoes(lista, cats_extra=cats_custom)
                 if salvar_fixa:
                     rec = normalizar_recorrente({
                         "descricao": desc_in.strip(), "valor": float(val_in), "categoria": cat_in,
                         "forma_pagamento": forma_in, "dia_venc": min(28, int(dt_in.day)),
                         "conta": conta_in.strip() or "Fixa Mensal", "ativa": True,
-                    })
+                    }, cats_extra=cats_custom)
                     if rec:
                         recs = list(st.session_state.get("gastos_recorrentes") or [])
                         recs.append(rec)
-                        st.session_state["gastos_recorrentes"] = normalizar_lista_recorrentes(recs)
+                        st.session_state["gastos_recorrentes"] = normalizar_lista_recorrentes(recs, cats_extra=cats_custom)
                 salvar_fn()
                 st.success(f"Despesa **{desc_in.strip()}** (R$ {fmt_brl(val_in)}) adicionada!")
                 st.rerun()
 
     st.markdown("---")
     st.markdown("##### 🔁 Despesas Fixas / Recorrentes (Pix automático, Aluguel, Internet...)")
-    recs = normalizar_lista_recorrentes(st.session_state.get("gastos_recorrentes") or [])
+    recs = normalizar_lista_recorrentes(st.session_state.get("gastos_recorrentes") or [], cats_extra=cats_custom)
     c_r1, c_r2 = st.columns([2.2, 1.0], vertical_alignment="center")
     with c_r1:
         st.caption(f"Cadastre contas que você paga todo mês fora do cartão. Você pode lançá-las no mês **{mes_ref[5:7]}/{mes_ref[:4]}** com 1 clique.")
     with c_r2:
         if st.button(f"⚡ Lançar fixas em {mes_ref[5:7]}/{mes_ref[:4]}", disabled=not recs, use_container_width=True, key="gc_btn_lancar_rec"):
-            novas, n_add = aplicar_recorrentes_no_mes(st.session_state.get("gastos_transacoes") or [], recs, mes_ref)
+            novas, n_add = aplicar_recorrentes_no_mes(st.session_state.get("gastos_transacoes") or [], recs, mes_ref, cats_extra=cats_custom)
             st.session_state["gastos_transacoes"] = novas
             salvar_fn()
             if n_add:
@@ -563,12 +581,12 @@ def _render_subtab_adicionar(mes_ref: str, salvar_fn) -> None:
         for i, r in enumerate(recs):
             rc1, rc2, rc3, rc4, rc5 = st.columns([2.2, 1.0, 1.1, 0.7, 0.4], vertical_alignment="center")
             rc1.markdown(f"**{r['descricao']}** · _{r['forma_pagamento']}_ · dia {r['dia_venc']:02d}")
-            rc2.markdown(f"{ICONES_CATEGORIAS.get(r['categoria'], '')} {r['categoria']}")
+            rc2.markdown(f"{icones_map.get(r['categoria'], '🏷️')} {r['categoria']}")
             rc3.markdown(f"**R$ {fmt_brl(r['valor'])}**")
             ativa = rc4.toggle("Ativa", value=bool(r.get("ativa", True)), key=f"gc_rec_at_{r['id']}_{i}")
             if ativa != bool(r.get("ativa", True)):
                 recs[i]["ativa"] = ativa
-                st.session_state["gastos_recorrentes"] = normalizar_lista_recorrentes(recs)
+                st.session_state["gastos_recorrentes"] = normalizar_lista_recorrentes(recs, cats_extra=cats_custom)
                 salvar_fn()
                 st.rerun()
             if rc5.button("🗑️", key=f"gc_rec_del_{r['id']}_{i}", help="Excluir despesa fixa"):
@@ -586,6 +604,71 @@ def _render_subtab_editar(
     dia_venc: int = 0,
     modo_fatura: str = "virada",
 ) -> None:
+    cats_custom = normalizar_categorias_custom(st.session_state.get("gastos_categorias_custom") or [])
+    cats_todas = todas_categorias(cats_custom)
+    nonce = int(st.session_state.get("_gc_ed_nonce", 0))
+
+    with st.expander(f"🏷️ **Criar / Gerenciar Categorias Personalizadas** ({len(cats_custom)})", expanded=False):
+        with st.form("gc_form_nova_cat", clear_on_submit=True):
+            nc1, nc2, nc3, nc4 = st.columns([1.8, 0.65, 0.55, 1.0], vertical_alignment="bottom")
+            with nc1:
+                nm_nova = st.text_input("Nova categoria:", placeholder="Ex: Pets, Investimentos, Carro, Namorada...", key="gc_cat_nova_nm")
+            with nc2:
+                ic_novo = st.text_input("Ícone:", value="🏷️", max_chars=4, key="gc_cat_nova_ic")
+            with nc3:
+                cor_nova = st.color_picker("Cor:", value="#38bdf8", key="gc_cat_nova_cor")
+            with nc4:
+                btn_criar_cat = st.form_submit_button("➕ Criar categoria", type="primary", use_container_width=True)
+            if btn_criar_cat:
+                nm_clean = str(nm_nova or "").strip()[:40]
+                if not nm_clean:
+                    st.warning("Informe um nome para a categoria.")
+                elif nm_clean.lower() in {c.lower() for c in cats_todas}:
+                    st.warning(f"A categoria **{nm_clean}** já existe.")
+                else:
+                    nova_lista = cats_custom + [{"nome": nm_clean, "cor": cor_nova, "icone": str(ic_novo or "🏷️").strip()[:4] or "🏷️"}]
+                    st.session_state["gastos_categorias_custom"] = normalizar_categorias_custom(nova_lista)
+                    st.session_state["_gc_ed_nonce"] = nonce + 1
+                    salvar_fn()
+                    st.success(f"Categoria **{nm_clean}** criada! Já disponível na tabela, filtros, metas e gráficos.")
+                    st.rerun()
+
+        if cats_custom:
+            st.caption("Suas categorias personalizadas (excluir move os lançamentos dela para **Outros**):")
+            for i_c, cc in enumerate(cats_custom):
+                cc1, cc2, cc3 = st.columns([2.2, 0.9, 0.4], vertical_alignment="center")
+                cc1.markdown(
+                    f"<div style='display:flex;align-items:center;gap:8px;'>"
+                    f"<span style='display:inline-block;width:12px;height:12px;border-radius:50%;background:{cc['cor']};'></span>"
+                    f"<span style='font-size:13.5px;color:#f8fafc;font-weight:600;'>{cc['icone']} {cc['nome']}</span></div>",
+                    unsafe_allow_html=True,
+                )
+                cc2.markdown(f"<code style='font-size:11px;'>{cc['cor']}</code>", unsafe_allow_html=True)
+                if cc3.button("🗑️", key=f"gc_cat_del_{hashlib.md5(cc['nome'].encode()).hexdigest()[:8]}_{i_c}", help="Excluir categoria"):
+                    nm_del = cc["nome"]
+                    nova_cats = [x for x in cats_custom if x["nome"] != nm_del]
+                    st.session_state["gastos_categorias_custom"] = nova_cats
+                    # Reatribui lançamentos, recorrentes e regras para 'Outros'
+                    txs_upd = []
+                    for t in (st.session_state.get("gastos_transacoes") or []):
+                        t_c = dict(t)
+                        if t_c.get("categoria") == nm_del:
+                            t_c["categoria"] = "Outros"
+                        txs_upd.append(t_c)
+                    st.session_state["gastos_transacoes"] = normalizar_lista_transacoes(txs_upd, cats_extra=nova_cats)
+                    recs_upd = []
+                    for r_it in (st.session_state.get("gastos_recorrentes") or []):
+                        r_c = dict(r_it)
+                        if r_c.get("categoria") == nm_del:
+                            r_c["categoria"] = "Outros"
+                        recs_upd.append(r_c)
+                    st.session_state["gastos_recorrentes"] = normalizar_lista_recorrentes(recs_upd, cats_extra=nova_cats)
+                    reg_upd = {k: v for k, v in (st.session_state.get("gastos_regras_cat") or {}).items() if v != nm_del}
+                    st.session_state["gastos_regras_cat"] = reg_upd
+                    st.session_state["_gc_ed_nonce"] = nonce + 1
+                    salvar_fn()
+                    st.rerun()
+
     if df_view.empty:
         st.info("Nenhum lançamento no filtro atual para editar.")
         return
@@ -599,6 +682,8 @@ def _render_subtab_editar(
     df_ed["excluir"] = False
     if "parcela" not in df_ed.columns:
         df_ed["parcela"] = ""
+    else:
+        df_ed["parcela"] = df_ed["parcela"].fillna("").astype(str).replace({"None": "", "nan": ""})
     df_ed["fatura_lbl"] = [
         (lambda k: f"{k[5:7]}/{k[:4]}" if len(k) >= 7 else k)(
             chave_fatura_tx(r, dia_virada=dia_virada, dia_venc=dia_venc, modo=modo_fatura)
@@ -614,12 +699,13 @@ def _render_subtab_editar(
     else:
         df_ed["status_lbl"] = "Confirmado"
     if "sinal" in df_ed.columns:
-        df_ed["tipo_lbl"] = df_ed["sinal"].fillna(1).astype(int).map(lambda s: "Crédito (−)" if s < 0 else "Compra (+)")
+        df_ed["tipo_lbl"] = pd.to_numeric(df_ed["sinal"], errors="coerce").fillna(1).map(
+            lambda s: "Crédito (−)" if s < 0 else "Compra (+)"
+        )
     else:
         df_ed["tipo_lbl"] = "Compra (+)"
     cols_show = ["id", "ignorar", "data_dt", "fatura_lbl", "tipo_lbl", "descricao", "valor", "categoria", "forma_pagamento", "conta", "parcela", "status_lbl", "origem_lbl", "excluir"]
     df_ed = df_ed[cols_show].reset_index(drop=True)
-    nonce = int(st.session_state.get("_gc_ed_nonce", 0))
     editado_df = st.data_editor(
         df_ed,
         hide_index=True,
@@ -634,7 +720,7 @@ def _render_subtab_editar(
             "tipo_lbl": st.column_config.TextColumn("Tipo", disabled=True, width="small", help="Crédito (−) abate o valor da fatura (estorno/desconto)."),
             "descricao": st.column_config.TextColumn("Descrição", width="medium"),
             "valor": st.column_config.NumberColumn("Valor (R$)", format="R$ %.2f", min_value=0.01, step=1.0, width="small"),
-            "categoria": st.column_config.SelectboxColumn("Categoria", options=CATEGORIAS_GASTOS, width="medium", required=True),
+            "categoria": st.column_config.SelectboxColumn("Categoria", options=cats_todas, width="medium", required=True),
             "forma_pagamento": st.column_config.SelectboxColumn("Forma", options=FORMAS_PAGAMENTO, width="small", required=True),
             "conta": st.column_config.TextColumn("Conta/Cartão", width="small"),
             "parcela": st.column_config.TextColumn("Parc.", disabled=True, width="small"),
@@ -680,7 +766,7 @@ def _render_subtab_editar(
                 })
                 mapa[tid] = orig
                 n_alt += 1
-        st.session_state["gastos_transacoes"] = normalizar_lista_transacoes(list(mapa.values()))
+        st.session_state["gastos_transacoes"] = normalizar_lista_transacoes(list(mapa.values()), cats_extra=cats_custom)
         st.session_state["gastos_regras_cat"] = regras
         st.session_state["_gc_ed_nonce"] = nonce + 1
         salvar_fn()
@@ -704,15 +790,18 @@ def _render_subtab_editar(
 
 
 def _render_subtab_metas(df: pd.DataFrame, salvar_fn) -> None:
+    cats_custom = normalizar_categorias_custom(st.session_state.get("gastos_categorias_custom") or [])
+    cats_todas = todas_categorias(cats_custom)
+    icones_map = mapa_icones_categorias(cats_custom)
     metas = dict(st.session_state.get("gastos_metas_cat") or {})
     gastos_cat = df.groupby("categoria")["valor"].sum().to_dict() if not df.empty else {}
     st.caption("Defina um limite mensal em R$ por categoria para acompanhar seu orçamento e receber alertas visuais.")
     novas_metas: dict[str, float] = {}
     cols = st.columns(3, gap="medium")
-    for i, cat in enumerate(CATEGORIAS_GASTOS):
+    for i, cat in enumerate(cats_todas):
         with cols[i % 3]:
             val_m = st.number_input(
-                f"{ICONES_CATEGORIAS.get(cat, '')} {cat}",
+                f"{icones_map.get(cat, '🏷️')} {cat}",
                 min_value=0.0, value=float(metas.get(cat) or 0.0), step=50.0, format="%.2f",
                 key=f"gc_meta_{i}",
             )
@@ -729,7 +818,7 @@ def _render_subtab_metas(df: pd.DataFrame, salvar_fn) -> None:
         st.success("Metas de orçamento salvas!")
         st.rerun()
     if any(v > 0 for v in metas.values()):
-        st.plotly_chart(criar_fig_orcamento(gastos_cat, metas), use_container_width=True, key="gc_fig_orc_m")
+        st.plotly_chart(criar_fig_orcamento(gastos_cat, metas, cats_extra=cats_custom), use_container_width=True, key="gc_fig_orc_m")
 
 
 def render_aba_gastos_cartao(
@@ -750,7 +839,10 @@ def render_aba_gastos_cartao(
     )
     _render_sync_of(obter_credenciais_fn, obter_item_ids_fn, obter_apelidos_fn, autenticar_fn, salvar_fn)
 
-    transacoes = normalizar_lista_transacoes(st.session_state.get("gastos_transacoes") or [])
+    cats_custom = normalizar_categorias_custom(st.session_state.get("gastos_categorias_custom") or [])
+    cats_todas = todas_categorias(cats_custom)
+    icones_map = mapa_icones_categorias(cats_custom)
+    transacoes = normalizar_lista_transacoes(st.session_state.get("gastos_transacoes") or [], cats_extra=cats_custom)
     mes_atual = datetime.now(BRT).strftime("%Y-%m")
     meses_disp = sorted({t["data"][:7] for t in transacoes} | {mes_atual}, reverse=True)
 
@@ -864,14 +956,16 @@ def render_aba_gastos_cartao(
             encargos_por_fatura[fk_b] = round(encargos_por_fatura.get(fk_b, 0.0) + float(b.get("encargos") or 0.0), 2)
             if b.get("fatura_venc") and fk_b not in venc_por_fatura:
                 venc_por_fatura[fk_b] = str(b["fatura_venc"])
+    faturas_fechadas = set(oficial_por_fatura.keys())
     for t in txs_cc_validas:
         if cartao_sel != "Todos" and str(t.get("conta") or "").strip() != cartao_sel:
-            continue
-        if ign_pendentes and str(t.get("status") or "").upper() == "PENDING":
             continue
         if t.get("fatura"):
             tem_fatura_real = True
         fk = chave_fatura_tx(t, dia_virada=dia_virada, dia_venc=dia_venc, modo=modo_fatura)
+        # Nunca oculta lançamentos PENDING de faturas abertas/parciais (sem fechamento oficial em /bills)
+        if ign_pendentes and fk in faturas_fechadas and str(t.get("status") or "").upper() == "PENDING":
+            continue
         if fk:
             tot_por_fatura[fk] = round(tot_por_fatura.get(fk, 0.0) + valor_efetivo_tx(t), 2)
             if modo_fatura == "auto" and t.get("fatura_venc") and fk not in venc_por_fatura:
@@ -886,8 +980,10 @@ def render_aba_gastos_cartao(
         if eh_so_cartao:
             def _fmt_fat(fk: str) -> str:
                 lbl_m = f"{fk[5:7]}/{fk[:4]}" if len(fk) >= 7 else fk
+                eh_parcial = bool(faturas_fechadas) and (fk not in faturas_fechadas)
+                suf = " (parcial)" if eh_parcial else ""
                 vl = tot_por_fatura.get(fk, 0.0)
-                return f"{lbl_m} · R$ {fmt_brl(vl)}" if vl > 0 else lbl_m
+                return f"{lbl_m}{suf} · R$ {fmt_brl(vl)}" if vl > 0 else f"{lbl_m}{suf}"
 
             fatura_sel = st.selectbox(
                 "Fatura:", faturas_disp, format_func=_fmt_fat,
@@ -900,9 +996,9 @@ def render_aba_gastos_cartao(
                 disabled=(periodo != "Mês específico"), key="gc_filt_mes",
             )
     with f4:
-        cats_f = st.multiselect("Categorias:", CATEGORIAS_GASTOS, placeholder="Todas", key="gc_filt_cats")
+        cats_f = st.multiselect("Categorias:", cats_todas, placeholder="Todas", key="gc_filt_cats")
     with f5:
-        inc_ign = st.checkbox("Ver ignoradas", value=False, key="gc_filt_ign", help="Mostra pagamentos de fatura, estornos e itens marcados como ignorados.")
+        inc_ign = st.checkbox("Ver ignoradas", value=False, key="gc_filt_ign", help="Mostra pagamentos de fatura e itens marcados como ignorados.")
 
     pix_ign_proprio = bool(st.session_state.get("gastos_pix_ign_proprio", True))
     pix_ign_cartao = bool(st.session_state.get("gastos_pix_ign_cartao", True))

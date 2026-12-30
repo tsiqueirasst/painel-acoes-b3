@@ -1321,6 +1321,7 @@ def carregar_dados_usuario_nuvem(email: str):
             if gc_cfg.get("cc_ign_pendentes") is not None:
                 st.session_state["gastos_cc_ign_pendentes"] = bool(gc_cfg.get("cc_ign_pendentes"))
         st.session_state["gastos_faturas_of"] = list(u.get("gastos_faturas_of") or []) if isinstance(u.get("gastos_faturas_of"), list) else []
+        st.session_state["gastos_saldos_cc_of"] = dict(u.get("gastos_saldos_cc_of") or {}) if isinstance(u.get("gastos_saldos_cc_of"), dict) else {}
         st.session_state["_gc_ed_nonce"] = int(st.session_state.get("_gc_ed_nonce", 0)) + 1
         for k_old in [k for k in st.session_state.keys() if k.startswith("cdb_cmp_")]:
             st.session_state.pop(k_old, None)
@@ -1398,6 +1399,8 @@ def salvar_dados_usuario_nuvem():
             }
         if "gastos_faturas_of" in st.session_state:
             u["gastos_faturas_of"] = list(st.session_state.get("gastos_faturas_of") or [])
+        if "gastos_saldos_cc_of" in st.session_state:
+            u["gastos_saldos_cc_of"] = dict(st.session_state.get("gastos_saldos_cc_of") or {})
         if "cdb_cmp_lista" in st.session_state:
             u["cdb_comparador"] = _serializar_cdb_cmp_lista(st.session_state["cdb_cmp_lista"])
             u["cdb_comparador_cfg"] = {

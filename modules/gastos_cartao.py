@@ -1107,9 +1107,12 @@ def buscar_transacoes_cartao_pluggy(
                     eh_boleto_api = (
                         op_type != "PAGAMENTO_FATURA"
                         and "FATURA" not in op_type
+                        and not any(p in desc_n for p in _PALAVRAS_PAG_FATURA)
                         and (
                             ("BOLETO" in op_type)
                             or ("BOLETO" in pay_method)
+                            or ("CONVENIO" in op_type)
+                            or ("ARRECADACAO" in op_type)
                             or ("PAGAMENTO_TITULO" in op_type)
                             or ("PAGAMENTO_CONTA" in op_type)
                             or ("PAGAMENTO_CONVENIO" in op_type)
@@ -1182,7 +1185,7 @@ def buscar_transacoes_cartao_pluggy(
                         if tx_type != "DEBIT" and amt_raw >= 0:
                             continue
                         eh_pix_cc_bank = any(k in desc_n for k in _PALAVRAS_PIX_CARTAO)
-                        if (not eh_pix_cc_bank) and any(k in desc_n for k in _PALAVRAS_SKIP_BANK):
+                        if (not eh_pix_cc_bank) and (not eh_boleto_api) and any(k in desc_n for k in _PALAVRAS_SKIP_BANK):
                             continue
                         if eh_pix_api or eh_pix_cc_bank:
                             forma = "Pix"
@@ -1205,6 +1208,7 @@ def buscar_transacoes_cartao_pluggy(
                             "origem": "of_bank",
                             "ignorar": False,
                             "pluggy_cat": pluggy_cat,
+                            "obs": op_type[:60] if op_type else "",
                             "pix_proprio": eh_pix_self,
                             "pix_proprio_v": 2 if eh_pix_self else 0,
                             "pix_cartao": eh_pix_cc_bank,
@@ -1286,6 +1290,8 @@ def mesclar_transacoes_of(
                 ex["parcela"] = tn["parcela"]
             if tn.get("pluggy_cat"):
                 ex["pluggy_cat"] = tn["pluggy_cat"]
+            if tn.get("origem") == "of_bank" and tn.get("obs"):
+                ex["obs"] = tn["obs"]
             if regras_custom:
                 ex["categoria"] = categorizar_gasto(ex["descricao"], ex.get("pluggy_cat", ""), regras_custom, cats_extra=cats_extra)
             n_upd += 1

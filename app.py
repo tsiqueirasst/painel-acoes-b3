@@ -1309,6 +1309,15 @@ def carregar_dados_usuario_nuvem(email: str):
             st.session_state["gastos_meu_nome_pix"] = str(gc_cfg.get("meu_nome_pix") or "").strip()
             st.session_state["gastos_pix_ign_proprio"] = bool(gc_cfg.get("pix_ign_proprio", True))
             st.session_state["gastos_pix_ign_cartao"] = bool(gc_cfg.get("pix_ign_cartao", True))
+            if gc_cfg.get("cc_dia_virada") is not None:
+                st.session_state["gastos_cc_dia_virada"] = max(0, min(31, int(gc_cfg.get("cc_dia_virada") or 0)))
+            if gc_cfg.get("cc_dia_venc") is not None:
+                st.session_state["gastos_cc_dia_venc"] = max(0, min(31, int(gc_cfg.get("cc_dia_venc") or 0)))
+            if gc_cfg.get("cc_modo_fatura") in ("virada", "auto"):
+                st.session_state["gastos_cc_modo_fatura"] = str(gc_cfg["cc_modo_fatura"])
+            if gc_cfg.get("cc_ign_pendentes") is not None:
+                st.session_state["gastos_cc_ign_pendentes"] = bool(gc_cfg.get("cc_ign_pendentes"))
+        st.session_state["gastos_faturas_of"] = list(u.get("gastos_faturas_of") or []) if isinstance(u.get("gastos_faturas_of"), list) else []
         st.session_state["_gc_ed_nonce"] = int(st.session_state.get("_gc_ed_nonce", 0)) + 1
         for k_old in [k for k in st.session_state.keys() if k.startswith("cdb_cmp_")]:
             st.session_state.pop(k_old, None)
@@ -1365,12 +1374,24 @@ def salvar_dados_usuario_nuvem():
             u["gastos_metas_cat"] = {str(k): round(float(v), 2) for k, v in (st.session_state.get("gastos_metas_cat") or {}).items() if float(v or 0.0) > 0.0}
         if "gastos_regras_cat" in st.session_state:
             u["gastos_regras_cat"] = {str(k): str(v) for k, v in (st.session_state.get("gastos_regras_cat") or {}).items() if str(k).strip() and str(v).strip()}
-        if any(k in st.session_state for k in ("gastos_meu_nome_pix", "gastos_pix_ign_proprio", "gastos_pix_ign_cartao")):
+        if any(
+            k in st.session_state
+            for k in (
+                "gastos_meu_nome_pix", "gastos_pix_ign_proprio", "gastos_pix_ign_cartao",
+                "gastos_cc_dia_virada", "gastos_cc_dia_venc", "gastos_cc_modo_fatura", "gastos_cc_ign_pendentes",
+            )
+        ):
             u["gastos_filtros_cfg"] = {
                 "meu_nome_pix": str(st.session_state.get("gastos_meu_nome_pix") or "").strip()[:160],
                 "pix_ign_proprio": bool(st.session_state.get("gastos_pix_ign_proprio", True)),
                 "pix_ign_cartao": bool(st.session_state.get("gastos_pix_ign_cartao", True)),
+                "cc_dia_virada": max(0, min(31, int(st.session_state.get("gastos_cc_dia_virada") or 0))),
+                "cc_dia_venc": max(0, min(31, int(st.session_state.get("gastos_cc_dia_venc") or 0))),
+                "cc_modo_fatura": str(st.session_state.get("gastos_cc_modo_fatura") or "virada"),
+                "cc_ign_pendentes": bool(st.session_state.get("gastos_cc_ign_pendentes", False)),
             }
+        if "gastos_faturas_of" in st.session_state:
+            u["gastos_faturas_of"] = list(st.session_state.get("gastos_faturas_of") or [])
         if "cdb_cmp_lista" in st.session_state:
             u["cdb_comparador"] = _serializar_cdb_cmp_lista(st.session_state["cdb_cmp_lista"])
             u["cdb_comparador_cfg"] = {

@@ -388,17 +388,83 @@ def _parse_data_iso(val) -> str:
     return datetime.now(BRT).strftime("%Y-%m-%d")
 
 
+def normalizar_categorias_custom(raw) -> list[dict]:
+    """Normaliza a lista de categorias personalizadas do usuário: [{nome, cor, icone}]."""
+    if not isinstance(raw, list):
+        return []
+    padrao_norm = {_norm(c) for c in CATEGORIAS_GASTOS}
+    vistos: set[str] = set()
+    res: list[dict] = []
+    for item in raw:
+        if isinstance(item, str):
+            nome = item.strip()[:40]
+            cor = "#38bdf8"
+            icone = "🏷️"
+        elif isinstance(item, dict):
+            nome = str(item.get("nome") or "").strip()[:40]
+            cor_r = str(item.get("cor") or "#38bdf8").strip()
+            cor = cor_r if re.match(r"^#[0-9a-fA-F]{6}$", cor_r) else "#38bdf8"
+            icone = str(item.get("icone") or "🏷️").strip()[:4] or "🏷️"
+        else:
+            continue
+        nm_n = _norm(nome)
+        if not nome or not nm_n or nm_n in padrao_norm or nm_n in vistos:
+            continue
+        vistos.add(nm_n)
+        res.append({"nome": nome, "cor": cor, "icone": icone})
+    return res
+
+
+def _extrair_nomes_cats_extra(cats_extra) -> set[str]:
+    if not cats_extra:
+        return set()
+    nomes: set[str] = set()
+    for it in cats_extra:
+        if isinstance(it, dict):
+            nm = str(it.get("nome") or "").strip()
+        else:
+            nm = str(it or "").strip()
+        if nm:
+            nomes.add(nm)
+    return nomes
+
+
+def todas_categorias(custom_cats=None) -> list[str]:
+    """Lista completa de categorias: padrão + personalizadas (posicionadas antes de 'Outros')."""
+    extras = [c["nome"] for c in normalizar_categorias_custom(custom_cats)]
+    if not extras:
+        return list(CATEGORIAS_GASTOS)
+    base = [c for c in CATEGORIAS_GASTOS if c != "Outros"]
+    return base + extras + ["Outros"]
+
+
+def mapa_cores_categorias(custom_cats=None) -> dict[str, str]:
+    mapa = dict(CORES_CATEGORIAS)
+    for c in normalizar_categorias_custom(custom_cats):
+        mapa[c["nome"]] = c["cor"]
+    return mapa
+
+
+def mapa_icones_categorias(custom_cats=None) -> dict[str, str]:
+    mapa = dict(ICONES_CATEGORIAS)
+    for c in normalizar_categorias_custom(custom_cats):
+        mapa[c["nome"]] = c["icone"]
+    return mapa
+
+
 def categorizar_gasto(
     descricao: str,
     pluggy_cat: str = "",
     regras_custom: dict[str, str] | None = None,
+    cats_extra=None,
 ) -> str:
     """Classifica um gasto em categoria PT-BR (regras do usuário > palavras-chave > Pluggy)."""
+    validas = set(CATEGORIAS_GASTOS) | _extrair_nomes_cats_extra(cats_extra)
     desc_n = _norm(descricao)
     if regras_custom and desc_n:
         for padrao, cat in regras_custom.items():
             pn = _norm(padrao)
-            if pn and pn in desc_n and cat in CATEGORIAS_GASTOS:
+            if pn and pn in desc_n and cat in validas:
                 return cat
     for cat, kws in _REGRAS_KEYWORDS:
         for kw in kws:
@@ -413,7 +479,7 @@ def categorizar_gasto(
     return "Outros"
 
 
-def normalizar_transacao(tx: dict) -> dict | None:
+def normalizar_transacao(tx: dict, cats_extra=None) -> dict | None:
     """Normaliza e valida um registro de transação para persistência compacta."""
     if not isinstance(tx, dict):
         return None
@@ -423,8 +489,9 @@ def normalizar_transacao(tx: dict) -> dict | None:
         valor = 0.0
     if valor <= 0.0:
         return None
+    validas = set(CATEGORIAS_GASTOS) | _extrair_nomes_cats_extra(cats_extra)
     cat = str(tx.get("categoria") or "Outros").strip()
-    if cat not in CATEGORIAS_GASTOS:
+    if cat not in validas:
         cat = "Outros"
     forma = str(tx.get("forma_pagamento") or "Cartão de Crédito").strip()
     if forma not in FORMAS_PAGAMENTO:
@@ -504,13 +571,13 @@ def valor_efetivo_tx(tx: dict) -> float:
         return v
 
 
-def normalizar_lista_transacoes(raw) -> list[dict]:
+def normalizar_lista_transacoes(raw, cats_extra=None) -> list[dict]:
     if not isinstance(raw, list):
         return []
     vistos: set[str] = set()
     res: list[dict] = []
     for item in raw:
-        n = normalizar_transacao(item)
+        n = normalizar_transacao(item, cats_extra=cats_extra)
         if n and n["id"] not in vistos:
             vistos.add(n["id"])
             res.append(n)
@@ -518,7 +585,7 @@ def normalizar_lista_transacoes(raw) -> list[dict]:
     return res
 
 
-def normalizar_recorrente(rec: dict) -> dict | None:
+def normalizar_recorrente(rec: dict, cats_extra=None) -> dict | None:
     if not isinstance(rec, dict):
         return None
     try:
@@ -528,8 +595,9 @@ def normalizar_recorrente(rec: dict) -> dict | None:
     desc = str(rec.get("descricao") or "").strip()[:100]
     if valor <= 0.0 or not desc:
         return None
+    validas = set(CATEGORIAS_GASTOS) | _extrair_nomes_cats_extra(cats_extra)
     cat = str(rec.get("categoria") or "Outros").strip()
-    if cat not in CATEGORIAS_GASTOS:
+    if cat not in validas:
         cat = "Outros"
     forma = str(rec.get("forma_pagamento") or "Pix").strip()
     if forma not in FORMAS_PAGAMENTO:
@@ -553,13 +621,13 @@ def normalizar_recorrente(rec: dict) -> dict | None:
     }
 
 
-def normalizar_lista_recorrentes(raw) -> list[dict]:
+def normalizar_lista_recorrentes(raw, cats_extra=None) -> list[dict]:
     if not isinstance(raw, list):
         return []
     res: list[dict] = []
     vistos: set[str] = set()
     for item in raw:
-        n = normalizar_recorrente(item)
+        n = normalizar_recorrente(item, cats_extra=cats_extra)
         if n and n["id"] not in vistos:
             vistos.add(n["id"])
             res.append(n)
@@ -571,6 +639,7 @@ def aplicar_recorrentes_no_mes(
     transacoes: list[dict],
     recorrentes: list[dict],
     ym: str,
+    cats_extra=None,
 ) -> tuple[list[dict], int]:
     """Lança as despesas recorrentes ativas no mês YYYY-MM sem duplicar."""
     if not re.match(r"^\d{4}-\d{2}$", str(ym or "")):
@@ -598,11 +667,11 @@ def aplicar_recorrentes_no_mes(
             "conta": r.get("conta") or "Fixa Mensal",
             "origem": "recorrente",
             "rec_id": r["id"],
-        })
+        }, cats_extra=cats_extra)
         if tx:
             novas.append(tx)
             n_add += 1
-    return normalizar_lista_transacoes(novas), n_add
+    return normalizar_lista_transacoes(novas, cats_extra=cats_extra), n_add
 
 
 def _paginar_transacoes_pluggy(
@@ -968,13 +1037,14 @@ def mesclar_transacoes_of(
     atuais: list[dict],
     novas: list[dict],
     regras_custom: dict[str, str] | None = None,
+    cats_extra=None,
 ) -> tuple[list[dict], int, int]:
     """Mescla transações do Open Finance preservando edições manuais do usuário."""
-    mapa = {t["id"]: dict(t) for t in normalizar_lista_transacoes(atuais)}
+    mapa = {t["id"]: dict(t) for t in normalizar_lista_transacoes(atuais, cats_extra=cats_extra)}
     n_add = 0
     n_upd = 0
     for tx in novas:
-        tn = normalizar_transacao(tx)
+        tn = normalizar_transacao(tx, cats_extra=cats_extra)
         if not tn:
             continue
         if tn["id"] in mapa:
@@ -1017,12 +1087,12 @@ def mesclar_transacoes_of(
             if tn.get("pluggy_cat"):
                 ex["pluggy_cat"] = tn["pluggy_cat"]
             if regras_custom:
-                ex["categoria"] = categorizar_gasto(ex["descricao"], ex.get("pluggy_cat", ""), regras_custom)
+                ex["categoria"] = categorizar_gasto(ex["descricao"], ex.get("pluggy_cat", ""), regras_custom, cats_extra=cats_extra)
             n_upd += 1
         else:
             mapa[tn["id"]] = tn
             n_add += 1
-    return normalizar_lista_transacoes(list(mapa.values())), n_add, n_upd
+    return normalizar_lista_transacoes(list(mapa.values()), cats_extra=cats_extra), n_add, n_upd
 
 
 _CARD_DIVIDER_COR = "rgba(74, 144, 226, 0.36)"
@@ -1141,11 +1211,13 @@ def criar_fig_categorias_pizza(
     mostrar_titulo: bool = True,
     mostrar_legenda: bool = True,
     altura: int = 315,
+    cores_extra: dict[str, str] | None = None,
 ) -> go.Figure:
+    pal_c = {**CORES_CATEGORIAS, **(cores_extra or {})}
     grp = df.groupby("categoria", as_index=False)["valor"].sum().sort_values("valor", ascending=False)
     labels = grp["categoria"].tolist()
     vals = grp["valor"].tolist()
-    cores = [CORES_CATEGORIAS.get(c, "#9fb3c8") for c in labels]
+    cores = [pal_c.get(c, "#9fb3c8") for c in labels]
     hole = 0.58 if modo == "rosca" else 0.0
     total = sum(vals)
     fig = go.Figure(go.Pie(
@@ -1180,12 +1252,14 @@ def criar_fig_categorias_barras(
     df: pd.DataFrame,
     mostrar_titulo: bool = True,
     altura_min: int = 360,
+    cores_extra: dict[str, str] | None = None,
 ) -> go.Figure:
+    pal_c = {**CORES_CATEGORIAS, **(cores_extra or {})}
     grp = df.groupby("categoria", as_index=False)["valor"].sum().sort_values("valor", ascending=True)
     total = float(grp["valor"].sum()) or 1.0
     max_v = float(grp["valor"].max()) if not grp.empty else 1.0
     pcts = (grp["valor"] / total * 100.0).tolist()
-    cores = [CORES_CATEGORIAS.get(c, "#9fb3c8") for c in grp["categoria"]]
+    cores = [pal_c.get(c, "#9fb3c8") for c in grp["categoria"]]
     textos = [f" R$ {fmt_brl(v)} ({fmt_brl(p, 1)}%)" for v, p in zip(grp["valor"], pcts)]
     marker_kw: dict = dict(color=cores, line=dict(width=0))
     if _tem_bar_cornerradius():
@@ -1282,6 +1356,7 @@ def criar_fig_evolucao_mensal(
     dia_virada: int = 0,
     dia_venc: int = 0,
     modo_fatura: str = "auto",
+    cores_extra: dict[str, str] | None = None,
 ) -> go.Figure:
     tmp = df.copy()
     if coluna_tempo == "fatura":
@@ -1292,7 +1367,7 @@ def criar_fig_evolucao_mensal(
     else:
         tmp["mes"] = tmp["data"].astype(str).str.slice(0, 7)
     col = "categoria" if agrupar_por == "categoria" else "forma_pagamento"
-    pal = CORES_CATEGORIAS if col == "categoria" else _CORES_FORMAS
+    pal = {**CORES_CATEGORIAS, **(cores_extra or {})} if col == "categoria" else _CORES_FORMAS
     piv = tmp.pivot_table(index="mes", columns=col, values="valor", aggfunc="sum", fill_value=0.0).sort_index()
     meses_lbl = [f"{m[5:7]}/{m[2:4]}" for m in piv.index]
     fig = go.Figure()
@@ -1423,7 +1498,9 @@ def criar_fig_treemap(
     df: pd.DataFrame,
     mostrar_titulo: bool = True,
     altura: int = 315,
+    cores_extra: dict[str, str] | None = None,
 ) -> go.Figure:
+    pal_c = {**CORES_CATEGORIAS, **(cores_extra or {})}
     grp = df.groupby(["categoria", "descricao"], as_index=False)["valor"].sum()
     total_geral = float(grp["valor"].sum()) or 1.0
     cats_ord = grp.groupby("categoria")["valor"].sum().sort_values(ascending=False).index.tolist()
@@ -1437,7 +1514,7 @@ def criar_fig_treemap(
     for c in cats_ord:
         sub = grp[grp["categoria"] == c].sort_values("valor", ascending=False)
         soma_cat = float(sub["valor"].sum())
-        cor_cat = CORES_CATEGORIAS.get(c, "#9fb3c8")
+        cor_cat = pal_c.get(c, "#9fb3c8")
         cor_txt = _cor_texto_contraste(cor_cat)
         labels.append(c)
         parents.append("")
@@ -1535,8 +1612,9 @@ def criar_fig_orcamento(
     gastos_por_cat: dict[str, float],
     metas_cat: dict[str, float],
     mostrar_titulo: bool = True,
+    cats_extra=None,
 ) -> go.Figure:
-    cats = [c for c in CATEGORIAS_GASTOS if float(metas_cat.get(c) or 0.0) > 0.0]
+    cats = [c for c in todas_categorias(cats_extra) if float(metas_cat.get(c) or 0.0) > 0.0]
     cats.reverse()
     reais = [float(gastos_por_cat.get(c) or 0.0) for c in cats]
     metas = [float(metas_cat.get(c) or 0.0) for c in cats]

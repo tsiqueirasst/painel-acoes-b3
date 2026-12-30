@@ -246,6 +246,61 @@ def _filtrar_df(
                     else:
                         df = df[~mask_p]
             df = df.drop(columns=["_fatura_k"], errors="ignore")
+    elif origem_f == "Todas":
+        recs = df.to_dict("records")
+        keep_idx = []
+        ym_cut_map = {
+            "Últimos 3 meses": (hoje - timedelta(days=90)).strftime("%Y-%m"),
+            "Últimos 6 meses": (hoje - timedelta(days=180)).strftime("%Y-%m"),
+            "Últimos 12 meses": (hoje - timedelta(days=365)).strftime("%Y-%m"),
+        }
+        dt_cut_map = {
+            "Últimos 3 meses": (hoje - timedelta(days=90)).strftime("%Y-%m-%d"),
+            "Últimos 6 meses": (hoje - timedelta(days=180)).strftime("%Y-%m-%d"),
+            "Últimos 12 meses": (hoje - timedelta(days=365)).strftime("%Y-%m-%d"),
+        }
+        ym_cut = ym_cut_map.get(periodo, "")
+        dt_cut = dt_cut_map.get(periodo, "")
+        for i, r in enumerate(recs):
+            eh_cc_r = (r.get("origem") == "of_credit") or (r.get("forma_pagamento") == "Cartão de Crédito")
+            eh_pix_r = eh_pix_transacao(r)
+            eh_rec_r = (r.get("origem") == "recorrente")
+            eh_bol_r = eh_boleto_transacao(r)
+            if not (eh_cc_r or eh_pix_r or eh_rec_r or eh_bol_r):
+                continue
+            val_r = float(r.get("valor") or 0.0)
+            if eh_cc_r:
+                if cartao_sel and cartao_sel != "Todos" and str(r.get("conta") or "") != cartao_sel:
+                    continue
+                fk_r = chave_fatura_tx(r, dia_virada=dia_virada, dia_venc=dia_venc, modo=modo_fatura)
+                if periodo == "Mês específico" and mes_sel and fk_r != mes_sel:
+                    continue
+                if ym_cut and fk_r < ym_cut:
+                    continue
+            else:
+                dt_r = str(r.get("data") or "")
+                if periodo == "Mês específico" and mes_sel and dt_r[:7] != mes_sel:
+                    continue
+                if dt_cut and dt_r < dt_cut:
+                    continue
+            if eh_pix_r:
+                if pix_ign_proprio and eh_pix_proprio_transacao(r, meu_nome_cpf):
+                    stats["n_proprio"] += 1
+                    stats["val_proprio"] += val_r
+                    continue
+                if pix_ign_cartao and eh_pix_cartao_transacao(r):
+                    stats["n_cartao"] += 1
+                    stats["val_cartao"] += val_r
+                    continue
+            if eh_cc_r:
+                st_r = str(r.get("status") or "").upper().strip()
+                if st_r == "PENDING":
+                    stats["n_pend"] += 1
+                    stats["val_pend"] += val_r
+                    if ign_pendentes and (faturas_fechadas is None or fk_r in faturas_fechadas):
+                        continue
+            keep_idx.append(i)
+        df = df.iloc[keep_idx].copy()
     else:
         if periodo == "Mês específico" and mes_sel:
             df = df[df["data"].astype(str).str.slice(0, 7) == mes_sel]
@@ -281,19 +336,6 @@ def _filtrar_df(
         elif origem_f == _MODO_SO_BOLETO:
             recs = df.to_dict("records")
             keep_idx = [i for i, r in enumerate(recs) if eh_boleto_transacao(r)]
-            df = df.iloc[keep_idx].copy()
-        elif origem_f == "Todas":
-            recs = df.to_dict("records")
-            keep_idx = [
-                i for i, r in enumerate(recs)
-                if (
-                    r.get("origem") == "of_credit"
-                    or r.get("forma_pagamento") == "Cartão de Crédito"
-                    or r.get("origem") == "recorrente"
-                    or eh_pix_transacao(r)
-                    or eh_boleto_transacao(r)
-                )
-            ]
             df = df.iloc[keep_idx].copy()
 
     if cats_f and not df.empty:
@@ -1095,6 +1137,7 @@ def render_aba_gastos_cartao(
     eh_so_cartao = (origem_f == _MODO_SO_CARTAO)
     eh_so_pix = (origem_f == _MODO_SO_PIX)
     eh_so_boleto = (origem_f == _MODO_SO_BOLETO)
+    eh_todas = (origem_f == "Todas")
     with f2:
         periodo = st.selectbox(
             "Período:", ["Mês específico", "Últimos 3 meses", "Últimos 6 meses", "Últimos 12 meses", "Todo o período"],
@@ -1110,7 +1153,7 @@ def render_aba_gastos_cartao(
     ]
     cartoes_disp = sorted({str(t.get("conta") or "").strip() for t in txs_cc_validas if str(t.get("conta") or "").strip()})
 
-    if eh_so_cartao:
+    if eh_so_cartao or eh_todas:
         st.markdown(
             "<style>"
             "div[class*='st-key-gc_barra_extra_cc']{"
@@ -1229,7 +1272,7 @@ def render_aba_gastos_cartao(
     pix_ign_cartao = bool(st.session_state.get("gastos_pix_ign_cartao", True))
     meu_nome_cpf = str(st.session_state.get("gastos_meu_nome_pix") or "")
 
-    if eh_so_pix:
+    if eh_so_pix or eh_todas:
         st.markdown(
             "<style>"
             "div[class*='st-key-gc_barra_extra_pix']{"
@@ -1359,7 +1402,7 @@ def render_aba_gastos_cartao(
             unsafe_allow_html=True,
         )
 
-    if eh_so_pix and (stats_filt["n_proprio"] > 0 or stats_filt["n_cartao"] > 0):
+    if (eh_so_pix or eh_todas) and (stats_filt["n_proprio"] > 0 or stats_filt["n_cartao"] > 0):
         ocult_partes: list[str] = []
         if stats_filt["n_proprio"] > 0:
             ocult_partes.append(f"<b>{stats_filt['n_proprio']}</b> Pix para você mesmo (<b>R$ {fmt_brl(stats_filt['val_proprio'])}</b>)")

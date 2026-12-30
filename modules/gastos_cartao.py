@@ -472,11 +472,30 @@ def normalizar_transacao(tx: dict) -> dict | None:
     fat_orig = str(tx.get("fatura_orig") or "").strip().lower()
     if fat_orig in ("bill", "forecast"):
         out["fatura_orig"] = fat_orig
+    try:
+        sinal_v = int(tx.get("sinal") or 1)
+    except (TypeError, ValueError):
+        sinal_v = 1
+    if sinal_v < 0:
+        out["sinal"] = -1
     if bool(tx.get("pix_proprio")):
         out["pix_proprio"] = True
     if bool(tx.get("pix_cartao")):
         out["pix_cartao"] = True
     return out
+
+
+def valor_efetivo_tx(tx: dict) -> float:
+    """Retorna valor com sinal: débitos positivos e estornos/créditos na fatura negativos."""
+    try:
+        v = abs(float(tx.get("valor") or 0.0))
+    except (TypeError, ValueError):
+        v = 0.0
+    try:
+        s = int(tx.get("sinal") or 1)
+    except (TypeError, ValueError):
+        s = 1
+    return -v if s < 0 else v
 
 
 def normalizar_lista_transacoes(raw) -> list[dict]:
@@ -659,31 +678,54 @@ def _buscar_faturas_conta_pluggy(
     mapa: dict[str, tuple[str, str]] = {}
     lista: list[dict] = []
     try:
-        r = requests.get(f"https://api.pluggy.ai/bills?accountId={acc_id}", headers=headers, timeout=12)
-        if r.status_code != 200:
-            return mapa, lista
-        res = (r.json() or {}).get("results") or []
-        for b in res:
-            bid = str(b.get("id") or "").strip()
-            due_raw = str(b.get("dueDate") or "").strip()
-            close_raw = str(b.get("billClosingDate") or "").strip()
-            due_s = _parse_data_iso(due_raw) if re.match(r"^\d{4}-\d{2}-\d{2}", due_raw) else ""
-            close_s = _parse_data_iso(close_raw) if re.match(r"^\d{4}-\d{2}-\d{2}", close_raw) else ""
-            if bid and due_s:
-                mapa[bid] = (due_s[:7], due_s)
-            try:
-                tot_b = round(float(b.get("totalAmount") or 0.0), 2)
-            except (TypeError, ValueError):
-                tot_b = 0.0
-            if due_s:
-                lista.append({
-                    "id": bid[:40],
-                    "fatura": due_s[:7],
-                    "fatura_venc": due_s,
-                    "fatura_fech": close_s,
-                    "total": tot_b,
-                    "conta": nm_conta[:60],
-                })
+        vistos: set[str] = set()
+        for pg in range(1, 6):
+            url = f"https://api.pluggy.ai/bills?accountId={acc_id}&pageSize=500&page={pg}"
+            r = requests.get(url, headers=headers, timeout=14)
+            if r.status_code != 200:
+                break
+            js = r.json() or {}
+            res = js.get("results") or []
+            if not res:
+                break
+            for b in res:
+                bid = str(b.get("id") or "").strip()
+                if bid and bid in vistos:
+                    continue
+                if bid:
+                    vistos.add(bid)
+                due_raw = str(b.get("dueDate") or "").strip()
+                close_raw = str(b.get("billClosingDate") or "").strip()
+                due_s = _parse_data_iso(due_raw) if re.match(r"^\d{4}-\d{2}-\d{2}", due_raw) else ""
+                close_s = _parse_data_iso(close_raw) if re.match(r"^\d{4}-\d{2}-\d{2}", close_raw) else ""
+                if bid and due_s:
+                    mapa[bid] = (due_s[:7], due_s)
+                try:
+                    tot_b = round(float(b.get("totalAmount") or 0.0), 2)
+                except (TypeError, ValueError):
+                    tot_b = 0.0
+                enc_b = 0.0
+                fcharges = b.get("financeCharges") or []
+                if isinstance(fcharges, list):
+                    for fc in fcharges:
+                        if isinstance(fc, dict):
+                            try:
+                                enc_b += float(fc.get("amount") or 0.0)
+                            except (TypeError, ValueError):
+                                pass
+                if due_s:
+                    lista.append({
+                        "id": bid[:40],
+                        "fatura": due_s[:7],
+                        "fatura_venc": due_s,
+                        "fatura_fech": close_s,
+                        "total": tot_b,
+                        "encargos": round(enc_b, 2),
+                        "conta": nm_conta[:60],
+                    })
+            tot_pg = int(js.get("totalPages") or 1)
+            if pg >= tot_pg:
+                break
     except Exception:
         pass
     return mapa, lista
@@ -818,8 +860,12 @@ def buscar_transacoes_cartao_pluggy(
                     eh_pix_api = (op_type == "PIX") or (pay_method == "PIX") or bool(re.search(r"\bpix\b", desc_n))
 
                     if acc_type == "CREDIT":
-                        eh_pag = any(p in desc_n for p in _PALAVRAS_PAG_FATURA) or "credit card payment" in _norm(pluggy_cat)
-                        eh_estorno = (tx_type == "CREDIT") or (amt_raw < 0 and tx_type != "DEBIT")
+                        eh_pag = (
+                            (op_type == "PAGAMENTO_FATURA")
+                            or ("credit card payment" in _norm(pluggy_cat))
+                            or any(p in desc_n for p in _PALAVRAS_PAG_FATURA)
+                        )
+                        eh_estorno = (not eh_pag) and ((tx_type == "CREDIT") or (amt_raw < 0 and tx_type != "DEBIT"))
                         meta_cc = raw.get("creditCardMetadata") or {}
                         inst_n = meta_cc.get("installmentNumber")
                         inst_t = meta_cc.get("totalInstallments")
@@ -851,14 +897,15 @@ def buscar_transacoes_cartao_pluggy(
                             "data": dt_s,
                             "descricao": desc,
                             "valor": abs(amt_raw),
+                            "sinal": -1 if eh_estorno else 1,
                             "categoria": categorizar_gasto(f"{desc} {desc_raw}", pluggy_cat, regras_custom),
                             "forma_pagamento": "Cartão de Crédito",
                             "conta": nm_conta,
                             "origem": "of_credit",
-                            "ignorar": bool(eh_pag or eh_estorno),
+                            "ignorar": bool(eh_pag),
                             "parcela": parcela_s,
                             "pluggy_cat": pluggy_cat,
-                            "obs": "Pagamento de fatura" if eh_pag else ("Estorno/Crédito" if eh_estorno else ""),
+                            "obs": "Pagamento de fatura" if eh_pag else ("Estorno/Crédito na fatura" if eh_estorno else ""),
                             "fatura": bill_ym,
                             "fatura_venc": bill_due,
                             "fatura_id": bill_id,
@@ -933,6 +980,10 @@ def mesclar_transacoes_of(
                 ex["status"] = "PENDING"
             else:
                 ex.pop("status", None)
+            if int(tn.get("sinal") or 1) < 0:
+                ex["sinal"] = -1
+            else:
+                ex.pop("sinal", None)
             if tn.get("pix_proprio"):
                 ex["pix_proprio"] = True
             if tn.get("pix_cartao"):
@@ -945,6 +996,13 @@ def mesclar_transacoes_of(
                     ex["pluggy_cat"] = tn["pluggy_cat"]
                 continue
             ex["conta"] = tn["conta"] or ex.get("conta", "")
+            # Reclassifica estornos antigos que tinham sido marcados como ignorados automaticamente
+            if int(tn.get("sinal") or 1) < 0 and str(ex.get("obs") or "").startswith("Estorno/Cr"):
+                ex["ignorar"] = False
+                ex["obs"] = tn.get("obs", "Estorno/Crédito na fatura")
+            elif tn.get("obs") == "Pagamento de fatura":
+                ex["ignorar"] = True
+                ex["obs"] = "Pagamento de fatura"
             # Atualiza data caso antes estivesse em UTC (diferença de 1 dia)
             if tn.get("data") and tn["data"] != ex.get("data"):
                 ex["data"] = tn["data"]

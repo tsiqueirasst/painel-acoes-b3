@@ -175,13 +175,108 @@ _PALAVRAS_SKIP_BANK = (
     "pagamento de fatura", "pagamento fatura", "fatura cartao", "cartao de credito",
     "rdb", "cdb", "lci", "lca", "caixinha", "tesouro direto", "aplicacao",
     "resgate", "investimento", "b3 ", "corretora", "nuinvest", "xp invest",
-    "btg pactual", "mesma titularidade",
+    "btg pactual",
+)
+
+_PALAVRAS_PIX_PROPRIO = (
+    "mesma titularidade", "propria conta", "conta propria", "para mim mesmo",
+    "si mesmo", "entre contas", "mesmo cpf", "mesmo titular",
+    "transferencia mesma", "pix propria", "auto transferencia",
+)
+
+_PALAVRAS_PIX_CARTAO = (
+    "pix no credito", "pix credito", "pix parcelado", "pix com cartao",
+    "pix c/ cartao", "pix via cartao", "pix cartao", "parcelamento pix",
+    "pix no cartao", "pix cc ", "pix - credito", "mp *pix", "picpay *pix",
 )
 
 
 def _norm(txt: str) -> str:
     s = unicodedata.normalize("NFKD", str(txt or "")).encode("ascii", "ignore").decode("ascii")
     return re.sub(r"\s+", " ", s.lower()).strip()
+
+
+def _limpar_digitos(s: str) -> str:
+    return re.sub(r"\D+", "", str(s or ""))
+
+
+def _nomes_parecem_mesma_pessoa(nome_ref: str, texto_alvo: str) -> bool:
+    """Detecta correspondência de nome completo ou truncado (ex: 'THIAGO SIQUEIR...')."""
+    nr = re.sub(r"[^a-z\s]", " ", _norm(nome_ref)).strip()
+    ta = re.sub(r"[^a-z\s]", " ", _norm(texto_alvo)).strip()
+    if not nr or not ta:
+        return False
+    stop = {"da", "de", "do", "das", "dos", "e", "sr", "sra"}
+    toks_ref = [t for t in nr.split() if len(t) >= 2 and t not in stop]
+    toks_alvo = [t for t in ta.split() if len(t) >= 2 and t not in stop]
+    if not toks_ref or not toks_alvo:
+        return False
+    if len(toks_ref) == 1:
+        return toks_ref[0] in toks_alvo
+    if nr in ta:
+        return True
+    # Primeiro nome exato + segundo token (ou prefixo truncado >= 4 chars) presente no alvo
+    p_ref = toks_ref[0]
+    if p_ref not in toks_alvo:
+        return False
+    sobrenomes = toks_ref[1:]
+    for sb in sobrenomes:
+        if any(ta_t == sb or (len(ta_t) >= 4 and sb.startswith(ta_t)) or (len(sb) >= 4 and ta_t.startswith(sb)) for ta_t in toks_alvo if ta_t != p_ref):
+            return True
+    return False
+
+
+def chave_fatura_tx(tx: dict) -> str:
+    """Retorna a competência da fatura (YYYY-MM), usando a fatura real do Pluggy quando disponível."""
+    fat = str(tx.get("fatura") or "").strip()
+    if re.match(r"^\d{4}-\d{2}$", fat):
+        return fat
+    return str(tx.get("data") or "")[:7]
+
+
+def eh_pix_cartao_transacao(tx: dict) -> bool:
+    if bool(tx.get("pix_cartao")):
+        return True
+    desc_n = _norm(f"{tx.get('descricao', '')} {tx.get('obs', '')} {tx.get('pluggy_cat', '')}")
+    if any(k in desc_n for k in _PALAVRAS_PIX_CARTAO):
+        return True
+    eh_cc = (str(tx.get("origem") or "") == "of_credit") or (str(tx.get("forma_pagamento") or "") == "Cartão de Crédito")
+    if eh_cc and re.search(r"\bpix\b", desc_n):
+        return True
+    return False
+
+
+def eh_pix_proprio_transacao(tx: dict, meu_nome_cpf: str = "") -> bool:
+    if bool(tx.get("pix_proprio")):
+        return True
+    desc_n = _norm(f"{tx.get('descricao', '')} {tx.get('obs', '')}")
+    if any(k in desc_n for k in _PALAVRAS_PIX_PROPRIO):
+        return True
+    cfg_raw = str(meu_nome_cpf or "").strip()
+    if cfg_raw:
+        # Aceita múltiplos nomes/CPFs separados por vírgula ou ponto-e-vírgula
+        for parte in re.split(r"[,;|\n]+", cfg_raw):
+            p = parte.strip()
+            if not p:
+                continue
+            digs = _limpar_digitos(p)
+            if len(digs) >= 6:
+                desc_digs = _limpar_digitos(f"{tx.get('descricao', '')} {tx.get('obs', '')}")
+                if digs in desc_digs:
+                    return True
+            if _nomes_parecem_mesma_pessoa(p, f"{tx.get('descricao', '')} {tx.get('obs', '')}"):
+                return True
+    return False
+
+
+def eh_pix_transacao(tx: dict) -> bool:
+    forma = str(tx.get("forma_pagamento") or "")
+    if forma == "Pix":
+        return True
+    if eh_pix_cartao_transacao(tx):
+        return True
+    desc_n = _norm(tx.get("descricao", ""))
+    return bool(re.search(r"\bpix\b", desc_n)) and forma not in ("Boleto", "Cartão de Crédito")
 
 
 def fmt_brl(val: float, casas: int = 2) -> str:
@@ -272,6 +367,18 @@ def normalizar_transacao(tx: dict) -> dict | None:
         out["obs"] = str(tx["obs"]).strip()[:120]
     if tx.get("rec_id"):
         out["rec_id"] = str(tx["rec_id"]).strip()[:32]
+    fat_s = str(tx.get("fatura") or "").strip()
+    if re.match(r"^\d{4}-\d{2}$", fat_s):
+        out["fatura"] = fat_s
+    fat_v = str(tx.get("fatura_venc") or "").strip()
+    if re.match(r"^\d{4}-\d{2}-\d{2}$", fat_v):
+        out["fatura_venc"] = fat_v
+    if tx.get("fatura_id"):
+        out["fatura_id"] = str(tx["fatura_id"]).strip()[:40]
+    if bool(tx.get("pix_proprio")):
+        out["pix_proprio"] = True
+    if bool(tx.get("pix_cartao")):
+        out["pix_cartao"] = True
     return out
 
 
@@ -432,6 +539,64 @@ def _paginar_transacoes_pluggy(
     return itens
 
 
+def _buscar_identidade_item_pluggy(headers: dict, item_id: str) -> tuple[str, str]:
+    """Obtém (nome_completo, cpf_digitos) do titular via Pluggy /identity (best-effort)."""
+    try:
+        r = requests.get(f"https://api.pluggy.ai/identity?itemId={item_id}", headers=headers, timeout=10)
+        if r.status_code != 200:
+            return "", ""
+        js = r.json() or {}
+        nome = str(js.get("fullName") or js.get("name") or "").strip()
+        doc = _limpar_digitos(js.get("document") or "")
+        return nome, doc
+    except Exception:
+        return "", ""
+
+
+def _buscar_faturas_conta_pluggy(headers: dict, acc_id: str) -> dict[str, tuple[str, str]]:
+    """Retorna mapa billId -> (YYYY-MM, YYYY-MM-DD vencimento) via Pluggy /bills (best-effort)."""
+    mapa: dict[str, tuple[str, str]] = {}
+    try:
+        r = requests.get(f"https://api.pluggy.ai/bills?accountId={acc_id}", headers=headers, timeout=12)
+        if r.status_code != 200:
+            return mapa
+        res = (r.json() or {}).get("results") or []
+        for b in res:
+            bid = str(b.get("id") or "").strip()
+            due_raw = str(b.get("dueDate") or "").strip()
+            if bid and re.match(r"^\d{4}-\d{2}-\d{2}", due_raw):
+                mapa[bid] = (due_raw[:7], due_raw[:10])
+    except Exception:
+        pass
+    return mapa
+
+
+def _detectar_pix_proprio_raw(raw: dict, desc_n: str, owner_nome: str, owner_doc: str) -> bool:
+    if any(k in desc_n for k in _PALAVRAS_PIX_PROPRIO):
+        return True
+    pay_data = raw.get("paymentData") or {}
+    payer = pay_data.get("payer") or {}
+    receiver = pay_data.get("receiver") or {}
+    p_doc = _limpar_digitos((payer.get("documentNumber") or {}).get("value") or "")
+    r_doc = _limpar_digitos((receiver.get("documentNumber") or {}).get("value") or "")
+    p_nome = str(payer.get("name") or "").strip()
+    r_nome = str(receiver.get("name") or "").strip()
+
+    # Comparação exata por CPF/CNPJ entre pagador, recebedor e titular da conta
+    if p_doc and r_doc and p_doc == r_doc:
+        return True
+    if owner_doc and r_doc and len(owner_doc) >= 11 and owner_doc == r_doc:
+        return True
+    if p_nome and r_nome and _nomes_parecem_mesma_pessoa(p_nome, r_nome):
+        return True
+    if owner_nome:
+        if r_nome and _nomes_parecem_mesma_pessoa(owner_nome, r_nome):
+            return True
+        if _nomes_parecem_mesma_pessoa(owner_nome, desc_n):
+            return True
+    return False
+
+
 def buscar_transacoes_cartao_pluggy(
     api_key: str,
     item_ids: list[str],
@@ -439,6 +604,7 @@ def buscar_transacoes_cartao_pluggy(
     incluir_bank_saidas: bool = False,
     apelidos_por_item: dict[str, str] | None = None,
     regras_custom: dict[str, str] | None = None,
+    meu_nome_cpf: str = "",
 ) -> dict:
     """Busca transações de cartões (CREDIT) e opcionalmente saídas/Pix (BANK) via Pluggy."""
     headers = {"X-API-KEY": api_key}
@@ -451,6 +617,7 @@ def buscar_transacoes_cartao_pluggy(
     contas_resumo: list[dict] = []
     erros: list[str] = []
     total_faturas = 0.0
+    titular_detectado = ""
 
     tipos_consulta = ("CREDIT", "BANK") if incluir_bank_saidas else ("CREDIT",)
 
@@ -459,6 +626,16 @@ def buscar_transacoes_cartao_pluggy(
         if not it_low:
             continue
         apelido = apelidos.get(it_low, "")
+        owner_nome, owner_doc = _buscar_identidade_item_pluggy(headers, it_low)
+        if owner_nome and not titular_detectado:
+            titular_detectado = owner_nome
+        if not owner_nome and meu_nome_cpf:
+            owner_nome = str(meu_nome_cpf).strip()
+        if not owner_doc and meu_nome_cpf:
+            digs_cfg = _limpar_digitos(meu_nome_cpf)
+            if len(digs_cfg) >= 11:
+                owner_doc = digs_cfg
+
         for acc_type in tipos_consulta:
             try:
                 url_acc = f"https://api.pluggy.ai/accounts?itemId={it_low}&type={acc_type}"
@@ -481,6 +658,7 @@ def buscar_transacoes_cartao_pluggy(
                 bal = float(acc.get("balance") or 0.0)
                 if acc_type == "CREDIT" and bal > 0.0:
                     total_faturas += bal
+                bills_map = _buscar_faturas_conta_pluggy(headers, acc_id) if acc_type == "CREDIT" else {}
                 try:
                     txs_raw = _paginar_transacoes_pluggy(headers, acc_id, dt_from, dt_to)
                 except Exception as exc:
@@ -511,6 +689,9 @@ def buscar_transacoes_cartao_pluggy(
                     desc_n = _norm(f"{desc} {desc_raw}")
                     pluggy_cat = str(raw.get("category") or "").strip()
                     dt_s = _parse_data_iso(raw.get("date"))
+                    op_type = str(raw.get("operationType") or "").upper().strip()
+                    pay_method = str((raw.get("paymentData") or {}).get("paymentMethod") or "").upper().strip()
+                    eh_pix_api = (op_type == "PIX") or (pay_method == "PIX") or bool(re.search(r"\bpix\b", desc_n))
 
                     if acc_type == "CREDIT":
                         eh_pag = any(p in desc_n for p in _PALAVRAS_PAG_FATURA) or "credit card payment" in _norm(pluggy_cat)
@@ -519,6 +700,16 @@ def buscar_transacoes_cartao_pluggy(
                         inst_n = meta_cc.get("installmentNumber")
                         inst_t = meta_cc.get("totalInstallments")
                         parcela_s = f"{int(inst_n)}/{int(inst_t)}" if (inst_n and inst_t and int(inst_t) > 1) else ""
+                        bill_id = str(meta_cc.get("billId") or "").strip()
+                        bill_ym, bill_due = bills_map.get(bill_id, ("", ""))
+                        if not bill_ym:
+                            bill_date_raw = str(meta_cc.get("billDate") or "").strip()
+                            if re.match(r"^\d{4}-\d{2}", bill_date_raw):
+                                bill_ym = bill_date_raw[:7]
+                                if re.match(r"^\d{4}-\d{2}-\d{2}", bill_date_raw):
+                                    bill_due = bill_date_raw[:10]
+                        eh_pix_cc = bool(eh_pix_api or any(k in desc_n for k in _PALAVRAS_PIX_CARTAO))
+                        eh_pix_self = bool(eh_pix_cc and _detectar_pix_proprio_raw(raw, desc_n, owner_nome, owner_doc))
                         tx_norm = normalizar_transacao({
                             "id": f"of_{raw_id}",
                             "data": dt_s,
@@ -532,6 +723,11 @@ def buscar_transacoes_cartao_pluggy(
                             "parcela": parcela_s,
                             "pluggy_cat": pluggy_cat,
                             "obs": "Pagamento de fatura" if eh_pag else ("Estorno/Crédito" if eh_estorno else ""),
+                            "fatura": bill_ym,
+                            "fatura_venc": bill_due,
+                            "fatura_id": bill_id,
+                            "pix_cartao": eh_pix_cc,
+                            "pix_proprio": eh_pix_self,
                         })
                         if tx_norm:
                             transacoes.append(tx_norm)
@@ -539,14 +735,16 @@ def buscar_transacoes_cartao_pluggy(
                         # BANK: apenas saídas (DEBIT) que não sejam fatura de cartão nem investimentos
                         if tx_type != "DEBIT" and amt_raw >= 0:
                             continue
-                        if any(k in desc_n for k in _PALAVRAS_SKIP_BANK):
+                        eh_pix_cc_bank = any(k in desc_n for k in _PALAVRAS_PIX_CARTAO)
+                        if (not eh_pix_cc_bank) and any(k in desc_n for k in _PALAVRAS_SKIP_BANK):
                             continue
-                        if "pix" in desc_n:
+                        if eh_pix_api or eh_pix_cc_bank:
                             forma = "Pix"
                         elif "boleto" in desc_n or "titulo" in desc_n or "darf" in desc_n:
                             forma = "Boleto"
                         else:
                             forma = "Débito"
+                        eh_pix_self = bool(forma == "Pix" and _detectar_pix_proprio_raw(raw, desc_n, owner_nome, owner_doc))
                         tx_norm = normalizar_transacao({
                             "id": f"of_{raw_id}",
                             "data": dt_s,
@@ -558,6 +756,8 @@ def buscar_transacoes_cartao_pluggy(
                             "origem": "of_bank",
                             "ignorar": False,
                             "pluggy_cat": pluggy_cat,
+                            "pix_proprio": eh_pix_self,
+                            "pix_cartao": eh_pix_cc_bank,
                         })
                         if tx_norm:
                             transacoes.append(tx_norm)
@@ -566,6 +766,7 @@ def buscar_transacoes_cartao_pluggy(
         "transacoes": transacoes,
         "contas": contas_resumo,
         "total_faturas": round(total_faturas, 2),
+        "titular_nome": titular_detectado,
         "erros": erros,
     }
 
@@ -585,6 +786,13 @@ def mesclar_transacoes_of(
             continue
         if tn["id"] in mapa:
             ex = mapa[tn["id"]]
+            for campo_meta in ("fatura", "fatura_venc", "fatura_id"):
+                if tn.get(campo_meta):
+                    ex[campo_meta] = tn[campo_meta]
+            if tn.get("pix_proprio"):
+                ex["pix_proprio"] = True
+            if tn.get("pix_cartao"):
+                ex["pix_cartao"] = True
             if ex.get("editado"):
                 # Preserva edição do usuário, atualiza apenas metadados auxiliares
                 if tn.get("parcela") and not ex.get("parcela"):
@@ -859,9 +1067,14 @@ def criar_fig_evolucao_mensal(
     agrupar_por: str = "categoria",
     mostrar_titulo: bool = True,
     altura: int = 320,
+    coluna_tempo: str = "data",
 ) -> go.Figure:
     tmp = df.copy()
-    tmp["mes"] = tmp["data"].astype(str).str.slice(0, 7)
+    if coluna_tempo == "fatura" and "fatura" in tmp.columns:
+        fat_s = tmp["fatura"].fillna("").astype(str).str.strip()
+        tmp["mes"] = fat_s.where(fat_s.str.match(r"^\d{4}-\d{2}$"), tmp["data"].astype(str).str.slice(0, 7))
+    else:
+        tmp["mes"] = tmp["data"].astype(str).str.slice(0, 7)
     col = "categoria" if agrupar_por == "categoria" else "forma_pagamento"
     pal = CORES_CATEGORIAS if col == "categoria" else _CORES_FORMAS
     piv = tmp.pivot_table(index="mes", columns=col, values="valor", aggfunc="sum", fill_value=0.0).sort_index()
@@ -892,7 +1105,10 @@ def criar_fig_evolucao_mensal(
         showlegend=False,
         hoverinfo="skip",
     ))
-    titulo = "Evolução Mensal por Categoria" if col == "categoria" else "Evolução Mensal: Cartão vs Pix / Outros"
+    if coluna_tempo == "fatura":
+        titulo = "Evolução por Fatura" if col == "categoria" else "Evolução por Fatura: Forma de Pagamento"
+    else:
+        titulo = "Evolução Mensal por Categoria" if col == "categoria" else "Evolução Mensal: Cartão vs Pix / Outros"
     lay = _layout_escuro(titulo if mostrar_titulo else "", altura)
     lay["barmode"] = "stack"
     lay["bargap"] = 0.28

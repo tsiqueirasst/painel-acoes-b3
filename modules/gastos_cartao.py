@@ -389,6 +389,16 @@ def eh_pix_transacao(tx: dict) -> bool:
     return bool(re.search(r"\bpix\b", desc_n)) and forma not in ("Boleto", "Cartão de Crédito")
 
 
+_RE_BOLETO_DESC = re.compile(
+    r"\b(?:boleto|boletos|titulo|titulos|darf|das|fgts|iptu|ipva|gru|convenio|inss|gps|gnre"
+    r"|pagamento\s+efetuado|pagamento\s+de\s+contas?|pagamento\s+contas?|pagamento\s+de\s+tributos?"
+    r"|pagamento\s+tributos?|pagto\s+efetuado|pagto\s+contas?|pagto\s+titulos?"
+    r"|pag\s+tit|pag\s+boleto|pagto\s+boleto|pag\s+contas?"
+    r"|debito\s+automatico|deb\s+autom|deb\s+aut)\b"
+)
+_RE_BOLETO_CAT = re.compile(r"\b(?:boleto|boletos|bank\s+slip|bill\s+payment|pagamento\s+de\s+conta)\b")
+
+
 def eh_boleto_transacao(tx: dict) -> bool:
     if eh_pix_transacao(tx):
         return False
@@ -397,8 +407,11 @@ def eh_boleto_transacao(tx: dict) -> bool:
         return True
     if str(tx.get("origem") or "") == "of_credit" or forma == "Cartão de Crédito":
         return False
-    desc_n = _norm(f"{tx.get('descricao', '')} {tx.get('obs', '')} {tx.get('pluggy_cat', '')}")
-    return bool(re.search(r"\b(?:boleto|boletos|titulo|titulos|darf|das|fgts|iptu|ipva|gru|convenio)\b", desc_n))
+    desc_n = _norm(f"{tx.get('descricao', '')} {tx.get('obs', '')}")
+    if any(p in desc_n for p in _PALAVRAS_PAG_FATURA):
+        return False
+    cat_n = _norm(tx.get("pluggy_cat", ""))
+    return bool(_RE_BOLETO_DESC.search(desc_n) or _RE_BOLETO_CAT.search(cat_n))
 
 
 def fmt_brl(val: float, casas: int = 2) -> str:
@@ -1087,8 +1100,23 @@ def buscar_transacoes_cartao_pluggy(
                     pluggy_cat = str(raw.get("category") or "").strip()
                     dt_s = _parse_data_iso(raw.get("date"))
                     op_type = str(raw.get("operationType") or "").upper().strip()
-                    pay_method = str((raw.get("paymentData") or {}).get("paymentMethod") or "").upper().strip()
+                    pay_data_raw = raw.get("paymentData") or {}
+                    pay_method = str(pay_data_raw.get("paymentMethod") or "").upper().strip()
+                    boleto_meta = pay_data_raw.get("boletoMetadata") or {}
                     eh_pix_api = (op_type == "PIX") or (pay_method == "PIX") or bool(re.search(r"\bpix\b", desc_n))
+                    eh_boleto_api = (
+                        op_type != "PAGAMENTO_FATURA"
+                        and "FATURA" not in op_type
+                        and (
+                            ("BOLETO" in op_type)
+                            or ("BOLETO" in pay_method)
+                            or ("PAGAMENTO_TITULO" in op_type)
+                            or ("PAGAMENTO_CONTA" in op_type)
+                            or ("PAGAMENTO_CONVENIO" in op_type)
+                            or ("PAGAMENTO_TRIBUTO" in op_type)
+                            or bool(boleto_meta.get("digitableLine") or boleto_meta.get("barcode") or boleto_meta.get("baseAmount"))
+                        )
+                    )
 
                     if acc_type == "CREDIT":
                         eh_pag = (
@@ -1158,7 +1186,10 @@ def buscar_transacoes_cartao_pluggy(
                             continue
                         if eh_pix_api or eh_pix_cc_bank:
                             forma = "Pix"
-                        elif re.search(r"\b(?:boleto|boletos|titulo|titulos|darf|das|fgts|iptu|ipva|gru|convenio)\b", desc_n):
+                        elif eh_boleto_api or (
+                            not any(p in desc_n for p in _PALAVRAS_PAG_FATURA)
+                            and bool(_RE_BOLETO_DESC.search(desc_n) or _RE_BOLETO_CAT.search(_norm(pluggy_cat)))
+                        ):
                             forma = "Boleto"
                         else:
                             forma = "Débito"
@@ -1249,6 +1280,8 @@ def mesclar_transacoes_of(
             # Atualiza data caso antes estivesse em UTC (diferença de 1 dia)
             if tn.get("data") and tn["data"] != ex.get("data"):
                 ex["data"] = tn["data"]
+            if tn.get("forma_pagamento") and tn["forma_pagamento"] != ex.get("forma_pagamento"):
+                ex["forma_pagamento"] = tn["forma_pagamento"]
             if tn.get("parcela"):
                 ex["parcela"] = tn["parcela"]
             if tn.get("pluggy_cat"):

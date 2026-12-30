@@ -21,6 +21,7 @@ from modules.gastos_cartao import (
     categorizar_gasto,
     chave_fatura_tx,
     ciclo_fatura_texto,
+    consolidar_antecipacoes_df,
     criar_fig_categorias_barras,
     criar_fig_categorias_pizza,
     criar_fig_evolucao_mensal,
@@ -746,6 +747,26 @@ def _render_subtab_editar(
         "Edite **Descrição, Valor, Categoria, Forma de Pagamento, Data** ou marque **Ignorar** / **Excluir**. "
         "Lançamentos vindos do Open Finance preservam suas edições nos próximos syncs."
     )
+    mapa_grupos: dict[str, list[str]] = {}
+    desc_view_map: dict[str, str] = {}
+    val_view_map: dict[str, float] = {}
+    data_view_map: dict[str, str] = {}
+    cat_view_map: dict[str, str] = {}
+    forma_view_map: dict[str, str] = {}
+    conta_view_map: dict[str, str] = {}
+    ign_view_map: dict[str, bool] = {}
+    for _r_v in df_view.to_dict("records"):
+        _tid_v = str(_r_v.get("id") or "")
+        _grp_ids = _r_v.get("_ids_grupo")
+        mapa_grupos[_tid_v] = [str(x) for x in _grp_ids] if isinstance(_grp_ids, list) and _grp_ids else [_tid_v]
+        desc_view_map[_tid_v] = str(_r_v.get("descricao") or "")
+        val_view_map[_tid_v] = float(_r_v.get("valor") or 0.0)
+        data_view_map[_tid_v] = str(_r_v.get("data") or "")
+        cat_view_map[_tid_v] = str(_r_v.get("categoria") or "Outros")
+        forma_view_map[_tid_v] = str(_r_v.get("forma_pagamento") or "Cartão de Crédito")
+        conta_view_map[_tid_v] = str(_r_v.get("conta") or "")
+        ign_view_map[_tid_v] = bool(_r_v.get("ignorar"))
+
     df_ed = df_view.copy()
     df_ed["data_dt"] = pd.to_datetime(df_ed["data"], errors="coerce").dt.date
     df_ed["origem_lbl"] = df_ed["origem"].map(lambda o: _ORIGEM_LABEL.get(o, o))
@@ -817,42 +838,72 @@ def _render_subtab_editar(
         n_alt = n_del = 0
         for _, row in editado_df.iterrows():
             tid = str(row["id"])
-            if tid not in mapa:
+            ids_alvo = [x for x in mapa_grupos.get(tid, [tid]) if x in mapa]
+            if not ids_alvo:
                 continue
             if bool(row.get("excluir")):
-                mapa.pop(tid, None)
-                n_del += 1
+                for xid in ids_alvo:
+                    mapa.pop(xid, None)
+                    n_del += 1
                 continue
-            orig = mapa[tid]
+            eh_grupo = len(ids_alvo) > 1
             dt_v = row["data_dt"]
-            dt_s = dt_v.strftime("%Y-%m-%d") if isinstance(dt_v, (date, datetime)) else orig["data"]
-            desc_n = str(row["descricao"] or orig["descricao"]).strip()[:120]
-            val_n = round(abs(float(row["valor"] or orig["valor"])), 2)
-            cat_n = str(row["categoria"] or orig["categoria"])
-            forma_n = str(row["forma_pagamento"] or orig["forma_pagamento"])
+            dt_s = dt_v.strftime("%Y-%m-%d") if isinstance(dt_v, (date, datetime)) else data_view_map.get(tid, mapa[ids_alvo[0]]["data"])
+            desc_n = str(row["descricao"] or desc_view_map.get(tid, "")).strip()[:120]
+            val_n = round(abs(float(row["valor"] or val_view_map.get(tid, 0.01))), 2)
+            cat_n = str(row["categoria"] or cat_view_map.get(tid, "Outros"))
+            forma_n = str(row["forma_pagamento"] or forma_view_map.get(tid, "Cartão de Crédito"))
             conta_n = str(row["conta"] or "").strip()[:60]
             ign_n = bool(row["ignorar"])
-            mudou = (
-                dt_s != orig["data"] or desc_n != orig["descricao"] or abs(val_n - float(orig["valor"])) > 0.004
-                or cat_n != orig["categoria"] or forma_n != orig["forma_pagamento"]
-                or conta_n != str(orig.get("conta") or "") or ign_n != bool(orig.get("ignorar"))
+            mudou_view = (
+                dt_s != data_view_map.get(tid, "")
+                or desc_n != desc_view_map.get(tid, "")
+                or abs(val_n - val_view_map.get(tid, 0.0)) > 0.004
+                or cat_n != cat_view_map.get(tid, "")
+                or forma_n != forma_view_map.get(tid, "")
+                or conta_n != conta_view_map.get(tid, "")
+                or ign_n != ign_view_map.get(tid, False)
             )
-            if mudou:
-                if aprender and cat_n != orig["categoria"] and len(desc_n) >= 4:
-                    regras[desc_n[:28].upper()] = cat_n
+            if not mudou_view:
+                continue
+            if aprender and cat_n != cat_view_map.get(tid, ""):
+                desc_base_reg = re.sub(r"\s*\(Antecipação\s*·.*\)$", "", desc_n).strip()
+                if len(desc_base_reg) >= 4:
+                    regras[desc_base_reg[:28].upper()] = cat_n
+            if not eh_grupo:
+                orig = mapa[ids_alvo[0]]
                 orig.update({
                     "data": dt_s, "descricao": desc_n, "valor": val_n, "categoria": cat_n,
                     "forma_pagamento": forma_n, "conta": conta_n, "ignorar": ign_n, "editado": True,
                 })
-                mapa[tid] = orig
+                mapa[ids_alvo[0]] = orig
                 n_alt += 1
+            else:
+                desc_mudou = desc_n != desc_view_map.get(tid, "")
+                val_mudou = abs(val_n - val_view_map.get(tid, 0.0)) > 0.01
+                soma_ant = sum(float(mapa[xid].get("valor") or 0.0) for xid in ids_alvo) or 1.0
+                for xid in ids_alvo:
+                    orig = mapa[xid]
+                    if dt_s != data_view_map.get(tid, ""):
+                        orig["data"] = dt_s
+                    if desc_mudou:
+                        orig["descricao"] = desc_n
+                    if val_mudou:
+                        orig["valor"] = round(float(orig.get("valor") or 0.0) * (val_n / soma_ant), 2)
+                    orig.update({
+                        "categoria": cat_n, "forma_pagamento": forma_n,
+                        "conta": conta_n, "ignorar": ign_n, "editado": True,
+                    })
+                    mapa[xid] = orig
+                    n_alt += 1
         st.session_state["gastos_transacoes"] = normalizar_lista_transacoes(list(mapa.values()), cats_extra=cats_custom)
         st.session_state["gastos_regras_cat"] = regras
         st.session_state["_gc_ed_nonce"] = nonce + 1
         salvar_fn()
         st.success(f"Salvo! **{n_alt}** alterado(s) e **{n_del}** excluído(s).")
         st.rerun()
-    csv_bytes = df_view.to_csv(index=False).encode("utf-8")
+    df_csv = df_view.drop(columns=["_ids_grupo", "_antecipacao_qtd"], errors="ignore")
+    csv_bytes = df_csv.to_csv(index=False).encode("utf-8")
     c_dl.download_button("📥 CSV", data=csv_bytes, file_name="gastos_detalhados.csv", mime="text/csv", use_container_width=True)
 
     regras_cur = st.session_state.get("gastos_regras_cat") or {}
@@ -1143,6 +1194,8 @@ def render_aba_gastos_cartao(
         dia_virada=dia_virada, dia_venc=dia_venc, modo_fatura=modo_fatura,
         ign_pendentes=ign_pendentes, faturas_fechadas=faturas_fechadas,
     )
+    df = consolidar_antecipacoes_df(df, dia_virada=dia_virada, dia_venc=dia_venc, modo_fatura=modo_fatura)
+    df_ev_base = consolidar_antecipacoes_df(df_ev_base, dia_virada=dia_virada, dia_venc=dia_venc, modo_fatura=modo_fatura)
 
     recs_df = df.to_dict("records") if not df.empty else []
     vals_eff = [valor_efetivo_tx(r) for r in recs_df]

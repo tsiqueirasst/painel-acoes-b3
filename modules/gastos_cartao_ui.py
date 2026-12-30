@@ -17,8 +17,10 @@ from modules.gastos_cartao import (
     _CORES_FORMAS,
     aplicar_recorrentes_no_mes,
     buscar_transacoes_cartao_pluggy,
+    calcular_competencia_fatura,
     categorizar_gasto,
     chave_fatura_tx,
+    ciclo_fatura_texto,
     criar_fig_categorias_barras,
     criar_fig_categorias_pizza,
     criar_fig_evolucao_mensal,
@@ -149,6 +151,16 @@ def _garantir_estado_gastos() -> None:
         st.session_state["gastos_pix_ign_proprio"] = True
     if "gastos_pix_ign_cartao" not in st.session_state:
         st.session_state["gastos_pix_ign_cartao"] = True
+    if "gastos_cc_dia_virada" not in st.session_state:
+        st.session_state["gastos_cc_dia_virada"] = 0
+    if "gastos_cc_dia_venc" not in st.session_state:
+        st.session_state["gastos_cc_dia_venc"] = 0
+    if "gastos_cc_modo_fatura" not in st.session_state:
+        st.session_state["gastos_cc_modo_fatura"] = "virada"
+    if "gastos_cc_ign_pendentes" not in st.session_state:
+        st.session_state["gastos_cc_ign_pendentes"] = False
+    if "gastos_faturas_of" not in st.session_state:
+        st.session_state["gastos_faturas_of"] = []
 
 
 def _card_kpi(titulo: str, valor: str, sub: str, cor_borda: str, cor_txt: str) -> str:
@@ -174,8 +186,12 @@ def _filtrar_df(
     pix_ign_cartao: bool = True,
     meu_nome_cpf: str = "",
     retornar_stats: bool = False,
+    dia_virada: int = 0,
+    dia_venc: int = 0,
+    modo_fatura: str = "virada",
+    ign_pendentes: bool = False,
 ):
-    stats = {"n_proprio": 0, "val_proprio": 0.0, "n_cartao": 0, "val_cartao": 0.0}
+    stats = {"n_proprio": 0, "val_proprio": 0.0, "n_cartao": 0, "val_cartao": 0.0, "n_pend": 0, "val_pend": 0.0}
     if not transacoes:
         return (pd.DataFrame(), stats) if retornar_stats else pd.DataFrame()
     df = pd.DataFrame(transacoes)
@@ -191,7 +207,10 @@ def _filtrar_df(
         if cartao_sel and cartao_sel != "Todos":
             df = df[df["conta"].fillna("").astype(str) == cartao_sel]
         if not df.empty:
-            df["_fatura_k"] = [chave_fatura_tx(r) for r in df.to_dict("records")]
+            df["_fatura_k"] = [
+                chave_fatura_tx(r, dia_virada=dia_virada, dia_venc=dia_venc, modo=modo_fatura)
+                for r in df.to_dict("records")
+            ]
             if periodo == "Mês específico" and fatura_sel and fatura_sel != "Todas":
                 df = df[df["_fatura_k"] == fatura_sel]
             elif periodo == "Últimos 3 meses":
@@ -203,6 +222,12 @@ def _filtrar_df(
             elif periodo == "Últimos 12 meses":
                 ym_cut = (hoje - timedelta(days=365)).strftime("%Y-%m")
                 df = df[df["_fatura_k"] >= ym_cut]
+            if "status" in df.columns:
+                mask_p = df["status"].fillna("").astype(str).str.upper() == "PENDING"
+                stats["n_pend"] = int(mask_p.sum())
+                stats["val_pend"] = float(df.loc[mask_p, "valor"].sum()) if stats["n_pend"] > 0 else 0.0
+                if ign_pendentes and stats["n_pend"] > 0:
+                    df = df[~mask_p]
             df = df.drop(columns=["_fatura_k"], errors="ignore")
     else:
         if periodo == "Mês específico" and mes_sel:
@@ -295,6 +320,23 @@ def _render_sync_of(
                         tit_of = str(res.get("titular_nome") or "").strip()
                         if tit_of and not str(st.session_state.get("gastos_meu_nome_pix") or "").strip():
                             st.session_state["gastos_meu_nome_pix"] = tit_of
+                        fats_of = res.get("faturas_of") or []
+                        if fats_of:
+                            st.session_state["gastos_faturas_of"] = fats_of
+                            # Auto-preenche dia de fechamento e vencimento se ainda não configurados
+                            fats_ord = sorted(fats_of, key=lambda b: str(b.get("fatura_venc") or ""), reverse=True)
+                            if int(st.session_state.get("gastos_cc_dia_virada") or 0) == 0:
+                                for b in fats_ord:
+                                    cf = str(b.get("fatura_fech") or "")
+                                    if len(cf) == 10:
+                                        st.session_state["gastos_cc_dia_virada"] = int(cf[8:10])
+                                        break
+                            if int(st.session_state.get("gastos_cc_dia_venc") or 0) == 0:
+                                for b in fats_ord:
+                                    vf = str(b.get("fatura_venc") or "")
+                                    if len(vf) == 10:
+                                        st.session_state["gastos_cc_dia_venc"] = int(vf[8:10])
+                                        break
                         atuais = st.session_state.get("gastos_transacoes") or []
                         mescladas, n_add, n_upd = mesclar_transacoes_of(atuais, res["transacoes"], regras_custom=regras)
                         st.session_state["gastos_transacoes"] = mescladas
@@ -303,7 +345,7 @@ def _render_sync_of(
                             st.session_state["_sync_input_cc_of"] = float(res["total_faturas"])
                         st.session_state["_gc_sync_msg"] = (
                             f"Sincronização concluída: **{n_add}** nova(s) transação(ões), **{n_upd}** atualizada(s), "
-                            f"**{len(res['contas'])}** conta(s) lida(s)."
+                            f"**{len(res['contas'])}** conta(s) lida(s), **{len(fats_of)}** fatura(s) oficial(is)."
                         )
                         st.session_state["_gc_sync_contas"] = res["contas"]
                         st.session_state["_gc_sync_erros"] = res["erros"]
@@ -328,6 +370,9 @@ def _render_subtab_graficos(
     df_periodo_base: pd.DataFrame,
     metas_cat: dict[str, float],
     coluna_tempo: str = "data",
+    dia_virada: int = 0,
+    dia_venc: int = 0,
+    modo_fatura: str = "virada",
 ) -> None:
     if df.empty:
         st.info("Sem gastos neste filtro. Sincronize seu cartão via Open Finance ou adicione uma despesa manual/Pix na aba **➕ Adicionar & Pix Fixos**.")
@@ -383,6 +428,9 @@ def _render_subtab_graficos(
                     mostrar_titulo=False,
                     altura=312,
                     coluna_tempo=coluna_tempo,
+                    dia_virada=dia_virada,
+                    dia_venc=dia_venc,
+                    modo_fatura=modo_fatura,
                 ),
                 use_container_width=True, key="gc_fig_ev", config=_GC_PLOT_CFG,
             )
@@ -521,7 +569,13 @@ def _render_subtab_adicionar(mes_ref: str, salvar_fn) -> None:
         st.info("Nenhuma despesa fixa cadastrada ainda. Use o formulário acima marcando **Salvar também como fixa mensal**.")
 
 
-def _render_subtab_editar(df_view: pd.DataFrame, salvar_fn) -> None:
+def _render_subtab_editar(
+    df_view: pd.DataFrame,
+    salvar_fn,
+    dia_virada: int = 0,
+    dia_venc: int = 0,
+    modo_fatura: str = "virada",
+) -> None:
     if df_view.empty:
         st.info("Nenhum lançamento no filtro atual para editar.")
         return
@@ -535,7 +589,21 @@ def _render_subtab_editar(df_view: pd.DataFrame, salvar_fn) -> None:
     df_ed["excluir"] = False
     if "parcela" not in df_ed.columns:
         df_ed["parcela"] = ""
-    cols_show = ["id", "ignorar", "data_dt", "descricao", "valor", "categoria", "forma_pagamento", "conta", "parcela", "origem_lbl", "excluir"]
+    df_ed["fatura_lbl"] = [
+        (lambda k: f"{k[5:7]}/{k[:4]}" if len(k) >= 7 else k)(
+            chave_fatura_tx(r, dia_virada=dia_virada, dia_venc=dia_venc, modo=modo_fatura)
+        )
+        if (r.get("origem") == "of_credit" or r.get("forma_pagamento") == "Cartão de Crédito")
+        else "—"
+        for r in df_ed.to_dict("records")
+    ]
+    if "status" in df_ed.columns:
+        df_ed["status_lbl"] = df_ed["status"].fillna("").astype(str).map(
+            lambda s: "Pendente" if s.upper() == "PENDING" else "Confirmado"
+        )
+    else:
+        df_ed["status_lbl"] = "Confirmado"
+    cols_show = ["id", "ignorar", "data_dt", "fatura_lbl", "descricao", "valor", "categoria", "forma_pagamento", "conta", "parcela", "status_lbl", "origem_lbl", "excluir"]
     df_ed = df_ed[cols_show].reset_index(drop=True)
     nonce = int(st.session_state.get("_gc_ed_nonce", 0))
     editado_df = st.data_editor(
@@ -548,12 +616,14 @@ def _render_subtab_editar(df_view: pd.DataFrame, salvar_fn) -> None:
             "id": None,
             "ignorar": st.column_config.CheckboxColumn("Ignorar", width="small", help="Oculta dos totais e gráficos (ex: estorno/pagamento fatura)"),
             "data_dt": st.column_config.DateColumn("Data", format="DD/MM/YYYY", width="small"),
+            "fatura_lbl": st.column_config.TextColumn("Fatura", disabled=True, width="small"),
             "descricao": st.column_config.TextColumn("Descrição", width="medium"),
             "valor": st.column_config.NumberColumn("Valor (R$)", format="R$ %.2f", min_value=0.01, step=1.0, width="small"),
             "categoria": st.column_config.SelectboxColumn("Categoria", options=CATEGORIAS_GASTOS, width="medium", required=True),
             "forma_pagamento": st.column_config.SelectboxColumn("Forma", options=FORMAS_PAGAMENTO, width="small", required=True),
             "conta": st.column_config.TextColumn("Conta/Cartão", width="small"),
             "parcela": st.column_config.TextColumn("Parc.", disabled=True, width="small"),
+            "status_lbl": st.column_config.TextColumn("Status", disabled=True, width="small"),
             "origem_lbl": st.column_config.TextColumn("Origem", disabled=True, width="small"),
             "excluir": st.column_config.CheckboxColumn("Excluir", width="small"),
         },
@@ -682,25 +752,11 @@ def render_aba_gastos_cartao(
         st.session_state["gc_filt_orig"] = "Todas"
         modo_atual = "Todas"
 
-    # Pré-calcula faturas disponíveis para o modo Só Cartão (Fatura por Fatura)
-    txs_cc_validas = [
-        t for t in transacoes
-        if (t.get("origem") == "of_credit" or t.get("forma_pagamento") == "Cartão de Crédito")
-        and not bool(t.get("ignorar"))
-    ]
-    cartoes_disp = sorted({str(t.get("conta") or "").strip() for t in txs_cc_validas if str(t.get("conta") or "").strip()})
-    tot_por_fatura: dict[str, float] = {}
-    venc_por_fatura: dict[str, str] = {}
-    tem_fatura_real = False
-    for t in txs_cc_validas:
-        if t.get("fatura"):
-            tem_fatura_real = True
-        fk = chave_fatura_tx(t)
-        if fk:
-            tot_por_fatura[fk] = tot_por_fatura.get(fk, 0.0) + float(t.get("valor") or 0.0)
-            if t.get("fatura_venc") and fk not in venc_por_fatura:
-                venc_por_fatura[fk] = str(t["fatura_venc"])
-    faturas_disp = sorted(set(tot_por_fatura.keys()) | {mes_atual}, reverse=True)
+    dia_virada = int(st.session_state.get("gastos_cc_dia_virada") or 0)
+    dia_venc = int(st.session_state.get("gastos_cc_dia_venc") or 0)
+    modo_fatura = str(st.session_state.get("gastos_cc_modo_fatura") or "virada")
+    ign_pendentes = bool(st.session_state.get("gastos_cc_ign_pendentes", False))
+    faturas_of_lista = list(st.session_state.get("gastos_faturas_of") or [])
 
     f1, f2, f3, f4, f5 = st.columns([1.0, 1.05, 1.35, 1.25, 0.8], vertical_alignment="bottom")
     with f1:
@@ -712,6 +768,100 @@ def render_aba_gastos_cartao(
         origem_f = st.selectbox("Analisar:", _opcoes_modo, key="gc_filt_orig")
     eh_so_cartao = (origem_f == _MODO_SO_CARTAO)
     eh_so_pix = (origem_f == _MODO_SO_PIX)
+
+    # Barra de configuração da fatura (dia de virada / vencimento / pendentes / cartão)
+    cartao_sel = "Todos"
+    txs_cc_validas = [
+        t for t in transacoes
+        if (t.get("origem") == "of_credit" or t.get("forma_pagamento") == "Cartão de Crédito")
+        and not bool(t.get("ignorar"))
+    ]
+    cartoes_disp = sorted({str(t.get("conta") or "").strip() for t in txs_cc_validas if str(t.get("conta") or "").strip()})
+
+    if eh_so_cartao:
+        st.markdown(
+            "<style>"
+            "div[class*='st-key-gc_barra_extra_cc']{"
+            "background:rgba(15,32,60,0.85);border:1px solid rgba(72,138,218,0.38);"
+            "border-radius:12px;padding:10px 14px 8px 14px;margin:2px 0 10px 0;"
+            "}"
+            "</style>",
+            unsafe_allow_html=True,
+        )
+        with st.container(key="gc_barra_extra_cc"):
+            cols_cc = [1.25, 0.72, 0.72, 0.95, 0.55] if len(cartoes_disp) <= 1 else [1.15, 0.65, 0.65, 1.0, 0.9, 0.5]
+            c_list = st.columns(cols_cc, vertical_alignment="bottom")
+            idx_c = 0
+            with c_list[idx_c]:
+                op_ag = ["Dia de virada (manual)", "Open Finance (/bills)"]
+                idx_ag = 0 if modo_fatura == "virada" else 1
+                ag_sel = st.selectbox(
+                    "Agrupar faturas por:", op_ag, index=idx_ag, key="gc_cc_modo_sel",
+                    help="Use 'Dia de virada' para agrupar exatamente pelo fechamento e vencimento do seu cartão (ex: fecha dia 7, vence dia 14).",
+                )
+                modo_fatura = "virada" if ag_sel.startswith("Dia de virada") else "auto"
+                st.session_state["gastos_cc_modo_fatura"] = modo_fatura
+            idx_c += 1
+            with c_list[idx_c]:
+                dia_virada = int(st.number_input(
+                    "Dia virada:", min_value=0, max_value=31, value=dia_virada, step=1,
+                    key="gc_inp_cc_virada",
+                    help="Dia em que a fatura fecha/vira (0 = desligado). Ex: 7 (compras de 07/11 a 06/12 vão para a fatura 12/2026).",
+                ))
+                st.session_state["gastos_cc_dia_virada"] = dia_virada
+            idx_c += 1
+            with c_list[idx_c]:
+                dia_venc = int(st.number_input(
+                    "Dia venc.:", min_value=0, max_value=31, value=dia_venc, step=1,
+                    key="gc_inp_cc_venc",
+                    help="Dia de vencimento da fatura (ex: 14). Define se a fatura vence no mesmo mês ou no mês seguinte ao fechamento.",
+                ))
+                st.session_state["gastos_cc_dia_venc"] = dia_venc
+            idx_c += 1
+            if len(cartoes_disp) > 1:
+                with c_list[idx_c]:
+                    cartao_sel = st.selectbox("Cartão:", ["Todos"] + cartoes_disp, key="gc_filt_cartao_nm")
+                idx_c += 1
+            with c_list[idx_c]:
+                ign_pendentes = st.checkbox(
+                    "Ocultar pendentes", value=ign_pendentes, key="gc_chk_cc_pend",
+                    help="Oculta lançamentos com status PENDING do Open Finance (útil para conferir faturas fechadas).",
+                )
+                st.session_state["gastos_cc_ign_pendentes"] = ign_pendentes
+            idx_c += 1
+            with c_list[idx_c]:
+                if st.button("💾 Salvar", use_container_width=True, key="gc_btn_save_cc_cfg"):
+                    salvar_fn()
+                    st.toast("Configuração da fatura salva!")
+
+    # Recalcula faturas com o dia_virada / dia_venc / modo atual
+    tot_por_fatura: dict[str, float] = {}
+    venc_por_fatura: dict[str, str] = {}
+    oficial_por_fatura: dict[str, float] = {}
+    tem_fatura_real = False
+    for b in faturas_of_lista:
+        if cartao_sel != "Todos" and str(b.get("conta") or "") != cartao_sel:
+            continue
+        fk_b = str(b.get("fatura") or "").strip()
+        if fk_b:
+            oficial_por_fatura[fk_b] = round(oficial_por_fatura.get(fk_b, 0.0) + float(b.get("total") or 0.0), 2)
+            if b.get("fatura_venc") and fk_b not in venc_por_fatura:
+                venc_por_fatura[fk_b] = str(b["fatura_venc"])
+    for t in txs_cc_validas:
+        if cartao_sel != "Todos" and str(t.get("conta") or "").strip() != cartao_sel:
+            continue
+        if ign_pendentes and str(t.get("status") or "").upper() == "PENDING":
+            continue
+        if t.get("fatura"):
+            tem_fatura_real = True
+        fk = chave_fatura_tx(t, dia_virada=dia_virada, dia_venc=dia_venc, modo=modo_fatura)
+        if fk:
+            tot_por_fatura[fk] = tot_por_fatura.get(fk, 0.0) + float(t.get("valor") or 0.0)
+            if modo_fatura == "auto" and t.get("fatura_venc") and fk not in venc_por_fatura:
+                venc_por_fatura[fk] = str(t["fatura_venc"])
+    hoje_iso = datetime.now(BRT).strftime("%Y-%m-%d")
+    fat_atual_calc = calcular_competencia_fatura(hoje_iso, dia_virada, dia_venc)[0] if dia_virada > 0 else mes_atual
+    faturas_disp = sorted(set(tot_por_fatura.keys()) | {fat_atual_calc, mes_atual}, reverse=True)
 
     fatura_sel = ""
     mes_sel = mes_atual
@@ -736,36 +886,6 @@ def render_aba_gastos_cartao(
         cats_f = st.multiselect("Categorias:", CATEGORIAS_GASTOS, placeholder="Todas", key="gc_filt_cats")
     with f5:
         inc_ign = st.checkbox("Ver ignoradas", value=False, key="gc_filt_ign", help="Mostra pagamentos de fatura, estornos e itens marcados como ignorados.")
-
-    cartao_sel = "Todos"
-    if eh_so_cartao:
-        with st.container(key="gc_barra_extra_cc"):
-            if len(cartoes_disp) > 1:
-                cc_c1, cc_c2 = st.columns([1.2, 2.2], vertical_alignment="center")
-                with cc_c1:
-                    cartao_sel = st.selectbox("Cartão:", ["Todos"] + cartoes_disp, key="gc_filt_cartao_nm")
-                with cc_c2:
-                    info_alvo = cc_c2
-            else:
-                info_alvo = st
-            partes_info_cc: list[str] = []
-            if periodo == "Mês específico" and fatura_sel:
-                lbl_f = f"{fatura_sel[5:7]}/{fatura_sel[:4]}"
-                venc_f = venc_por_fatura.get(fatura_sel, "")
-                venc_txt = f" · venc. {venc_f[8:10]}/{venc_f[5:7]}/{venc_f[:4]}" if len(venc_f) == 10 else ""
-                partes_info_cc.append(f"<b>Fatura {lbl_f}</b>{venc_txt}")
-            if not tem_fatura_real:
-                partes_info_cc.append(
-                    "<span style='color:#94a3b8;'>Agrupando pelo mês da compra — re-sincronize o Open Finance para usar o vencimento real de cada fatura (/bills).</span>"
-                )
-            if partes_info_cc:
-                info_alvo.markdown(
-                    "<div style='background:rgba(15,32,60,0.82);border:1px solid rgba(72,138,218,0.35);"
-                    "border-radius:10px;padding:7px 12px;font-size:12px;color:#e2e8f0;margin:2px 0 8px 0;'>"
-                    + " · ".join(partes_info_cc)
-                    + "</div>",
-                    unsafe_allow_html=True,
-                )
 
     pix_ign_proprio = bool(st.session_state.get("gastos_pix_ign_proprio", True))
     pix_ign_cartao = bool(st.session_state.get("gastos_pix_ign_cartao", True))
@@ -813,11 +933,13 @@ def render_aba_gastos_cartao(
                     salvar_fn()
                     st.toast("Preferências do filtro Pix salvas!")
 
-    df, stats_pix = _filtrar_df(
+    df, stats_filt = _filtrar_df(
         transacoes, periodo, mes_sel, origem_f, cats_f, inc_ign,
         fatura_sel=fatura_sel, cartao_sel=cartao_sel,
         pix_ign_proprio=pix_ign_proprio, pix_ign_cartao=pix_ign_cartao,
         meu_nome_cpf=meu_nome_cpf, retornar_stats=True,
+        dia_virada=dia_virada, dia_venc=dia_venc, modo_fatura=modo_fatura,
+        ign_pendentes=ign_pendentes,
     )
     df_ev_base = _filtrar_df(
         transacoes, "Todo o período" if periodo == "Mês específico" else periodo,
@@ -825,21 +947,61 @@ def render_aba_gastos_cartao(
         fatura_sel=fatura_sel, cartao_sel=cartao_sel,
         pix_ign_proprio=pix_ign_proprio, pix_ign_cartao=pix_ign_cartao,
         meu_nome_cpf=meu_nome_cpf,
+        dia_virada=dia_virada, dia_venc=dia_venc, modo_fatura=modo_fatura,
+        ign_pendentes=ign_pendentes,
     )
 
-    if eh_so_pix and (stats_pix["n_proprio"] > 0 or stats_pix["n_cartao"] > 0):
+    tot = float(df["valor"].sum()) if not df.empty else 0.0
+
+    if eh_so_cartao and periodo == "Mês específico" and fatura_sel:
+        lbl_f = f"{fatura_sel[5:7]}/{fatura_sel[:4]}"
+        info_cc_partes: list[str] = [f"<b>Fatura {lbl_f}</b>"]
+        if modo_fatura == "virada" and dia_virada > 0:
+            ciclo_txt, venc_txt = ciclo_fatura_texto(fatura_sel, dia_virada, dia_venc)
+            if ciclo_txt:
+                info_cc_partes.append(f"Ciclo: <b>{ciclo_txt}</b>")
+            if venc_txt:
+                info_cc_partes.append(f"Venc.: <b>{venc_txt}</b>")
+        elif fatura_sel in venc_por_fatura:
+            vf = venc_por_fatura[fatura_sel]
+            info_cc_partes.append(f"Venc.: <b>{vf[8:10]}/{vf[5:7]}/{vf[:4]}</b>")
+        elif not tem_fatura_real:
+            info_cc_partes.append(
+                "<span style='color:#94a3b8;'>Defina o Dia de virada (ex.: 7) e Dia de vencimento (ex.: 14) acima ou re-sincronize o Open Finance.</span>"
+            )
+        of_tot = float(oficial_por_fatura.get(fatura_sel) or 0.0)
+        if of_tot > 0.0:
+            dif = tot - of_tot
+            if abs(dif) <= 2.0:
+                info_cc_partes.append(f"<span style='color:#4ade80;'>Oficial banco: <b>R$ {fmt_brl(of_tot)}</b> ✓</span>")
+            else:
+                sinal = "+" if dif > 0 else "-"
+                info_cc_partes.append(
+                    f"<span style='color:#fbbf24;'>Oficial banco: <b>R$ {fmt_brl(of_tot)}</b> (Δ {sinal}R$ {fmt_brl(abs(dif))})</span>"
+                )
+        if stats_filt["n_pend"] > 0:
+            verb = "Ocultos" if ign_pendentes else "Incluídos"
+            info_cc_partes.append(
+                f"<span style='color:#94a3b8;'>{verb}: {stats_filt['n_pend']} pendente(s) (R$ {fmt_brl(stats_filt['val_pend'])})</span>"
+            )
+        st.markdown(
+            "<div style='font-size:12px;color:#e2e8f0;margin:-4px 0 8px 4px;'>"
+            "📅 " + " · ".join(info_cc_partes) + "</div>",
+            unsafe_allow_html=True,
+        )
+
+    if eh_so_pix and (stats_filt["n_proprio"] > 0 or stats_filt["n_cartao"] > 0):
         ocult_partes: list[str] = []
-        if stats_pix["n_proprio"] > 0:
-            ocult_partes.append(f"<b>{stats_pix['n_proprio']}</b> Pix para você mesmo (<b>R$ {fmt_brl(stats_pix['val_proprio'])}</b>)")
-        if stats_pix["n_cartao"] > 0:
-            ocult_partes.append(f"<b>{stats_pix['n_cartao']}</b> Pix no cartão de crédito (<b>R$ {fmt_brl(stats_pix['val_cartao'])}</b>)")
+        if stats_filt["n_proprio"] > 0:
+            ocult_partes.append(f"<b>{stats_filt['n_proprio']}</b> Pix para você mesmo (<b>R$ {fmt_brl(stats_filt['val_proprio'])}</b>)")
+        if stats_filt["n_cartao"] > 0:
+            ocult_partes.append(f"<b>{stats_filt['n_cartao']}</b> Pix no cartão de crédito (<b>R$ {fmt_brl(stats_filt['val_cartao'])}</b>)")
         st.markdown(
             "<div style='font-size:12px;color:#cbd5e1;margin:-4px 0 8px 4px;'>"
             "🚫 Desconsiderados neste filtro: " + " · ".join(ocult_partes) + "</div>",
             unsafe_allow_html=True,
         )
 
-    tot = float(df["valor"].sum()) if not df.empty else 0.0
     if eh_so_pix and not df.empty:
         mask_pix_cc = [eh_pix_cartao_transacao(r) for r in df.to_dict("records")]
         tot_cc = float(df.iloc[[i for i, m in enumerate(mask_pix_cc) if m]]["valor"].sum()) if any(mask_pix_cc) else 0.0
@@ -889,10 +1051,14 @@ def render_aba_gastos_cartao(
         _render_subtab_graficos(
             df, df_ev_base, st.session_state.get("gastos_metas_cat") or {},
             coluna_tempo="fatura" if eh_so_cartao else "data",
+            dia_virada=dia_virada, dia_venc=dia_venc, modo_fatura=modo_fatura,
         )
     with st2:
         _render_subtab_adicionar(mes_sel if periodo == "Mês específico" else mes_atual, salvar_fn)
     with st3:
-        _render_subtab_editar(df, salvar_fn)
+        _render_subtab_editar(
+            df, salvar_fn,
+            dia_virada=dia_virada, dia_venc=dia_venc, modo_fatura=modo_fatura,
+        )
     with st4:
         _render_subtab_metas(df, salvar_fn)

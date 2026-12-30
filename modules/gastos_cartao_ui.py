@@ -1442,8 +1442,6 @@ def render_aba_gastos_cartao(
         unsafe_allow_html=True,
     )
 
-    st1, st2, st3, st4 = st.tabs([
-
     if eh_so_boleto and df.empty:
         outros_bank = [
             t for t in transacoes
@@ -1467,6 +1465,8 @@ def render_aba_gastos_cartao(
                 st.dataframe(df_diag, hide_index=True, use_container_width=True)
         else:
             st.caption("ℹ️ Nenhuma saída bancária (OF) além de Pix foi encontrada nos dados salvos. Clique em **⚡ Puxar Gastos do Open Finance** (com *Incluir saídas da conta corrente* marcado).")
+
+    st1, st2, st3, st4 = st.tabs([
         "📊 Gráficos & Análises",
         "➕ Adicionar & Pix Fixos",
         f"✏️ Editar Lançamentos ({n_tx})",

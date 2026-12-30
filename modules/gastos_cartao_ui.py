@@ -669,6 +669,79 @@ def _render_subtab_adicionar(mes_ref: str, salvar_fn) -> None:
         st.info("Nenhuma despesa fixa cadastrada ainda. Use o formulário acima marcando **Salvar também como fixa mensal**.")
 
 
+_PALETA_CORES_CUSTOM = (
+    "#ff6b9d", "#a3e635", "#f59e0b", "#60a5fa", "#c084fc", "#2dd4bf",
+    "#fb7185", "#34d399", "#fbbf24", "#818cf8", "#e879f9", "#38e8ff",
+    "#ff8a4c", "#4ade80", "#f43f5e", "#93c5fd", "#fde047", "#f9a8d4",
+)
+
+
+def _hex_rgb(hex_c: str) -> tuple[int, int, int]:
+    h = str(hex_c or "").strip().lstrip("#")
+    if len(h) != 6:
+        return (128, 128, 128)
+    try:
+        return (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
+    except ValueError:
+        return (128, 128, 128)
+
+
+def _proxima_cor_livre_cat(cats_custom: list[dict]) -> str:
+    usadas = {str(v).lower() for v in CORES_CATEGORIAS.values()} | {
+        str(c.get("cor") or "").lower() for c in cats_custom if c.get("cor")
+    }
+    livres = [cor for cor in _PALETA_CORES_CUSTOM if cor.lower() not in usadas]
+    cands = livres or list(_PALETA_CORES_CUSTOM)
+    if not usadas:
+        return cands[0]
+    usadas_rgb = [_hex_rgb(u) for u in usadas]
+    # Prefere a primeira cor livre com boa distância visual das já existentes
+    melhor_cor = cands[0]
+    melhor_dist = -1.0
+    for cor in cands:
+        r1, g1, b1 = _hex_rgb(cor)
+        d_min = min(((r1 - r2) ** 2 + (g1 - g2) ** 2 + (b1 - b2) ** 2) ** 0.5 for r2, g2, b2 in usadas_rgb)
+        if d_min >= 85.0:
+            return cor
+        if d_min > melhor_dist:
+            melhor_dist = d_min
+            melhor_cor = cor
+    return melhor_cor
+
+
+def _migrar_categoria_estado(nm_ant: str, nm_novo: str, cats_custom_atual: list[dict]) -> None:
+    """Atualiza referências de categoria em transações, recorrentes, regras e metas (para renomear ou excluir)."""
+    txs_upd = []
+    for t in (st.session_state.get("gastos_transacoes") or []):
+        t_c = dict(t)
+        if t_c.get("categoria") == nm_ant:
+            t_c["categoria"] = nm_novo
+        txs_upd.append(t_c)
+    st.session_state["gastos_transacoes"] = normalizar_lista_transacoes(txs_upd, cats_extra=cats_custom_atual)
+
+    recs_upd = []
+    for r_it in (st.session_state.get("gastos_recorrentes") or []):
+        r_c = dict(r_it)
+        if r_c.get("categoria") == nm_ant:
+            r_c["categoria"] = nm_novo
+        recs_upd.append(r_c)
+    st.session_state["gastos_recorrentes"] = normalizar_lista_recorrentes(recs_upd, cats_extra=cats_custom_atual)
+
+    reg_cur = dict(st.session_state.get("gastos_regras_cat") or {})
+    if nm_novo == "Outros":
+        reg_upd = {k: v for k, v in reg_cur.items() if v != nm_ant}
+    else:
+        reg_upd = {k: (nm_novo if v == nm_ant else v) for k, v in reg_cur.items()}
+    st.session_state["gastos_regras_cat"] = reg_upd
+
+    metas_cur = dict(st.session_state.get("gastos_metas_cat") or {})
+    if nm_ant in metas_cur:
+        val_m = metas_cur.pop(nm_ant)
+        if nm_novo != "Outros" and nm_novo not in metas_cur:
+            metas_cur[nm_novo] = val_m
+        st.session_state["gastos_metas_cat"] = metas_cur
+
+
 def _render_subtab_editar(
     df_view: pd.DataFrame,
     salvar_fn,
@@ -679,6 +752,7 @@ def _render_subtab_editar(
     cats_custom = normalizar_categorias_custom(st.session_state.get("gastos_categorias_custom") or [])
     cats_todas = todas_categorias(cats_custom)
     nonce = int(st.session_state.get("_gc_ed_nonce", 0))
+    cor_sugerida = _proxima_cor_livre_cat(cats_custom)
 
     with st.expander(f"🏷️ **Criar / Gerenciar Categorias Personalizadas** ({len(cats_custom)})", expanded=False):
         with st.form("gc_form_nova_cat", clear_on_submit=True):
@@ -688,7 +762,7 @@ def _render_subtab_editar(
             with nc2:
                 ic_novo = st.text_input("Ícone:", value="🏷️", max_chars=4, key="gc_cat_nova_ic")
             with nc3:
-                cor_nova = st.color_picker("Cor:", value="#38bdf8", key="gc_cat_nova_cor")
+                cor_nova = st.color_picker("Cor (auto):", value=cor_sugerida, key=f"gc_cat_nova_cor_{len(cats_custom)}_{nonce}")
             with nc4:
                 btn_criar_cat = st.form_submit_button("➕ Criar categoria", type="primary", use_container_width=True)
             if btn_criar_cat:
@@ -706,37 +780,44 @@ def _render_subtab_editar(
                     st.rerun()
 
         if cats_custom:
-            st.caption("Suas categorias personalizadas (excluir move os lançamentos dela para **Outros**):")
+            st.caption("Edite nome, ícone ou cor abaixo e clique em **💾** para atualizar (excluir **🗑️** move os lançamentos para **Outros**):")
             for i_c, cc in enumerate(cats_custom):
-                cc1, cc2, cc3 = st.columns([2.2, 0.9, 0.4], vertical_alignment="center")
-                cc1.markdown(
-                    f"<div style='display:flex;align-items:center;gap:8px;'>"
-                    f"<span style='display:inline-block;width:12px;height:12px;border-radius:50%;background:{cc['cor']};'></span>"
-                    f"<span style='font-size:13.5px;color:#f8fafc;font-weight:600;'>{cc['icone']} {cc['nome']}</span></div>",
+                h_c = hashlib.md5(cc["nome"].encode("utf-8")).hexdigest()[:8]
+                k_suf = f"{h_c}_{i_c}_{nonce}"
+                cc0, cc1, cc2, cc3, cc4, cc5 = st.columns([0.18, 1.75, 0.55, 0.45, 0.35, 0.35], vertical_alignment="center")
+                cc0.markdown(
+                    f"<div style='display:flex;justify-content:center;'>"
+                    f"<span style='display:inline-block;width:14px;height:14px;border-radius:50%;background:{cc['cor']};"
+                    f"border:1px solid rgba(255,255,255,0.25);'></span></div>",
                     unsafe_allow_html=True,
                 )
-                cc2.markdown(f"<code style='font-size:11px;'>{cc['cor']}</code>", unsafe_allow_html=True)
-                if cc3.button("🗑️", key=f"gc_cat_del_{hashlib.md5(cc['nome'].encode()).hexdigest()[:8]}_{i_c}", help="Excluir categoria"):
+                nm_ed = cc1.text_input("Nome", value=cc["nome"], max_chars=40, label_visibility="collapsed", key=f"gc_cat_ed_nm_{k_suf}")
+                ic_ed = cc2.text_input("Ícone", value=cc["icone"], max_chars=4, label_visibility="collapsed", key=f"gc_cat_ed_ic_{k_suf}")
+                cor_ed = cc3.color_picker("Cor", value=cc["cor"], label_visibility="collapsed", key=f"gc_cat_ed_cor_{k_suf}")
+                if cc4.button("💾", key=f"gc_cat_upd_{k_suf}", help="Salvar alterações desta categoria"):
+                    nm_clean = str(nm_ed or "").strip()[:40]
+                    ic_clean = str(ic_ed or "🏷️").strip()[:4] or "🏷️"
+                    outras_low = {c.lower() for c in cats_todas if c != cc["nome"]}
+                    if not nm_clean:
+                        st.warning("O nome da categoria não pode ficar vazio.")
+                    elif nm_clean.lower() in outras_low:
+                        st.warning(f"Já existe outra categoria chamada **{nm_clean}**.")
+                    else:
+                        nova_lista = [dict(x) for x in cats_custom]
+                        nova_lista[i_c] = {"nome": nm_clean, "cor": cor_ed, "icone": ic_clean}
+                        nova_norm = normalizar_categorias_custom(nova_lista)
+                        st.session_state["gastos_categorias_custom"] = nova_norm
+                        if nm_clean != cc["nome"]:
+                            _migrar_categoria_estado(cc["nome"], nm_clean, nova_norm)
+                        st.session_state["_gc_ed_nonce"] = nonce + 1
+                        salvar_fn()
+                        st.toast(f"Categoria '{nm_clean}' atualizada!")
+                        st.rerun()
+                if cc5.button("🗑️", key=f"gc_cat_del_{k_suf}", help="Excluir categoria"):
                     nm_del = cc["nome"]
                     nova_cats = [x for x in cats_custom if x["nome"] != nm_del]
                     st.session_state["gastos_categorias_custom"] = nova_cats
-                    # Reatribui lançamentos, recorrentes e regras para 'Outros'
-                    txs_upd = []
-                    for t in (st.session_state.get("gastos_transacoes") or []):
-                        t_c = dict(t)
-                        if t_c.get("categoria") == nm_del:
-                            t_c["categoria"] = "Outros"
-                        txs_upd.append(t_c)
-                    st.session_state["gastos_transacoes"] = normalizar_lista_transacoes(txs_upd, cats_extra=nova_cats)
-                    recs_upd = []
-                    for r_it in (st.session_state.get("gastos_recorrentes") or []):
-                        r_c = dict(r_it)
-                        if r_c.get("categoria") == nm_del:
-                            r_c["categoria"] = "Outros"
-                        recs_upd.append(r_c)
-                    st.session_state["gastos_recorrentes"] = normalizar_lista_recorrentes(recs_upd, cats_extra=nova_cats)
-                    reg_upd = {k: v for k, v in (st.session_state.get("gastos_regras_cat") or {}).items() if v != nm_del}
-                    st.session_state["gastos_regras_cat"] = reg_upd
+                    _migrar_categoria_estado(nm_del, "Outros", nova_cats)
                     st.session_state["_gc_ed_nonce"] = nonce + 1
                     salvar_fn()
                     st.rerun()

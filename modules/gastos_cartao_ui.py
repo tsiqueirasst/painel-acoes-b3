@@ -392,6 +392,57 @@ def _render_sync_of(
             st.caption(f"⚠️ {err_s}")
 
 
+def _df_liquido_para_graficos(df_in: pd.DataFrame) -> pd.DataFrame:
+    """Ajusta os valores para refletir o líquido (compras - estornos/descontos) mantendo soma exata sem negativos."""
+    if df_in.empty or "sinal" not in df_in.columns:
+        return df_in
+    sinais = pd.to_numeric(df_in["sinal"], errors="coerce").fillna(1)
+    if not (sinais < 0).any():
+        return df_in
+    df_pos = df_in[sinais >= 0].copy()
+    df_neg = df_in[sinais < 0].copy()
+    if df_pos.empty:
+        return df_pos
+    tot_pos = float(df_pos["valor"].sum())
+    tot_neg = float(df_neg["valor"].sum())
+    tot_liq = round(tot_pos - tot_neg, 2)
+    if tot_liq <= 0.0:
+        return df_pos.iloc[0:0].copy()
+
+    # Abate primeiro dentro de cada categoria; excedentes negativos são rateados proporcionalmente
+    pos_cat = df_pos.groupby("categoria")["valor"].sum().to_dict()
+    neg_cat = df_neg.groupby("categoria")["valor"].sum().to_dict()
+    liq_cat: dict[str, float] = {}
+    excedente = 0.0
+    for c, vp in pos_cat.items():
+        vn = float(neg_cat.get(c, 0.0))
+        rest = vp - vn
+        if rest > 0.0:
+            liq_cat[c] = rest
+        else:
+            liq_cat[c] = 0.0
+            excedente += abs(rest)
+    for c, vn in neg_cat.items():
+        if c not in pos_cat:
+            excedente += float(vn)
+    if excedente > 0.0:
+        soma_rest = sum(liq_cat.values())
+        if soma_rest > 0.0:
+            fator_exc = max(0.0, (soma_rest - excedente) / soma_rest)
+            liq_cat = {c: v * fator_exc for c, v in liq_cat.items()}
+
+    def _fator_cat(cat_nm: str) -> float:
+        vp = float(pos_cat.get(cat_nm, 0.0))
+        if vp <= 0.0:
+            return 0.0
+        return max(0.0, float(liq_cat.get(cat_nm, 0.0)) / vp)
+
+    fatores = df_pos["categoria"].map(_fator_cat)
+    df_pos["valor"] = (df_pos["valor"].astype(float) * fatores).round(4)
+    df_pos = df_pos[df_pos["valor"] > 0.0001].copy()
+    return df_pos
+
+
 def _render_subtab_graficos(
     df: pd.DataFrame,
     df_periodo_base: pd.DataFrame,
@@ -401,11 +452,20 @@ def _render_subtab_graficos(
     dia_venc: int = 0,
     modo_fatura: str = "virada",
 ) -> None:
-    # Para gráficos de distribuição/ranking usa apenas compras/débitos (estornos aparecem nos KPIs/conciliação)
-    if not df.empty and "sinal" in df.columns:
-        df = df[pd.to_numeric(df["sinal"], errors="coerce").fillna(1) >= 0].copy()
+    df = _df_liquido_para_graficos(df)
     if not df_periodo_base.empty and "sinal" in df_periodo_base.columns:
-        df_periodo_base = df_periodo_base[pd.to_numeric(df_periodo_base["sinal"], errors="coerce").fillna(1) >= 0].copy()
+        sinais_b = pd.to_numeric(df_periodo_base["sinal"], errors="coerce").fillna(1)
+        if (sinais_b < 0).any():
+            tmp_b = df_periodo_base.copy()
+            if coluna_tempo == "fatura":
+                tmp_b["_grp_t"] = [
+                    chave_fatura_tx(r, dia_virada=dia_virada, dia_venc=dia_venc, modo=modo_fatura)
+                    for r in tmp_b.to_dict("records")
+                ]
+            else:
+                tmp_b["_grp_t"] = tmp_b["data"].astype(str).str.slice(0, 7)
+            partes_b = [_df_liquido_para_graficos(sub) for _, sub in tmp_b.groupby("_grp_t", sort=False)]
+            df_periodo_base = pd.concat(partes_b, ignore_index=True).drop(columns=["_grp_t"], errors="ignore") if partes_b else tmp_b.iloc[0:0]
     if df.empty:
         st.info("Sem gastos neste filtro. Sincronize seu cartão via Open Finance ou adicione uma despesa manual/Pix na aba **➕ Adicionar & Pix Fixos**.")
         return
@@ -1183,12 +1243,12 @@ def render_aba_gastos_cartao(
             if (periodo == "Mês específico" and fatura_sel)
             else "💳 Total no Cartão"
         )
-        sub_k1 = f"{n_debitos} compra(s)" + (f" · {n_creditos} crédito(s)" if n_creditos else "")
-        lbl_k2 = "🛍️ Compras (Débitos)"
-        sub_k2 = f"{n_debitos} lançamento(s)"
-        lbl_k3 = "↩️ Estornos / Créditos"
-        sub_k3 = f"{n_creditos} abatimento(s)" if n_creditos else "Sem abatimentos"
-        val_k2_txt = f"R$ {fmt_brl(tot_debitos)}"
+        sub_k1 = f"{n_debitos} compra(s)" + (f" · {n_creditos} abatimento(s)" if n_creditos else "")
+        lbl_k2 = "💳 Cartão de Crédito"
+        sub_k2 = "100,0% no crédito (líquido)" if tot > 0 else "Sem gastos"
+        lbl_k3 = "↩️ Estornos / Descontos"
+        sub_k3 = f"Bruto R$ {fmt_brl(tot_debitos)} − R$ {fmt_brl(tot_creditos)}" if tot_creditos > 0 else "Sem abatimentos"
+        val_k2_txt = f"R$ {fmt_brl(tot)}"
         val_k3_txt = f"−R$ {fmt_brl(tot_creditos)}" if tot_creditos > 0 else "R$ 0,00"
     else:
         tot_k2 = float(sum(valor_efetivo_tx(r) for r in recs_df if r.get("forma_pagamento") == "Cartão de Crédito"))
@@ -1202,18 +1262,14 @@ def render_aba_gastos_cartao(
         val_k2_txt = f"R$ {fmt_brl(tot_k2)}"
         val_k3_txt = f"R$ {fmt_brl(tot_k3)}"
 
-    df_pos = (
-        df[pd.to_numeric(df["sinal"], errors="coerce").fillna(1) >= 0]
-        if (not df.empty and "sinal" in df.columns)
-        else df
-    )
-    ticket = (tot_debitos / n_debitos) if n_debitos else 0.0
-    if not df_pos.empty:
-        n_dias = max(1, (pd.to_datetime(df_pos["data"]).max() - pd.to_datetime(df_pos["data"]).min()).days + 1)
-        grp_top = df_pos.groupby("categoria")["valor"].sum().sort_values(ascending=False)
+    df_liq_kpi = _df_liquido_para_graficos(df)
+    ticket = (tot / n_debitos) if n_debitos else 0.0
+    if not df_liq_kpi.empty and tot > 0.0:
+        n_dias = max(1, (pd.to_datetime(df_liq_kpi["data"]).max() - pd.to_datetime(df_liq_kpi["data"]).min()).days + 1)
+        grp_top = df_liq_kpi.groupby("categoria")["valor"].sum().sort_values(ascending=False)
         top_cat = grp_top.index[0]
         top_val = float(grp_top.iloc[0])
-        top_pct = (top_val / tot_debitos * 100.0) if tot_debitos > 0 else 0.0
+        top_pct = (top_val / tot * 100.0) if tot > 0 else 0.0
     else:
         n_dias, top_cat, top_val, top_pct = 1, "—", 0.0, 0.0
 
@@ -1222,7 +1278,7 @@ def render_aba_gastos_cartao(
         + _card_kpi(lbl_k1, f"R$ {fmt_brl(tot)}", sub_k1, "rgba(59,130,246,0.42)", "#93c5fd")
         + _card_kpi(lbl_k2, val_k2_txt, sub_k2, "rgba(99,102,241,0.42)", "#a5b4fc")
         + _card_kpi(lbl_k3, val_k3_txt, sub_k3, "rgba(34,197,94,0.42)", "#86efac")
-        + _card_kpi(f"{icones_map.get(top_cat, '🏆')} Maior Categoria", f"{fmt_brl(top_pct, 1)}%" if tot_debitos else "—", f"{top_cat} · R$ {fmt_brl(top_val)}", "rgba(249,115,22,0.42)", "#fdba74")
+        + _card_kpi(f"{icones_map.get(top_cat, '🏆')} Maior Categoria", f"{fmt_brl(top_pct, 1)}%" if (tot > 0.0 and not df_liq_kpi.empty) else "—", f"{top_cat} · R$ {fmt_brl(top_val)}", "rgba(249,115,22,0.42)", "#fdba74")
         + _card_kpi("📅 Média / Ticket", f"R$ {fmt_brl(tot / n_dias)}/dia", f"Ticket médio: R$ {fmt_brl(ticket)}", "rgba(168,85,247,0.42)", "#d8b4fe")
         + "</div>",
         unsafe_allow_html=True,

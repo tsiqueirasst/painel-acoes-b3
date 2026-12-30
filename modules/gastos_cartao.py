@@ -940,7 +940,7 @@ def buscar_transacoes_cartao_pluggy(
                             or ("credit card payment" in _norm(pluggy_cat))
                             or any(p in desc_n for p in _PALAVRAS_PAG_FATURA)
                         )
-                        eh_estorno = (not eh_pag) and ((tx_type == "CREDIT") or (amt_raw < 0 and tx_type != "DEBIT"))
+                        eh_estorno = (not eh_pag) and ((tx_type == "CREDIT") or (amt_raw < 0))
                         meta_cc = raw.get("creditCardMetadata") or {}
                         inst_n = meta_cc.get("installmentNumber")
                         inst_t = meta_cc.get("totalInstallments")
